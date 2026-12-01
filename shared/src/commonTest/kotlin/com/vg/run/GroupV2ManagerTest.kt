@@ -238,19 +238,20 @@ class GroupV2ManagerTest {
             requestsAtMark = w.relay.requests
             leavingAtMark = gid in c.mgr.leavingGroupIds()
         }
-        assertEquals(GroupV2OpResult.PENDING, r)
+        // finding D02: gone from the phone at once; only the relay half's obligation waits.
+        assertEquals(GroupV2OpResult.OK, r)
         assertEquals(before, requestsAtMark, "the callback runs before the first relay call")
         assertTrue(leavingAtMark, "the decision is already in the vault when the callback runs")
-        assertEquals(setOf(gid), c.mgr.leavingGroupIds())
-        assertEquals(GroupV2StatusKind.LEAVING, c.mgr.groupStatus(gid).kind)
-        // A locked and reopened phone still knows it left, and finishes when the relay is back.
-        c.kill()
-        assertEquals(setOf(gid), c.mgr.leavingGroupIds())
-        w.relay.faults = { null }
-        c.mgr.resumePending()
+        assertTrue(c.mgr.leavingGroupIds().isEmpty())
         assertFalse(c.mgr.isV2(gid))
         assertNull(c.vault.getGroup(gid))
-        assertTrue(c.mgr.leavingGroupIds().isEmpty())
+        assertTrue(GroupV2MetaKeys.leaveKey(gid) in c.vault.meta.keys)
+        // A locked and reopened phone still owes the relay half, and finishes it when the relay is back.
+        c.kill()
+        assertTrue(GroupV2MetaKeys.leaveKey(gid) in c.vault.meta.keys)
+        w.relay.faults = { null }
+        c.mgr.resumePending()
+        assertFalse(GroupV2MetaKeys.leaveKey(gid) in c.vault.meta.keys)
         a.mgr.refresh(gid); b.mgr.refresh(gid)
         assertEquals(2, b.mgr.memberNames(gid).size)
         assertAllTalk(w, gid, listOf(a, b), "after the late leave")
@@ -276,7 +277,7 @@ class GroupV2ManagerTest {
     @Test
     fun leave_killed_resumes() {
         if (!gv2Up()) return
-        for (point in listOf("leave.marked", "leave.noticeSealed", "leave.noticePosted", "leave.relay")) {
+        for (point in listOf("leave.marked", "leave.noticeSealed", "leave.noticePosted", "leave.obligation", "leave.local", "leave.relay")) {
             val w = GroupV2World()
             val (a, b, c) = w.phones("A", "B", "C")
             val gid = w.formGroup(a, listOf(b, c))
@@ -293,7 +294,7 @@ class GroupV2ManagerTest {
     @Test
     fun dissolve_killed_resumes() {
         if (!gv2Up()) return
-        for (point in listOf("dissolve.marked", "dissolve.relay")) {
+        for (point in listOf("dissolve.marked", "dissolve.obligation", "dissolve.local", "dissolve.relay")) {
             val w = GroupV2World()
             val (a, b) = w.phones("A", "B")
             val gid = w.formGroup(a, listOf(b))

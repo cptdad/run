@@ -1,0 +1,2 @@
+• Ett förfalskat meddelande från en gruppmedlem kan inte längre få alla andras meddelanden i gruppen att fastna.
+• Att lämna en grupp tar nu bort den från din telefon direkt, även utan anslutning.

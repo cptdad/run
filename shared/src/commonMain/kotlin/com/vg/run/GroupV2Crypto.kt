@@ -179,6 +179,8 @@ internal enum class GroupV2DropReason {
     DECRYPT_FAILED,
     BAD_PLAINTEXT,
     UNKNOWN_KIND,
+    /** finding D01 (manager-side): the blob's version is above the relay's current version, so no member posted it. */
+    VERSION_AHEAD_OF_RELAY,
 }
 
 /** Outcome of [GroupV2Crypto.openMessage]. [stateChanged] = persist the chain state. */

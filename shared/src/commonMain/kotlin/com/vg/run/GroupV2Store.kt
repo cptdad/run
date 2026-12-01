@@ -32,12 +32,47 @@ package com.vg.run
 // vault, nowhere else. Nothing here logs an identifier, capability or key.
 // ---------------------------------------------------------------------------
 
+/**
+ * The value of `grp_v2l:<groupId>` (finding D02; see GroupV2Manager.forgetThenRelay): [kind] L = leave
+ * ([args] = own slot, member capability; slot -1 = no relay leave owed) or D = dissolve ([args] = the
+ * admin capabilities, tried in order); [inboxes] = (inbox id, read capability) to delete afterwards.
+ * Encoded `kind|n|args…|m|id|cap|…`; every part is an id, a number or a base64url capability, so
+ * none holds `|`. Names no member, holds no group key or name.
+ */
+internal class GroupV2LeaveObligation(val kind: String, val args: List<String>, val inboxes: List<Pair<String, String>>) {
+    fun encode(): String = (listOf(kind, args.size.toString()) + args + listOf(inboxes.size.toString()) +
+        inboxes.flatMap { listOf(it.first, it.second) }).joinToString("|")
+
+    companion object {
+        const val LEAVE = "L"
+        const val DISSOLVE = "D"
+        private const val MAX_PARTS = 8
+
+        fun decode(v: String): GroupV2LeaveObligation? {
+            val f = v.split('|')
+            if (f.size < 3 || (f[0] != LEAVE && f[0] != DISSOLVE)) return null
+            val n = f[1].toIntOrNull() ?: return null
+            if (n !in 0..MAX_PARTS || f.size < 3 + n) return null
+            val m = f[2 + n].toIntOrNull() ?: return null
+            if (m !in 0..MAX_PARTS || f.size != 3 + n + 2 * m) return null
+            val ib = (0 until m).map { f[3 + n + 2 * it] to f[4 + n + 2 * it] }
+            return GroupV2LeaveObligation(f[0], f.subList(2, 2 + n).toList(), ib)
+        }
+    }
+}
+
 internal object GroupV2MetaKeys {
     const val STATE_PREFIX = "grp_v2s:"
     const val INVITE_PREFIX = "grp_v2i:"
     const val CREATE_PREFIX = "grp_v2c:"
     /** `grp_v2a:<opId>` = "" or "<inboxId>|<readCap>": a create the caller abandoned (see GroupV2Manager.createOrAbandon). */
     const val ABANDON_PREFIX = "grp_v2a:"
+    /**
+     * `grp_v2l:<groupId>` = a [GroupV2LeaveObligation]: the relay half of a leave or dissolve whose
+     * local delete is done (finding D02, see GroupV2Manager.forgetThenRelay). Names no member, holds no group key
+     * or name. Deleted once the relay answered. Survives the group's purge on purpose.
+     */
+    const val LEAVE_PREFIX = "grp_v2l:"
     /**
      * `grp_v2tg` = 16 random hex characters: this phone gained a contact since the relay groups last sent their contact
      * tags (contract 6.3). Written by the pairing commit and the introduction finalize, consumed by
@@ -63,6 +98,7 @@ internal object GroupV2MetaKeys {
     fun inviteKey(groupId: String, contactId: String) = "$INVITE_PREFIX$groupId:$contactId"
     fun createKey(opId: String) = CREATE_PREFIX + opId
     fun abandonKey(opId: String) = ABANDON_PREFIX + opId
+    fun leaveKey(groupId: String) = LEAVE_PREFIX + groupId
     fun leaseFenceKey(groupId: String, inboxId: String) = "$LEASE_FENCE_PREFIX$groupId:$inboxId"
 }
 
@@ -88,6 +124,7 @@ internal fun isGroupV2ResidueForContact(key: String, contactId: String): Boolean
 internal fun isGroupV2MetaKey(key: String): Boolean =
     key.startsWith(GroupV2MetaKeys.STATE_PREFIX) || key.startsWith(GroupV2MetaKeys.INVITE_PREFIX) ||
         key.startsWith(GroupV2MetaKeys.CREATE_PREFIX) || key.startsWith(GroupV2MetaKeys.ABANDON_PREFIX) ||
+        key.startsWith(GroupV2MetaKeys.LEAVE_PREFIX) ||
         key == GroupV2MetaKeys.CONTACTS_GAINED || key == GroupV2MetaKeys.TAG_GAP_UNTIL || key.startsWith(GroupV2MetaKeys.LEASE_FENCE_PREFIX)
 
 /**

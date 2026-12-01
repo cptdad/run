@@ -210,6 +210,16 @@ internal fun groupV2InboundInboxes(db: VaultDatabase): List<InboundInboxRef> = t
     for (op in store.loadCreates()) {
         try { add(op.inboxId, op.readCap) } finally { op.ownPriv.secureWipe() }
     }
+    // Codex review a205c5d (P2): a leave whose relay half is still owed keeps receiving fan-out until
+    // then, so its inboxes stay on this list (as the LEAVING record kept them before 2.0.2): an
+    // opt-out, a move or a wipe in between still deregisters them.
+    // A failed scan or read here never costs the inboxes already collected (review c6370c0).
+    val keys = try { db.metaKeys() } catch (_: Exception) { emptyList() }
+    for (k in keys) {
+        if (!k.startsWith(GroupV2MetaKeys.LEAVE_PREFIX)) continue
+        val ob = try { db.getMeta(k) } catch (_: Exception) { null }?.let { GroupV2LeaveObligation.decode(it) } ?: continue
+        for ((id, cap) in ob.inboxes) add(id, cap)
+    }
     out.values.toList()
 } catch (e: Exception) {
     platformLogWarn("GroupV2Hookup", "delivery inbox enumeration failed: ${e::class.simpleName}")

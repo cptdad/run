@@ -554,8 +554,9 @@ class GroupV2HookupTest {
         b.gm.leaveGroup(gid) { called++; hiddenAtCallback = b.gm.isRelayGroupLeaving(gid) }
         assertEquals(1, called)
         assertTrue(hiddenAtCallback, "hidden from the lists by the time the callback runs")
-        assertTrue(b.gm.isRelayGroupLeaving(gid))
-        assertNotNull(b.vault.getGroup(gid), "the record stays until the relay half is done")
+        // finding D02: deleted at once; only the relay half's obligation waits for a sweep.
+        assertFalse(b.gm.isRelayGroup(gid))
+        assertNull(b.vault.getGroup(gid), "the record and rows go at once")
         w.groupRelay.faults = { null }
     }
 
@@ -593,10 +594,13 @@ class GroupV2HookupTest {
         // The relay half of the leave cannot be done now: a later sweep finishes it.
         w.groupRelay.faults = { FakeFault.FAIL_BEFORE }
         b.gm.leaveGroup(gid) { }
-        assertTrue(b.gm.isRelayGroupLeaving(gid))
+        assertNull(b.vault.getGroup(gid), "deleted at once (finding D02)")
+        assertTrue(GroupV2MetaKeys.leaveKey(gid) in b.vault.metaKeys(), "the relay half is owed")
         w.groupRelay.faults = { null }
+        // The next relay-group sweep (at most every 45 s) finishes the relay half.
+        b.gm.runRelayGroupSweep()
+        assertFalse(GroupV2MetaKeys.leaveKey(gid) in b.vault.metaKeys(), "the sweep finished the leave")
         w.settle(gid)
-        assertNull(b.vault.getGroup(gid), "the sweep finished the leave")
         assertTrue(a.gm.addMember(gid, a.cid(b)))
         b.gm.pollAllControls()
         assertTrue(b.gm.acceptRelayGroupInvite(gid, b.cid(a)))

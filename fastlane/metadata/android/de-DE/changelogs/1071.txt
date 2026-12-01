@@ -1,0 +1,2 @@
+• Eine gefälschte Nachricht eines Gruppenmitglieds kann die Nachrichten aller anderen in dieser Gruppe nicht mehr aufhalten.
+• Wenn du eine Gruppe verlässt, wird sie jetzt sofort von deinem Telefon entfernt, auch ohne Verbindung.

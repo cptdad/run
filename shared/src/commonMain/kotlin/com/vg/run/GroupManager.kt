@@ -5800,8 +5800,9 @@ class GroupManager private constructor(
         } catch (e: Exception) {
             platformLogWarn(TAG, "relay group leave failed: ${e::class.simpleName}"); null
         }
-        // OK: the relay slot is freed and the local group deleted. PENDING: marked
-        // LEAVING; the next sweep finishes the relay half and the local delete.
+        // OK: the local group is deleted (finding D02: even when the relay cannot be reached;
+        // the relay half then waits in its own obligation for a later sweep). PENDING: marked
+        // LEAVING but not deleted yet; the next resume deletes it.
         if (r == GroupV2OpResult.OK) {
             v2Presence.forget(groupId)
             // The leave is finished and the record deleted: nothing is left to hide. Kept in

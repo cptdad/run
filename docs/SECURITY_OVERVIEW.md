@@ -561,8 +561,10 @@ These are open gaps and accepted trade-offs. Each line says what it means for yo
   showing which wrapping scheme is used is also unencrypted.
 - **For each relay group you are in, the vault holds** its name, every member's group
   key, your access to the group on the relay and, if you are the admin, the admin access. Leaving or
-  deleting a relay group removes all of it; a relay group you were removed from stays, keys
-  included, until you delete it.
+  deleting a relay group removes all of it at once, even without a connection; if the relay could not
+  be told yet, only the group's ID and your access to your slot and inbox stay until it has been
+  (no name, no member, no key). A relay group you were removed from stays, keys included, until you
+  delete it.
 - **Every old-style group you have left still has one note in the vault**: the group's random ID and who its
   admin was (one of your contacts, or you). It lets the app warn you if someone else later invites
   you back into the same group. Deleting that contact removes the reference to them; the group ID

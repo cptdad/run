@@ -1,0 +1,2 @@
+• A forged message from one group member can no longer hold up everyone else's messages in that group.
+• Leaving a group now removes it from your phone at once, even without a connection.

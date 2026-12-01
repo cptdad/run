@@ -60,7 +60,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• Group chats are rebuilt and far more dependable: a message is sent once and reaches every member.\n• Joining a group introduces you to the members you have not met, and you become contacts.\n• Removing a member now asks first.\n• Everyone needs this version: older versions will ask you to update.",
+      "en": "• A forged message from one group member can no longer hold up everyone else's messages in that group.\n• Leaving a group now removes it from your phone at once, even without a connection.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },

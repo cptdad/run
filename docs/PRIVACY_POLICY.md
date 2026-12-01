@@ -81,7 +81,7 @@ The relay is operated by the app provider. It cannot read any message. Here is w
 ## Data Deletion
 
 - Messages are never written to disk on your device; they are destroyed when the conversation closes.
-- **Leaving a relay group removes it from your phone.** Its name, member list and keys are deleted from your vault when you leave or delete it. A relay group you were removed from stays on your phone until you delete it.
+- **Leaving a relay group removes it from your phone.** Its name, member list and keys are deleted from your vault when you leave or delete it, even without a connection. If the relay cannot be told at that moment, the app keeps only the group's ID and the access it needs to tell the relay you left, and deletes them once the relay has been told. A relay group you were removed from stays on your phone until you delete it.
 - **Leaving an older-style group keeps one small note.** When you leave an older-style group or are removed from it, the app keeps, in your encrypted vault, the group's random ID and who its admin was (one of your contacts, or you), so it can warn you if someone else later invites you back into the same group. If you delete that contact, the note stops naming them but keeps the group ID. The note moves with you to a new phone and is erased only when the app is wiped.
 - **Automatic self-wipe is always on, but its thresholds depend on the protection level you chose** (Decent / Secure / Maximum — picked at first run, changeable in Settings). The app wipes itself if it has not been opened for the period below, and after that many consecutive incorrect unlock attempts:
 

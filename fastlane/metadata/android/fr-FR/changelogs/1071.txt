@@ -1,0 +1,2 @@
+• Un message falsifié envoyé par un membre d'un groupe ne peut plus bloquer les messages de tous les autres dans ce groupe.
+• Quitter un groupe le supprime désormais immédiatement de votre téléphone, même sans connexion.

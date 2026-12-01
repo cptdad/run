@@ -336,6 +336,14 @@ internal class GroupV2Manager(
          * this count means only such blobs wait ([acceptInvite] then replaces the identity).
          */
         var unreadableLeft = -1
+        /**
+         * RAM, finding D01 (2026-12-01): the highest `current` roster version the relay reported to
+         * [advance] since the last reset (-1 = none). A screen drain resets it right after it takes its
+         * lease, so a value it then reads comes from a roster read made AFTER every leased blob was
+         * posted: the relay takes a post only under its current version (2.8), so a leased blob whose
+         * version is above this value was never posted by a member under that version (a forgery).
+         */
+        var relayCurrentSeen = -1
 
         fun pairCache(): GroupV2PairKeyCache {
             val p = pairs
@@ -699,6 +707,14 @@ internal class GroupV2Manager(
         guard(Unit) { pruneLeaseFences() }
         for (gid in store.groupIds()) {
             withGroup(gid, Unit) { ctx, ep ->
+                // Codex review a205c5d (P1): a leave or dissolve the user confirmed (marked, killed before
+                // the local delete) is deleted here, before any transport exists; the relay half waits
+                // in its obligation for the next resume.
+                when (ctx.st.status) {
+                    GroupV2Status.LEAVING -> { finishLeave(ctx, ep, relayNow = false); return@withGroup }
+                    GroupV2Status.DISSOLVING -> { finishDissolve(ctx, ep, relayNow = false); return@withGroup }
+                    else -> Unit
+                }
                 val pruned = ctx.chains.prune(now())
                 if (pruneDeparted(ctx) || pruned) commit(ctx, ep)
                 syncRows(ctx.st)
@@ -1170,6 +1186,11 @@ internal class GroupV2Manager(
         if (!GroupV2Store.isGroupId(groupId)) return GroupV2OpResult.NOT_FOUND
         if (inviterContactId != null && !GroupV2Store.isStorableId(inviterContactId)) return GroupV2OpResult.BAD_INPUT
         return guard(GroupV2OpResult.FAILED) {
+            // Codex reviews a205c5d / c6370c0 / 6377031: a leave of this group whose relay half is still
+            // owed holds the only way to free the old slot; a new identity (and a later leave of it) must
+            // not replace it. The relay half is tried HERE, before the invite and the epoch are taken (a
+            // network wait must not leave either stale); under the lock below it is only re-checked.
+            if (hasLeaveObligation(groupId)) lockFor(groupId).withLock { finishLeaveObligation(groupId) }
             val candidates = inviteLock.withLock { store.loadInvites(now()) }.filter { it.groupId == groupId }
             // Contract 6.3: contact tags and asks left in a removed identity's inbox are never shown,
             // so they must not make the accept wait for a screen drain (DRAIN_FIRST below).
@@ -1183,6 +1204,8 @@ internal class GroupV2Manager(
             }
             lockFor(groupId).withLock {
                 val ep = currentEpoch()
+                // Re-checked under the lock every leave and identity write takes (local only, no wait).
+                if (hasLeaveObligation(groupId)) return@guard GroupV2OpResult.RETRY_LATER
                 when (val r = store.readGroup(groupId)) {
                     GroupV2Read.Unreadable -> return@guard GroupV2OpResult.RETRY_LATER
                     // K-L2: a record that reads but does not decode is positive evidence of a row we
@@ -1657,6 +1680,11 @@ internal class GroupV2Manager(
                 if (!st.isAdmin && !st.relayBehind) { st.relayBehind = true; commit(ctx, ep) }
                 return done(Fetch.BEHIND, "behind")
             }
+            if (rr.current > ctx.relayCurrentSeen) ctx.relayCurrentSeen = rr.current
+            // Codex review a205c5d (P1): a target the relay has never reached (a forged blob's version)
+            // cannot be met. Installing up to the relay's version for it would only push kept versions,
+            // whose blobs may wait right behind it, out of the window.
+            if (target != null && rr.current < target) return done(Fetch.STALE, "target above relay")
             val blob = rr.roster ?: return done(Fetch.STALE, "nothing newer")
             val t = minOf(target ?: rr.current, rr.current)
             // Would this advance evict a held version (window full)? Then not while blobs wait.
@@ -1677,6 +1705,7 @@ internal class GroupV2Manager(
                         RelayGroupResult.Rejected -> return done(Fetch.GONE, "rejected")
                         else -> return done(Fetch.RETRY, "transport")
                     }
+                    if (newest.current >= ctx.st.version && newest.current > ctx.relayCurrentSeen) ctx.relayCurrentSeen = newest.current
                     val nb = newest.roster ?: return done(Fetch.RETRY, "no newest")
                     if (newest.version <= ctx.st.version) return done(Fetch.STALE, "newest not newer")
                     when (acceptStep(ctx, ep, nb, alsoInto)) {
@@ -1953,6 +1982,7 @@ internal class GroupV2Manager(
 
     fun sweepAll() {
         resumeCreates()
+        resumeLeaves()
         guard(Unit) { inviteLock.withLock { store.loadInvites(now()) } }
         consumeContactGain()
         val ids = store.groupIds()
@@ -1966,6 +1996,7 @@ internal class GroupV2Manager(
     /** Finishes or rolls back every write-ahead step (creates, joins, rosters, rotations, heals, invites, leaves, dissolves, posts). Idempotent. */
     fun resumePending() {
         resumeCreates()
+        resumeLeaves()
         for (gid in store.groupIds()) withGroup(gid, Unit) { ctx, ep -> resumeGroupLocked(ctx, ep) }
     }
 
@@ -2259,7 +2290,8 @@ internal class GroupV2Manager(
 
     /**
      * Leaves the group. The decision is made durable FIRST (status LEAVING, or DISSOLVING
-     * for a sole admin), then [onMarked] runs, then the relay half: a user who confirms and
+     * for a sole admin), then [onMarked] runs, then the local delete and the relay half
+     * ([forgetThenRelay]): a user who confirms and
      * closes the app at once has still left (the next [resumePending] / [sweepAll] finishes
      * it), and the screens can drop the group the moment [onMarked] fires instead of
      * waiting for the relay. [onMarked] runs under the group's lock: it must not call back
@@ -2322,33 +2354,118 @@ internal class GroupV2Manager(
         finishDissolve(ctx, ep)
     }
 
-    private fun finishLeave(ctx: Ctx, ep: Long): GroupV2OpResult {
+    /**
+     * finding D02 (2026-12-01): a leave deletes the group from this phone AT ONCE, whether or not the
+     * relay can be reached. What the relay half still needs (own slot, member capability, delivery
+     * inbox, a heal inbox) is written ahead as `grp_v2l:<groupId>`; then the rows and the record (name,
+     * members, keys, chains) go; then the relay half runs, now or in a later [resumePending] /
+     * [sweepAll]. OK = gone from this phone (the relay half may still be owed); PENDING = nothing
+     * deleted yet (the obligation could not be written, or the rows could not be deleted), the record
+     * stays LEAVING and the next resume repeats this.
+     */
+    private fun finishLeave(ctx: Ctx, ep: Long, relayNow: Boolean = true): GroupV2OpResult {
         val st = ctx.st
-        if (st.joinStage != GroupV2State.JOIN_NONE || st.version > 0) {
-            when (retrying { api.leave(st.groupId, st.ownSlot, st.memberCap) }) {
-                is RelayGroupResult.Ok, RelayGroupResult.Rejected, is RelayGroupResult.BadRequest -> Unit
-                else -> return GroupV2OpResult.PENDING
-            }
-        }
-        checkpoint("leave.relay")
+        val relayLeave = st.joinStage != GroupV2State.JOIN_NONE || st.version > 0
+        return forgetThenRelay(ctx, ep, GroupV2LeaveObligation.LEAVE, listOf((if (relayLeave) st.ownSlot else -1).toString(), st.memberCap), relayNow)
+    }
+
+    /**
+     * An admin ending the group (also a sole admin's leave): the same rule as [finishLeave] (deleted
+     * from this phone at once). The obligation holds every admin capability this phone has: the
+     * current one FIRST (it is valid until a pending rotation lands, and once that landed the
+     * replacement is), then the pending replacement, then the kept handed value (5.3: a relay rolled
+     * back past a rotation accepts only that). Codex review a205c5d.
+     */
+    private fun finishDissolve(ctx: Ctx, ep: Long, relayNow: Boolean = true): GroupV2OpResult {
+        val st = ctx.st
+        val caps = listOfNotNull(st.adminCap, st.adminCapNew, st.adminCapKept).distinct()
+        return forgetThenRelay(ctx, ep, GroupV2LeaveObligation.DISSOLVE, caps, relayNow)
+    }
+
+    private fun forgetThenRelay(ctx: Ctx, ep: Long, kind: String, args: List<String>, relayNow: Boolean): GroupV2OpResult {
+        val st = ctx.st
+        val gid = st.groupId
+        val h = st.heal
+        val ob = GroupV2LeaveObligation(kind, args, listOfNotNull(
+            if (st.inboxId != null && st.readCap != null) st.inboxId!! to st.readCap!! else null,
+            if (h?.inboxId != null && h.readCap != null) h.inboxId!! to h.readCap!! else null,
+        ))
+        val tag = if (kind == GroupV2LeaveObligation.DISSOLVE) "dissolve" else "leave"
+        try { vault.putMeta(GroupV2MetaKeys.leaveKey(gid), ob.encode()) } catch (_: Throwable) { return GroupV2OpResult.PENDING }
+        checkpoint("$tag.obligation")
         if (!alive(ep)) return GroupV2OpResult.PENDING
-        deleteLocalLocked(ctx, true)
+        if (!deleteRowsThenRecord(gid)) return GroupV2OpResult.PENDING
+        evict(gid)
+        checkpoint("$tag.local")
+        if (relayNow) finishLeaveObligation(gid)
         return GroupV2OpResult.OK
     }
 
-    private fun finishDissolve(ctx: Ctx, ep: Long): GroupV2OpResult {
-        val st = ctx.st
-        val cap = usableAdminCap(ctx, ep)
-        if (cap != null) {
-            when (retrying { api.dissolve(st.groupId, cap) }) {
-                is RelayGroupResult.Ok, RelayGroupResult.Rejected, is RelayGroupResult.BadRequest -> Unit
-                else -> return GroupV2OpResult.PENDING
+    /**
+     * The relay half of a leave or a dissolve ([forgetThenRelay]): free the slot (or end the group),
+     * then delete the delivery inbox (and a heal inbox) best effort, then the obligation. No answer:
+     * the obligation stays for the next resume. Caller holds [lockFor] the group. Repeat-safe: a slot
+     * already freed or a group already ended answers rejected.
+     */
+    private fun finishLeaveObligation(gid: String) {
+        val key = GroupV2MetaKeys.leaveKey(gid)
+        val v = try { vault.getMeta(key) } catch (_: Throwable) { return } ?: return
+        // An obligation that does not decode is kept (never "done" without the relay), like a
+        // corrupt group record (K-L2); only this build's layout exists.
+        val ob = GroupV2LeaveObligation.decode(v) ?: run {
+            platformLogWarn(TAG, "leave obligation does not decode — kept")
+            return
+        }
+        run {
+            when (ob.kind) {
+                GroupV2LeaveObligation.LEAVE -> {
+                    val slot = ob.args.getOrNull(0)?.toIntOrNull() ?: -1
+                    val cap = ob.args.getOrNull(1) ?: ""
+                    if (slot in 0 until GroupV2Wire.MAX_MEMBERS && GroupV2Wire.isCapability(cap)) {
+                        when (retrying { api.leave(gid, slot, cap) }) {
+                            is RelayGroupResult.Ok, RelayGroupResult.Rejected, is RelayGroupResult.BadRequest -> Unit
+                            else -> return
+                        }
+                    }
+                    checkpoint("leave.relay")
+                }
+                GroupV2LeaveObligation.DISSOLVE -> {
+                    for (cap in ob.args) {
+                        if (!GroupV2Wire.isCapability(cap)) continue
+                        when (retrying { api.dissolve(gid, cap) }) {
+                            is RelayGroupResult.Ok -> break
+                            RelayGroupResult.Rejected, is RelayGroupResult.BadRequest -> continue
+                            else -> return
+                        }
+                    }
+                    checkpoint("dissolve.relay")
+                }
             }
-        } else if (st.adminCapNew != null) return GroupV2OpResult.PENDING
-        checkpoint("dissolve.relay")
-        if (!alive(ep)) return GroupV2OpResult.PENDING
-        deleteLocalLocked(ctx, true)
-        return GroupV2OpResult.OK
+            for ((ib, rc) in ob.inboxes) {
+                if (isValidInboxId(ib) && GroupV2Wire.isCapability(rc)) api.deleteInbox(ib, rc)
+            }
+        }
+        try { vault.deleteMeta(key) } catch (_: Throwable) { }
+    }
+
+    /**
+     * True when a leave / dissolve of [groupId] still owes its relay half. A failed read counts as owed;
+     * since the iOS bridge answers a failed query with "no row", absence must show in two separate
+     * queries (the value and the key scan) before it is believed (review c6370c0).
+     */
+    private fun hasLeaveObligation(groupId: String): Boolean = try {
+        val key = GroupV2MetaKeys.leaveKey(groupId)
+        vault.getMeta(key) != null || key in vault.metaKeys()
+    } catch (_: Throwable) { true }
+
+    /** Every group id with a leave obligation ([finishLeave]). Empty on a scan failure (the next sweep retries). */
+    private fun leaveObligationIds(): List<String> = try {
+        vault.metaKeys().filter { it.startsWith(GroupV2MetaKeys.LEAVE_PREFIX) }.map { it.removePrefix(GroupV2MetaKeys.LEAVE_PREFIX) }
+            .filter { GroupV2Store.isGroupId(it) }
+    } catch (_: Exception) { emptyList() }
+
+    private fun resumeLeaves() {
+        for (gid in leaveObligationIds()) guard(Unit) { lockFor(gid).withLock { finishLeaveObligation(gid) } }
     }
 
     /** Drops every local trace of [groupId] (record, parked invites, group rows); deletes the delivery inbox best effort. */
@@ -2385,13 +2502,14 @@ internal class GroupV2Manager(
      * to the v1 code (unresolved members forever). A failed row delete keeps the record,
      * so the group stays visible and the delete can be repeated.
      */
-    private fun deleteRowsThenRecord(groupId: String) {
+    private fun deleteRowsThenRecord(groupId: String): Boolean {
         val rowsGone = try { vault.deleteGroup(groupId); true } catch (e: Exception) {
             platformLogWarn(TAG, "group rows not deleted: ${e::class.simpleName}")
             false
         }
         if (rowsGone) store.deleteGroupRecord(groupId)
         mapLock.withLock { views.remove(groupId); viewGen++ }
+        return rowsGone
     }
 
     /** Called from the contact-delete path: removes every reference to [contactId] from v2 state (invites withdrawn, links dropped). */
@@ -2603,6 +2721,8 @@ internal class GroupV2Manager(
         onDiag("drain leased n=${lb.blobs.size} token=${lb.token != null} ids=${lb.ids != null} lost=$leaseLost")
         // A lost lease answer may have leased blobs we never saw: they stay hidden for the lease.
         if (leaseLost) ctx.leaseUnknownUntil = now() + LEASE_UNKNOWN_MS
+        // finding D01: only roster reads made after this lease may judge its blobs.
+        ctx.relayCurrentSeen = -1
         checkpoint("drain.leased")
         val events = ArrayList<GroupV2Event>(handOut(st.groupId, ctx.events))
         ctx.events.clear()
@@ -2631,7 +2751,8 @@ internal class GroupV2Manager(
                 if (!alive(ep) || ctx.dead) { stopped = true; brokeOff = true; break }
                 val blob = lb.blobs[i]
                 var res = GroupV2Crypto.openMessage(ctx.gidBytes, blob, copy, ctx.pairCache(), now())
-                if (res is GroupV2OpenResult.NeedRoster && advances < MAX_ADVANCE_STEPS && ctx.st.status == GroupV2Status.ACTIVE) {
+                if (res is GroupV2OpenResult.NeedRoster && advances < MAX_ADVANCE_STEPS && ctx.st.status == GroupV2Status.ACTIVE &&
+                    !aheadOfRelay(ctx, res.version)) {
                     // 5.2 Receiving step 1: advance (one version at a time) up to THIS blob's version only.
                     advances++
                     val f = advance(ctx, ep, res.version, copy, guardQueued = false)
@@ -2648,6 +2769,11 @@ internal class GroupV2Manager(
                     // readable once the group is back in the running.
                     is GroupV2OpenResult.NeedRoster -> if (ctx.st.status != GroupV2Status.ACTIVE) {
                         skipped++; stopped = true
+                    } else if (aheadOfRelay(ctx, res.version)) {
+                        // finding D01: a version the relay has never reached. No member posted it under
+                        // that version (2.8), so it is a forgery (its tags cannot be checked); left in
+                        // place it would stop every drain until it lapses. Dropped and acknowledged.
+                        processed.add(i); onDrop(GroupV2DropReason.VERSION_AHEAD_OF_RELAY)
                     } else { stopped = true; brokeOff = true; break }
                     is GroupV2OpenResult.Drop -> { processed.add(i); onDrop(res.reason) }
                     is GroupV2OpenResult.Message -> {
@@ -2685,6 +2811,9 @@ internal class GroupV2Manager(
         noteLeaseOut(inbox, token, fenceGroup = if (st.status != GroupV2Status.ACTIVE) gid else null)
         return GroupV2PendingDrain(result, commitFn) { if (releaseLease(inbox, rc, token)) noteLeaseSettled(inbox, token) }
     }
+
+    /** finding D01: a roster read made after this drain's lease said the relay's current version is below [version]. */
+    private fun aheadOfRelay(ctx: Ctx, version: Int): Boolean = ctx.relayCurrentSeen in 0 until version
 
     private fun toItem(ctx: Ctx, chains: GroupV2ChainState, m: GroupV2OpenResult.Message, blobId: String, out: MutableList<GroupMessage>, events: MutableList<GroupV2Event>) {
         // Contract 6.3: contact tags and asks are never shown and never counted (their effect is

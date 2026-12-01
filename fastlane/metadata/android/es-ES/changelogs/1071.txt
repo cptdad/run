@@ -1,0 +1,2 @@
+• Un mensaje falsificado de un miembro de un grupo ya no puede atascar los mensajes de todos los demás en ese grupo.
+• Al salir de un grupo, ahora se elimina de tu teléfono al instante, incluso sin conexión.

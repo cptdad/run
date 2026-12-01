@@ -1751,6 +1751,7 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   | `grp_v2i:<groupId>:<contactId>` | A received invite parked for consent, or the tombstone of one the user declined (same key, same 7-day lapse) |
   | `grp_v2c:<opId>` | A create in flight (≤ 8): caps, member key pair and minted inbox chosen before the first request |
   | `grp_v2a:<opId>` | Abandon marker of a create that must not be finished later (`createOrAbandon`) |
+  | `grp_v2l:<groupId>` | The relay half of a leave whose local delete is done (finding D02, 2026-12-01; contract 7.2): `GroupV2LeaveObligation` = `kind|n|args…|m|inboxId|readCap|…`: kind `L` (args: own slot, -1 = no relay leave owed, and member capability) or `D` (args: the current admin capability, then a pending rotation value, then the kept handed value, each tried in that order), then the inboxes to delete. Unlock deletes a record still marked `LEAVING`/`DISSOLVING` locally (no transport needed); an accept of the same group first finishes an owed obligation (else `RETRY_LATER`); its inboxes stay on the push surface (`groupV2InboundInboxes`) until it is done. Written before the group's rows and record are deleted, deleted once the relay answered the leave / dissolve. NOT matched by `isGroupV2ResidueForGroup` on purpose (it must survive the group's purge) |
   | `grp_v2nick` | No longer written (revision 5 has no nicknames); a value left by a pre-release build is ignored |
   | `grp_v2tg` | "A contact was gained" (contract 6.3), a fresh random value per gain: the sweep turns it into a per-group owed tag re-send (`tagsOwed`, record format 5; format 4 still reads as not owed) and deletes it only when every group took it (a record that cannot be read just now has not) and only if it still holds the value it read (a gain written meanwhile stays) |
   | `grp_v2lf:<groupId>:<inboxId>` | Until when a lease this phone took on that delivery inbox of a group it is OUT of may still hide blobs at the relay (decimal ms, review 7baa237): a re-accept does not delete the inbox before. Written when the lease is taken, put back / dropped when it is settled, dropped at unlock once passed, purged with the group |
@@ -1770,7 +1771,8 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   nowhere else, and no log line carries an identifier, capability, key or nickname.
 - **Every multi-step relay flow is written ahead and resumable** (`resumePending`, idempotent): create (caps, member key
   and minted inbox before `POST /group`), invite (join token before the reservation), accept (member key, member
-  capability and minted inbox before the join, then the `g2join`), roster commit, hand-off, leave and dissolve (status
+  capability and minted inbox before the join, then the `g2join`), roster commit, hand-off, leave (status `LEAVING`, then since 2.0.2 the `grp_v2l:` obligation and the local delete
+  BEFORE the relay call: contract 7.2) and dissolve (status `DISSOLVING`, then the same, since 2.0.2; before that
   `LEAVING`/`DISSOLVING` before the relay call), admin self-heal. Capabilities and join tokens are client-chosen
   (plan D14), so every mutating relay call can be repeated after a lost answer. A create the UI reported as failed is
   abandoned, never finished later: the marker exists from before the op is chosen until the call ends, and whatever is
