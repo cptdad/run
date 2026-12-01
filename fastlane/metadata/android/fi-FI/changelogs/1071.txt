@@ -1,2 +1,5 @@
-• Ryhmän jäsenen väärennetty viesti ei voi enää pysäyttää kaikkien muiden viestejä siinä ryhmässä.
-• Ryhmästä poistuminen poistaa sen nyt puhelimestasi heti, myös ilman yhteyttä.
+• Ryhmäkeskustelut on rakennettu uudelleen: viesti lähetetään kerran ja se tavoittaa jokaisen jäsenen.
+• Kun liityt ryhmään, sinut esitellään jäsenille, joita et ole vielä tavannut.
+• Sovellus kysyy ensin ennen jäsenen poistamista; ryhmästä poistuminen poistaa sen heti.
+• Väärennetty viesti ei voi enää pysäyttää ryhmää.
+• Kaikki tarvitsevat tämän version; vanhemmat versiot pyytävät päivittämään.

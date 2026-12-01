@@ -1,0 +1,7 @@
+• Grupos reconstruidos: un solo envío llega a todos los miembros.
+• Al unirte a un grupo, se te presenta a sus miembros.
+• Se pide confirmación antes de quitar a un miembro; salir es inmediato.
+• Un mensaje falsificado ya no puede atascar un grupo.
+• Burbujas ligeramente transparentes; mantén pulsada una para ver la hora.
+• Tocar una notificación con la app abierta ya no la bloquea.
+• Todo el mundo necesita esta versión; las anteriores te pedirán actualizar.

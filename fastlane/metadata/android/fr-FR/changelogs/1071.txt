@@ -1,2 +1,5 @@
-• Un message falsifié envoyé par un membre d'un groupe ne peut plus bloquer les messages de tous les autres dans ce groupe.
-• Quitter un groupe le supprime désormais immédiatement de votre téléphone, même sans connexion.
+• Les discussions de groupe sont reconstruites : un message est envoyé une fois et parvient à chaque membre.
+• En rejoignant un groupe, vous êtes présenté aux membres que vous ne connaissez pas.
+• Retirer un membre demande confirmation ; quitter un groupe le supprime aussitôt.
+• Un message falsifié ne peut plus bloquer un groupe.
+• Tout le monde a besoin de cette version ; les anciennes demandent la mise à jour.

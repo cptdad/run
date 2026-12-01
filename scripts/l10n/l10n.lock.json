@@ -60,7 +60,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• A forged message from one group member can no longer hold up everyone else's messages in that group.\n• Leaving a group now removes it from your phone at once, even without a connection.",
+      "en": "• Rebuilt groups: one send reaches every member.\n• Joining a group introduces you to its members.\n• Removing a member asks first; leaving is instant.\n• Forged messages can no longer stall a group.\n• Slightly see-through bubbles; hold one to see its time.\n• Tapping a notification while in the app no longer locks it.\n• Everyone needs this version; old ones ask to update.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },

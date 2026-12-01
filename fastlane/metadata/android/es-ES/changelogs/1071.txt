@@ -1,2 +1,5 @@
-• Un mensaje falsificado de un miembro de un grupo ya no puede atascar los mensajes de todos los demás en ese grupo.
-• Al salir de un grupo, ahora se elimina de tu teléfono al instante, incluso sin conexión.
+• Los chats de grupo se han reconstruido: un mensaje se envía una vez y llega a todos los miembros.
+• Al unirte a un grupo, se te presenta a los miembros que aún no conoces.
+• Se pide confirmación antes de quitar a un miembro; salir de un grupo lo elimina al instante.
+• Un mensaje falsificado ya no puede atascar un grupo.
+• Todo el mundo necesita esta versión; las anteriores te pedirán que actualices.

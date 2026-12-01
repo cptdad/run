@@ -1,0 +1,7 @@
+• Groupes reconstruits : un seul envoi atteint chaque membre.
+• En rejoignant un groupe, vous êtes présenté à ses membres.
+• Retirer un membre demande confirmation ; quitter est immédiat.
+• Un message falsifié ne peut plus bloquer un groupe.
+• Bulles légèrement transparentes ; maintenez-en une appuyée pour voir l'heure.
+• Toucher une notification quand l'appli est ouverte ne la verrouille plus.
+• Tout le monde a besoin de cette version ; les anciennes demandent la mise à jour.

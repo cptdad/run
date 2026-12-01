@@ -1,2 +1,5 @@
-• Eine gefälschte Nachricht eines Gruppenmitglieds kann die Nachrichten aller anderen in dieser Gruppe nicht mehr aufhalten.
-• Wenn du eine Gruppe verlässt, wird sie jetzt sofort von deinem Telefon entfernt, auch ohne Verbindung.
+• Gruppenchats sind neu aufgebaut: Eine Nachricht wird einmal gesendet und erreicht jedes Mitglied.
+• Beim Beitritt zu einer Gruppe wirst du Mitgliedern vorgestellt, die du noch nicht kennst.
+• Vor dem Entfernen eines Mitglieds wird nachgefragt; eine verlassene Gruppe wird sofort entfernt.
+• Eine gefälschte Nachricht kann eine Gruppe nicht mehr aufhalten.
+• Alle brauchen diese Version; ältere Versionen fordern zum Aktualisieren auf.

@@ -43,6 +43,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -536,6 +538,7 @@ fun GroupConversationScreen(
     // Long-press on a received bubble: VIEW the sender's personal memory
     // (alias to mnemonic) — read-only here; editing lives in the contact list.
     var memoryPopup by remember { mutableStateOf<Pair<String, String>?>(null) }  // (alias, mnemonic)
+    val timePeek = rememberBubbleTimePeek()
 
     // Back is IMMEDIATE (retrieve-ack): the header arrow and system back leave at
     // once. A drain in flight is abandoned on dispose (the poll loop's finally) and
@@ -654,6 +657,8 @@ fun GroupConversationScreen(
                             bubbleTag = "group_echo_bubble",
                             labelTag = "group_echo_label",
                             openTag = "group_echo_open",
+                            onPeekTime = { timePeek.show(it) },
+                            onPeekEnd = { timePeek.hide() },
                         )
                         return@items
                     }
@@ -661,6 +666,8 @@ fun GroupConversationScreen(
                         PrivateBubble(
                             message = message,
                             delivery = deliveryState[message.id],
+                            onPeekTime = { timePeek.show(it) },
+                            onPeekEnd = { timePeek.hide() },
                             onReply = { privateReplyTo = message.senderContactId to message.senderAlias },
                         )
                         return@items
@@ -668,6 +675,8 @@ fun GroupConversationScreen(
                     GroupMessageBubble(
                         message = message,
                         delivery = deliveryState[message.id],
+                        onPeekTime = { timePeek.show(it) },
+                        onPeekEnd = { timePeek.hide() },
                         onLongClick = {
                             if (!message.isSent && !message.isSystem && !message.isScreenshotNotice && message.senderContactId.isNotEmpty()) {
                                 // getContact() carries a raw sharedSecret;
@@ -682,6 +691,9 @@ fun GroupConversationScreen(
                 }
                 item { Spacer(Modifier.height(8.dp)) }
             }
+
+            // Hold-to-peek time modal (visible only while a finger is held on a bubble).
+            BubbleTimePeekOverlay(timePeek)
 
             // Lower third (~2/3 down), below the rune — fades on its own. Mirrors
             // the 1:1 conversation's rune whisper.
@@ -955,13 +967,26 @@ fun GroupConversationScreen(
 private fun PrivateBubble(
     message: GroupDisplayMessage,
     delivery: GroupSendResult?,
+    onPeekTime: (String) -> Unit,
+    onPeekEnd: () -> Unit,
     onReply: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
     val sent = message.kind == GroupRowKind.PRIVATE_SENT
     // Sent: grey + translucent until every copy is accepted, then opaque + real colour (SentBubbleFade).
     val look = if (sent) rememberSentBubbleLook(message.id, message.timestamp, delivery?.allDelivered == true) else null
     Box(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .holdToPeek(
+                onLongPress = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (message.timestamp > 0) onPeekTime(formatTime(context, message.timestamp))
+                },
+                onRelease = onPeekEnd,
+                a11yTime = if (message.timestamp > 0) formatTime(context, message.timestamp) else null,
+            ),
         contentAlignment = if (sent) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         Column(modifier = Modifier.widthIn(max = 280.dp)) {
@@ -973,7 +998,7 @@ private fun PrivateBubble(
                     )
                     .sentBubbleBackground(look, if (sent) PrivateBubbleSent else PrivateBubbleReceived)
                     .testTag(if (sent) "group_private_sent_bubble" else "group_private_bubble")
-                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = if (sent) 2.dp else 6.dp)
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
             ) {
                 Column {
                     Row(
@@ -990,12 +1015,11 @@ private fun PrivateBubble(
                         )
                     }
                     Text(text = message.text, style = MaterialTheme.typography.bodyLarge, color = RunWhite, modifier = Modifier.sentBubbleContent(look))
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (!sent && message.senderContactId.isNotEmpty()) {
+                    if (!sent && message.senderContactId.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.align(Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
                                 text = stringResource(R.string.group_private_reply),
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
@@ -1005,15 +1029,6 @@ private fun PrivateBubble(
                                     .clickable(onClick = onReply)
                                     .testTag("group_private_reply")
                                     .padding(vertical = 6.dp, horizontal = 2.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        if (message.timestamp > 0) {
-                            Text(
-                                text = formatTime(LocalContext.current, message.timestamp),
-                                fontSize = 9.sp,
-                                color = RunGrey.copy(alpha = 0.6f),
-                                modifier = Modifier.sentBubbleContent(look),
                             )
                         }
                     }
@@ -1028,8 +1043,12 @@ private fun PrivateBubble(
 private fun GroupMessageBubble(
     message: GroupDisplayMessage,
     delivery: GroupSendResult?,
+    onPeekTime: (String) -> Unit = {},
+    onPeekEnd: () -> Unit = {},
     onLongClick: () -> Unit = {},
 ) {
+    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
     if (message.isScreenshotNotice) {
         // Same centered/muted style as a system notice, but a DISTINCT testTag
         // so e2e can target it specifically (see GroupManager.drainScreenshotNotices).
@@ -1075,7 +1094,15 @@ private fun GroupMessageBubble(
             .fillMaxWidth()
             // Long-press a received bubble (the contact's name is on it) to
             // view your private memory of the sender.
-            .combinedClickable(onClick = {}, onLongClick = onLongClick),
+            .holdToPeek(
+                onLongPress = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (message.timestamp > 0) onPeekTime(formatTime(context, message.timestamp))
+                },
+                onRelease = onPeekEnd,
+                afterLongPress = onLongClick,
+                a11yTime = if (message.timestamp > 0) formatTime(context, message.timestamp) else null,
+            ),
         contentAlignment = alignment,
     ) {
         Column(modifier = Modifier.widthIn(max = 280.dp)) {
@@ -1084,7 +1111,7 @@ private fun GroupMessageBubble(
                     .clip(shape)
                     .sentBubbleBackground(look, bubbleColor)
                     .testTag(if (message.isSent) "group_bubble_sent" else "group_bubble_received")
-                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = if (message.isSent) 2.dp else 8.dp)
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
             ) {
                 Column {
                     if (!message.isSent) {
@@ -1106,55 +1133,21 @@ private fun GroupMessageBubble(
                         color = RunWhite,
                         modifier = Modifier.sentBubbleContent(look),
                     )
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (!message.membershipOk) {
-                            // The sender's member list differs from ours —
-                            // never hide the disagreement.
-                            Text(
-                                text = stringResource(R.string.group_member_list_differs),
-                                fontSize = 9.sp,
-                                color = RunError,
-                            )
-                        }
-                        if (message.timestamp > 0) {
-                            Text(
-                                text = formatTime(LocalContext.current, message.timestamp),
-                                fontSize = 9.sp,
-                                color = RunGrey.copy(alpha = 0.6f),
-                                // Test hook, same idea as the 1:1 bubble's message_sent_*: pending until
-                                // the send's result is back, delivered once it came back as sent
-                                // (old group: >= 1 member got it; relay group: the relay accepted it).
-                                modifier = if (message.isSent) {
-                                    Modifier.sentBubbleContent(look).testTag(
-                                        if (delivery != null && delivery.delivered > 0) "group_message_sent_delivered"
-                                        else "group_message_sent_pending"
-                                    )
-                                } else Modifier.sentBubbleContent(look),
-                            )
-                        }
-                        if (message.isSent) {
-                            // e2e: the delivered/total indicator, present in all three
-                            // states (the text IS the state: "·" pending / "✓" all delivered /
-                            // "not delivered to N" / "d/t"). Id must stay byte-identical to the
-                            // iOS deliveryMark's accessibilityIdentifier (GroupViews.swift).
-                            // "·" and "✓" are no longer DRAWN (the bubble's opacity/colour is
-                            // the signal) but stay in the accessibility tree; the failure texts
-                            // stay visible, in red, at full opacity.
-                            when {
-                                delivery == null -> HiddenDeliveryStatus("·", "group_delivery_status")  // pending
+                    // Failure texts stay visible (red, full opacity) and are part of the bubble.
+                    if (message.isSent && delivery != null && (delivery.undelivered > 0 ||
+                            !(delivery.allDelivered))) {
+                        Row(modifier = Modifier.align(Alignment.End)) {
+                            if (delivery.undelivered > 0) {
                                 // Refused copies + members with no resolved contact (no
                                 // retry, no backfill) — be honest, in words.
-                                delivery.undelivered > 0 -> Text(
+                                Text(
                                     text = stringResource(R.string.group_delivery_not_delivered, delivery.undelivered),
                                     fontSize = 12.sp,
                                     color = RunError,
                                     modifier = Modifier.testTag("group_delivery_status"),
                                 )
-                                delivery.allDelivered -> HiddenDeliveryStatus("✓", "group_delivery_status")  // all copies accepted
-                                else -> Text(                                       // nobody addressable (0/0)
+                            } else {                                          // nobody addressable (0/0)
+                                Text(
                                     text = "${delivery.delivered}/${delivery.total}",
                                     fontSize = 12.sp,
                                     color = RunError,
@@ -1164,6 +1157,37 @@ private fun GroupMessageBubble(
                         }
                     }
                 }
+                if (message.isSent) {
+                    // e2e: the delivered/total indicator, present in all three states (the text
+                    // IS the state: "·" pending / "✓" all delivered / "not delivered to N" / "d/t").
+                    // Id must stay byte-identical to the iOS deliveryMark's accessibilityIdentifier
+                    // (GroupViews.swift). "·" and "✓" are not DRAWN (the bubble's opacity/colour is
+                    // the signal) but stay in the accessibility tree.
+                    if (delivery == null) HiddenDeliveryStatus("·", "group_delivery_status")  // pending
+                    else if (delivery.undelivered == 0 && delivery.allDelivered) HiddenDeliveryStatus("✓", "group_delivery_status")  // all copies accepted
+                    if (message.timestamp > 0) {
+                        // Test hook, same idea as the 1:1 bubble's message_sent_*: pending until
+                        // the send's result is back, delivered once it came back as sent
+                        // (old group: >= 1 member got it; relay group: the relay accepted it).
+                        // In the semantics tree, not drawn (the time is hold-to-peek only).
+                        HiddenDeliveryStatus(
+                            "·",
+                            if (delivery != null && delivery.delivered > 0) "group_message_sent_delivered"
+                            else "group_message_sent_pending",
+                            xOffset = 2.dp,
+                        )
+                    }
+                }
+            }
+            if (!message.membershipOk) {
+                // The sender's member list differs from ours — never hide the disagreement.
+                Text(
+                    text = stringResource(R.string.group_member_list_differs),
+                    fontSize = 9.sp,
+                    lineHeight = 12.sp,
+                    color = RunError,
+                    modifier = Modifier.align(if (message.isSent) Alignment.End else Alignment.Start),
+                )
             }
         }
     }

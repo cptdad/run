@@ -65,6 +65,7 @@ struct ConversationView: View {
     var onOpenGroup: (String) -> Void = { _ in }
 
     @State private var messages:  [ChatMessage] = []
+    @StateObject private var timePeek = BubbleTimePeek()
     // New sent bubbles are in `messages` at once but drawn only after sentBubbleShowDelayNanos.
     @StateObject private var heldSent = HeldSentBubbles()
     private var shownMessages: [ChatMessage] { messages.filter { !heldSent.isHeld($0.id) } }
@@ -477,9 +478,11 @@ struct ConversationView: View {
                                 openId: "conversation_group_echo_open"
                             )
                             .id(msg.id)
+                            .holdToPeek(timePeek, millis: msg.timestamp)
                         } else {
                             MessageBubble(message: msg)
                                 .id(msg.id)
+                                .holdToPeek(timePeek, millis: msg.timestamp)
                         }
                     }
                 }
@@ -487,6 +490,7 @@ struct ConversationView: View {
                 .padding(.vertical, 8)
             }
             .accessibilityIdentifier("message_list")
+            .overlay(BubbleTimePeekOverlay(peek: timePeek))
             .onChange(of: shownMessages.count) { _ in
                 guard let last = shownMessages.last else { return }
                 withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
@@ -997,6 +1001,10 @@ private struct MessageBubble: View {
                             Color.runReceivedBubble
                         }
                     }
+                    // Owner choice 2026-12-01: the bubble background at FILL_ALPHA (75 %), the text
+                    // unchanged. compositingGroup: the grey under the real colour must not show through.
+                    .compositingGroup()
+                    .opacity(Double(SentBubbleFade.shared.FILL_ALPHA))
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 18))
                 .opacity(alpha)
@@ -1004,13 +1012,17 @@ private struct MessageBubble: View {
 
             HStack(spacing: 4) {
                 if message.timestamp > 0 {
-                    Text(Self.formatTime(message.timestamp))
-                        .font(.system(size: 9))
-                        .foregroundColor(Color(hex: 0x666666))
-                        .opacity(alpha)
-                        // The identifier carries the delivery state for UI tests (the fade is
-                        // colour only): pending until the relay accepts the message.
-                        .accessibilityIdentifier(!message.isSent ? "" : (message.delivered ? "message_sent_delivered" : "message_sent_pending"))
+                    // The delivery state for UI tests (the fade is colour only): pending until
+                    // the relay accepts the message. Clear ink in a 1 pt frame: in the a11y tree,
+                    // not drawn (a .hidden()/opacity-0 view would be dropped from the XCUITest tree).
+                    if message.isSent {
+                        Text("·")
+                            .font(.system(size: 9))
+                            .foregroundColor(.clear)
+                            .frame(width: 1, height: 1)
+                            .clipped()
+                            .accessibilityIdentifier(message.delivered ? "message_sent_delivered" : "message_sent_pending")
+                    }
                 }
                 if message.isSent && message.failed {
                     Text("✗")
@@ -1098,12 +1110,7 @@ struct GroupEchoBubbleView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier(openId)
                     }
-                    if timestamp > 0 {
-                        Spacer(minLength: 0)
-                        Text(markedBubbleTime(timestamp))
-                            .font(.system(size: 9))
-                            .foregroundColor(Color(hex: 0x666666))
-                    }
+                    // No time drawn (2026-12-01): hold the bubble to see it (holdToPeek at the call site).
                 }
             }
             .padding(.horizontal, 14)
@@ -1113,6 +1120,87 @@ struct GroupEchoBubbleView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(bubbleId)
             Spacer(minLength: 60)
+        }
+    }
+}
+
+/// Hold-to-peek message time (2026-12-01): no bubble draws its time; while a finger is HELD on a
+/// bubble (long press recognised) a small centered modal shows that message's time, gone the
+/// instant the finger lifts or the gesture is cancelled. RAM-only UI state. The Android sibling is
+/// `BubbleTimePeek` / `holdToPeek` in SentBubbleLook.kt.
+@MainActor
+final class BubbleTimePeek: ObservableObject {
+    @Published private(set) var timeText: String? = nil
+
+    func show(_ millis: Int64) {
+        guard millis > 0 else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        timeText = markedBubbleTime(millis)
+    }
+
+    func hide() { timeText = nil }
+}
+
+extension View {
+    /// Hold a bubble to see its time (owner 2026-12-01): the time shows once the long press is
+    /// recognised and stays while the finger is down; it goes the moment the finger lifts or the
+    /// gesture is cancelled. [perform] (the bubble's existing long-press action) runs only AFTER a
+    /// recognised hold ends with the finger lifted, never together with the time.
+    func holdToPeek(_ peek: BubbleTimePeek, millis: Int64, perform: @escaping () -> Void = {}) -> some View {
+        modifier(HoldToPeekModifier(peek: peek, millis: millis, perform: perform))
+    }
+}
+
+/// `onLongPressGesture(onPressingChanged:)` reports "not pressing" as soon as the minimum duration
+/// is reached, not when the finger lifts, so it cannot hold the time up. A long press SEQUENCED
+/// before a zero-distance drag stays alive until the finger lifts; its @GestureState resets on both
+/// the end and a cancel (e.g. the list starts scrolling), so the time can never get stuck on screen.
+private struct HoldToPeekModifier: ViewModifier {
+    let peek: BubbleTimePeek
+    let millis: Int64
+    let perform: () -> Void
+    @GestureState private var holding = false
+
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.5)
+                    .sequenced(before: DragGesture(minimumDistance: 0))
+                    .updating($holding) { value, state, _ in
+                        if case .second(true, _) = value { state = true }
+                    }
+                    .onEnded { value in
+                        guard case .second(true, _) = value else { return }
+                        // After the reset of `holding` (which hides the time).
+                        DispatchQueue.main.async { perform() }
+                    }
+            )
+            .onChange(of: holding) { now in
+                if now { peek.show(millis) } else { peek.hide() }
+            }
+    }
+}
+
+/// Dimmed backdrop + dialog-style card with the time, drawn in-view (no sheet/alert, which would
+/// outlive the finger). Not hit-testable, so it never steals the held gesture.
+struct BubbleTimePeekOverlay: View {
+    @ObservedObject var peek: BubbleTimePeek
+
+    var body: some View {
+        if let text = peek.timeText {
+            ZStack {
+                Color.black.opacity(0.5).ignoresSafeArea()
+                RuneCard {
+                    Text(text)
+                        .font(.rune(22, relativeTo: .title2))
+                        .foregroundColor(.runeParchment)
+                        .padding(.horizontal, 32)
+                        .padding(.vertical, 20)
+                        .accessibilityIdentifier("message_time_peek")
+                }
+                .fixedSize()
+            }
+            .allowsHitTesting(false)
         }
     }
 }

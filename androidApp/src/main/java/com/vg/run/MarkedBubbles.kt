@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vg.run.ui.theme.RunGrey
 import com.vg.run.ui.theme.RunWhite
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 
 // ---------------------------------------------------------------------------
 // NO-PARK: every message a conversation poll fetches is
@@ -102,8 +104,24 @@ internal fun GroupEchoBubble(
     bubbleTag: String,
     labelTag: String,
     openTag: String,
+    onPeekTime: (String) -> Unit = {},
+    onPeekEnd: () -> Unit = {},
 ) {
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+    val haptic = LocalHapticFeedback.current
+    // [timeText] is not drawn (2026-12-01): hold the bubble to see it, like every other bubble.
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .holdToPeek(
+                onLongPress = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (timeText != null) onPeekTime(timeText)
+                },
+                onRelease = onPeekEnd,
+                a11yTime = timeText,
+            ),
+        contentAlignment = Alignment.CenterStart,
+    ) {
         Column(modifier = Modifier.widthIn(max = 280.dp)) {
             Box(
                 modifier = Modifier
@@ -148,10 +166,6 @@ internal fun GroupEchoBubble(
                                     .testTag(openTag)
                                     .padding(vertical = 6.dp, horizontal = 2.dp),
                             )
-                        }
-                        if (timeText != null) {
-                            Box(Modifier.weight(1f))
-                            Text(text = timeText, fontSize = 9.sp, color = RunGrey.copy(alpha = 0.6f))
                         }
                     }
                 }

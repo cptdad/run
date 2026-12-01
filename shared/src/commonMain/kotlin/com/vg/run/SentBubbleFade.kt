@@ -24,6 +24,14 @@ object SentBubbleFade {
     const val CREEP_MS = 10_000L
     /** Pending -> delivered: grey -> real colour and translucent -> opaque over this long. */
     const val DELIVERED_MS = 500L
+    /**
+     * Owner choice 2026-12-01: every message bubble's BACKGROUND (sent, received, private) is drawn
+     * at this opacity, so the conversation background shows through a little; the text keeps the
+     * bubble's own opacity. A pending bubble's background is this times its pending opacity, so
+     * "delivered" (75 % fill in the real colour, full ink) stays distinct from "pending" (grey fill
+     * of at most 37.5 %, ink of at most 50 %).
+     */
+    const val FILL_ALPHA = 0.75f
     /** RGB of the pending grey the bubble background starts from (0xRRGGBB). */
     const val PENDING_GREY_RGB = 0x9E9E9E
 

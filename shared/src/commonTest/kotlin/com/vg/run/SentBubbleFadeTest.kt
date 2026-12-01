@@ -60,4 +60,14 @@ class SentBubbleFadeTest {
         assertTrue(SentBubbleFade.isCreeping(SentBubbleFade.CREEP_MS - 1))
         assertFalse(SentBubbleFade.isCreeping(SentBubbleFade.CREEP_MS))
     }
+
+    @Test
+    fun bubbleFill_isTranslucent_andDeliveredStaysFarAbovePending() {
+        // Owner choice 2026-12-01: 75 %. A delivered bubble's fill must stay well above the
+        // fullest pending fill, or "delivered" would no longer read as different.
+        assertEquals(0.75f, SentBubbleFade.FILL_ALPHA, eps)
+        val delivered = SentBubbleFade.alpha(Long.MAX_VALUE, delivered = true) * SentBubbleFade.FILL_ALPHA
+        val pendingMax = SentBubbleFade.PENDING_CAP * SentBubbleFade.FILL_ALPHA
+        assertTrue(delivered - pendingMax >= 0.3f)
+    }
 }

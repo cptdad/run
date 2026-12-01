@@ -224,6 +224,7 @@ struct GroupConversationView: View {
     // Long-press on a received bubble: VIEW the sender's personal memory —
     // read-only here; editing lives in the contact list.
     @State private var memoryPopup: (alias: String, mnemonic: String)? = nil
+    @StateObject private var timePeek = BubbleTimePeek()
     @State private var showMemoryAlert = false
     // Discreet runestone-flavoured feedback (mirrors the 1:1 screen): the first
     // fetch on open ("Consulting the runes…" → verdict).
@@ -492,15 +493,17 @@ struct GroupConversationView: View {
                                 openId: "group_echo_open"
                             )
                             .id(msg.id)
+                            .holdToPeek(timePeek, millis: msg.timestamp)
                         } else if msg.kind == .privateReceived || msg.kind == .privateSent {
                             PrivateBubble(message: msg) {
                                 privateReplyTo = (msg.senderContactId, msg.senderAlias)
                             }
                             .id(msg.id)
+                            .holdToPeek(timePeek, millis: msg.timestamp)
                         } else {
                             GroupBubble(message: msg)
                                 .id(msg.id)
-                                .onLongPressGesture {
+                                .holdToPeek(timePeek, millis: (msg.isSystem || msg.isScreenshotNotice) ? 0 : msg.timestamp) {
                                     guard !msg.isSent, !msg.isSystem, !msg.isScreenshotNotice, !msg.senderContactId.isEmpty else { return }
                                     // getContact() carries a raw
                                     // sharedSecret; project the mnemonic then wipe.
@@ -517,6 +520,7 @@ struct GroupConversationView: View {
                 .padding(.vertical, 8)
             }
             .accessibilityIdentifier("group_message_list")
+            .overlay(BubbleTimePeekOverlay(peek: timePeek))
             .onChange(of: shownMessages.count) { _ in
                 guard let last = shownMessages.last else { return }
                 withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
@@ -1674,11 +1678,6 @@ private struct PrivateBubble: View {
                         .accessibilityIdentifier("group_private_reply")
                     }
                     Spacer(minLength: 0)
-                    if message.timestamp > 0 {
-                        Text(markedBubbleTime(message.timestamp))
-                            .font(.system(size: 9))
-                            .foregroundColor(Color(hex: 0x666666))
-                    }
                 }
             }
             .padding(.horizontal, 14)
@@ -1692,6 +1691,9 @@ private struct PrivateBubble: View {
                         Color.runPrivateBubble
                     }
                 }
+                // Owner choice 2026-12-01: background at FILL_ALPHA (75 %), text unchanged.
+                .compositingGroup()
+                .opacity(Double(SentBubbleFade.shared.FILL_ALPHA))
             )
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .opacity(alpha)
@@ -1782,6 +1784,10 @@ private struct GroupBubble: View {
                             Color.runReceivedBubble
                         }
                     }
+                    // Owner choice 2026-12-01: the bubble background at FILL_ALPHA (75 %), the text
+                    // unchanged. compositingGroup: the grey under the real colour must not show through.
+                    .compositingGroup()
+                    .opacity(Double(SentBubbleFade.shared.FILL_ALPHA))
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 18))
                 .opacity(alpha)
@@ -1794,14 +1800,18 @@ private struct GroupBubble: View {
                             .foregroundColor(.red)
                     }
                     if message.timestamp > 0 {
-                        Text(Self.formatTime(message.timestamp))
-                            .font(.system(size: 9))
-                            .foregroundColor(Color(hex: 0x666666))
-                            .opacity(alpha)
-                            // Test hook, same idea as the 1:1 bubble's message_sent_*: pending until
-                            // the send's result is back, delivered once it came back as sent
-                            // (old group: >= 1 member got it; relay group: the relay accepted it).
-                            .accessibilityIdentifier(!message.isSent ? "" : ((message.delivered ?? 0) > 0 ? "group_message_sent_delivered" : "group_message_sent_pending"))
+                        // Test hook, same idea as the 1:1 bubble's message_sent_*: pending until
+                        // the send's result is back, delivered once it came back as sent
+                        // (old group: >= 1 member got it; relay group: the relay accepted it).
+                        // Clear ink in a 1 pt frame: in the a11y tree, not drawn.
+                        if message.isSent {
+                            Text("·")
+                                .font(.system(size: 9))
+                                .foregroundColor(.clear)
+                                .frame(width: 1, height: 1)
+                                .clipped()
+                                .accessibilityIdentifier((message.delivered ?? 0) > 0 ? "group_message_sent_delivered" : "group_message_sent_pending")
+                        }
                     }
                     if message.isSent {
                         deliveryMark

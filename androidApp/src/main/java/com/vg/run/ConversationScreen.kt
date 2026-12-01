@@ -42,6 +42,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -561,6 +563,7 @@ fun ConversationScreen(
 
     // --- Message action state (retry/delete for stuck messages) ---
     var actionMessageId by remember { mutableStateOf<String?>(null) }
+    val timePeek = rememberBubbleTimePeek()
 
     // --- Input state ---
     var inputText by remember { mutableStateOf("") }
@@ -771,12 +774,16 @@ fun ConversationScreen(
                         bubbleTag = "conversation_group_echo_bubble",
                         labelTag = "conversation_group_echo_label",
                         openTag = "conversation_group_echo_open",
+                        onPeekTime = { timePeek.show(it) },
+                        onPeekEnd = { timePeek.hide() },
                     )
                     return@items
                 }
                 MessageBubble(
                     message = message,
                     delivered = delivered,
+                    onPeekTime = { timePeek.show(it) },
+                    onPeekEnd = { timePeek.hide() },
                     onLongClick = {
                         // Only show action popup for undelivered sent messages.
                         if (message.isSent && !delivered) {
@@ -788,6 +795,9 @@ fun ConversationScreen(
 
             item { Spacer(Modifier.height(8.dp)) }
         }
+
+            // Hold-to-peek time modal (visible only while a finger is held on a bubble).
+            BubbleTimePeekOverlay(timePeek)
 
             // Lower third (~2/3 down), below the rune — fades on its own. Two
             // spacers above to one below ⇒ the whisper sits in the lower third.
@@ -1120,8 +1130,9 @@ private fun RatchetRefusedNotice() {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: DisplayMessage, delivered: Boolean = false, onLongClick: () -> Unit = {}) {
+private fun MessageBubble(message: DisplayMessage, delivered: Boolean = false, onPeekTime: (String) -> Unit = {}, onPeekEnd: () -> Unit = {}, onLongClick: () -> Unit = {}) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     if (message.isNotice) {
         // Centered, muted ephemeral notice — no bubble, no delivery marks.
         // Mirrors GroupConversationScreen's isSystem style.
@@ -1153,7 +1164,15 @@ private fun MessageBubble(message: DisplayMessage, delivered: Boolean = false, o
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = {}, onLongClick = onLongClick),
+            .holdToPeek(
+                onLongPress = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (message.timestamp > 0) onPeekTime(formatTime(context, message.timestamp))
+                },
+                onRelease = onPeekEnd,
+                afterLongPress = onLongClick,
+                a11yTime = if (message.timestamp > 0) formatTime(context, message.timestamp) else null,
+            ),
         contentAlignment = alignment
     ) {
         Column(
@@ -1164,54 +1183,26 @@ private fun MessageBubble(message: DisplayMessage, delivered: Boolean = false, o
                     .clip(shape)
                     .sentBubbleBackground(look, bubbleColor)
                     .testTag(if (message.isSent) "message_bubble_sent" else "message_bubble_received")
-                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = if (message.isSent) 2.dp else 10.dp)
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)
             ) {
-                if (message.isSent) {
-                    // Delivery is the bubble's own opacity/colour (SentBubbleFade): opaque +
-                    // real colour = relay accepted (HTTP 202); grey + translucent = pending.
-                    Column {
-                        Text(
-                            text = message.text,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = RunWhite,
-                            modifier = Modifier.sentBubbleContent(look),
-                        )
-                        Row(
-                            modifier = Modifier.align(Alignment.End),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (message.timestamp > 0) {
-                                Text(
-                                    text = formatTime(context, message.timestamp),
-                                    fontSize = 9.sp,
-                                    color = RunGrey.copy(alpha = 0.6f),
-                                    // The tag carries the delivery state for UI tests (the fade is
-                                    // colour only): pending until the relay accepts the message.
-                                    modifier = Modifier
-                                        .sentBubbleContent(look)
-                                        .testTag(if (delivered) "message_sent_delivered" else "message_sent_pending"),
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Column {
-                        Text(
-                            text = message.text,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = RunWhite
-                        )
-                        if (message.timestamp > 0) {
-                            Text(
-                                text = formatTime(context, message.timestamp),
-                                fontSize = 9.sp,
-                                color = RunGrey.copy(alpha = 0.6f)
-                            )
-                        }
-                    }
+                // Delivery is the bubble's own opacity/colour (SentBubbleFade): opaque +
+                // real colour = relay accepted (HTTP 202); grey + translucent = pending.
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = RunWhite,
+                    modifier = Modifier.sentBubbleContent(look),
+                )
+                if (message.isSent && message.timestamp > 0) {
+                    // The tag carries the delivery state for UI tests (the fade is colour only):
+                    // pending until the relay accepts the message. Kept in the semantics tree but
+                    // not drawn (transparent ink, 1 dp) now that the time is long-press only.
+                    HiddenDeliveryStatus(
+                        "·",
+                        if (delivered) "message_sent_delivered" else "message_sent_pending",
+                    )
                 }
             }
-
         }
     }
 }

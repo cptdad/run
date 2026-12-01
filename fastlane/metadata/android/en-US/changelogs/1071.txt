@@ -1,2 +1,5 @@
-• A forged message from one group member can no longer hold up everyone else's messages in that group.
-• Leaving a group now removes it from your phone at once, even without a connection.
+• Group chats are rebuilt: a message is sent once and reaches every member.
+• Joining a group introduces you to members you have not met.
+• Removing a member asks first; leaving a group removes it at once.
+• A forged message can no longer stall a group.
+• Everyone needs this version; older versions ask you to update.

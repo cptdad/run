@@ -1,0 +1,7 @@
+• Ombyggede grupper: én afsendelse når alle medlemmer.
+• Når du tilslutter dig en gruppe, bliver du introduceret for medlemmerne.
+• Appen spørger, før et medlem fjernes; at forlade sker med det samme.
+• Forfalskede beskeder kan ikke længere få en gruppe til at gå i stå.
+• Let gennemsigtige bobler; tryk og hold på en for at se tidspunktet.
+• At trykke på en notifikation, mens appen er åben, låser den ikke længere.
+• Alle skal bruge denne version; ældre beder dig om at opdatere.

@@ -1,2 +1,5 @@
-• En forfalsket melding fra ett gruppemedlem kan ikke lenger få meldingene til alle de andre i gruppen til å stå fast.
-• Når du forlater en gruppe, fjernes den nå fra telefonen din med en gang, selv uten tilkobling.
+• Gruppesamtaler er bygget om: en melding sendes én gang og når alle medlemmene.
+• Når du blir med i en gruppe, blir du introdusert for medlemmer du ikke har møtt.
+• Appen spør først før et medlem fjernes; å forlate en gruppe fjerner den med en gang.
+• En forfalsket melding kan ikke lenger få en gruppe til å stå fast.
+• Alle trenger denne versjonen; eldre versjoner ber deg om å oppdatere.

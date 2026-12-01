@@ -1,0 +1,7 @@
+• Uudelleen rakennetut ryhmät: yksi lähetys tavoittaa jokaisen jäsenen.
+• Kun liityt ryhmään, sinut esitellään sen jäsenille.
+• Sovellus kysyy ennen jäsenen poistamista; ryhmästä poistuminen on välitön.
+• Väärennetyt viestit eivät enää voi pysäyttää ryhmää.
+• Hieman läpikuultavat kuplat; paina viestiä pitkään nähdäksesi sen ajan.
+• Ilmoituksen napauttaminen sovelluksen ollessa auki ei enää lukitse sitä.
+• Kaikki tarvitsevat tämän version; vanhemmat pyytävät päivittämään.

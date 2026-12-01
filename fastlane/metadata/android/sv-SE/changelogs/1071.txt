@@ -1,2 +1,5 @@
-• Ett förfalskat meddelande från en gruppmedlem kan inte längre få alla andras meddelanden i gruppen att fastna.
-• Att lämna en grupp tar nu bort den från din telefon direkt, även utan anslutning.
+• Gruppchattarna är ombyggda: ett meddelande skickas en gång och når alla medlemmar.
+• När du går med i en grupp introduceras du för medlemmar du inte har träffat.
+• Appen frågar först innan en medlem tas bort; att lämna en grupp tar bort den direkt.
+• Ett förfalskat meddelande kan inte längre få en grupp att fastna.
+• Alla behöver den här versionen; äldre versioner ber dig uppdatera.

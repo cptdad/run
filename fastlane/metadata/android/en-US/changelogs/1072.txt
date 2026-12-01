@@ -1,0 +1,7 @@
+• Rebuilt groups: one send reaches every member.
+• Joining a group introduces you to its members.
+• Removing a member asks first; leaving is instant.
+• Forged messages can no longer stall a group.
+• Slightly see-through bubbles; hold one to see its time.
+• Tapping a notification while in the app no longer locks it.
+• Everyone needs this version; old ones ask to update.

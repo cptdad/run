@@ -1,0 +1,7 @@
+• Ombyggda grupper: ett utskick når alla medlemmar.
+• När du går med i en grupp introduceras du för medlemmarna.
+• Appen frågar innan en medlem tas bort; att lämna sker direkt.
+• Förfalskade meddelanden kan inte längre få en grupp att fastna.
+• Lätt genomskinliga bubblor; håll in ett meddelande för att se tiden.
+• Att trycka på en notis när appen är öppen låser den inte längre.
+• Alla behöver den här versionen; äldre ber dig uppdatera.

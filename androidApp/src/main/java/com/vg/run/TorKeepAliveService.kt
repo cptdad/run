@@ -100,7 +100,11 @@ class TorKeepAliveService : Service() {
             this,
             0,
             Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                // SINGLE_TOP (2026-12-01): with CLEAR_TOP alone a tap while MainActivity is already in
+                // front (standard launch mode) FINISHES it and creates a new one: the old ViewModel's
+                // onCleared locks the vault and stops Tor while the new one starts its own Tor (seen
+                // stuck on "Connecting to Tor"). SINGLE_TOP delivers the tap to the running instance.
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
