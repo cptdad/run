@@ -30,7 +30,8 @@ It does not protect against:
 - **A contact who leaks.** Anyone you message can photograph their screen or hand over their phone.
 - **Being watched or forced** while you unlock the app.
 - **Metadata the relay can still see:** when inboxes are written and read, size classes, timing,
-  and that a group exists and roughly how large it is.
+  and for a group: that it exists, how many members it has, which member slot sent each message,
+  and when its member list changes.
 - **Push providers**, if you turn notifications on: Google, Apple or your UnifiedPush server learn
   that something arrived for your device and when, never what or from whom.
 

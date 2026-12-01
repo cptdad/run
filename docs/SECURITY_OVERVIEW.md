@@ -275,8 +275,10 @@ anyone who later gets the old pairing secret, which stays in the other phone's v
 person deletes the old contact too. If the other phone runs a version without the exchange, the new
 contact is an older pairing again, and the add-contact screen says so.
 
-**Groups after pairing again.** Group members are matched to contacts by tags derived from the
-pairing secret at the time they joined, and nothing re-sends those tags for an existing membership.
+**Groups after pairing again.** This applies to old-style groups. Relay groups (see "Groups"
+below) do not depend on the pairing once you are in them. In an old-style group, members are
+matched to contacts by tags derived from the pairing secret at the time they joined, and nothing
+re-sends those tags for an existing membership.
 So after pairing again and deleting the old contact, that person is no longer matched in the groups
 you already share, on either phone, until the group's admin removes them and adds them again; the
 guide asks for that. If that person was the admin, a new invitation from them to the same group can
@@ -313,8 +315,9 @@ For a contact made with the one-time key exchange, both phones can send ratchet 
 first message, and their keys are deleted as the chain advances from the start; a conversation in
 which only one side ever writes has that forward secrecy but no post-compromise recovery. Skipped keys for out-of-order
 messages expire after 24 hours; an expired key is deleted from the vault the next time that
-conversation is used or the app is unlocked, whichever comes first. Group messages are sent separately to each member over that member's
-own pairwise channel.
+conversation is used or the app is unlocked, whichever comes first. In an old-style group,
+messages are sent separately to each member over that member's own pairwise channel; relay groups
+work differently (see "Groups" below).
 
 ### The static envelope: bootstrap and fallback
 
@@ -395,6 +398,46 @@ filled with random bytes, so the relay sees size classes, not lengths. There are
 typing indicators or user identifiers. A send time rounded down to the minute travels inside the
 encryption.
 
+### Groups
+
+There are two kinds of group. A new group is a **relay group** when every contact you chose has an
+app version that supports it; otherwise it is an **old-style group**. A group keeps its kind for
+life.
+
+- **Old-style groups** have no group object on the relay. Each message is sent separately to each
+  member over that member's pairwise channel, protected like a one-to-one message, and membership
+  changes travel as pairwise signals.
+- **Relay groups** have a group object on the relay: numbered member slots, each tied to one inbox
+  that member made for that group, and one encrypted member list written by the group's admin.
+  The member list holds the group name, each member's slot and a public key made for that
+  group only, and a fresh group secret for each version of the list. Each member gets the secret
+  wrapped under a key only the admin and that member can compute. Messages are encrypted under keys
+  that move forward with every message and come from that secret; each message carries one short
+  code per recipient that proves the sender to that recipient only (no signature, so no one can
+  prove to an outsider who wrote it). A message is one upload; the relay copies it to every other
+  member. Invitations travel over the pairwise ratchet.
+
+What is weaker in a relay group, in short:
+
+- The relay knows the group: that it exists, how many slots it has, which inboxes belong to it,
+  when the member list changes, and which slot posts when. It cannot read the name, the members
+  or the messages.
+- Nobody picks a name in a group. Each phone shows a member under its own name for that contact,
+  or, for someone it does not know yet, under the name the admin uses for them. The admin decides
+  who is in the group, and joining introduces the new member to the members who are not yet their
+  contacts; accepting the invitation is consent to that. To tell which members are already
+  contacts, each member's app sends the others short codes made from secrets it shares with its
+  contacts; from them the others learn no more than an upper limit, in steps of 16, on how many
+  contacts it has.
+- There is no Double Ratchet inside a relay group. Each member's group key lasts for the whole
+  membership, so someone who opens one member's vault can, with the encrypted member lists (which
+  the relay keeps for up to 7 days after they are replaced, and which that vault's own access can
+  fetch), read group messages they recorded, including ones already read. Keys are renewed when the
+  member list changes and at least every 7 days while the admin's phone is online.
+- When a member leaves, the relay stops delivering to them at once, but the others' key changes
+  only with the admin's next member list. When a member is removed, the new list changes the key at
+  once, but a dishonest relay can delay other members from learning of it.
+
 ## 5. The relay
 
 The relay is a store-and-forward server reached only as a Tor onion service. It is operated by the
@@ -421,6 +464,12 @@ app provider.
   periodically written to disk on an encrypted volume.
 - Push tokens or UnifiedPush endpoints, stored with the inbox records, only if you turn
   notifications on.
+- For each relay group: the group record (numbered slots, which inbox belongs to each slot,
+  capability hashes, expiry) and the encrypted member list, which it cannot read. Replaced member
+  lists are kept for up to **7 days**. A group that never got its first member list expires after
+  **7 days**; otherwise a group is kept until **one year** after it was last used, or until it is
+  dissolved. These records are written to disk on the same encrypted volume, in a file of their
+  own. Old-style groups leave no record on the relay.
 - Diagnostics you chose to send (section 6).
 - An operational log (errors, counts, configuration) that is also forwarded to a log server run by
   the provider. No log line carries an inbox address, a capability, a push token or message data.
@@ -431,7 +480,10 @@ app provider.
 **What it can see anyway:** when inboxes are written and read, and which inboxes one Tor session
 touches. When the app connects, it asks for the pending counts of all your inboxes in one request,
 so the relay learns your full set of inbox addresses at once. It also sees size classes and timing.
-The shape of a group send reveals that a group exists and roughly how large it is. Some request
+For an old-style group, the shape of a group send reveals that a group exists and roughly how large
+it is. For a relay group the relay knows this outright: the group, its slots and their inboxes, when
+the member list changes, and which slot posts when; the app also asks for the pending counts of all
+your relay-group inboxes together, in one request, on every unread check. Some request
 features show the kind of traffic: whether a message is allowed to wake the recipient, whether it is
 text or control, and whether it is a ratchet message. That last point also shows whether a new
 pairing used the one-time key exchange (its first control message is a ratchet message). If you enabled notifications, it can link your
@@ -441,7 +493,11 @@ inboxes to a push token. It cannot see your IP address or any message content.
 once; push an older-construction contact into the "refuse to send" state by serving junk; make the
 add-contact screen of a new pairing show "Pairing didn't work" by serving junk before the genuine
 first message (the notice clears when that message arrives, and nothing is deleted unless you tap
-"Start again"); and choose when the app shows its "new version available" notice. It cannot inject readable messages, read your traffic, or learn
+"Start again"); and choose when the app shows its "new version available" notice. In a relay group
+it can also deliver a message to only some members, stop members from posting by pretending the
+group is at an older version, put a member's group into "needs a new invite" by serving a member
+list that does not verify, and delay the effect of a removal as described in section 4. It cannot
+inject readable messages, read your traffic, add a reader to a relay group, or learn
 who you are from the relay connection.
 
 **On iOS it can also put any text on your lock screen under Rún's name.** The relay operator holds
@@ -503,7 +559,11 @@ These are open gaps and accepted trade-offs. Each line says what it means for yo
 - **The names of stored items reveal your settings.** Even without any key, an examiner can tell
   whether the hardware-bound key is in use and whether a recovery code exists. A one-byte marker
   showing which wrapping scheme is used is also unencrypted.
-- **Every group you have left still has one note in the vault**: the group's random ID and who its
+- **For each relay group you are in, the vault holds** its name, every member's group
+  key, your access to the group on the relay and, if you are the admin, the admin access. Leaving or
+  deleting a relay group removes all of it; a relay group you were removed from stays, keys
+  included, until you delete it.
+- **Every old-style group you have left still has one note in the vault**: the group's random ID and who its
   admin was (one of your contacts, or you). It lets the app warn you if someone else later invites
   you back into the same group. Deleting that contact removes the reference to them; the group ID
   stays. The note moves to a new phone with you and only a wipe erases it. Anyone who opens the vault
@@ -559,8 +619,8 @@ These are open gaps and accepted trade-offs. Each line says what it means for yo
   this change, with both phones up to date, get the one-time key exchange. Pairing again, which
   makes a new contact, is the only way to move, and it protects only later messages. Each contact's
   menu shows which construction it uses; the list itself has no per-contact marker, only a banner
-  that can be closed. After pairing again, the person drops out of groups you already share until
-  the group's admin removes and re-adds them.
+  that can be closed. After pairing again, the person drops out of old-style groups you already
+  share until the group's admin removes and re-adds them.
 - **Static-envelope messages have no forward secrecy** (section 4). For older-construction contacts
   this covers one-sided conversations, the bootstrap, the always-static control signals, and up to
   8 refused-later sends. For contacts made with the one-time key exchange it covers only the small
@@ -598,7 +658,12 @@ These are open gaps and accepted trade-offs. Each line says what it means for yo
 ### The relay and push
 
 - The relay sees the metadata listed in section 5, including your full set of inboxes at connect
-  time and the size of your groups.
+  time and the size of your groups. For relay groups it holds the group itself: its slots, their
+  inboxes, and when each slot posts.
+- Relay groups have weaker key renewal than one-to-one chats and their sender proof is per
+  recipient, not a signature (section 4, "Groups"). Anyone who can create inboxes can fill the
+  relay's limits for groups; while they are full, no one can create a relay group or add a member to
+one, and members who were away can miss messages sent while the member list changed.
 - A hostile relay can deny service in the ways listed in section 5.
 - The relay's retention and logging cannot be checked until its source is published.
 - Push providers learn when your device receives something. Push does not go through Tor or the

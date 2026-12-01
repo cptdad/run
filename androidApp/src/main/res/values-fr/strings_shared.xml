@@ -20,7 +20,7 @@
     <string name="about_referrals_title">Des présentations cautionnées</string>
     <string name="about_referrals_body">Il n\'existe aucun annuaire des personnes présentes sur Rún. À la place, quelqu\'un en qui vous avez déjà confiance peut vous présenter à quelqu\'un en qui il a confiance — et vous choisissez d\'accepter ou non. La confiance circule de personne à personne, jamais par un serveur.</string>
     <string name="about_groups_title">Discussions de groupe</string>
-    <string name="about_groups_body">Un groupe n\'existe que sur les téléphones de ses membres — pas de compte de groupe, pas de liste de membres, rien à saisir sur le relais. Chaque message est envoyé en privé à chaque membre, si bien que le relais n\'apprend jamais le nom du groupe, qui en fait partie, ni un mot de ce qui s\'y dit. Il voit seulement un message partir vers plusieurs boîtes à la fois — de quoi deviner qu\'un groupe existe et combien de personnes il a touchées, jamais lesquelles.</string>
+    <string name="about_groups_body">La liste des membres d\'un groupe et chaque message sont chiffrés sur les téléphones des membres. Le relais ne connaît le groupe que sous la forme d\'un numéro aléatoire, avec une boîte de réception par membre, afin de pouvoir transmettre chaque message. Il peut voir que le groupe existe, combien de boîtes il compte et quand un message est envoyé — jamais le nom du groupe, qui en fait partie, ni un mot de ce qui s\'y dit. Vous voyez chaque membre sous le nom qu\'il porte dans vos propres contacts ; une personne que vous n\'avez pas encore rencontrée apparaît sous le nom que l\'admin utilise pour elle, ou comme membre numéroté. Les groupes créés avant cette version continuent de fonctionner comme avant : chaque message est envoyé en privé à chaque membre.</string>
     <string name="about_vanish_title">Les messages s\'évanouissent</string>
     <string name="about_vanish_body">C\'est l\'« effacement à la lecture » : les messages ne vivent qu\'en mémoire, jamais sur le disque. Fermez l\'appli ou quittez une discussion, et ils ont disparu pour de bon.</string>
     <string name="about_quiet_title">Silencieuse par défaut</string>
@@ -89,6 +89,12 @@
     <string name="group_notice_left">%1$s a quitté le groupe</string>
     <string name="group_notice_removed">%1$s a été retiré du groupe</string>
     <string name="group_notice_member_fallback">Un membre</string>
+    <string name="group_notice_send_not_delivered">Un message que vous avez envoyé n\'a pas été remis.</string>
+    <string name="group_member_unnamed">Membre %1$d</string>
+    <string name="group_member_you">Vous</string>
+    <string name="group_notice_joined">%1$s a rejoint le groupe.</string>
+    <string name="group_notice_new_admin">%1$s est maintenant l\'admin.</string>
+    <string name="group_notice_new_admin_you">Vous êtes maintenant l\'admin.</string>
     <string name="menu_terms_contact">Conditions et contact</string>
     <string name="terms_contact_report_line">Signaler un abus ou un contenu répréhensible</string>
     <string name="terms_contact_enforcement">Les signalements sont traités sous 24 heures : le contenu répréhensible est retiré et les utilisateurs abusifs sont exclus.</string>

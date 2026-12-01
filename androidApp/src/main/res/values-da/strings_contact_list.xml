@@ -39,6 +39,9 @@
     <string name="nudge_later">Senere</string>
     <string name="nudge_open_play_store">Åbn Google Play</string>
     <string name="nudge_open_app_store">Åbn App Store</string>
+    <string name="nudge_required_title">Opdatering påkrævet</string>
+    <string name="nudge_required_message">Denne version af Rún kan ikke længere bruges. Installer den nye version for at fortsætte med at sende beskeder.</string>
+    <string name="nudge_required_message_no_store">Denne version af Rún kan ikke længere bruges. Installer den nye version derfra, hvor du hentede Rún, for at fortsætte med at sende beskeder.</string>
 
     <!-- Referral / vouching (introduce + incoming offer) -->
     <string name="referral_introduce_title">Introducér %1$s for…</string>
@@ -51,6 +54,7 @@
     <string name="contact_list_referral_offer_row">Introduktion: “%1$s”</string>
     <string name="referral_offer_title">Forbindelsesanmodning</string>
     <string name="referral_offer_message">%1$s vil introducere dig for “%2$s”. Godkend for at tilføje dem som kontakt.</string>
+    <string name="referral_offer_message_group">%1$s har føjet “%2$s” til gruppen “%3$s” og vil introducere jer for hinanden. Godkend for at tilføje dem som kontakt.</string>
     <string name="referral_approve">Godkend</string>
     <string name="referral_relayed_title">Introduktion godkendt</string>
     <string name="referral_relayed_first">%1$s har godkendt, at du introducerer vedkommende for %2$s. Forbindelsesoplysningerne er sendt videre. Når %2$s også godkender, kan de skrive sammen.</string>

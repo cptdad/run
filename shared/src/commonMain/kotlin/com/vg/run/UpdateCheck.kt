@@ -114,3 +114,31 @@ fun isNewerVersion(remote: String?, local: String?): AppVersion? {
     val parsedLocal = parseAppVersion(local) ?: return null
     return if (parsedRemote.isNewerThan(parsedLocal)) parsedRemote else null
 }
+
+/**
+ * What the app should do about the relay-advertised version. Owner decision
+ * 2026-11-28: a higher MAJOR forces a one-button, undismissable modal; any
+ * other newer version keeps the once-per-day optional nudge.
+ */
+enum class UpdateRequirement { NONE, OPTIONAL, REQUIRED }
+
+/**
+ * Classifies [advertised] (the raw header, or the already re-rendered triple)
+ * against [local]. REQUIRED iff BOTH parse and the advertised MAJOR is strictly
+ * greater than the local MAJOR; OPTIONAL iff strictly newer otherwise (exactly
+ * [isNewerVersion]); NONE on equal, lower, absent, unparseable or hostile input
+ * on either side (fail closed). Pure, never throws, logs nothing.
+ */
+fun classifyUpdate(advertised: String?, local: String?): UpdateRequirement {
+    val parsedRemote = parseAppVersion(advertised) ?: return UpdateRequirement.NONE
+    val parsedLocal = parseAppVersion(local) ?: return UpdateRequirement.NONE
+    return when {
+        parsedRemote.major > parsedLocal.major -> UpdateRequirement.REQUIRED
+        parsedRemote.isNewerThan(parsedLocal) -> UpdateRequirement.OPTIONAL
+        else -> UpdateRequirement.NONE
+    }
+}
+
+/** Swift-friendly wrapper: true iff [classifyUpdate] says REQUIRED. */
+fun isUpdateRequired(advertised: String?, local: String?): Boolean =
+    classifyUpdate(advertised, local) == UpdateRequirement.REQUIRED

@@ -510,6 +510,13 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         _showUpdateNudge.value = null
     }
 
+    // FORCED update modal (owner decision 2026-11-28): true when the relay
+    // advertises a higher MAJOR than this build (classifyUpdate, UpdateCheck.kt).
+    // No throttle, no vault write, no dismiss action; ContactListScreen shows it
+    // above every other dialog. A bare boolean — no relay-chosen text is held.
+    private val _updateRequired = MutableStateFlow(false)
+    val updateRequired: StateFlow<Boolean> = _updateRequired.asStateFlow()
+
     /**
      * Whether the running install came from the Play Store — computed lazily
      * ONCE per instance (the installer of record cannot change without a
@@ -1549,9 +1556,15 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                     val snap = withContext(Dispatchers.IO) {
                         val v = vault ?: return@withContext null
                         try {
-                            loadContactListSnapshot(v, maximumShield) { id ->
-                                try { messageManager?.secureChannelLost(id) ?: false } catch (_: Exception) { false }
-                            }
+                            loadContactListSnapshot(
+                                v, maximumShield,
+                                secureChannelLost = { id ->
+                                    try { messageManager?.secureChannelLost(id) ?: false } catch (_: Exception) { false }
+                                },
+                                groupHidden = { gid ->
+                                    try { groupManager?.isRelayGroupLeaving(gid) ?: false } catch (_: Exception) { false }
+                                },
+                            )
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -1588,7 +1601,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         if (invites != null) {
             // Only after a SUCCESSFUL read: a withdrawn / declined invite's "Later"
             // must not outlive it (a re-invite of the same group presents afresh).
-            val pruned = GroupInvitePresentation.pruneDeferred(invites.map { it.groupId }, _deferredGroupInviteIds.value)
+            val pruned = GroupInvitePresentation.pruneDeferred(invites.map { it.inviteKey }, _deferredGroupInviteIds.value)
             if (pruned.size != _deferredGroupInviteIds.value.size) _deferredGroupInviteIds.value = pruned
         }
         var offers: List<ReferralOffer>? = null
@@ -1617,8 +1630,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     private val _deferredGroupInviteIds = MutableStateFlow<Set<String>>(emptySet())
     val deferredGroupInviteIds: StateFlow<Set<String>> = _deferredGroupInviteIds.asStateFlow()
 
-    fun deferGroupInvite(groupId: String) {
-        _deferredGroupInviteIds.value = _deferredGroupInviteIds.value + groupId
+    fun deferGroupInvite(inviteKey: String) {
+        _deferredGroupInviteIds.value = _deferredGroupInviteIds.value + inviteKey
     }
 
     /**
@@ -1709,6 +1722,37 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     // -----------------------------------------------------------------------
     // Background operations (send / group / referral / contact)
     // -----------------------------------------------------------------------
+
+    /**
+     * Whether the long-press leave of [groupId] must steer to the hand-off instead of
+     * leaving (a relay group whose admin is this phone and that has other members).
+     * Read off the main thread; [onResult] runs on Main.
+     */
+    fun relayGroupAdminMustHandOff(groupId: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val must = withContext(Dispatchers.IO) {
+                try { groupManager?.relayGroupAdminMustHandOff(groupId) ?: false } catch (_: Exception) { false }
+            }
+            onResult(must)
+        }
+    }
+
+    /**
+     * [relayGroupAdminMustHandOff] plus whether [groupId] is a relay group (the leave
+     * confirmation drops its two old-style paragraphs for one). Both read off the main
+     * thread; [onResult] (mustHandOff, isRelay) runs on Main.
+     */
+    fun relayGroupLeaveFacts(groupId: String, onResult: (Boolean, Boolean) -> Unit) {
+        viewModelScope.launch {
+            val (must, relay) = withContext(Dispatchers.IO) {
+                try {
+                    val gm = groupManager
+                    Pair(gm?.relayGroupAdminMustHandOff(groupId) ?: false, gm?.isRelayGroup(groupId) ?: false)
+                } catch (_: Exception) { Pair(false, false) }
+            }
+            onResult(must, relay)
+        }
+    }
 
     /**
      * Leaves [groupId] with the local delete surfacing IMMEDIATELY:
@@ -2044,6 +2088,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 LogBuffer.append("W", "Contact", "deleteContact failed: ${e::class.simpleName}")
             }
+            // Relay groups: drop the deleted contact from relay-group state (open invites
+            // from or to it, contact links). After the local delete, which stays the gate;
+            // membership itself is untouched. Never throws.
+            groupManager?.forgetContactInRelayGroups(contactId)
             refreshOnce()
         }
     }
@@ -4014,7 +4062,11 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 if (!updateNudgeEvaluated) {
                     val advertised = mgr?.newerRelayVersion()?.let { parseAppVersion(it) }
                     val openVault = vault
-                    if (advertised != null && openVault != null) {
+                    if (advertised != null && isUpdateRequired(advertised.render(), BuildConfig.VERSION_NAME)) {
+                        // Forced variant: ignores the daily throttle, writes nothing.
+                        _updateRequired.value = true
+                        updateNudgeEvaluated = true
+                    } else if (advertised != null && openVault != null) {
                         // Vault I/O — never on Main, same offload as the
                         // reachability probe above.
                         val shouldShow = withContext(Dispatchers.IO) {
@@ -4057,7 +4109,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                     // skipped (the latch above means it is not retried later
                     // this session); the NEXT unlock is a fresh ViewModel and
                     // gets a fresh, unbiased check.
-                    if (!_showPushPrompt.value && _showUpdateNudge.value == null) {
+                    if (!_showPushPrompt.value && _showUpdateNudge.value == null && !_updateRequired.value) {
                         val openVault = vault
                         if (openVault != null) {
                             withContext(Dispatchers.IO) {

@@ -25,6 +25,19 @@
     <string name="group_member_list_differs">⚠ قائمة الأعضاء مختلفة</string>
     <string name="group_delivery_not_delivered">لم تُسلَّم إلى %1$d</string>
     <string name="group_notice_not_delivered">لم تصل رسالتك إلى %1$d من الأعضاء: لا يمكن الوصول إليهم بعد من هذا الهاتف، أو رفض المُرحّل نسختهم. لا يحتفظ Rún بأي نسخة لإرسالها لاحقًا.</string>
+    <string name="group_invite_introduction_note">بانضمامك يجري تقديمك، عن طريق %1$s، إلى الأعضاء الذين ليسوا ضمن جهات اتصالك بعد.</string>
+    <string name="group_status_joining">بانتظار أن يضيفك المشرف.</string>
+    <string name="group_status_waiting_admin">بانتظار هاتف المشرف. لا يمكن إرسال الرسائل الآن.</string>
+    <string name="group_status_removed">لم تعد في هذه المجموعة.</string>
+    <string name="group_status_needs_invite">لم يعد هذا الهاتف مرتبطًا بالمجموعة. اطلب من المشرف دعوة جديدة.</string>
+    <plurals name="group_status_not_receiving">
+        <item quantity="zero">لا يتلقّى %1$d من الأعضاء الرسائل.</item>
+        <item quantity="one">عضو واحد لا يتلقّى الرسائل.</item>
+        <item quantity="two">عضوان لا يتلقّيان الرسائل.</item>
+        <item quantity="few">%1$d أعضاء لا يتلقّون الرسائل.</item>
+        <item quantity="many">%1$d عضوًا لا يتلقّون الرسائل.</item>
+        <item quantity="other">%1$d عضو لا يتلقّون الرسائل.</item>
+    </plurals>
 
     <!-- Group info -->
     <string name="group_info_add_member">إضافة عضو</string>
@@ -37,7 +50,11 @@
     <string name="group_info_make_admin_confirm_title">تعيين %1$s كمشرف؟</string>
     <string name="group_info_make_admin_confirm_body">لن تكون مشرفًا بعد الآن. وحده المشرف يستطيع إضافة الأعضاء وإزالتهم.</string>
     <string name="group_info_remove_from_group">إزالة من المجموعة</string>
+    <string name="group_info_remove_confirm_title">إزالة %1$s من المجموعة؟</string>
+    <string name="group_info_remove_confirm_body">لن يتلقى هذا العضو رسائل المجموعة بعد الآن. لإعادته يجب أن تدعوه من جديد.</string>
+    <string name="group_info_remove_confirm_action">إزالة</string>
     <string name="group_info_add_member_precondition">يجب أن يكون قد اقترن شخصيًا مع كل عضو. وأنت تزكّي ذلك.</string>
+    <string name="group_info_add_member_precondition_relay">سيجري تقديمه إلى الأعضاء الآخرين عن طريقك. وأنت تزكّيه.</string>
     <string name="group_info_add_member_empty">لا جهات اتصال مؤهلة — كل من اقترنت به موجود في المجموعة بالفعل.</string>
     <!-- Leave-confirm dialog title differs by platform (pre-existing) -->
     <string name="group_info_leave_confirm_title_android">هل تريد مغادرة %1$s؟</string>
@@ -55,11 +72,13 @@
     <!-- iOS-only admin-handoff-failure dialog -->
     <string name="group_info_transfer_failed_title">تعذّر تسليم الإشراف</string>
     <string name="group_info_transfer_failed_message">لم يتغيّر شيء — ما زلت أنت المشرف، فالمجموعة تبقى قابلة للإدارة. حاول مجددًا.</string>
+    <string name="group_info_transfer_pending_title">لم يكتمل تسليم الإشراف</string>
+    <string name="group_info_transfer_pending_message">لم يكتمل تسليم الإشراف بعد. تحقّق من اتصالك وحاول مرة أخرى.</string>
 
     <!-- Create group -->
     <string name="create_group_title">مجموعة جديدة</string>
     <string name="create_group_name_placeholder">اسم المجموعة</string>
-    <string name="create_group_precondition">يجب أن يكون كل شخص في المجموعة قد اقترن شخصيًا مع كل الآخرين. وأنت تزكّي ذلك عندما تنشئها.</string>
+    <string name="create_group_precondition">كل من تدعوه يجري تقديمه إلى الأعضاء الآخرين عن طريقك. وأنت تزكّيهم.</string>
     <string name="create_group_failed">تعذّر إنشاء المجموعة. تحقق من الاتصال وحاول مجددًا.</string>
     <string name="create_group_creating">جارٍ الإنشاء…</string>
     <string name="create_group_select_members">اختر الأعضاء</string>

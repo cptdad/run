@@ -367,11 +367,21 @@ internal class ConversationBuffers(
     fun parkedGroupOnly(
         groupId: String, mgr: MessageManager?,
         fresh: List<GroupMessage> = emptyList(), parts: List<MessageManager.PendingPart> = emptyList(),
+        // Relay groups (v2): the v2 drain's own commit (persist + ack) and its lease
+        // release; [alsoOnCommit] runs BEFORE the parked items leave the buffer.
+        alsoOnCommit: (() -> Unit)? = null,
+        onAbandoned: (() -> Unit)? = null,
     ): PendingDrain<GroupMessage> {
         val parked = lock.withLock { groupScreenItems[groupId]?.toList() ?: emptyList() }
-        return PendingDrain(parked + fresh, parts, mgr, onCommitted = if (parked.isEmpty()) null else {
+        val removeParked: (() -> Unit)? = if (parked.isEmpty()) null else {
             { lock.withLock { removeTakenLocked(groupScreenItems, groupId, parked) } }
-        })
+        }
+        val onCommitted: (() -> Unit)? = when {
+            alsoOnCommit == null -> removeParked
+            removeParked == null -> alsoOnCommit
+            else -> { { try { alsoOnCommit() } finally { removeParked() } } }
+        }
+        return PendingDrain(parked + fresh, parts, mgr, onCommitted = onCommitted, onAbandoned = onAbandoned)
     }
 
     /** Removes exactly the [taken] entries (by identity) from [map]'s [key] list. */

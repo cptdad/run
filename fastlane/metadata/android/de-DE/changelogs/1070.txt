@@ -1,0 +1,4 @@
+• Gruppenchats sind neu aufgebaut und deutlich zuverlässiger: Eine Nachricht wird einmal gesendet und erreicht jedes Mitglied.
+• Beim Beitritt zu einer Gruppe wirst du den Mitgliedern vorgestellt, die du noch nicht kennst, und ihr werdet Kontakte.
+• Vor dem Entfernen eines Mitglieds wird jetzt zuerst nachgefragt.
+• Alle brauchen diese Version: Ältere Versionen fordern dich zur Aktualisierung auf.

@@ -831,6 +831,12 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
                     execChecked("DELETE FROM _meta WHERE key = ?", key)
                     continue
                 }
+                // RELAY GROUPS (v2): a parked relay-group invite from this contact.
+                // Mirrors DatabaseManager.deleteContact.
+                if (isGroupV2ResidueForContact(key, contactId)) {
+                    execChecked("DELETE FROM _meta WHERE key = ?", key)
+                    continue
+                }
                 if (key.startsWith(GroupAdminTombstone.PREFIX)) {
                     if (groupAdminTombstoneNamesContact(key, getMeta(key), contactId)) {
                         execChecked(
@@ -985,7 +991,10 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
             for (key in metaKeys()) {
                 if (isGroupMetaResidueForGroup(key, groupId) ||
                     isScreenshotNoticeResidueForGroup(key, groupId) ||
-                    isGroupInviteResidueForGroup(key, groupId)
+                    isGroupInviteResidueForGroup(key, groupId) ||
+                    // RELAY GROUPS (v2): record + parked invites in the same transaction
+                    // as the rows. Mirrors DatabaseManager.deleteGroup.
+                    isGroupV2ResidueForGroup(key, groupId)
                 ) {
                     execChecked("DELETE FROM _meta WHERE key = ?", key)
                 }

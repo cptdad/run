@@ -84,7 +84,37 @@ data class ReferralOffer(
      *  [REFERRAL_RECORD_MAX_LIFETIME_MS]. Not for display; trailing with a
      *  default so every existing construction site is unchanged. */
     val firstSeenAt: Long = receivedAt,
+    /**
+     * Contract 6.4: set for a GROUP introduction (the introducer is the admin of a relay group and
+     * the peer is a member of it): the relay group's id and its name as this phone shows it, so the
+     * dialog can name the group. Null for an ordinary introduction.
+     */
+    val groupId: String? = null,
+    val groupName: String? = null,
 )
+
+/** Contract 6.4: what the relay-group side says about a held group introduction offer. */
+internal enum class GroupOfferDecision { HOLD, DROP, AUTO_ACCEPT, SHOW }
+
+/**
+ * The relay-group side of a group introduction (contract 6.4), implemented by the relay-group layer
+ * ([GroupV2Manager]) and asked by [ReferralManager], which knows nothing else of groups. Never
+ * called while the referral lock is held; implementations take no group lock and never block on
+ * the network.
+ */
+internal interface GroupIntroductionPolicy {
+    /** May a group offer for member key [memberPub] of [groupId] be taken from [introducerContactId]? */
+    fun admitGroupOffer(groupId: String, memberPub: ByteArray, introducerContactId: String): Boolean
+    /** What to do with a held group offer now. */
+    fun decideGroupOffer(groupId: String, memberPub: ByteArray, introducerContactId: String): GroupOfferDecision
+    /** The group's name as this phone shows it (the dialog names the group); null when unknown. */
+    fun groupNameFor(groupId: String): String?
+    /**
+     * A group introduction finished: [contactId] is the new contact the offer said holds member key
+     * [memberPub] of [groupId]. A claim, never a link by itself (only a matching contact tag links).
+     */
+    fun introductionFinished(groupId: String, memberPub: ByteArray, contactId: String)
+}
 
 /**
  * Fired on the INTRODUCER when an introducee's ref-accept has been handled —
@@ -168,7 +198,9 @@ class ReferralManager(
         // `.sheet` from presenting — the observed cross:multi3 flake.) Bounded:
         // an introId is a stable 128-bit correlator and re-delivery only recurs
         // within the relay's inbox retention.
-        private const val MAX_COMPLETED_INTROS = 128
+        // 128 + the 512 group introductions an admin may run (contract 6.4), so a burst of group
+        // introductions cannot push the tombstone of an ordinary one out early.
+        private const val MAX_COMPLETED_INTROS = 640
 
         // [ReferralRelayEvent]s that fired before the platform installed its hook
         // (a control sweep can run first). Deliberately tiny: this is a UI signal
@@ -181,10 +213,25 @@ class ReferralManager(
         // are normally consumed on accept/finalize; introSessions was never removed).
         // Insertion-ordered maps → evict the OLDEST when at cap for a new key.
         private const val MAX_OFFERS = 128
+        // Kept at 128 with the group introductions (contract 6.4): one relay group auto-accepts at
+        // most 62 (its other members), so a newcomer's burst fits beside ordinary accepts.
         private const val MAX_PENDING = 128
         private const val MAX_INTRO_SESSIONS = 128
         // Same bound for the introducer's un-relayed-accept obligations.
         private const val MAX_RELAY_REDRIVES = 128
+        /**
+         * Contract 6.4. The admin keeps at most this many GROUP introductions open, apart from the
+         * [MAX_INTRO_SESSIONS] ordinary ones; a group session is never evicted (a join that would go
+         * over starts none for the pairs that do not fit).
+         */
+        internal const val MAX_GROUP_INTRO_SESSIONS = 512
+        /**
+         * Contract 6.4, receiving side: group offers are not limited per introducer (8 pending / 8 per
+         * hour) but by the group's size — at most one per (group, member key), so at most 63 per
+         * group — and in total by this. A group offer over a bound is refused, never evicting one.
+         */
+        internal const val MAX_GROUP_OFFERS = 512
+        internal const val MAX_GROUP_OFFERS_PER_GROUP = 63
 
         // The referral-offer sibling of GroupManager's
         // handleInvite caps (MAX_FORCED_GROUPS_PER_CONTACT / INVITE_RATE_WINDOW_MS /
@@ -466,8 +513,14 @@ class ReferralManager(
         val offered: MutableSet<String> = mutableSetOf(),
         var offerAttempts: Int = 0,
         val firstSeenAt: Long = createdAt,
+        // Contract 6.4: a GROUP introduction — the relay group and the two parties' member keys
+        // (all or none). Each offer carries "g" and the OTHER party's key; no relay event fires.
+        val groupId: String? = null,
+        val pubA: ByteArray? = null,
+        val pubB: ByteArray? = null,
     ) {
         fun bothOffersDelivered() = contactA in offered && contactB in offered
+        val isGroup: Boolean get() = groupId != null && pubA != null && pubB != null
     }
     private val introSessions = mutableMapOf<String, IntroSession>()
 
@@ -510,9 +563,26 @@ class ReferralManager(
         // `bv` (docs/ratchet-bootstrap-plan.md §4.2): set ONCE at [stageAccept] and
         // mirrored into `ref_p`; the accept body emits it from here only.
         var bootstrapV3: Boolean = false,
+        // Contract 6.4: the group introduction this accept belongs to (both or neither).
+        val groupId: String? = null,
+        val memberPub: ByteArray? = null,
     )
     private val pending = mutableMapOf<String, Pending>()
     private val offers = mutableMapOf<String, ReferralOffer>()
+
+    /** Contract 6.4: the group part of a group introduction offer (introId → it). [declined]: kept for its alias only. */
+    private class GroupOfferInfo(val groupId: String, val memberPub: ByteArray, var declined: Boolean = false)
+    private val groupOffers = mutableMapOf<String, GroupOfferInfo>()
+
+    /**
+     * The relay-group side of group introductions (contract 6.4); set by the session wiring. Null:
+     * every group offer is refused (no relay groups).
+     */
+    @kotlin.concurrent.Volatile
+    internal var groupIntroductions: GroupIntroductionPolicy? = null
+
+    /** Single-flight guard of [runGroupOfferPass] (under [lock]). */
+    private var groupPassRunning = false
     // A peer's accept that arrived BEFORE we accepted (introId → raw body). The
     // two introducees mint + accept independently, so on a slow/contended link
     // one side's accept can be relayed to the other before that other has
@@ -604,6 +674,7 @@ class ReferralManager(
         introSessions.clear()
         relayRedrives.clear()
         completedIntros.clear()
+        groupOffers.clear()
         // Unlike [pendingFinalizedNotice] above, these DO go: each undelivered
         // [ReferralRelayEvent] holds two contact ALIASES and two contact ids, i.e.
         // exactly the identifying RAM residue this method exists to remove, and a
@@ -652,19 +723,24 @@ class ReferralManager(
                     createdAt = p.createdAt,
                     firstSeenAt = p.firstSeenAt,
                     bootstrapV3 = p.bootstrapV3,
+                    groupId = p.groupId,
+                    memberPub = p.memberPub,
                 )
             ),
         )
     }
 
+    /** Caller holds `lock` (reads [groupOffers]). */
     private fun persistOffer(o: ReferralOffer) {
         if (!isValidIntroId(o.introId)) return
+        val g = groupOffers[o.introId]
         putRecord(
             ReferralMetaKeys.OFFER_PREFIX + o.introId,
             encodeStoredOffer(
                 StoredOffer(
                     o.introducerContactId, o.introducerAlias, o.peerAlias,
                     o.receivedAt, o.firstSeenAt,
+                    groupId = g?.groupId, memberPub = g?.memberPub, declined = g?.declined == true,
                 )
             ),
         )
@@ -678,6 +754,7 @@ class ReferralManager(
                 StoredSession(
                     s.contactA, s.contactB, s.relayed.toSet(), s.createdAt,
                     s.offered.toSet(), s.offerAttempts, s.firstSeenAt,
+                    s.groupId, s.pubA, s.pubB,
                 )
             ),
         )
@@ -960,8 +1037,19 @@ class ReferralManager(
         scanned.stashes.sortBy { it.second.createdAt }
         scanned.redrives.sortBy { it.second.createdAt }
         trimOverCap(scanned.accepts, MAX_PENDING, ReferralMetaKeys.ACCEPT_PREFIX)
-        trimOverCap(scanned.storedOffers, MAX_OFFERS, ReferralMetaKeys.OFFER_PREFIX)
-        trimOverCap(scanned.sessions, MAX_INTRO_SESSIONS, ReferralMetaKeys.SESSION_PREFIX)
+        // Ordinary and group (contract 6.4) offers / sessions have separate caps.
+        val groupOffersScanned = scanned.storedOffers.filter { it.second.groupId != null }.toMutableList()
+        val plainOffersScanned = scanned.storedOffers.filter { it.second.groupId == null }.toMutableList()
+        trimOverCap(plainOffersScanned, MAX_OFFERS, ReferralMetaKeys.OFFER_PREFIX)
+        trimOverCap(groupOffersScanned, MAX_GROUP_OFFERS, ReferralMetaKeys.OFFER_PREFIX)
+        scanned.storedOffers.clear()
+        scanned.storedOffers.addAll((plainOffersScanned + groupOffersScanned).sortedBy { it.second.createdAt })
+        val groupSessionsScanned = scanned.sessions.filter { it.second.groupId != null }.toMutableList()
+        val plainSessionsScanned = scanned.sessions.filter { it.second.groupId == null }.toMutableList()
+        trimOverCap(plainSessionsScanned, MAX_INTRO_SESSIONS, ReferralMetaKeys.SESSION_PREFIX)
+        trimOverCap(groupSessionsScanned, MAX_GROUP_INTRO_SESSIONS, ReferralMetaKeys.SESSION_PREFIX)
+        scanned.sessions.clear()
+        scanned.sessions.addAll((plainSessionsScanned + groupSessionsScanned).sortedBy { it.second.createdAt })
         trimOverCap(scanned.stashes, MAX_STASHED_ACCEPTS, ReferralMetaKeys.STASH_PREFIX)
         trimOverCap(scanned.redrives, MAX_RELAY_REDRIVES, ReferralMetaKeys.REDRIVE_PREFIX)
     }
@@ -986,18 +1074,25 @@ class ReferralManager(
                 // The stored decision, never re-derived: a record from an older
                 // build (no `bv`) stays legacy for this introduction.
                 bootstrapV3 = rec.bootstrapV3,
+                groupId = rec.groupId,
+                memberPub = rec.memberPub,
             )
         }
         for ((introId, rec) in scanned.storedOffers) {
             // The accept record supersedes the offer once the accept has provably
             // left; a still-unsent accept keeps the offer (the Retry affordance).
-            if (doneTokenFor(introId) in completedIntros || pending[introId]?.sent == true) {
+            // A DECLINED group offer is tombstoned too, but is kept for its alias (contract 6.4 / 6.2).
+            val keptDeclined = rec.groupId != null && rec.declined
+            if ((doneTokenFor(introId) in completedIntros && !keptDeclined) || pending[introId]?.sent == true) {
                 dropRecord(ReferralMetaKeys.OFFER_PREFIX + introId); continue
             }
             offers[introId] = ReferralOffer(
                 introId, rec.introducerContactId, rec.introducerAlias, rec.peerAlias,
                 rec.createdAt, rec.firstSeenAt,
             )
+            val g = rec.groupId
+            val mp = rec.memberPub
+            if (g != null && mp != null) groupOffers[introId] = GroupOfferInfo(g, mp, rec.declined)
         }
         for ((introId, rec) in scanned.sessions) {
             introSessions[introId] = IntroSession(
@@ -1006,6 +1101,7 @@ class ReferralManager(
                 // Per-session offer budget, same rule as the two above.
                 0,
                 rec.firstSeenAt,
+                rec.groupId, rec.pubA, rec.pubB,
             )
         }
         for ((introId, rec) in scanned.stashes) {
@@ -1120,10 +1216,20 @@ class ReferralManager(
      * The `?ttl` is a URL query parameter only — the sealed envelope, its
      * AEAD-bound fields and the counter/epoch anti-replay rules are untouched.
      */
+    /**
+     * [noPush]: what the ADMIN's phone sends for a group introduction (contract 6.4: the offers and
+     * the accepts it passes on) wakes nobody. Most of it is never shown: an offer between two
+     * members who already are contacts is dropped on arrival, a newcomer's is accepted without
+     * asking, a passed-on accept only finishes a contact. With a push, every join put a "new
+     * message" banner with nothing behind it on every other member's phone (seen on the phones,
+     * 2026-11-30). The one case with something to answer (an earlier member is asked) is shown the
+     * next time that member opens the app, which the group's own messages bring about.
+     * A member's own accept to the admin keeps its push: the admin's phone has to pass it on.
+     */
     private fun sendReferralControl(
-        mgr: MessageManager, toContactId: String, kind: String, body: String,
+        mgr: MessageManager, toContactId: String, kind: String, body: String, noPush: Boolean = false,
     ): Boolean = mgr.sendDirectControl(
-        toContactId, kind, body, ttlSeconds = REFERRAL_CONTROL_TTL_SECONDS,
+        toContactId, kind, body, noPush = noPush, ttlSeconds = REFERRAL_CONTROL_TTL_SECONDS,
     )
 
     /**
@@ -1169,9 +1275,12 @@ class ReferralManager(
                 if (ended) break
                 attempted = true
                 val sent = try {
+                    val (body, group) = lock.withLock {
+                        introSessions[introId]?.let { offerBodyFor(introId, it, target, alias) to it.isGroup }
+                    } ?: continue
                     sendReferralControl(
                         mgr, target, MessageManager.CONTROL_KIND_REFERRAL_OFFER,
-                        offerBody(introId, alias),
+                        body, noPush = group,
                     )
                 } catch (e: Exception) {
                     platformLogWarn(TAG, "referral offer re-send threw: ${e::class.simpleName}"); false
@@ -1239,6 +1348,7 @@ class ReferralManager(
             }
             for (introId in offers.filterValues { !isRecordLive(now, it.receivedAt, it.firstSeenAt) }.keys.toList()) {
                 offers.remove(introId)
+                groupOffers.remove(introId)
                 dropRecord(ReferralMetaKeys.OFFER_PREFIX + introId)
             }
             // A stash is never refreshed, so its stamp IS its first-seen.
@@ -1294,6 +1404,9 @@ class ReferralManager(
                 }
         }
         for ((introId, introducer, body) in work) {
+            // Contract 6.4 (review b6d61a4): a staged GROUP accept goes only while the group side
+            // still takes it (dropped here on DROP, kept for later on HOLD).
+            if (!groupOfferStillTakes(introId)) continue
             // The introducer's control inbox keeps answering 404 (it deleted us):
             // our accept can never be relayed. Stop re-sending; the record and its
             // material are KEPT, untouched and un-refreshed, so the idle TTL reclaims
@@ -1339,14 +1452,16 @@ class ReferralManager(
                 PeerInboxVerdict.HOLD -> continue
                 PeerInboxVerdict.SEND -> Unit
             }
+            val group = lock.withLock { introSessions[introId]?.isGroup == true }
             val sent = try {
-                sendReferralControl(mgr, toContactId, MessageManager.CONTROL_KIND_REFERRAL_ACCEPT, body)
+                sendReferralControl(mgr, toContactId, MessageManager.CONTROL_KIND_REFERRAL_ACCEPT, body, noPush = group)
             } catch (e: Exception) {
                 platformLogWarn(TAG, "referral relay re-send threw: ${e::class.simpleName}"); false
             }
             val key = redriveKey(introId, toContactId)
             if (sent) {
                 platformLog(TAG, "referral accept relayed on a redrive")
+                val isGroup = lock.withLock { introSessions[introId]?.isGroup == true }
                 val complete = lock.withLock {
                     relayRedrives.remove(key)
                     dropRecord(ReferralMetaKeys.REDRIVE_PREFIX + key)
@@ -1356,7 +1471,7 @@ class ReferralManager(
                 // failed to forward it, so a redrive that merely lands is NOT news.
                 // The one outcome worth a second event is the introduction becoming
                 // COMPLETE — fired outside the lock, like every other hook here.
-                if (complete) {
+                if (complete && !isGroup) {
                     fireIntroRelayed(introId, fromContactId, toContactId, relayed = true, complete = true)
                 }
             } else {
@@ -1413,7 +1528,7 @@ class ReferralManager(
         lock.withLock {
             val session = IntroSession(contactAId, contactBId)
             evictOverCapSessionLocked(introId)
-            introSessions.capInsert(introId, session, MAX_INTRO_SESSIONS)
+            introSessions[introId] = session
             persistSession(introId, session)
         }
         // Each side is told the OTHER's alias. Both sends are best-effort and
@@ -1443,12 +1558,76 @@ class ReferralManager(
             platformLogWarn(TAG, "referral offer send threw: ${e::class.simpleName}"); false
         }
 
-    /** Mirrors [capInsert]'s eviction target so the VAULT record of the entry
-     *  capInsert is about to drop goes with it (else it is orphaned residue that
-     *  only the TTL can reclaim). Caller holds `lock`. */
+    /** Evicts the OLDEST ORDINARY session (RAM and vault) when the ordinary sessions are at
+     *  [MAX_INTRO_SESSIONS]. Group sessions (contract 6.4) have their own cap and are never
+     *  evicted to make room. Caller holds `lock`. */
     private fun evictOverCapSessionLocked(incoming: String) {
-        if (introSessions.size < MAX_INTRO_SESSIONS || incoming in introSessions) return
-        introSessions.keys.firstOrNull()?.let { dropRecord(ReferralMetaKeys.SESSION_PREFIX + it) }
+        if (incoming in introSessions) return
+        val ordinary = introSessions.filterValues { !it.isGroup }.keys
+        if (ordinary.size < MAX_INTRO_SESSIONS) return
+        ordinary.firstOrNull()?.let {
+            introSessions.remove(it)
+            dropRecord(ReferralMetaKeys.SESSION_PREFIX + it)
+        }
+    }
+
+    /**
+     * Contract 6.4, the admin: one GROUP introduction of [contactAId] (member key [pubA]) and
+     * [contactBId] (member key [pubB]) for relay group [groupId]. Like [startReferral] — the session
+     * is durable before either offer leaves, an undelivered offer is redriven — plus `"g"` and the
+     * OTHER party's member key (`"mp"`) in each offer. Not counted against the ordinary sessions:
+     * at most [MAX_GROUP_INTRO_SESSIONS] group sessions are open (FULL above that). A pair already
+     * being introduced for this group is not introduced twice (STARTED).
+     */
+    internal fun startGroupReferral(groupId: String, contactAId: String, pubA: ByteArray, contactBId: String, pubB: ByteArray): GroupV2IntroStart {
+        if (contactAId == contactBId || pubA.contentEquals(pubB)) return GroupV2IntroStart.NEVER
+        if (groupIntroFields(groupId, encodeBase64Url(pubA)) == null || pubB.size != 32) return GroupV2IntroStart.NEVER
+        val mgr = messageManager() ?: return GroupV2IntroStart.RETRY
+        val a = vault.getContact(contactAId) ?: return GroupV2IntroStart.NEVER
+        val b = vault.getContact(contactBId) ?: return GroupV2IntroStart.NEVER
+        val introId = newIntroId()
+        val outcome = lock.withLock {
+            val open = introSessions.values.firstOrNull { s ->
+                s.isGroup && s.groupId == groupId &&
+                    ((s.pubA!!.contentEquals(pubA) && s.pubB!!.contentEquals(pubB)) || (s.pubA.contentEquals(pubB) && s.pubB!!.contentEquals(pubA)))
+            }
+            when {
+                open != null -> GroupV2IntroStart.STARTED
+                introSessions.values.count { it.isGroup } >= MAX_GROUP_INTRO_SESSIONS -> GroupV2IntroStart.FULL
+                else -> {
+                    val session = IntroSession(contactAId, contactBId, groupId = groupId, pubA = pubA.copyOf(), pubB = pubB.copyOf())
+                    introSessions[introId] = session
+                    persistSession(introId, session)
+                    null
+                }
+            }
+        }
+        if (outcome != null) return outcome
+        val sentA = trySendBody(mgr, contactAId, offerBody(introId, b.alias, groupId, pubB))
+        val sentB = trySendBody(mgr, contactBId, offerBody(introId, a.alias, groupId, pubA))
+        lock.withLock {
+            val session = introSessions[introId] ?: return@withLock
+            if (sentA) session.offered.add(contactAId)
+            if (sentB) session.offered.add(contactBId)
+            persistSession(introId, session)
+        }
+        if (!sentA || !sentB) platformLogWarn(TAG, "group introduction offer not delivered to one/both sides — queued for redrive")
+        return GroupV2IntroStart.STARTED
+    }
+
+    /** A group introduction's offer (the only caller is the group start): no push, see [sendReferralControl]. */
+    private fun trySendBody(mgr: MessageManager, toContactId: String, body: String): Boolean =
+        try {
+            sendReferralControl(mgr, toContactId, MessageManager.CONTROL_KIND_REFERRAL_OFFER, body, noPush = true)
+        } catch (e: Exception) {
+            platformLogWarn(TAG, "referral offer send threw: ${e::class.simpleName}"); false
+        }
+
+    /** The offer body [session] sends to [target] (a group one names the OTHER party's member key). Caller holds `lock`. */
+    private fun offerBodyFor(introId: String, session: IntroSession, target: String, peerAlias: String): String {
+        if (!session.isGroup) return offerBody(introId, peerAlias)
+        val otherPub = if (target == session.contactA) session.pubB!! else session.pubA!!
+        return offerBody(introId, peerAlias, session.groupId, otherPub)
     }
 
     /** INTRODUCER: records that [fromContactId]'s accept has been forwarded, and
@@ -1478,8 +1657,37 @@ class ReferralManager(
     // Introducee — consent + accept
     // -----------------------------------------------------------------------
 
-    /** Referral offers awaiting the user's approval. */
-    fun pendingOffers(): List<ReferralOffer> = lock.withLock { offers.values.toList() }
+    /**
+     * Referral offers awaiting the user's approval. A GROUP introduction offer (contract 6.4) is in
+     * the list only while the relay-group side says SHOW (the member joined after this phone, is not
+     * a contact, is in an accepted roster and was heard from); it then carries
+     * [ReferralOffer.groupId] / [ReferralOffer.groupName]. Held, auto-accepted, dropped and declined
+     * group offers are never listed. The group side is asked outside the referral lock.
+     */
+    fun pendingOffers(): List<ReferralOffer> {
+        val (all, groups) = lock.withLock {
+            offers.values.toList() to groupOffers.mapValues { (_, g) -> Triple(g.groupId, g.memberPub.copyOf(), g.declined) }
+        }
+        val policy = groupIntroductions
+        return all.mapNotNull { o ->
+            val g = groups[o.introId] ?: return@mapNotNull o
+            if (g.third || policy == null) return@mapNotNull null
+            val decision = try { policy.decideGroupOffer(g.first, g.second, o.introducerContactId) } catch (_: Exception) { GroupOfferDecision.HOLD }
+            if (decision != GroupOfferDecision.SHOW) return@mapNotNull null
+            o.copy(groupId = g.first, groupName = try { policy.groupNameFor(g.first) } catch (_: Exception) { null })
+        }
+    }
+
+    /**
+     * Contract 6.2 step 2: the alias of a group introduction offer (held, shown or declined) or of
+     * an accepted one not finished yet, for member key [memberPub] of relay group [groupId]. Already
+     * cleaned by [sanitizedPeerAlias] when the offer arrived. Null when none.
+     */
+    internal fun groupOfferAlias(groupId: String, memberPub: ByteArray): String? = lock.withLock {
+        val id = groupOffers.entries.firstOrNull { it.value.groupId == groupId && it.value.memberPub.contentEquals(memberPub) }?.key
+        id?.let { offers[it]?.peerAlias }
+            ?: pending.values.firstOrNull { it.groupId == groupId && it.memberPub?.contentEquals(memberPub) == true }?.peerAlias
+    }
 
     fun declineOffer(introId: String) {
         // Drop the offer AND any early peer-accept stashed against it, so a
@@ -1488,9 +1696,19 @@ class ReferralManager(
         // The vault mirror follows the RAM state exactly — a decline that only
         // cleared RAM would come back at the next unlock.
         lock.withLock {
-            offers.remove(introId)
+            val g = groupOffers[introId]
+            if (g != null && introId in offers) {
+                // Contract 6.4: after a decline the member keeps the offer's alias as its name in the
+                // group (6.2 step 2): the offer is kept, marked declined (never shown, never accepted,
+                // aged out by the TTL); nothing else of the introduction is kept.
+                g.declined = true
+                offers[introId]?.let { persistOffer(it) }
+            } else {
+                offers.remove(introId)
+                groupOffers.remove(introId)
+                dropRecord(ReferralMetaKeys.OFFER_PREFIX + introId)
+            }
             stashedAccepts.remove(introId)
-            dropRecord(ReferralMetaKeys.OFFER_PREFIX + introId)
             dropRecord(ReferralMetaKeys.STASH_PREFIX + introId)
             // A declined referral may still have STAGED material: the user tapped
             // Approve, the send failed, the offer was re-presented, and this time
@@ -1506,12 +1724,98 @@ class ReferralManager(
     }
 
     /**
+     * Contract 6.4 (review b6d61a4, P1): may [introId]'s accept be staged or sent now? True for an
+     * ordinary introduction. For a GROUP one (an offer, or accept material staged for it) the group
+     * side decides again with the current group and introducer: SHOW / AUTO_ACCEPT go ahead, DROP
+     * drops it here (nothing sent), HOLD waits. Never called with [lock] held.
+     */
+    private fun groupOfferStillTakes(introId: String, expectGroup: Boolean = false): Boolean {
+        val g = lock.withLock {
+            groupOffers[introId]?.let { Triple(it.groupId, it.memberPub.copyOf(), offers[introId]?.introducerContactId ?: pending[introId]?.introducerContactId) }
+                ?: pending[introId]?.let { p -> val gid = p.groupId; val mp = p.memberPub; if (gid != null && mp != null) Triple(gid, mp.copyOf(), p.introducerContactId) else null }
+        } ?: return !expectGroup
+        val (gid, mp, from) = g
+        val policy = groupIntroductions ?: return false
+        if (from == null) return false
+        return when (try { policy.decideGroupOffer(gid, mp, from) } catch (_: Exception) { GroupOfferDecision.HOLD }) {
+            GroupOfferDecision.SHOW, GroupOfferDecision.AUTO_ACCEPT -> true
+            GroupOfferDecision.DROP -> { dropGroupOffer(introId); false }
+            GroupOfferDecision.HOLD -> false
+        }
+    }
+
+    /** Contract 6.4: a group offer dropped locally (like a decline, nothing sent, no alias kept). */
+    private fun dropGroupOffer(introId: String) = lock.withLock {
+        // Only an offer, or accept material for a group that is still UNSENT. An accept that already
+        // left (confirmAcceptSent consumed the offer, kept the record) is never dropped: a pass that
+        // decided from an older snapshot must not wipe the key the peer's answer needs (review 7baa237).
+        val unsent = pending[introId]?.takeIf { it.groupId != null && !it.sent }
+        if (introId !in groupOffers && unsent == null) return@withLock
+        if (pending[introId]?.sent == true) {
+            offers.remove(introId); groupOffers.remove(introId); dropRecord(ReferralMetaKeys.OFFER_PREFIX + introId)
+            return@withLock
+        }
+        offers.remove(introId)
+        groupOffers.remove(introId)
+        stashedAccepts.remove(introId)
+        dropRecord(ReferralMetaKeys.OFFER_PREFIX + introId)
+        dropRecord(ReferralMetaKeys.STASH_PREFIX + introId)
+        pending.remove(introId)?.let {
+            it.keypair?.privateKey?.secureWipe()
+            dropRecord(ReferralMetaKeys.ACCEPT_PREFIX + introId)
+        }
+        markIntroCompleted(introId)
+    }
+
+    /**
+     * Contract 6.4: one pass over the held group introduction offers — DROP ones go (the group was
+     * left or the member is already a contact; a declined one goes too once DROP applies), AUTO_ACCEPT
+     * ones are accepted (accepting the invite was the user's yes): an inbox-pair mint with proof of
+     * work, up to [ACCEPT_MINT_DEADLINE_MS] each. BLOCKING for minutes: background launcher only,
+     * never the control sweep or a screen. Single-flight. Never throws.
+     */
+    fun runGroupOfferPass() {
+        val policy = groupIntroductions ?: return
+        val start = lock.withLock { if (groupPassRunning) false else { groupPassRunning = true; true } }
+        if (!start) return
+        try {
+            val work = lock.withLock {
+                groupOffers.mapNotNull { (id, g) -> offers[id]?.let { Triple(id, g, it.introducerContactId) } }
+                    .map { (id, g, from) -> Triple(id, Triple(g.groupId, g.memberPub.copyOf(), g.declined), from) }
+            }
+            for ((id, g, from) in work) {
+                val decision = try { policy.decideGroupOffer(g.first, g.second, from) } catch (_: Exception) { GroupOfferDecision.HOLD }
+                when (decision) {
+                    GroupOfferDecision.DROP -> dropGroupOffer(id)
+                    GroupOfferDecision.AUTO_ACCEPT -> if (!g.third && messageManager() != null) {
+                        val ok = try { runBlockingIo { acceptOffer(id) } } catch (e: Exception) {
+                            platformLogWarn(TAG, "group introduction auto-accept failed: ${e::class.simpleName}"); false
+                        }
+                        if (!ok) platformLogWarn(TAG, "group introduction auto-accept not done — retried next pass")
+                    }
+                    GroupOfferDecision.HOLD, GroupOfferDecision.SHOW -> Unit
+                }
+            }
+        } catch (e: Exception) {
+            platformLogWarn(TAG, "group introduction pass failed: ${e::class.simpleName}")
+        } finally {
+            lock.withLock { groupPassRunning = false }
+        }
+    }
+
+    /**
      * Approve a referral: mint an inbox pair, generate an ephemeral X25519
      * keypair, and send our accept (public key + inbox offer) to the introducer
      * to relay. Blocking on the PoW mint — call from a background dispatcher.
      */
     suspend fun acceptOffer(introId: String): Boolean {
-        val offer = lock.withLock { offers[introId] } ?: return false
+        // A declined group offer (kept for its alias only, contract 6.4) is never accepted.
+        val offer = lock.withLock { offers[introId]?.takeIf { groupOffers[introId]?.declined != true } } ?: return false
+        // Contract 6.4 (review b6d61a4, P1): a GROUP offer is accepted only while the group side
+        // still takes it — the introducer is still the group's admin link, the group is still held —
+        // checked now (the dialog may be old) and again after the slow mint below.
+        if (!groupOfferStillTakes(introId)) return false
+        val wasGroup = lock.withLock { introId in groupOffers }
         val mgr = messageManager() ?: return false
 
         // RETRY REUSE. If an earlier attempt on this introId already staged
@@ -1544,6 +1848,11 @@ class ReferralManager(
         // The abort predicate must read the SAME clock the deadline was computed
         // from, or the two disagree (see [clockMs]).
         val minted = mgr.mintInboxPair(PowAbort { clockMs() >= deadline }) ?: return false
+        // The mint can take minutes: the group may have changed hands or been left meanwhile, the
+        // offer may have been dropped (a pass) or declined. Its absence cancels the accept (review
+        // 7baa237: a dropped group offer is not "an ordinary introduction"); [stageAccept] checks
+        // the same offer once more under the lock.
+        if (!groupOfferStillTakes(introId, expectGroup = wasGroup)) return false
         val keypair = x25519GenerateKeypair()
         // The fresh ephemeral X25519 private key must not
         // outlive a FAILED accept. stageAccept() takes ownership by inserting the
@@ -1565,7 +1874,7 @@ class ReferralManager(
             // confirmAcceptSent, i.e. only once the accept actually left, so a
             // sustained Tor send-drop still leaves the offer in `offers` for the
             // UI's Retry (which now reuses the staged material, above).
-            val body = stageAccept(introId, offer, keypair, minted)
+            val body = stageAccept(introId, offer, keypair, minted, expectGroup = wasGroup) ?: return false
             handedOff = true
             val sent = sendReferralControl(
                 mgr,
@@ -1592,7 +1901,7 @@ class ReferralManager(
     internal fun registerAccepted(
         introId: String, offer: ReferralOffer, keypair: X25519Keypair, minted: MintedInboxPair,
     ): String {
-        val body = stageAccept(introId, offer, keypair, minted)
+        val body = stageAccept(introId, offer, keypair, minted, revalidate = false)!!
         confirmAcceptSent(introId)
         return body
     }
@@ -1635,7 +1944,14 @@ class ReferralManager(
      */
     private fun stageAccept(
         introId: String, offer: ReferralOffer, keypair: X25519Keypair, minted: MintedInboxPair,
-    ): String = lock.withLock {
+        expectGroup: Boolean = false,
+        revalidate: Boolean = true,
+    ): String? = lock.withLock {
+        // Review 7baa237: the offer the user approved must still be here, the same one, not declined,
+        // and a group offer must still be a group offer. Anything else cancels (nothing staged).
+        if (revalidate && (offers[introId] != offer || groupOffers[introId]?.declined == true || (expectGroup && introId !in groupOffers))) {
+            return@withLock null
+        }
         // Before capInsert drops ANY existing Pending,
         // overwrite that handshake's ephemeral X25519 private key FIRST — capInsert
         // otherwise just drops the map reference (this[key] = value) and leaves the
@@ -1656,7 +1972,12 @@ class ReferralManager(
                 dropRecord(ReferralMetaKeys.ACCEPT_PREFIX + it)
             }
         }
-        pending.capInsert(introId, Pending(introId, offer.introducerContactId, offer.peerAlias), MAX_PENDING)
+        val g = groupOffers[introId]
+        pending.capInsert(
+            introId,
+            Pending(introId, offer.introducerContactId, offer.peerAlias, groupId = g?.groupId, memberPub = g?.memberPub?.copyOf()),
+            MAX_PENDING,
+        )
         val p = pending[introId]!!
         p.keypair = keypair
         p.minted = minted
@@ -1682,6 +2003,7 @@ class ReferralManager(
             if (withinAbsoluteLifetime(p.firstSeenAt, now)) p.createdAt = now
             persistAccept(p)
             offers.remove(introId)
+            groupOffers.remove(introId)
             dropRecord(ReferralMetaKeys.OFFER_PREFIX + introId)
             // The stash is READ, never consumed here. Removing it from RAM and
             // the vault BEFORE the finalize below would mean a finalize that
@@ -1764,6 +2086,14 @@ class ReferralManager(
         val introducer = vault.getContact(introducerContactId) ?: run {
             platformLogWarn(TAG, "referral offer from unknown contact dropped"); return
         }
+        // Contract 6.4: a GROUP introduction carries "g" and "mp". Either field present makes it
+        // one; a malformed or half-present pair is refused (never taken as an ordinary offer).
+        val g = firstStringFieldAnywhere(body, "g")
+        val mp = firstStringFieldAnywhere(body, "mp")
+        if (g != null || mp != null) {
+            handleGroupOffer(introducerContactId, introducer.alias, introId, rawAlias, g, mp)
+            return
+        }
         lock.withLock {
             // Ignore a dup / an introId already in flight or completed. The
             // completedIntros guard covers a re-delivery that arrives AFTER we
@@ -1779,8 +2109,9 @@ class ReferralManager(
                 return
             }
             // Mirror capInsert's eviction target so the dropped offer's vault
-            // record goes with it instead of becoming TTL-only residue.
-            if (offers.size >= MAX_OFFERS) {
+            // record goes with it instead of becoming TTL-only residue. Group offers
+            // (contract 6.4) have their own bound and are never evicted here.
+            if (offers.keys.count { it !in groupOffers } >= MAX_OFFERS) {
                 // Fairness: prefer evicting the INSERTING introducer's own
                 // oldest pending offer over any other introducer's. With the
                 // per-introducer cap just above now bounding any single sender to
@@ -1791,8 +2122,8 @@ class ReferralManager(
                 // one more offer. Falls back to the globally-oldest entry only if
                 // this sender has none of their own yet (their very first offer
                 // landing while every one of the 128 slots belongs to others).
-                val evicted = offers.entries.firstOrNull { it.value.introducerContactId == introducerContactId }?.key
-                    ?: offers.keys.firstOrNull()
+                val evicted = offers.entries.firstOrNull { it.key !in groupOffers && it.value.introducerContactId == introducerContactId }?.key
+                    ?: offers.keys.firstOrNull { it !in groupOffers }
                 evicted?.let {
                     dropRecord(ReferralMetaKeys.OFFER_PREFIX + it)
                     // A stash must not outlive the offer it belonged to: an evicted
@@ -1806,6 +2137,7 @@ class ReferralManager(
                         stashedAccepts.remove(it)
                         dropRecord(ReferralMetaKeys.STASH_PREFIX + it)
                     }
+                    offers.remove(it)
                 }
             }
             // `pa` is entirely introducer-controlled and becomes the new
@@ -1815,11 +2147,47 @@ class ReferralManager(
             val offer = ReferralOffer(
                 introId, introducerContactId, introducer.alias, peerAlias, currentTimeMillis(),
             )
-            offers.capInsert(introId, offer, MAX_OFFERS)
+            offers[introId] = offer
             // Persist at RECEIPT: offer re-delivery from the introducer's inbox
             // exists but is NOT guaranteed within the relay's retention, so an
             // introducee that is backgrounded before consenting must still be able
             // to approve after a relaunch.
+            persistOffer(offer)
+        }
+    }
+
+    /**
+     * Contract 6.4, receiving a GROUP introduction offer for member key `mp` of relay group `g`:
+     * taken only through [groupIntroductions] (from the contact linked to the group's admin, for a
+     * group this phone holds as a member or joiner; checked again before any use), at most one per (group, member key), at most
+     * [MAX_GROUP_OFFERS_PER_GROUP] per group and [MAX_GROUP_OFFERS] in all. NOT charged against the
+     * per-introducer cap and hourly rate of ordinary offers. Stored like any offer (and persisted),
+     * but held: [pendingOffers] shows it only when the group side says SHOW, and
+     * [runGroupOfferPass] drops or auto-accepts it.
+     */
+    private fun handleGroupOffer(introducerContactId: String, introducerAlias: String, introId: String, rawAlias: String, g: String?, mp: String?) {
+        val fields = if (g != null && mp != null) groupIntroFields(g, mp) else null
+        if (fields == null) { platformLogWarn(TAG, "group introduction offer malformed — dropped"); return }
+        val (groupId, memberPub) = fields
+        val policy = groupIntroductions ?: run { platformLogWarn(TAG, "group introduction offer without relay groups — dropped"); return }
+        // Asked OUTSIDE the referral lock (the group side reads its committed records).
+        if (!policy.admitGroupOffer(groupId, memberPub, introducerContactId)) {
+            platformLogWarn(TAG, "group introduction offer refused: not from the group's admin, or not a group here")
+            return
+        }
+        val peerAlias = sanitizedPeerAlias(rawAlias)
+        lock.withLock {
+            if (introId in offers || introId in pending || doneTokenFor(introId) in completedIntros) return
+            val sameMember = groupOffers.values.any { it.groupId == groupId && it.memberPub.contentEquals(memberPub) } ||
+                pending.values.any { it.groupId == groupId && it.memberPub?.contentEquals(memberPub) == true }
+            if (sameMember) return
+            if (groupOffers.values.count { it.groupId == groupId } >= MAX_GROUP_OFFERS_PER_GROUP || groupOffers.size >= MAX_GROUP_OFFERS) {
+                platformLogWarn(TAG, "group introduction offer dropped — group offer bound reached")
+                return
+            }
+            val offer = ReferralOffer(introId, introducerContactId, introducerAlias, peerAlias, currentTimeMillis())
+            groupOffers[introId] = GroupOfferInfo(groupId, memberPub.copyOf())
+            offers[introId] = offer
             persistOffer(offer)
         }
     }
@@ -1854,7 +2222,8 @@ class ReferralManager(
     }
 
     private fun offerAllowed(introducerContactId: String, now: Long): Boolean {
-        val pendingFromIntroducer = offers.values.count { it.introducerContactId == introducerContactId }
+        // Group offers (contract 6.4) are bounded by the group's size, not by this.
+        val pendingFromIntroducer = offers.values.count { it.introducerContactId == introducerContactId && it.introId !in groupOffers }
         if (pendingFromIntroducer >= MAX_OFFERS_PER_INTRODUCER) return false
         val key = ReferralMetaKeys.OFFER_RATE_LIMIT_PREFIX + introducerContactId
         // Brick-safety (matches every other _meta access in this class): a
@@ -1960,12 +2329,14 @@ class ReferralManager(
         // backgrounded.
         val relayed = try {
             messageManager()?.let {
-                sendReferralControl(it, other, MessageManager.CONTROL_KIND_REFERRAL_ACCEPT, body)
+                sendReferralControl(it, other, MessageManager.CONTROL_KIND_REFERRAL_ACCEPT, body, noPush = session.isGroup)
             } ?: false
         } catch (e: Exception) {
             platformLogWarn(TAG, "referral relay threw: ${e::class.simpleName}"); false
         }
         var complete = false
+        // Contract 6.4: the admin is shown no "introduction accepted" dialog for a group introduction.
+        val isGroup = session.isGroup
         lock.withLock {
             if (relayed) {
                 complete = noteRelayDeliveredLocked(introId, senderContactId)
@@ -1996,7 +2367,7 @@ class ReferralManager(
         // the approval DID arrive and is durably queued, which is what the UI
         // must say. A re-delivery for a side already forwarded returned above,
         // before this point, so `alreadyRelayed` is always false here.
-        fireIntroRelayed(introId, senderContactId, other, relayed, complete)
+        if (!isGroup) fireIntroRelayed(introId, senderContactId, other, relayed, complete)
     }
 
     /**
@@ -2058,7 +2429,20 @@ class ReferralManager(
     private fun finalizeFromPeerAccept(state: Pending, body: String) {
         val committed = finalizeFromPeerAcceptInner(state, body)
         // Outside the lock, after the transaction committed — see [onIntroFinalized].
-        if (committed) notifyIntroFinalized()
+        if (committed) {
+            notifyIntroFinalized()
+            // Contract 6.3: a contact was gained — every relay group sends its contact tags again.
+            GroupV2ContactGain.mark(vault)
+            // Contract 6.4: a finished GROUP introduction puts its group first for the tag re-send
+            // (the tags, not this claim, link the new contact to the member key).
+            val g = state.groupId
+            val mp = state.memberPub
+            if (g != null && mp != null) {
+                try { groupIntroductions?.introductionFinished(g, mp, referredContactIdFor(state.introId)) } catch (e: Exception) {
+                    platformLogWarn(TAG, "group introduction link hook threw: ${e::class.simpleName}")
+                }
+            }
+        }
     }
 
     /**
@@ -2484,8 +2868,10 @@ class ReferralManager(
     // Helpers
     // -----------------------------------------------------------------------
 
-    private fun offerBody(introId: String, peerAlias: String): String =
-        """{"ii":${jsonEscapeString(introId)},"pa":${jsonEscapeString(peerAlias)}}"""
+    /** The `ref-offer` body; a group introduction (contract 6.4) adds `"g"` (group id) and `"mp"` (the other party's member key, base64url). */
+    internal fun offerBody(introId: String, peerAlias: String, groupId: String? = null, memberPub: ByteArray? = null): String =
+        if (groupId == null || memberPub == null) """{"ii":${jsonEscapeString(introId)},"pa":${jsonEscapeString(peerAlias)}}"""
+        else """{"ii":${jsonEscapeString(introId)},"pa":${jsonEscapeString(peerAlias)},"g":${jsonEscapeString(groupId)},"mp":${jsonEscapeString(encodeBase64Url(memberPub))}}"""
 
     /**
      * The accept body carries the OPTIONAL role-rule marker

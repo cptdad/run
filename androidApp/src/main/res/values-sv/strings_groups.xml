@@ -20,6 +20,15 @@
     <string name="group_member_list_differs">⚠ medlemslistan skiljer sig</string>
     <string name="group_delivery_not_delivered">inte levererat till %1$d</string>
     <string name="group_notice_not_delivered">Ditt meddelande nådde inte %1$d av medlemmarna: de går inte att nå än från den här telefonen, eller så nekade reläet deras kopia. Rún sparar ingen kopia att skicka senare.</string>
+    <string name="group_invite_introduction_note">När du går med introduceras du, genom %1$s, för de medlemmar du inte redan har som kontakter.</string>
+    <string name="group_status_joining">Väntar på att admin lägger till dig.</string>
+    <string name="group_status_waiting_admin">Väntar på admins telefon. Meddelanden kan inte skickas just nu.</string>
+    <string name="group_status_removed">Du är inte längre med i den här gruppen.</string>
+    <string name="group_status_needs_invite">Den här telefonen är inte längre kopplad till gruppen. Be admin om en ny inbjudan.</string>
+    <plurals name="group_status_not_receiving">
+        <item quantity="one">%1$d medlem tar inte emot meddelanden.</item>
+        <item quantity="other">%1$d medlemmar tar inte emot meddelanden.</item>
+    </plurals>
 
     <!-- Gruppinfo (GroupInfoScreen.kt / GroupViews.swift GroupInfoView) -->
     <string name="group_info_add_member">Lägg till medlem</string>
@@ -32,7 +41,11 @@
     <string name="group_info_make_admin_confirm_title">Göra %1$s till admin?</string>
     <string name="group_info_make_admin_confirm_body">Du är då inte längre admin. Bara admin kan lägga till och ta bort medlemmar.</string>
     <string name="group_info_remove_from_group">Ta bort ur gruppen</string>
+    <string name="group_info_remove_confirm_title">Ta bort %1$s från gruppen?</string>
+    <string name="group_info_remove_confirm_body">Personen får inte längre gruppens meddelanden. För att få tillbaka personen måste du bjuda in igen.</string>
+    <string name="group_info_remove_confirm_action">Ta bort</string>
     <string name="group_info_add_member_precondition">Personen måste ha parkopplat personligen med varje medlem. Du går i god för det.</string>
+    <string name="group_info_add_member_precondition_relay">Personen introduceras för de andra medlemmarna genom dig. Du går i god för personen.</string>
     <string name="group_info_add_member_empty">Inga möjliga kontakter — alla du har parkopplat med är redan med i gruppen.</string>
     <!-- Rubriken i bekräftelsedialogen skiljer sig sedan tidigare per plattform:
          Android infogar gruppnamnet, iOS visar ett statiskt "Lämna gruppen" —
@@ -56,11 +69,13 @@
          finns i dag — skillnad som fanns sedan tidigare, utanför omfattningen här). -->
     <string name="group_info_transfer_failed_title">Kunde inte överlämna adminrollen</string>
     <string name="group_info_transfer_failed_message">Inget ändrades — du är fortfarande admin, så gruppen går att hantera. Försök igen.</string>
+    <string name="group_info_transfer_pending_title">Överlämningen av adminrollen är inte klar</string>
+    <string name="group_info_transfer_pending_message">Överlämningen av adminrollen har inte gått igenom än. Kontrollera din anslutning och försök igen.</string>
 
     <!-- Skapa grupp (CreateGroupScreen.kt / GroupViews.swift CreateGroupView) -->
     <string name="create_group_title">Ny grupp</string>
     <string name="create_group_name_placeholder">Gruppnamn</string>
-    <string name="create_group_precondition">Alla i en grupp måste ha parkopplat personligen med alla andra. Du går i god för det när du skapar den.</string>
+    <string name="create_group_precondition">Alla du bjuder in introduceras för de andra medlemmarna genom dig. Du går i god för dem.</string>
     <string name="create_group_failed">Kunde inte skapa gruppen. Kontrollera anslutningen och försök igen.</string>
     <string name="create_group_creating">Skapar…</string>
     <string name="create_group_select_members">Välj medlemmar</string>

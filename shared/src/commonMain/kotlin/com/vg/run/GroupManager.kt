@@ -97,11 +97,24 @@ import kotlinx.coroutines.withContext
 //     "visible but inert" rather than silently weakening the trust model.
 // ---------------------------------------------------------------------------
 
-class GroupManager(
+class GroupManager private constructor(
+    // The vault as the OLD-STYLE group code sees it ([GroupV1VaultView]): relay groups
+    // (v2) are invisible to every v1 enumeration and lookup below, and v1 cannot write
+    // their rows. Everything that is not a group row passes straight through.
     private val vault: VaultDatabase,
+    // The real vault, for the relay-group (v2) paths only.
+    private val rawVault: VaultDatabase,
+    private val v2Presence: GroupV2Presence,
     // Provider, not instance: MessageManager is recreated on Tor reconnect.
     private val messageManager: () -> MessageManager?,
 ) {
+    /** The one public constructor, unchanged: both platforms build it through [createSessionManagers]. */
+    constructor(vault: VaultDatabase, messageManager: () -> MessageManager?) :
+        this(GroupV2Presence(vault), vault, messageManager)
+
+    private constructor(presence: GroupV2Presence, raw: VaultDatabase, messageManager: () -> MessageManager?) :
+        this(GroupV1VaultView(raw, presence::hidesFromV1), raw, presence, messageManager)
+
     companion object {
         private const val TAG = "GroupManager"
 
@@ -115,6 +128,33 @@ class GroupManager(
         const val NOTICE_LEFT_KEY = "group_notice_left"
         const val NOTICE_REMOVED_KEY = "group_notice_removed"
         const val NOTICE_MEMBER_FALLBACK_KEY = "group_notice_member_fallback"
+        /** Relay group: "a message you sent was not delivered" (no argument). */
+        const val NOTICE_SEND_NOT_DELIVERED_KEY = "group_notice_send_not_delivered"
+        /** Relay group: "%1$s joined the group." (the member's name as this phone draws it, contract 6.2). */
+        const val NOTICE_JOINED_KEY = "group_notice_joined"
+        /** Relay group: "%1$s is now the admin." (the new admin's name as this phone draws it). */
+        const val NOTICE_NEW_ADMIN_KEY = "group_notice_new_admin"
+        const val NOTICE_NEW_ADMIN_SELF_KEY = "group_notice_new_admin_you"
+
+        /** Relay group: a member with no contact and no introduction offer, "Member %1$d" (slot + 1). Contract 6.2 step 3. */
+        const val MEMBER_UNNAMED_KEY = GroupV2Manager.MEMBER_UNNAMED_KEY
+        /** Relay group: this phone's own entry in a member list or notice, "You". */
+        const val MEMBER_SELF_KEY = GroupV2Manager.MEMBER_SELF_KEY
+
+        /** The removed "last used nickname" singleton (contract 6.1): no longer written, deleted when found. */
+        internal const val LEGACY_RELAY_GROUP_NICK_META = "grp_v2nick"
+
+        /** At most one background relay-group sweep per this interval. */
+        internal const val RELAY_GROUP_SWEEP_MIN_INTERVAL_MS = 45_000L
+        /** Push wake: how long after it began the relay-group peek may still take tag / ask blobs off an inbox. */
+        internal const val RELAY_GROUP_WAKE_ABSORB_BUDGET_MS = 8_000L
+
+        /** A sweep "in flight" for longer than this is treated as lost (a launcher that dropped it). */
+        internal const val RELAY_GROUP_SWEEP_STALE_MS = 10L * 60 * 1000
+
+        /** Bound on items held because their group kind could not be read. */
+        private const val MAX_PRESENCE_HELD = 64
+
         // A lightweight "I just sent a group text" notice, fanned out on the
         // control channel alongside the text. Group texts go to the per-pairing
         // group inbox (the 1:1 text inbox only for legacy peers), but the background
@@ -1208,6 +1248,17 @@ class GroupManager(
         // Fourth FAST-cadence condition: screen keys carry groupIds (social-graph
         // state, same class as the maps above) and a locked session has no screen.
         clearGroupConversationForeground()
+        // Relay groups (v2): fence every in-flight v2 write and wipe the chain keys and
+        // pair-key caches in RAM, then the façade's own RAM (invites, dots, ids).
+        GroupV2ContactGain.clearNudge(contactGainNudge)
+        v2AbsorbLock.withLock { v2AbsorbedAt.clear() }
+        try { v2?.scrubInMemory() } catch (e: Exception) {
+            platformLogWarn(TAG, "relay group scrub failed: ${e::class.simpleName}")
+        }
+        pendingInviteLock.withLock { relayInvites.clear() }
+        v2UnreadLock.withLock { v2Unread.clear() }
+        presenceHoldLock.withLock { presenceHeld.clear() }
+        v2Presence.scrub()
     }
 
     /**
@@ -1445,6 +1496,11 @@ class GroupManager(
      *  member's already-burned messages down with it. Blocking I/O — background
      *  dispatcher only. */
     fun pollGroupIntoBuffer(groupId: String) {
+        when (routeOf(groupId)) {
+            GroupRoute.V2 -> { screenshotStore.markSeen(groupId); drainRelayGroupIntoBuffer(groupId); markGroupRead(groupId); return }
+            GroupRoute.UNKNOWN -> return
+            GroupRoute.V1 -> Unit
+        }
         // Same rule as pollDirect, and ahead of the transport check for the same
         // reason: polling the group means its conversation is open.
         screenshotStore.markSeen(groupId)
@@ -1576,6 +1632,7 @@ class GroupManager(
      */
     fun pollDirectPending(contactId: String): PendingDrain<DirectItem> {
         pruneExpiredPending()   // RÚN-05: also here, not only on the control sweep
+        replayHeldForPresence()
         screenshotStore.markSeen(contactId)
         val mgr = transport("pollDirect") ?: return buffers.parkedDirectOnly(contactId, null)
         val drainGroup = Any()
@@ -1605,7 +1662,13 @@ class GroupManager(
      * on commit. Blocking I/O — background dispatcher only.
      */
     fun pollGroupPending(groupId: String): PendingDrain<GroupMessage> {
+        when (routeOf(groupId)) {
+            GroupRoute.V2 -> return pollRelayGroupPending(groupId)
+            GroupRoute.UNKNOWN -> return buffers.parkedGroupOnly(groupId, null)
+            GroupRoute.V1 -> Unit
+        }
         pruneExpiredPending()   // RÚN-05: also here, not only on the control sweep
+        replayHeldForPresence()
         screenshotStore.markSeen(groupId)
         unreadMarkers.detachGroup(groupId)   // see pollGroupIntoBuffer
         buffers.flushResolvedGroupTexts()
@@ -1689,6 +1752,8 @@ class GroupManager(
             try { onControlSweep?.invoke() } catch (e: Exception) {
                 platformLogWarn(TAG, "control-sweep hook failed: ${e::class.simpleName}")
             }
+            // Items held last time because their group kind could not be read.
+            replayHeldForPresence()
             // Never poll a blocked contact's control inbox — mirrors the
             // text peek's `it.contactId !in blockedContactIds`. Skipping the fetch both
             // stops the invite/offer/announce from ever being ingested AND severs the
@@ -1709,6 +1774,10 @@ class GroupManager(
             // contact, by a durable 24 h / 4-attempt throttle inside MessageManager.
             backfill.armOnceForSession()
             backfill.runDue(mgr)
+            // Relay groups (v2): resume written-ahead steps, the admin duties and the
+            // post-move rotation — AFTER the v1 work and on its own launcher, single-flight
+            // and rate-limited, so a slow relay can never hold the v1 sweep.
+            scheduleRelayGroupSweep()
             // Connection-log panel: ONE line per PASS, at the end — never one per
             // contact. This sweep drains N control inboxes sequentially over the same
             // (at connect time, cold) circuit the health probe is trying to use; without
@@ -2290,6 +2359,21 @@ class GroupManager(
     /** [ingest] route 2: a group CONTROL — applied, then (membership kinds only)
      *  the fast-window anchor, convergence note and backfill arming. */
     private fun applyGroupControl(contactId: String, gid: String, kind: String, rm: ReceivedMessage) {
+        // Relay-group (v2) kinds go to the v2 manager BEFORE any v1 bookkeeping
+        // (membership view, hash, buffering). They can only have arrived sealed: the
+        // transport drops a static-envelope copy. (A blocked sender never gets here.)
+        if (kind in MessageManager.GROUP_V2_CONTROL_KINDS) {
+            routeRelayGroupControl(contactId, gid, kind, rm.controlBody ?: "")
+            return
+        }
+        // An old-style control naming a relay group is dropped: v1 must never touch a v2
+        // group. One whose group kind cannot be read right now is HELD (see
+        // [holdForPresence]) — never dropped, never applied blind.
+        when (presenceSettled(gid)) {
+            true -> { platformLogWarn(TAG, "drop: old-style group control for a relay group"); return }
+            null -> { holdForPresence(contactId, rm); return }
+            false -> Unit
+        }
         // Read the sender's membership view BEFORE the handler
         // runs. Applying the control can move OUR epoch (an admin bumps it on
         // a KIND_LEAVE), and comparing a pre-change hash against a post-change
@@ -2336,6 +2420,14 @@ class GroupManager(
         fromGroupInbox: Boolean, background: Boolean,
         direct: MutableList<DirectItem>, group: MutableList<GroupMessage>,
     ) {
+        // A pairwise group text can never belong to a relay group (v2 texts arrive on
+        // the group's delivery inbox only): dropped, like any text for a group we are
+        // not in by that route.
+        when (presenceSettled(gid)) {
+            true -> { platformLogWarn(TAG, "drop: pairwise group text for a relay group"); return }
+            null -> { holdForPresence(contactId, rm); return }
+            false -> Unit
+        }
         noteMembershipView(contactId, gid, rm.membershipHash, kind = null)
         val gm = acceptGroupText(contactId, gid, rm, screenGroupId = if (background) null else wantGroupId) ?: return
         // This group text just left the relay (returned or buffered) — drop it
@@ -2566,6 +2658,11 @@ class GroupManager(
      * distribution and the same total window the two-burst shape had.
      */
     fun sendGroupMessage(groupId: String, text: String): GroupSendResult {
+        when (routeOf(groupId)) {
+            GroupRoute.V2 -> return sendRelayGroupMessage(groupId, text)
+            GroupRoute.UNKNOWN -> return GroupSendResult(0, 0)
+            GroupRoute.V1 -> Unit
+        }
         val g = vault.getGroup(groupId) ?: return GroupSendResult(0, 0)
         val members = vault.getGroupMembers(groupId)
         val hash = membershipHash(groupId, g.epoch, members.map { it.memberId })
@@ -2666,6 +2763,11 @@ class GroupManager(
      * [handleScreenshotNotice] — which is not this counter.)
      */
     fun sendGroupScreenshotNotice(groupId: String) {
+        when (routeOf(groupId)) {
+            GroupRoute.V2 -> { sendRelayGroupScreenshotNotice(groupId); return }
+            GroupRoute.UNKNOWN -> return
+            GroupRoute.V1 -> Unit
+        }
         sendScreenshotNotices(listOf(ScreenshotOrigin(groupId, isGroup = true, senderContactId = "")))
     }
 
@@ -2683,6 +2785,22 @@ class GroupManager(
      * jitter) — background dispatcher only. Never throws; returns counts only.
      */
     fun sendScreenshotNotices(origins: List<ScreenshotOrigin>): ScreenshotNoticeOutcome {
+        // Relay groups (v2) take their own path (one post, the relay fans it out); the
+        // rest is planned exactly as before. A group whose kind cannot be read is skipped.
+        val relayGroups = origins.filter { it.isGroup }.map { it.conversationId }.distinct()
+            .filter { routeOf(it) != GroupRoute.V1 }
+        if (relayGroups.isNotEmpty()) {
+            val v1Origins = origins.filter { !(it.isGroup && it.conversationId in relayGroups) }
+            val v1 = if (v1Origins.isEmpty()) ScreenshotNoticeOutcome(0, 0) else sendScreenshotNotices(v1Origins)
+            var reached = 0
+            var planned = 0
+            for (gid in relayGroups) {
+                if (routeOf(gid) != GroupRoute.V2) continue
+                planned++
+                if (sendRelayGroupScreenshotNotice(gid)) reached++
+            }
+            return ScreenshotNoticeOutcome(v1.conversations + planned, v1.reached + reached)
+        }
         val plan = try {
             planScreenshotNotices(
                 origins,
@@ -3145,6 +3263,11 @@ class GroupManager(
      * epoch, invites the newcomer, re-rosters everyone else.
      */
     fun addMember(groupId: String, contactId: String): Boolean {
+        when (routeOf(groupId)) {
+            GroupRoute.V2 -> return addRelayGroupMember(groupId, contactId)
+            GroupRoute.UNKNOWN -> return false
+            GroupRoute.V1 -> Unit
+        }
         val g = vault.getGroup(groupId) ?: return false
         if (!g.isAdmin) return false
         if (!contactFullyPaired(vault, contactId)) return false
@@ -3217,6 +3340,11 @@ class GroupManager(
      * a durable redrive obligation, never silently dropped.
      */
     fun removeMember(groupId: String, memberId: String): Boolean {
+        when (routeOf(groupId)) {
+            GroupRoute.V2 -> return removeRelayGroupMember(groupId, memberId)
+            GroupRoute.UNKNOWN -> return false
+            GroupRoute.V1 -> Unit
+        }
         val g = vault.getGroup(groupId) ?: return false
         if (!g.isAdmin || memberId == g.myMemberId) return false
         val member = vault.getGroupMembers(groupId).firstOrNull { it.memberId == memberId } ?: return false
@@ -3265,6 +3393,11 @@ class GroupManager(
      * sender locally and never reached anyone; 3-emulator e2e catch).
      */
     fun transferAdmin(groupId: String, newAdminMemberId: String): Boolean {
+        when (routeOf(groupId)) {
+            GroupRoute.V2 -> return transferRelayGroupAdmin(groupId, newAdminMemberId)
+            GroupRoute.UNKNOWN -> return false
+            GroupRoute.V1 -> Unit
+        }
         val g = vault.getGroup(groupId) ?: return false
         if (!g.isAdmin || newAdminMemberId == g.myMemberId) return false
         val members = vault.getGroupMembers(groupId)
@@ -3359,6 +3492,11 @@ class GroupManager(
      * delete, BEFORE the slow fan-out — UIs hook their refresh here.
      */
     fun leaveGroup(groupId: String, onLocalDelete: (() -> Unit)?) {
+        when (routeOf(groupId)) {
+            GroupRoute.V2 -> { leaveRelayGroup(groupId, onLocalDelete); return }
+            GroupRoute.UNKNOWN -> return
+            GroupRoute.V1 -> Unit
+        }
         val g = vault.getGroup(groupId) ?: return
         val members = vault.getGroupMembers(groupId)
         val hash = membershipHash(groupId, g.epoch, members.map { it.memberId })
@@ -3687,7 +3825,15 @@ class GroupManager(
     }
 
     /** Invites awaiting the user's decision, for the consent UI. */
-    fun pendingInvites(): List<GroupInvite> = pendingInviteLock.withLock { pendingInvites.values.toList() }
+    fun pendingInvites(): List<GroupInvite> {
+        // RAM only on both halves (the platforms call this from the main thread every
+        // 4 s): the relay-group invites come from [relayInvites], refreshed off the main
+        // thread. A blocked inviter's relay invite is not shown.
+        val (v1, v2) = pendingInviteLock.withLock { pendingInvites.values.toList() to relayInvites.toList() }
+        if (v2.isEmpty()) return v1
+        val blocked = blockedContactsSafe()
+        return v1 + v2.filter { it.inviterContactId !in blocked && v1.none { o -> o.groupId == it.groupId } }
+    }
 
     /**
      * Builds our KIND_JOIN body: our tag list for ALL contacts (we don't yet know
@@ -3717,9 +3863,25 @@ class GroupManager(
      *  before). Persist is fail-soft: a store write refusal degrades the tombstone to
      *  RAM-only for this session (the offer may re-prompt after a restart) but must
      *  NEVER break the decline or a later accept. */
-    fun declineInvite(groupId: String) {
+    fun declineInvite(groupId: String) = declineInvite(groupId, null)
+
+    /**
+     * Declines the invite card the user tapped: [inviterContactId] is that card's
+     * [GroupInvite.inviterContactId] (review b6d61a4 — two contacts can each have parked a relay
+     * invite for one group id, review K-L1; declining one must not decline the other, which may be
+     * the valid one). Null (the one-argument form) declines a relay invite only when it is the only
+     * card for that group; with two it declines neither. Old-style invites are one per group.
+     */
+    fun declineInvite(groupId: String, inviterContactId: String?) {
+        if (relayInviteFor(groupId) != null) {
+            try { v2?.declineInvite(groupId, inviterContactId) } catch (e: Exception) {
+                platformLogWarn(TAG, "relay group decline failed: ${e::class.simpleName}")
+            }
+            refreshRelayInvites()
+        }
         pendingInviteLock.withLock {
             val invite = pendingInvites[groupId] ?: return@withLock  // nothing parked
+            if (inviterContactId != null && invite.inviterContactId != inviterContactId) return@withLock
             // Tombstone the offer BEFORE forgetting it, oldest-evicts past the cap.
             declinedInvites.add(declineTokenFor(invite))
             while (declinedInvites.size > MAX_DECLINED_INVITES) {
@@ -3758,7 +3920,15 @@ class GroupManager(
      *  fails. Blocking (vault + network fan-out) — call off the main thread, like
      *  createGroup. */
     fun acceptInvite(groupId: String): Boolean {
-        val invite = pendingInviteLock.withLock { pendingInvites[groupId] } ?: return false
+        val invite = pendingInviteLock.withLock { pendingInvites[groupId] } ?: run {
+            // A relay-group invite needs a nickname: this overload (the old screens) uses
+            // the last one the user chose, and refuses when there is none.
+            if (relayInviteFor(groupId) == null) return false
+            if (v2 == null) return false
+            refreshRelayInvites()
+            val only = pendingInvites().filter { it.isRelayGroup && it.groupId == groupId }.singleOrNull() ?: return false
+            return acceptRelayGroupInvite(groupId, only.inviterContactId)
+        }
         if (vault.getGroup(groupId) != null) {          // already joined — just clear the prompt
             pendingInviteLock.withLock { pendingInvites.remove(groupId) }
             inviteStore.remove(invite.groupId, invite.inviterContactId)
@@ -4467,7 +4637,20 @@ class GroupManager(
         val bump = presenceBumpedGroups()
         // max(buffered, notices) + unseen notices + the +1 bump; see
         // [GroupUnreadTally.groupCountsWith].
-        return tally.groupCountsWith(buffered, unseen, bump)
+        return withRelayGroupDots(tally.groupCountsWith(buffered, unseen, bump))
+    }
+
+    /**
+     * Relay groups (v2): their delivery inbox carries only that group's messages, so its
+     * peek count IS the dot (no tally arithmetic). Added to the terms the same group may
+     * have above (buffered items, unseen screenshot notices).
+     */
+    private fun withRelayGroupDots(v1: Map<String, Int>): Map<String, Int> {
+        val relay = v2UnreadLock.withLock { HashMap(v2Unread) }
+        if (relay.values.none { it > 0 }) return v1
+        val out = HashMap(v1)
+        for ((gid, n) in relay) if (n > 0) out[gid] = (out[gid] ?: 0) + n
+        return out
     }
 
     /**
@@ -4608,6 +4791,8 @@ class GroupManager(
             peeked.text, unseen, blockedContactIds, answeredZero, sweepGeneration, healBlocked,
         )
         val carry = noteUnknownTextPeeks(peeked.swept, peeked.textAnswered.keys)
+        // Relay groups (v2): one peek round over the delivery inboxes, same cadence.
+        transport("relay group unread")?.let { refreshRelayGroupUnread(it) }
         onSweepFinished?.invoke(peeked.complete)
         return ContactUnreadSweep(counts, carry)
     }
@@ -4923,8 +5108,12 @@ class GroupManager(
             // made of. It hands back `false` for an old relay, a failed batch or
             // nothing to ask about, and the pass then runs EXACTLY the pre-batch
             // code below, unchanged.
-            if (primeUnreadCountsBatched(mgr, blockedContactIds, startedAtMs, onContactUnread)) return
-            primeUnreadCountsPerInbox(mgr, blockedContactIds, startedAtMs, maxConcurrency, onContactUnread)
+            if (!primeUnreadCountsBatched(mgr, blockedContactIds, startedAtMs, onContactUnread)) {
+                primeUnreadCountsPerInbox(mgr, blockedContactIds, startedAtMs, maxConcurrency, onContactUnread)
+            }
+            // Relay groups (v2): their dots come from one peek of the delivery inboxes,
+            // after the contact dots (which are what the user waits for at connect).
+            if (v2 != null) withContext(ioDispatcher) { refreshRelayGroupUnread(mgr) }
         } finally {
             primeLock.withLock { primeInFlight = false }
         }
@@ -5255,7 +5444,723 @@ class GroupManager(
     /** Clear a group's unread dot — call when its conversation is opened. RAM-only
      *  (both platforms call it on the main thread); the vault mirror follows on the
      *  group poll that the open starts ([pollGroupIntoBuffer] / [pollGroupPending]). */
-    fun markGroupRead(groupId: String) = tally.markGroupRead(groupId)
+    fun markGroupRead(groupId: String) {
+        tally.markGroupRead(groupId)
+        v2UnreadLock.withLock { v2Unread.remove(groupId) }
+    }
+
+
+    // -----------------------------------------------------------------------
+    // Relay groups (v2) — the façade. Every public function above dispatches here
+    // when the group id is a relay group ([routeOf]); the v1 code never sees one
+    // (its vault is [GroupV1VaultView]). Contract: docs/relay-groups-wire.md.
+    // -----------------------------------------------------------------------
+
+    /** The session's relay-group manager, attached by [createSessionManagers] (null in v1-only tests). */
+    internal var v2: GroupV2Manager? = null
+        private set
+    private var relayApi: RelayGroupApi? = null
+    private var relayHttp: RelayHttp? = null
+    private var relayBaseUrl: () -> String = { "" }
+
+    /**
+     * Where the background relay-group work runs (sweep, resume, rotation, invite
+     * refresh). Synchronous by default (the JVM suite); [createSessionManagers] hands
+     * it the platform's background launcher so the v1 control sweep never waits on it.
+     */
+    internal var relayGroupWorkLauncher: (() -> Unit) -> Unit = { it() }
+
+    internal fun attachRelayGroups(manager: GroupV2Manager, api: RelayGroupApi, http: RelayHttp, baseUrl: () -> String) {
+        v2 = manager
+        relayApi = api
+        relayHttp = http
+        relayBaseUrl = baseUrl
+        // Contract 6.3: a gained contact (pairing commit, introduction finalize) asks for a sweep soon.
+        GroupV2ContactGain.setNudge(contactGainNudge)
+    }
+
+    /** The session's contact-gain trigger (one instance, so [scrubInMemory] clears only its own). */
+    private val contactGainNudge: () -> Unit = { scheduleRelayGroupSweep() }
+
+    private enum class GroupRoute { V1, V2, UNKNOWN }
+
+    /** V1 only on POSITIVE evidence that the id is not a relay group; an unreadable answer routes nowhere. */
+    private fun routeOf(groupId: String): GroupRoute = when (v2Presence.state(groupId)) {
+        false -> GroupRoute.V1
+        true -> if (v2 != null) GroupRoute.V2 else GroupRoute.UNKNOWN
+        null -> GroupRoute.UNKNOWN
+    }
+
+    // -- Items whose group kind could not be read (a v2-record read that FAILED, not
+    // "absent"). They cannot be left on the relay: by the time [ingest] sees them, the
+    // MessageManager drain has already persisted the ratchet step / anti-replay counter,
+    // so an unacknowledged blob would come back undecryptable (a spent key, or a counter
+    // at or below the baseline — dropped as a replay). Nor may they go to v1 blind (it
+    // could be a relay group's id). So they are held in RAM, bounded and TTL-limited like
+    // the unresolved-sender buffer, and replayed through the same route once the
+    // presence read answers (next control sweep or conversation poll). Lost only if the
+    // session ends first. Scrubbed with the session.
+    private class PresenceHeld(val contactId: String, val rm: ReceivedMessage, val heldAt: Long)
+    private val presenceHoldLock = SyncLock()
+    private val presenceHeld = ArrayList<PresenceHeld>()
+
+    /** The presence answer, asked twice before calling it unknown (one transient failure costs nothing). */
+    private fun presenceSettled(groupId: String): Boolean? = v2Presence.state(groupId) ?: v2Presence.state(groupId)
+
+    private fun holdForPresence(contactId: String, rm: ReceivedMessage) {
+        presenceHoldLock.withLock {
+            while (presenceHeld.size >= MAX_PRESENCE_HELD) presenceHeld.removeAt(0)
+            presenceHeld.add(PresenceHeld(contactId, rm, clockMs()))
+        }
+        platformLogWarn(TAG, "group item held: its group kind could not be read")
+    }
+
+    /** Replays the held items whose group kind can now be read. Never throws. */
+    internal fun replayHeldForPresence() {
+        val items = presenceHoldLock.withLock {
+            if (presenceHeld.isEmpty()) return
+            presenceHeld.toList().also { presenceHeld.clear() }
+        }
+        val now = clockMs()
+        val blocked = blockedContactsSafe()
+        val keep = ArrayList<PresenceHeld>()
+        for (h in items) {
+            if (h.contactId in blocked) continue
+            val gid = h.rm.groupId ?: continue
+            try {
+                when (presenceSettled(gid)) {
+                    null -> if (now - h.heldAt < PENDING_UNRESOLVED_GROUP_TEXT_TTL_MS) keep.add(h)
+                        else platformLogWarn(TAG, "held group item expired: its group kind never became readable")
+                    true -> platformLogWarn(TAG, "drop: held old-style item for a relay group")
+                    false -> {
+                        val kind = h.rm.controlKind
+                        if (kind != null) applyGroupControl(h.contactId, gid, kind, h.rm)
+                        else routeGroupText(h.contactId, gid, h.rm, null, true, false, true, mutableListOf(), mutableListOf())
+                    }
+                }
+            } catch (e: Exception) {
+                platformLogWarn(TAG, "held group item replay failed: ${e::class.simpleName}")
+            }
+        }
+        if (keep.isNotEmpty()) presenceHoldLock.withLock { presenceHeld.addAll(0, keep) }
+    }
+
+    internal fun presenceHeldCountForTest(): Int = presenceHoldLock.withLock { presenceHeld.size }
+
+    // Relay-group invites parked for consent, as GroupInvite rows (RAM copy of the v2
+    // store, refreshed off the main thread). Guarded by [pendingInviteLock].
+    private val relayInvites = ArrayList<GroupInvite>()
+
+    // Relay-group unread dots: the delivery inbox peek count per group (RAM).
+    private val v2UnreadLock = SyncLock()
+    private val v2Unread = HashMap<String, Int>()
+
+    private val v2SweepLock = SyncLock()
+    private var v2SweepStartedMs = 0L
+    private var v2SweepInFlight = false
+
+    private fun relayInviteFor(groupId: String): GroupInvite? =
+        pendingInviteLock.withLock { relayInvites.firstOrNull { it.groupId == groupId } }
+
+    /** Re-reads the parked relay-group invites into RAM. Vault I/O — never the main thread. */
+    internal fun refreshRelayInvites() {
+        val m = v2 ?: return
+        val fresh = try {
+            m.pendingInvites().mapNotNull { i ->
+                val alias = try { rawVault.getContact(i.inviterContactId)?.alias } catch (_: Exception) { null } ?: return@mapNotNull null
+                GroupInvite(
+                    groupId = i.groupId, inviterContactId = i.inviterContactId, inviterAlias = alias,
+                    groupName = i.groupName, epoch = 0, adminMemberId = "", myMemberId = "", memberIds = emptyList(),
+                    isRelayGroup = true, relayMemberCount = i.memberCount,
+                )
+            }
+        } catch (e: Exception) {
+            platformLogWarn(TAG, "relay invite refresh failed: ${e::class.simpleName}")
+            return
+        }
+        pendingInviteLock.withLock { relayInvites.clear(); relayInvites.addAll(fresh) }
+    }
+
+    /** A received g2inv / g2join / g2dec (already known to have arrived sealed). */
+    private fun routeRelayGroupControl(contactId: String, groupId: String, kind: String, body: String) {
+        val m = v2 ?: return
+        if (kind == GroupV2Manager.KIND_INVITE) {
+            // An old-style group with this id already exists here: not ours to replace.
+            val oldStyle = v2Presence.state(groupId) == false &&
+                (try { rawVault.getGroup(groupId) } catch (_: Exception) { null }) != null
+            if (oldStyle) {
+                platformLogWarn(TAG, "relay invite dropped: an old-style group has that id")
+                return
+            }
+            // The per-contact invite rate limit and forced-group cap of v1 apply too (the
+            // v2 manager only has a global cap). A repeat is free and uncharged: the admin
+            // re-sends an unanswered invite until its slot is joined (review S-H2), and a
+            // repeat of one this phone holds parked, declined or accepted never prompts again.
+            val repeat = try { m.isRepeatInvite(contactId, groupId) } catch (_: Exception) { false }
+            val allowed = pendingInviteLock.withLock {
+                if (repeat || relayInvites.any { it.groupId == groupId && it.inviterContactId == contactId }) true
+                else {
+                    val pendingFromContact = pendingInvites.values.count { it.inviterContactId == contactId } +
+                        relayInvites.count { it.inviterContactId == contactId }
+                    try { inviteAllowed(contactId, currentTimeMillis(), pendingFromContact) } catch (_: Exception) { false }
+                }
+            }
+            if (!allowed) {
+                platformLogWarn(TAG, "relay invite dropped: rate limit or cap reached for that contact")
+                return
+            }
+        }
+        try { m.onControl(contactId, groupId, kind, body) } catch (e: Exception) {
+            platformLogWarn(TAG, "relay group control failed: ${e::class.simpleName}")
+        }
+        if (kind == GroupV2Manager.KIND_INVITE) refreshRelayInvites()
+        // A join may have changed the roster (admin side): the UI re-queries.
+        controlNudgeLock.withLock { pendingControlNudge = true }
+    }
+
+    /** The v2 group's events as system notices (screenshot notices go to the notice buffer). */
+    private fun relayEventNotices(groupId: String, events: List<GroupV2Event>, blocked: Set<String>): List<GroupMessage> {
+        if (events.isEmpty()) return emptyList()
+        val out = ArrayList<GroupMessage>()
+        val now = currentTimeMillis()
+        // A phone that was away learns the roster without a member (MEMBER_GONE, handed out
+        // first) in the same poll that reads that member's own leaving notice: the member left,
+        // nobody removed it. Without this every leave read "… was removed from the group" on the
+        // other phones (dynamic device run 2026-11-30: three leaves, three times "removed").
+        val leftNow = events.filter { it.kind == GroupV2EventKind.LEAVING_NOTICE && it.memberId.isNotEmpty() }
+            .mapTo(HashSet()) { it.memberId }
+        for (e in events) {
+            val cid = e.contactId
+            if (cid != null && cid in blocked) continue
+            val name = e.name.ifEmpty { platformString(NOTICE_MEMBER_FALLBACK_KEY) }
+            when (e.kind) {
+                GroupV2EventKind.SCREENSHOT -> {
+                    val stored = cid?.let { screenshotStore.record(groupId, isGroup = true, senderContactId = it, senderClaimedTakenAtMs = e.timestampMs) }
+                    val receivedAt = stored?.receivedAt ?: now
+                    buffers.bufferScreenshotNotice(
+                        ScreenshotNotice(
+                            conversationId = groupId, isGroup = true, senderContactId = cid ?: "", senderAlias = name,
+                            timestamp = stored?.takenAt ?: ScreenshotNoticeStore.clampTakenAt(e.timestampMs, receivedAt),
+                            receivedAt = receivedAt, expiresAt = receivedAt + SCREENSHOT_NOTICE_TTL_MS,
+                        )
+                    )
+                }
+                GroupV2EventKind.LEAVING_NOTICE -> relayDeparture(groupId, name, cid, e.memberId, NOTICE_LEFT_KEY, now)?.let { out.add(it) }
+                GroupV2EventKind.MEMBER_GONE ->
+                    relayDeparture(groupId, name, cid, e.memberId, if (e.memberId in leftNow) NOTICE_LEFT_KEY else NOTICE_REMOVED_KEY, now)?.let { out.add(it) }
+                // One per accepted roster that adds the member (the v2 manager emits each
+                // roster change once); a later departure of the same member is announced again.
+                GroupV2EventKind.MEMBER_JOINED -> {
+                    departureLock.withLock { departureAnnounced[groupId]?.remove(departureKey(name, e.memberId)) }
+                    out.add(relayNotice(groupId, name, cid, e.memberId, platformString(NOTICE_JOINED_KEY, name), now))
+                }
+                // The user's own promotion has its own sentence ("You are now the admin."):
+                // "You" put into the third-person one reads wrong in every language.
+                GroupV2EventKind.ADMIN_CHANGED ->
+                    out.add(relayNotice(groupId, name, cid, e.memberId,
+                        if (e.isSelf) platformString(NOTICE_NEW_ADMIN_SELF_KEY) else platformString(NOTICE_NEW_ADMIN_KEY, name), now))
+                GroupV2EventKind.SEND_NOT_DELIVERED -> out.add(
+                    GroupMessage(
+                        groupId = groupId, senderContactId = "", senderAlias = "",
+                        text = platformString(NOTICE_SEND_NOT_DELIVERED_KEY), timestamp = now, counter = 0,
+                        sequenceGap = false, membershipOk = true, isSystem = true,
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    private fun departureKey(name: String, memberId: String) = if (memberId.isNotEmpty()) "v2m:$memberId" else "v2n:$name"
+
+    /**
+     * "X left" / "X was removed", once per departure: a member's leaving notice and the
+     * roster without them both report it, and a re-delivered drain repeats the notice.
+     * Keyed by the member id (the nickname only when it is unknown); a re-join clears it.
+     */
+    private fun relayDeparture(groupId: String, name: String, contactId: String?, memberId: String, key: String, now: Long): GroupMessage? {
+        val first = departureLock.withLock { departureAnnounced.getOrPut(groupId) { mutableSetOf() }.add(departureKey(name, memberId)) }
+        if (!first) return null
+        return relayNotice(groupId, name, contactId, memberId, platformString(key, name), now)
+    }
+
+    private fun relayNotice(groupId: String, name: String, contactId: String?, memberId: String, text: String, now: Long) =
+        GroupMessage(
+            groupId = groupId, senderContactId = contactId ?: "", senderAlias = name,
+            text = text, timestamp = now, counter = 0,
+            sequenceGap = false, membershipOk = true, isSystem = true, senderKey = memberId,
+        )
+
+    private fun keepUnblocked(messages: List<GroupMessage>, blocked: Set<String>): List<GroupMessage> =
+        if (blocked.isEmpty()) messages else messages.filter { it.senderContactId.isEmpty() || it.senderContactId !in blocked }
+
+    /**
+     * The old screen poll's relay-group leg ([pollGroupIntoBuffer] → [pollGroup]): committed
+     * at once, its items handed to the calling screen through the buffer it takes from
+     * straight away. ONLY that screen path calls it (review S-M1): the façade never drains a
+     * relay group on its own — not before a removal, not to let a deferred step go ahead —
+     * because a drain acknowledges, and messages held only in a RAM buffer burn with the
+     * session (a removal made from group info, then the app is left: they were acknowledged
+     * and never shown). A step the manager defers (DRAIN_FIRST /
+     * advanceDeferred: its roster advance would erase keys of blobs still waiting) is
+     * reported as not done; the conversation screen's drain ([pollRelayGroupPending]: show,
+     * then persist, then acknowledge) makes room, and the next attempt goes ahead.
+     * No transport ⇒ nothing.
+     */
+    private fun drainRelayGroupIntoBuffer(groupId: String) {
+        val m = v2 ?: return
+        if (transport("relay group drain") == null) return
+        val r = try { m.drainDetailed(groupId) } catch (e: Exception) {
+            platformLogWarn(TAG, "relay group drain failed: ${e::class.simpleName}"); return
+        }
+        forgetLooksOfGroup(groupId)
+        val blocked = blockedContactsSafe()
+        for (gm in keepUnblocked(r.messages, blocked)) buffers.toGroupScreen(groupId, gm)
+        for (n in relayEventNotices(groupId, r.events, blocked)) buffers.toGroupScreen(groupId, n)
+    }
+
+    /** The group screen's poll of a relay group: show first, then commit (persist + ack). */
+    private fun pollRelayGroupPending(groupId: String): PendingDrain<GroupMessage> {
+        pruneExpiredPending()
+        screenshotStore.markSeen(groupId)
+        val m = v2 ?: return buffers.parkedGroupOnly(groupId, null)
+        transport("pollGroup") ?: return buffers.parkedGroupOnly(groupId, null)
+        val p = try { m.drainPending(groupId) } catch (e: Exception) {
+            platformLogWarn(TAG, "relay group poll failed: ${e::class.simpleName}")
+            return buffers.parkedGroupOnly(groupId, null)
+        }
+        val blocked = blockedContactsSafe()
+        val fresh = keepUnblocked(p.result.messages, blocked) + relayEventNotices(groupId, p.result.events, blocked)
+        markGroupRead(groupId)
+        if (fresh.isEmpty()) {
+            // Nothing to show (empty, dropped or blocked blobs only): commit now — the
+            // screens skip the commit of an empty drain, and these blobs must be acked.
+            p.commit()
+            forgetLooksOfGroup(groupId)
+            return buffers.parkedGroupOnly(groupId, null)
+        }
+        return buffers.parkedGroupOnly(groupId, null, fresh, alsoOnCommit = { p.commit(); forgetLooksOfGroup(groupId) }, onAbandoned = { p.abandon() })
+    }
+
+    private fun sendRelayGroupMessage(groupId: String, text: String): GroupSendResult {
+        val m = v2 ?: return GroupSendResult(0, 0)
+        // Not repeated here (S-M1): a deferred advance (advanceDeferred — nothing was posted)
+        // needs the conversation screen's own drain first, which it polls for anyway; any
+        // other RETRY_LATER may hide a post whose answer was lost and must not repeat.
+        return m.sendDetailed(groupId, text).result
+    }
+
+    /** True when the relay accepted the notice. */
+    private fun sendRelayGroupScreenshotNotice(groupId: String): Boolean = try {
+        if (transport("relay group screenshot notice") == null) false
+        else (v2?.sendScreenshotNotice(groupId)?.delivered ?: 0) > 0
+    } catch (e: Exception) {
+        platformLogWarn(TAG, "relay group screenshot notice failed: ${e::class.simpleName}")
+        false
+    }
+
+    private fun removeRelayGroupMember(groupId: String, memberId: String): Boolean {
+        val m = v2 ?: return false
+        // No drain first (S-M1): the removal is written ahead and finished by the manager. By member
+        // id, resolved under the group's lock (review b6d61a4: a slot read here could be reused by
+        // the time the lock is taken, and the removal would hit the replacement).
+        return when (m.removeMemberById(groupId, memberId)) {
+            GroupV2OpResult.OK, GroupV2OpResult.PENDING -> true
+            else -> false
+        }
+    }
+
+    private fun transferRelayGroupAdmin(groupId: String, newAdminMemberId: String): Boolean {
+        val m = v2 ?: return false
+        // PENDING (the hand-off roster is written ahead, the next sweep commits it) is
+        // reported as not done: the hand-off-then-leave path must not leave yet. So is
+        // DRAIN_FIRST (S-M1: no façade drain; the conversation screen's drain makes room).
+        // By member id, verified under the lock just before sealing (review b6d61a4).
+        return m.transferAdminById(groupId, newAdminMemberId) == GroupV2OpResult.OK
+    }
+
+    private fun leaveRelayGroup(groupId: String, onLocalDelete: (() -> Unit)?) {
+        // The manager records the decision first (status LEAVING) and calls back before
+        // any relay round-trip: from that moment the screens hide the group
+        // ([isRelayGroupLeaving]) and [onLocalDelete] fires, like a v1 leave whose local
+        // delete comes first. The relay half follows in this call, or in a later sweep.
+        var surfaced = false
+        fun surface() {
+            if (surfaced) return
+            surfaced = true
+            onLocalDelete?.invoke()
+        }
+        val r = try {
+            v2?.leave(groupId) {
+                v2LeavingLock.withLock { v2Leaving?.add(groupId) }
+                buffers.purgeGroupFromScreens(groupId)
+                v2UnreadLock.withLock { v2Unread.remove(groupId) }
+                surface()
+            }
+        } catch (e: Exception) {
+            platformLogWarn(TAG, "relay group leave failed: ${e::class.simpleName}"); null
+        }
+        // OK: the relay slot is freed and the local group deleted. PENDING: marked
+        // LEAVING; the next sweep finishes the relay half and the local delete.
+        if (r == GroupV2OpResult.OK) {
+            v2Presence.forget(groupId)
+            // The leave is finished and the record deleted: nothing is left to hide. Kept in
+            // the set, the id would hide the group for the rest of the session if this phone
+            // is invited to it again (seen on the three-emulator suite, 2026-11-29).
+            v2LeavingLock.withLock { v2Leaving?.remove(groupId) }
+        }
+        // Anything else (an admin who must hand off first, a failed write): nothing was
+        // left; the caller still gets its callback so its list refreshes.
+        surface()
+    }
+
+    private val v2LeavingLock = SyncLock()
+    /** Relay groups this phone has decided to leave whose relay half is not finished; null = not read yet this session. */
+    private var v2Leaving: MutableSet<String>? = null
+
+    /**
+     * True for a relay group the user has left (or, as its sole admin, ended) while the
+     * relay half of that is still to be done. The screens leave such a group out of their
+     * lists: to the user it is gone. Never takes a group's lock, so it answers at once
+     * while a leave is in flight.
+     */
+    fun isRelayGroupLeaving(groupId: String): Boolean {
+        val m = v2 ?: return false
+        v2LeavingLock.withLock { v2Leaving?.let { return groupId in it } }
+        val read = m.leavingGroupIds()
+        return v2LeavingLock.withLock {
+            val set = v2Leaving ?: HashSet(read).also { v2Leaving = it }
+            groupId in set
+        }
+    }
+
+    /** True when leaving this relay group needs a hand-off first: this phone is its admin and it has other members. */
+    fun relayGroupAdminMustHandOff(groupId: String): Boolean {
+        if (!isRelayGroup(groupId)) return false
+        val members = relayGroupMembers(groupId)
+        return members.size > 1 && members.any { it.isSelf && it.isAdmin }
+    }
+
+    private fun addRelayGroupMember(groupId: String, contactId: String): Boolean {
+        val m = v2 ?: return false
+        if (!canAddToRelayGroup(groupId, contactId)) return false
+        return when (m.invite(groupId, contactId)) {
+            GroupV2OpResult.OK, GroupV2OpResult.PENDING -> true
+            else -> false
+        }
+    }
+
+    // ---- new public surface for the screens (relay groups) ----
+
+    /**
+     * Admin: the contacts invited to relay group [groupId] who have not answered yet (no join
+     * received). Vault read, no relay call; empty when none, not admin, or unreadable.
+     */
+    fun relayGroupOpenInvites(groupId: String): List<String> =
+        if (!isRelayGroup(groupId)) emptyList() else try { v2?.openInvites(groupId) } catch (_: Exception) { null } ?: emptyList()
+
+    /**
+     * Admin: withdraws the invite of [contactId] to relay group [groupId] (its reserved slot is
+     * freed at the relay). True when it is withdrawn or written ahead for the next sweep to finish.
+     * Blocking (relay) — background dispatcher only.
+     */
+    fun withdrawRelayGroupInvite(groupId: String, contactId: String): Boolean {
+        val m = v2 ?: return false
+        if (!isRelayGroup(groupId)) return false
+        return when (try { m.withdrawInvite(groupId, contactId) } catch (_: Exception) { GroupV2OpResult.FAILED }) {
+            GroupV2OpResult.OK, GroupV2OpResult.PENDING -> true
+            else -> false
+        }
+    }
+
+    /**
+     * Creates a group: a RELAY group (v2) whenever relay groups are wired — nobody chooses a name
+     * (contract 6.1); there is no per-contact capability check (owner decision 2026-11-28: a contact
+     * on an older app does not see the invite until it updates; its invite stays pending and is
+     * re-sent by the sweep). Without a relay-group manager it is the old-style [createGroup].
+     * Returns the group id, or null.
+     * A relay create that does not finish in this call (no relay, a lost answer) is
+     * abandoned — its write-ahead record removed and its minted inbox deleted — so a
+     * null never turns into a group later (GroupV2Manager.createOrAbandon).
+     * Blocking (relay + proof of work) — background dispatcher only.
+     */
+    fun createRelayGroup(name: String, memberContactIds: List<String>): String? {
+        val m = v2 ?: return createGroup(name, memberContactIds)
+        val cleanName = ContactAliasGenerator.sanitizeDisplayName(name).take(MAX_GROUP_NAME_CHARS)
+        if (cleanName.isBlank()) return null
+        val r = m.createOrAbandon(cleanName, memberContactIds)
+        val gid = r.groupId
+        if (r.status != GroupV2CreateStatus.CREATED || gid == null) return null
+        v2Presence.noteV2(gid)
+        return gid
+    }
+
+    /**
+     * True when a new group with exactly these contacts would be a relay group: relay
+     * groups are wired and the selection is a valid member list (non-empty, distinct,
+     * within [MAX_GROUP_MEMBERS]). No per-contact capability check (decided 2026-11-28).
+     */
+    fun relayGroupPossible(memberContactIds: List<String>): Boolean {
+        if (v2 == null || memberContactIds.isEmpty() || memberContactIds.size + 1 > MAX_GROUP_MEMBERS) return false
+        return memberContactIds.distinct().size == memberContactIds.size
+    }
+
+    /**
+     * Accepts the relay-group invite card the user tapped: [inviterContactId] is that card's
+     * [GroupInvite.inviterContactId] (review K-L1 — a contact who knows a group id can park a
+     * second card for it; only the tapped one is accepted, and only it is removed). Refused for
+     * a blocked inviter. No name is chosen (contract 6.1). Accepting is also the user's yes to
+     * being introduced to the members already in the group (contract 6.4): those introductions
+     * are accepted without asking once the members are heard from. Blocking (relay + proof of
+     * work) — background dispatcher only.
+     */
+    fun acceptRelayGroupInvite(groupId: String, inviterContactId: String): Boolean {
+        val m = v2 ?: return false
+        if (inviterContactId in blockedContactsSafe()) return false
+        if (v2Presence.state(groupId) == false && (try { rawVault.getGroup(groupId) } catch (_: Exception) { null }) != null) return false
+        // DRAIN_FIRST (the old identity's inbox still holds blobs it can open) is not done
+        // (S-M1: no façade drain): opening the group's conversation shows them, then the
+        // accept goes ahead.
+        val r = m.acceptInvite(groupId, inviterContactId)
+        val ok = r == GroupV2OpResult.OK || r == GroupV2OpResult.PENDING || r == GroupV2OpResult.ALREADY
+        if (ok) {
+            v2Presence.noteV2(groupId)
+            // A member again: an earlier leave of this group id, finished by a sweep after
+            // the leave call returned, must not keep the new membership out of the lists.
+            v2LeavingLock.withLock { v2Leaving?.remove(groupId) }
+        }
+        refreshRelayInvites()
+        return ok
+    }
+
+    /** True for a relay group (v2) on this phone. */
+    fun isRelayGroup(groupId: String): Boolean = v2Presence.stateUncached(groupId) == true
+
+    /**
+     * The roster of a relay group, names drawn now (contract 6.2): slot, member id, admin / self
+     * flags, the contact id while this phone has that contact, the alias of an introduction offer
+     * for the member, and the name to show (contact → offer alias → "Member N").
+     */
+    fun relayGroupMembers(groupId: String): List<GroupV2MemberInfo> = v2?.memberNames(groupId) ?: emptyList()
+
+    /** Local status of a relay group (no relay call). */
+    fun relayGroupStatus(groupId: String): GroupV2GroupStatus =
+        v2?.groupStatus(groupId) ?: GroupV2GroupStatus(GroupV2StatusKind.UNKNOWN, 0, emptyList())
+
+    /** What a group screen calls when it opens: state check, roster fetch, admin duties. Blocking (relay). */
+    fun refreshRelayGroup(groupId: String): GroupV2GroupStatus {
+        if (transport("relay group refresh") == null) return relayGroupStatus(groupId)
+        return v2?.refresh(groupId) ?: GroupV2GroupStatus(GroupV2StatusKind.UNKNOWN, 0, emptyList())
+    }
+
+    /** True when this phone administers relay group [groupId] and [contactId] can be invited to it now. */
+    fun canAddToRelayGroup(groupId: String, contactId: String): Boolean {
+        if (v2 == null || !isRelayGroup(groupId)) return false
+        val members = relayGroupMembers(groupId)
+        if (members.none { it.isSelf && it.isAdmin }) return false
+        if (members.any { it.contactId == contactId }) return false
+        if (members.size + 1 > MAX_GROUP_MEMBERS) return false
+        return contactFullyPaired(rawVault, contactId)
+    }
+
+
+    /**
+     * The contact-delete path: drops every reference to [contactId] from relay-group
+     * state (open invites from or to it, the contact links in each group record).
+     * Membership itself is untouched — a relay group does not depend on pairings.
+     * Blocking (an open invite to that contact is withdrawn at the relay).
+     */
+    fun forgetContactInRelayGroups(contactId: String) {
+        val m = v2 ?: return
+        try { m.forgetContact(contactId) } catch (e: Exception) {
+            platformLogWarn(TAG, "relay group contact cleanup failed: ${e::class.simpleName}")
+        }
+        refreshRelayInvites()
+    }
+
+    /**
+     * Push-wake peek (iOS background wake): the number of blobs queued on the relay-group
+     * delivery inboxes that may still be shown, null when nothing answered. Never drains a
+     * message a screen has to show (review S-M1).
+     *
+     * Contract 6.3: contact tags and asks (posted with `X-No-Push`, never shown, never unread)
+     * are counted by a peek too, so a wake that found only those would post the "new message"
+     * banner for nothing. The step the unread dots use ([GroupV2Manager.absorbSilentNow], the
+     * non-waiting form of [GroupV2Manager.absorbSilent]) takes them off a member inbox whose
+     * count is above zero: tag / ask / drop-only blobs are applied and acknowledged, everything
+     * that would be shown is released at once and still counted. It is skipped (the plain peek
+     * is counted, i.e. the banner errs toward showing) when [budgetMs] since the call began is
+     * spent or the group's lock is held; an unchanged count in an unchanged in / out-of-the-group
+     * state reuses what the last look at THAT inbox left (forgotten when a drain of the group commits).
+     */
+    fun peekRelayGroupInboxesPending(budgetMs: Long = RELAY_GROUP_WAKE_ABSORB_BUDGET_MS): Int? {
+        val started = clockMs()
+        val mgr = transport("relay group wake peek") ?: return null
+        val m = v2 ?: return null
+        val inboxes = try { m.deliveryInboxes() } catch (_: Exception) { null }?.filter { it.groupId != null && it.role != GroupV2InboxRole.CREATING }
+            ?: return null
+        if (inboxes.isEmpty()) return 0
+        var total: Int? = null
+        for (ib in inboxes) {
+            var n = try { mgr.peekInboxRef(ib.inboxId, ib.readCap) } catch (_: Exception) { null } ?: continue
+            val gid = ib.groupId
+            if (n > 0 && gid != null && ib.role == GroupV2InboxRole.MEMBER && ib.absorbable) {
+                val known = rememberedLook(ib, n)
+                if (known != null) {
+                    n = known.showable
+                } else if (clockMs() - started < budgetMs) {
+                    val left = try { m.absorbSilentNow(gid) } catch (_: Exception) { null }
+                    if (left != null && left.inboxId == ib.inboxId) {
+                        n = left.showable
+                        rememberLook(gid, left)
+                    }
+                }
+            }
+            total = (total ?: 0) + n
+        }
+        return total
+    }
+
+    /**
+     * One peek round over the delivery inboxes; an inbox that does not answer keeps its group's last
+     * dot. Never waits for a relay group's lock (review 2026-11-30, finding 5): the contact dots of
+     * the same sweep are returned only after this, and an operation can hold a group's lock across
+     * minutes of relay calls. A group whose absorb step cannot run now is UNKNOWN for this round.
+     */
+    private fun refreshRelayGroupUnread(mgr: MessageManager) {
+        val m = v2 ?: return
+        val inboxes = try { m.deliveryInboxes() } catch (_: Exception) { return }
+            .filter { it.groupId != null && it.role != GroupV2InboxRole.CREATING }
+        val live = inboxes.mapNotNullTo(HashSet()) { it.groupId }
+        if (inboxes.isEmpty()) { v2UnreadLock.withLock { v2Unread.clear() }; forgetLooksExcept(emptySet()); return }
+        forgetLooksExcept(inboxes.mapTo(HashSet()) { it.inboxId })
+        val counts: Map<String, Int?> = when (val o = mgr.peekInboxesBatch(inboxes.map { MessageManager.PeekRef(it.inboxId, it.readCap) })) {
+            is MessageManager.BatchPeekOutcome.Counts -> o.byInboxId
+            else -> inboxes.associate { it.inboxId to (try { mgr.peekInboxRef(it.inboxId, it.readCap) } catch (_: Exception) { null }) }
+        }
+        val per = HashMap<String, Int>()
+        val unknown = HashSet<String>()
+        for (ib in inboxes) {
+            val gid = ib.groupId ?: continue
+            var n = counts[ib.inboxId]
+            if (n == null) { unknown.add(gid); continue }
+            // Contract 6.3: contact tags and asks are never unread, but a peek counts them. A member
+            // inbox whose count moved since the last look gets its tag / ask blobs taken off (shown
+            // messages are never touched). The dot is what may still be SHOWN: a phone that is out of
+            // the group (removed) does not count blobs it can never open, or the row would keep a dot
+            // that opening the group cannot clear (dynamic device run 2026-11-30).
+            if (ib.role == GroupV2InboxRole.MEMBER && ib.absorbable) {
+                if (n <= 0) forgetLook(ib.inboxId)
+                else {
+                    val known = rememberedLook(ib, n)
+                    if (known != null) n = known.showable
+                    else {
+                        val left = try { m.absorbSilentNow(gid) } catch (_: Exception) { null }
+                        if (left != null && left.inboxId == ib.inboxId) { n = left.showable; rememberLook(gid, left) }
+                        // Busy (or no answer): never the raw count, which would bring back the dot of
+                        // blobs an out-of-group phone can never open — the group keeps its last dot.
+                        else { unknown.add(gid); continue }
+                    }
+                }
+            }
+            per[gid] = (per[gid] ?: 0) + n
+        }
+        v2UnreadLock.withLock {
+            v2Unread.keys.retainAll(live)
+            for (gid in live) if (gid !in unknown) v2Unread[gid] = per[gid] ?: 0
+        }
+    }
+
+    /** What the last absorb left on one delivery inbox, and the group it belongs to. */
+    private class AbsorbedLook(val groupId: String, val left: GroupV2Left)
+
+    private val v2AbsorbLock = SyncLock()
+    /**
+     * RAM, keyed by delivery INBOX id (a re-accepted group has a new inbox; review 2026-11-30,
+     * finding 9): what the last absorb left. An unchanged queued count in an unchanged in / out-of-
+     * the-group state is not leased again; its showable count is used as it is. A drain of the group
+     * that commits forgets its entries (finding 10: what it acknowledged is no longer what waits).
+     */
+    private val v2AbsorbedAt = HashMap<String, AbsorbedLook>()
+
+    private fun rememberedLook(ib: GroupV2Inbox, n: Int): GroupV2Left? = v2AbsorbLock.withLock {
+        v2AbsorbedAt[ib.inboxId]?.left?.takeIf { it.queued == n && it.active == ib.active && it.inboxId == ib.inboxId }
+    }
+
+    private fun rememberLook(groupId: String, left: GroupV2Left) {
+        val ib = left.inboxId ?: return
+        v2AbsorbLock.withLock { v2AbsorbedAt[ib] = AbsorbedLook(groupId, left) }
+    }
+
+    private fun forgetLook(inboxId: String) { v2AbsorbLock.withLock { v2AbsorbedAt.remove(inboxId) } }
+
+    private fun forgetLooksExcept(inboxIds: Set<String>) { v2AbsorbLock.withLock { v2AbsorbedAt.keys.retainAll(inboxIds) } }
+
+    /** A drain of relay group [groupId] committed: what the last looks at its inboxes left is stale. */
+    private fun forgetLooksOfGroup(groupId: String) {
+        v2AbsorbLock.withLock { v2AbsorbedAt.values.removeAll { it.groupId == groupId } }
+    }
+
+    /** Starts the background relay-group pass unless one ran recently or is running. */
+    private fun scheduleRelayGroupSweep() {
+        val m = v2 ?: return
+        val now = clockMs()
+        val admitted = v2SweepLock.withLock {
+            val stale = v2SweepInFlight && now - v2SweepStartedMs > RELAY_GROUP_SWEEP_STALE_MS
+            if ((v2SweepInFlight && !stale) || (!v2SweepInFlight && v2SweepStartedMs != 0L && now - v2SweepStartedMs in 0 until RELAY_GROUP_SWEEP_MIN_INTERVAL_MS)) false
+            else { v2SweepInFlight = true; v2SweepStartedMs = now; true }
+        }
+        if (!admitted) return
+        val work = {
+            try { runRelayGroupSweep(m) } finally { v2SweepLock.withLock { v2SweepInFlight = false } }
+        }
+        try { relayGroupWorkLauncher(work) } catch (e: Exception) {
+            v2SweepLock.withLock { v2SweepInFlight = false }
+            platformLogWarn(TAG, "relay group sweep not started: ${e::class.simpleName}")
+        }
+    }
+
+    /** Resume + admin duties + post-move rotation + invite refresh. Never throws. */
+    internal fun runRelayGroupSweep(manager: GroupV2Manager? = v2) {
+        val m = manager ?: return
+        try {
+            if (!vault.isOpen || transport("relay group sweep") == null) return
+            val before = relayGroupFingerprint()
+            m.resumePending()
+            m.sweepAll()
+            val api = relayApi
+            val http = relayHttp
+            if (api != null && http != null) GroupV2MoveRotation.runPass(rawVault, m, api, http, relayBaseUrl)
+            refreshRelayInvites()
+            if (relayGroupFingerprint() != before) controlNudgeLock.withLock { pendingControlNudge = true }
+        } catch (e: Exception) {
+            platformLogWarn(TAG, "relay group sweep failed: ${e::class.simpleName}")
+        }
+    }
+
+    /**
+     * At unlock (off the caller's thread): prune expired keys + bring the group rows in
+     * step, refresh the invite list, and — when a transport already exists — finish the
+     * written-ahead steps. Without a transport the first control sweep resumes them.
+     * Never throws.
+     */
+    internal fun relayGroupsAtUnlock() {
+        val m = v2 ?: return
+        // Contract 6.1: the "last used nickname" is gone; a value left by an earlier build is deleted.
+        try { if (rawVault.getMeta(LEGACY_RELAY_GROUP_NICK_META) != null) rawVault.deleteMeta(LEGACY_RELAY_GROUP_NICK_META) } catch (_: Exception) { }
+        try { m.unlock() } catch (e: Exception) { platformLogWarn(TAG, "relay group unlock failed: ${e::class.simpleName}") }
+        refreshRelayInvites()
+        if (vault.isOpen && messageManager() != null) {
+            try { m.resumePending() } catch (e: Exception) { platformLogWarn(TAG, "relay group resume failed: ${e::class.simpleName}") }
+        }
+    }
+
+    /** Ids, versions and member counts of the relay groups — only compared, never logged. */
+    private fun relayGroupFingerprint(): String = try {
+        rawVault.getAllGroups().filter { v2Presence.state(it.groupId) == true }.joinToString(";") { g ->
+            "${g.groupId}:${g.epoch}:${g.adminMemberId}:${g.name.hashCode()}:${rawVault.getGroupMembers(g.groupId).size}"
+        }
+    } catch (_: Exception) { "" }
 
     // -----------------------------------------------------------------------
     // Helpers

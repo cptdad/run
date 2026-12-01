@@ -671,16 +671,41 @@ class L10nResourcesTest {
         val commonMainDir = File(repoRoot(), "shared/src/commonMain")
         assertTrue("shared/src/commonMain is missing", commonMainDir.isDirectory)
         val callRegex = Regex("""platformString\(\s*"([^"]*)"""")
+        // A key passed through a constant (platformString(NOTICE_JOINED_KEY, name)) is checked
+        // too: three relay-group notices sat in strings_groups.xml and Android showed the bare
+        // key, because only strings_shared.xml reaches the shared code (2026-11-29).
+        val constRegex = Regex("""const\s+val\s+([A-Z][A-Z0-9_]*)\s*=\s*"([a-z][a-z0-9_]*)"""")
+        val constCallRegex = Regex("""platformString\(\s*(?:[A-Za-z_][A-Za-z0-9_]*\.)*([A-Z][A-Z0-9_]*)\s*[,)]""")
         val violations = mutableListOf<String>()
-        commonMainDir.walkTopDown()
+        val sources = commonMainDir.walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
-            .forEach { f ->
-                val code = stripComments(f.readText())
+            .map { it to stripComments(it.readText()) }
+            .toList()
+        val constants = HashMap<String, MutableSet<String>>()
+        for ((_, code) in sources) {
+            for (m in constRegex.findAll(code)) constants.getOrPut(m.groupValues[1]) { HashSet() }.add(m.groupValues[2])
+        }
+        sources.forEach { (f, code) ->
                 for (m in callRegex.findAll(code)) {
                     val key = m.groupValues[1]
                     if (key !in sharedKeys) {
                         violations += "${f.relativeTo(repoRoot()).path}: platformString(\"$key\") has no matching " +
                             "key in values/strings_shared.xml"
+                    }
+                }
+                for (m in constCallRegex.findAll(code)) {
+                    val name = m.groupValues[1]
+                    val values = constants[name]
+                    if (values == null) {
+                        violations += "${f.relativeTo(repoRoot()).path}: platformString($name) — no string constant " +
+                            "of that name found in shared/src/commonMain, so its key cannot be checked"
+                        continue
+                    }
+                    for (key in values) {
+                        if (key !in sharedKeys) {
+                            violations += "${f.relativeTo(repoRoot()).path}: platformString($name) = \"$key\" has no " +
+                                "matching key in values/strings_shared.xml"
+                        }
                     }
                 }
             }

@@ -743,6 +743,9 @@ struct RuneDialogOverlay: View {
     var messageA11yId: String? = nil
     var onScrimTap: (() -> Void)? = nil
     var actions: [RuneDialogAction] = []
+    // Optional custom content between the message and the action row (a text field).
+    // nil at every existing call site (unchanged). Android sibling: RuneDialog's `content` slot.
+    var accessory: AnyView? = nil
 
     // Bounded + scrollable, mirroring ConnectionLogPanel's cap. A
     // dialog message can embed a peer-supplied string (e.g. a group's
@@ -768,6 +771,7 @@ struct RuneDialogOverlay: View {
                             RuneDialogMessage(message)
                                 .modifier(OptionalA11yId(id: messageA11yId))
                         }
+                        if let accessory { accessory }
                     }
                     .padding(.horizontal, 24)
                     .padding(.vertical, 26)

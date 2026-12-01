@@ -10,6 +10,7 @@ package com.vg.run
  */
 
 private fun noChannelLost(@Suppress("UNUSED_PARAMETER") contactId: String): Boolean = false
+private fun noGroupHidden(@Suppress("UNUSED_PARAMETER") groupId: String): Boolean = false
 
 /**
  * The whole contact-list load, run by the ViewModel on IO.
@@ -33,11 +34,13 @@ internal fun loadContactListSnapshot(
     maximumShield: MaximumShield? = null,
     /** "Secure channel lost" per contact (MessageManager.secureChannelLost); false when there is no transport yet. */
     secureChannelLost: (String) -> Boolean = ::noChannelLost,
+    /** A relay group the user has left whose relay half is still pending (GroupManager.isRelayGroupLeaving): not listed. */
+    groupHidden: (String) -> Boolean = ::noGroupHidden,
 ): ContactListSnapshot {
     val records = vault.getAllContacts()
     val contacts = records.map { it.toListItem() }
     records.forEach { it.sharedSecret.secureWipe() }
-    val groups = vault.getAllGroups()
+    val groups = vault.getAllGroups().filterNot { groupHidden(it.groupId) }
     val staleIds = contacts.filter { contactNeedsRepair(vault, it.contactId) }.map { it.contactId }.toSet()
     val pendingIds = contacts.filter { contactAwaitingPeerInbox(vault, it.contactId) }.map { it.contactId }.toSet()
     // Maximum shield: empty unless this device is provably at MAXIMUM; only ids that are
@@ -155,15 +158,17 @@ internal fun consentToShow(
         else -> {
             val pendingInvites = pending.invites.ifEmpty { listOfNotNull(pending.invite) }
             val id = GroupInvitePresentation.toAutoPresent(
-                pendingIds = pendingInvites.map { it.groupId },
+                // A card is one invitation from one contact: two contacts can each have
+                // invited to the same group, so the group id alone does not name a card.
+                pendingIds = pendingInvites.map { it.inviteKey },
                 deferredIds = deferredInviteIds.toList(),
-                shownId = shown.invite?.groupId,
+                shownId = shown.invite?.inviteKey,
                 busy = groupInviteBusy,
             )
             when {
                 id == null -> null
-                shown.invite?.groupId == id -> shown.invite
-                else -> pendingInvites.firstOrNull { it.groupId == id }
+                shown.invite?.inviteKey == id -> shown.invite
+                else -> pendingInvites.firstOrNull { it.inviteKey == id }
             }
         }
     }
@@ -183,12 +188,12 @@ internal fun groupInviteRows(
 ): List<GroupInvite> {
     val pendingInvites = pending.invites.ifEmpty { listOfNotNull(pending.invite) }
     val ids = GroupInvitePresentation.rowIds(
-        pendingIds = pendingInvites.map { it.groupId },
+        pendingIds = pendingInvites.map { it.inviteKey },
         deferredIds = deferredInviteIds.toList(),
-        shownId = shown?.groupId,
+        shownId = shown?.inviteKey,
         busy = groupInviteBusy,
     )
-    return ids.mapNotNull { id -> pendingInvites.firstOrNull { it.groupId == id } }
+    return ids.mapNotNull { id -> pendingInvites.firstOrNull { it.inviteKey == id } }
 }
 
 /**

@@ -100,6 +100,7 @@ fun CreateGroupScreen(
     var creating by remember { mutableStateOf(false) }
     var createFailed by remember { mutableStateOf(false) }
 
+    // Relay group (v2): every new group is one and nobody picks a name for it (contract 6).
     val canCreate = groupName.isNotBlank() && selectedIds.isNotEmpty() &&
         !creating && viewModel.messageManager != null
 
@@ -171,7 +172,7 @@ fun CreateGroupScreen(
             }
         }
 
-        // The IRL trust precondition — stated, because it cannot be enforced.
+        // Who the creator answers for: the members of a relay group are not paired with each other.
         Text(
             text = stringResource(R.string.create_group_precondition),
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
@@ -267,7 +268,7 @@ fun CreateGroupScreen(
                     // dispose, leaving a locally-persisted group whose members were
                     // never invited (and onCreated never fired).
                     viewModel.runGroupOpInBackground(
-                        op = { viewModel.groupManager?.createGroup(name, members) },
+                        op = { viewModel.groupManager?.createRelayGroup(name, members) },
                     ) { groupId ->
                         creating = false
                         if (groupId != null) onCreated(groupId) else createFailed = true

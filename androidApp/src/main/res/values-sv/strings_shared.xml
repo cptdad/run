@@ -19,7 +19,7 @@
     <string name="about_referrals_title">Betrodda introduktioner</string>
     <string name="about_referrals_body">Det finns ingen katalog över vilka som använder Rún. I stället kan någon du redan litar på introducera dig för någon som de litar på — och du väljer själv om du vill acceptera. Förtroendet går från person till person, aldrig via en server.</string>
     <string name="about_groups_title">Gruppchattar</string>
-    <string name="about_groups_body">En grupp finns bara på medlemmarnas telefoner — inget gruppkonto, ingen medlemslista, inget på reläet att beslagta. Varje meddelande skickas privat till varje medlem, så reläet får aldrig veta gruppens namn, vilka som är med eller ett enda ord av det som sägs. Det ser att ett meddelande går till flera inkorgar samtidigt — nog för att förstå att en grupp finns och hur många den nådde, aldrig vilka.</string>
+    <string name="about_groups_body">En grupps medlemslista och varje meddelande krypteras på medlemmarnas telefoner. Reläet känner bara till gruppen som ett slumpmässigt nummer med en inkorg per medlem, så att det kan skicka vidare varje meddelande. Det kan se att gruppen finns, hur många inkorgar den har och när ett meddelande skickas — aldrig gruppens namn, vilka som är med eller ett enda ord av det som sägs. Du ser varje medlem under namnet i dina egna kontakter; den du inte har träffat än visas under det namn som admin använder för personen, eller som en numrerad medlem. Grupper som skapades före den här versionen fungerar som förut: varje meddelande skickas privat till varje medlem.</string>
     <string name="about_vanish_title">Meddelanden försvinner</string>
     <string name="about_vanish_body">Det här är \"brinner vid läsning\": meddelanden lever bara i arbetsminnet, aldrig på disk. Stäng appen eller lämna en chatt, så är de borta för gott.</string>
     <string name="about_quiet_title">Tyst som standard</string>
@@ -94,6 +94,12 @@
     <string name="group_notice_left">%1$s lämnade gruppen</string>
     <string name="group_notice_removed">%1$s togs bort från gruppen</string>
     <string name="group_notice_member_fallback">En medlem</string>
+    <string name="group_notice_send_not_delivered">Ett meddelande du skickade levererades inte.</string>
+    <string name="group_member_unnamed">Medlem %1$d</string>
+    <string name="group_member_you">Du</string>
+    <string name="group_notice_joined">%1$s gick med i gruppen.</string>
+    <string name="group_notice_new_admin">%1$s är nu admin.</string>
+    <string name="group_notice_new_admin_you">Du är nu admin.</string>
     <string name="menu_terms_contact">Villkor och kontakt</string>
     <string name="terms_contact_report_line">Rapportera stötande innehåll eller kränkande beteende</string>
     <string name="terms_contact_enforcement">Anmälningar åtgärdas inom 24 timmar: stötande innehåll tas bort och missbrukande användare stängs av.</string>

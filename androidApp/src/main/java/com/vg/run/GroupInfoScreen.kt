@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +79,8 @@ private data class MemberDisplay(
     val isSelf: Boolean,
     val isAdmin: Boolean,
     val resolved: Boolean,
+    // Relay group own row: the "You" tag is shown next to the member's name.
+    val youTag: Boolean = false,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -96,10 +99,9 @@ fun GroupInfoScreen(
     val notYetReachableLabel = stringResource(R.string.group_info_not_reachable)
 
     // Same fourth FAST control-cadence condition as GroupConversationScreen: this
-    // screen is reached only from the group conversation, and on iOS group info is a
-    // SHEET over the still-visible conversation, so it is covered there by
-    // construction — parity. Its own key, because Compose may dispose the
-    // conversation AFTER this screen has composed.
+    // screen is reached only from the group conversation and is drawn over it (since
+    // 2026-11-30 in the same destination, like the sheet on iOS). Its own key, so the
+    // order in which the two screens come and go never matters.
     DisposableEffect(groupId) {
         val screenKey = "info:$groupId"
         viewModel.setGroupConversationForeground(screenKey, open = true)
@@ -108,7 +110,50 @@ fun GroupInfoScreen(
 
     var refreshKey by remember { mutableIntStateOf(0) }
     val group = remember(refreshKey) { vault.getGroup(groupId) }
+    // Relay group (v2): members are not necessarily contacts; each is shown under the name the shared code resolved (`info.name`). The cheap
+    // presence check is a plain vault read; the roster itself is read OFF the main thread
+    // (a relay refresh holds the group's lock while it talks to the relay).
+    val relay = remember(refreshKey) { viewModel.groupManager?.isRelayGroup(groupId) == true }
+    var relayMembers by remember { mutableStateOf<List<MemberDisplay>>(emptyList()) }
+    var relayEligible by remember { mutableStateOf<List<ContactListItem>>(emptyList()) }
+    // The relay group's member list has been read at least once (it is read off the main thread
+    // and waits for the group's lock, which a relay call may hold for seconds).
+    var relayLoaded by remember { mutableStateOf(false) }
+    LaunchedEffect(refreshKey, relay) {
+        if (!relay) return@LaunchedEffect
+        val gm = viewModel.groupManager ?: return@LaunchedEffect
+        val (m, e) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val infos = gm.relayGroupMembers(groupId)
+            val shown = infos.map { info ->
+                val contact = info.contactId?.let { vault.getContact(it) }
+                val mnemonic = contact?.mnemonic ?: ""
+                contact?.sharedSecret?.secureWipe()
+                MemberDisplay(
+                    memberId = info.memberId,
+                    contactId = info.contactId,
+                    alias = info.name,
+                    mnemonic = mnemonic,
+                    isSelf = info.isSelf,
+                    isAdmin = info.isAdmin,
+                    resolved = true,
+                    youTag = info.isSelf,
+                )
+            }.sortedWith(compareByDescending<MemberDisplay> { it.isSelf }
+                .thenByDescending { it.isAdmin }
+                .thenBy { it.alias })
+            // Add-picker candidates: the façade decides who can be invited now.
+            val allRecords = vault.getAllContacts()
+            val records = allRecords.filter { gm.canAddToRelayGroup(groupId, it.contactId) }
+            val projected = records.map { it.toListItem() }
+            allRecords.forEach { it.sharedSecret.secureWipe() }
+            shown to projected
+        }
+        relayMembers = m
+        relayEligible = e
+        relayLoaded = true
+    }
     val members = remember(refreshKey) {
+        if (relay) return@remember emptyList()
         val g = vault.getGroup(groupId) ?: return@remember emptyList()
         vault.getGroupMembers(groupId).map { m ->
             val isSelf = m.memberId == g.myMemberId
@@ -137,6 +182,7 @@ fun GroupInfoScreen(
             .thenByDescending { it.isAdmin }
             .thenBy { it.alias })
     }
+    val shownMembers = if (relay) relayMembers else members
     // Contacts that could be added: FULLY paired (sendable) and not a member.
     // getAllContacts() returns full ContactRecords, each carrying
     // a raw 32-byte sharedSecret (the legacy static-envelope key pre-image). Only
@@ -145,6 +191,7 @@ fun GroupInfoScreen(
     // retain ContactRecord itself in remember state. Mirrors ContactListScreen.kt's
     // `toListItem()` pattern / ContactListItem.kt.
     val eligibleToAdd = remember(refreshKey) {
+        if (relay) return@remember emptyList()
         val memberContactIds = vault.getGroupMembers(groupId).mapNotNull { it.contactId }.toSet()
         // Wipe the UNFILTERED source list — the filtered-out
         // records (the group's own members) still carry a live sharedSecret and
@@ -157,6 +204,7 @@ fun GroupInfoScreen(
         allRecords.forEach { it.sharedSecret.secureWipe() }
         projected
     }
+    val addCandidates = if (relay) relayEligible else eligibleToAdd
 
     // If we left / were removed, the group row is gone — exit the screen.
     // Run the navigation side-effect in a LaunchedEffect, NOT
@@ -171,8 +219,20 @@ fun GroupInfoScreen(
     var memberAction by remember { mutableStateOf<MemberDisplay?>(null) }
     var showAddPicker by remember { mutableStateOf(false) }
     var showLeaveConfirm by remember { mutableStateOf(false) }
+    // "Leave group" was tapped before a relay group's member list had arrived: the choice between
+    // the plain confirmation and "choose a successor" is made when it has.
+    var leaveAsked by remember { mutableStateOf(false) }
     var makeAdminTarget by remember { mutableStateOf<MemberDisplay?>(null) }
+    // Remove-from-group confirmation target (iOS sibling: GroupViews.swift removeTarget).
+    var removeTarget by remember { mutableStateOf<MemberDisplay?>(null) }
     var showChooseAdmin by remember { mutableStateOf(false) }
+    LaunchedEffect(relayLoaded, leaveAsked) {
+        if (!relayLoaded || !leaveAsked) return@LaunchedEffect
+        leaveAsked = false
+        val g = vault.getGroup(groupId) ?: return@LaunchedEffect
+        if (g.isAdmin && relayMembers.any { !it.isSelf && it.resolved }) showChooseAdmin = true
+        else showLeaveConfirm = true
+    }
     // Shown when transferAdmin returns false (the
     // chosen successor left between the sheet opening and the tap) instead of
     // leaving anyway, which would strand the group with a dead adminMemberId.
@@ -186,11 +246,24 @@ fun GroupInfoScreen(
     // not be read. A vanished group re-reads too, which routes to onLeft above.
     val shownStamp by rememberUpdatedState(remember(refreshKey) { groupRosterStamp(vault, groupId) })
     val busy by rememberUpdatedState(working)
+    // Relay group: members' names / admin role live in the relay group's own record, not in
+    // the member rows the stamp covers, so every tick re-reads the roster instead.
+    val relayNow by rememberUpdatedState(relay)
+    // Relay group: state check, roster fetch, admin duties when the screen opens (blocking relay
+    // call, off the main thread — the conversation screen does the same).
+    LaunchedEffect(groupId, relay) {
+        if (!relay) return@LaunchedEffect
+        val gm = viewModel.groupManager ?: return@LaunchedEffect
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try { gm.refreshRelayGroup(groupId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+        }
+        if (!busy) refreshKey++
+    }
     LaunchedEffect(groupId) {
         while (true) {
             kotlinx.coroutines.delay(2_000)
             val now = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { groupRosterStamp(vault, groupId) }
-            if (now != ROSTER_STAMP_UNAVAILABLE && now != shownStamp && !busy) refreshKey++
+            if (now != ROSTER_STAMP_UNAVAILABLE && (relayNow || now != shownStamp) && !busy) refreshKey++
         }
     }
 
@@ -215,6 +288,9 @@ fun GroupInfoScreen(
             .semantics { testTagsAsResourceId = BuildConfig.DEBUG }
             .testTag("group_info_view")
             .background(RunBlack)
+            // Drawn over the group conversation (MainActivity): a touch on an empty part of this
+            // screen must not reach the conversation underneath.
+            .pointerInput(Unit) { }
             .navigationBarsPadding()
     ) {
         // Header bar.
@@ -246,7 +322,7 @@ fun GroupInfoScreen(
                     modifier = Modifier.testTag("group_info_title")
                 )
                 Text(
-                    text = pluralStringResource(R.plurals.group_info_members, members.size, members.size) +
+                    text = pluralStringResource(R.plurals.group_info_members, shownMembers.size, shownMembers.size) +
                         if (group.isAdmin) " · " + stringResource(R.string.group_info_admin_suffix) else "",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                     color = RunGrey,
@@ -291,7 +367,7 @@ fun GroupInfoScreen(
                     }
                 }
             }
-            items(members, key = { it.memberId }) { member ->
+            items(shownMembers, key = { it.memberId }) { member ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -304,7 +380,9 @@ fun GroupInfoScreen(
                         .testTag("group_member_info_row_${member.memberId}"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val seed = member.contactId ?: member.memberId
+                    // Relay group: the member's stable key (never the contact id, which only
+                    // some members have on this phone).
+                    val seed = if (relay) member.memberId else member.contactId ?: member.memberId
                     Box(
                         modifier = Modifier
                             .size(40.dp)
@@ -326,13 +404,24 @@ fun GroupInfoScreen(
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = member.alias,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (member.resolved) RunWhite else RunGrey,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = member.alias,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (member.resolved) RunWhite else RunGrey,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (member.youTag) {
+                                Text(
+                                    text = " · $youLabel",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                    color = RunGrey,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         if (!member.resolved) {
                             Text(
                                 text = stringResource(R.string.group_info_no_verified_pairing),
@@ -385,9 +474,16 @@ fun GroupInfoScreen(
                     // leaving (else nobody can ever change the member list). Force
                     // the choice when a successor is reachable; otherwise fall
                     // back to the plain confirm.
-                    val eligible = members.any { !it.isSelf && it.resolved }
-                    if (group.isAdmin && eligible) showChooseAdmin = true
-                    else showLeaveConfirm = true
+                    // Relay group whose member list has not arrived yet: the choice is made
+                    // when it has (below). Decided on an empty list, an admin got the plain
+                    // confirm, the leave was refused (hand the role over first) and the screen
+                    // closed as if the group had been left.
+                    if (relay && !relayLoaded) leaveAsked = true
+                    else {
+                        val eligible = shownMembers.any { !it.isSelf && it.resolved }
+                        if (group.isAdmin && eligible) showChooseAdmin = true
+                        else showLeaveConfirm = true
+                    }
                 }
                 .padding(vertical = 14.dp)
                 .testTag("group_info_leave_button"),
@@ -435,9 +531,9 @@ fun GroupInfoScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .clickable {
-                        val id = target.memberId
+                        // Removing is irreversible without a re-invite: confirm first.
+                        removeTarget = target
                         memberAction = null
-                        runMembershipOp { viewModel.groupManager?.removeMember(groupId, id) }
                     }
                     .padding(horizontal = 24.dp, vertical = 14.dp)
                     .testTag("member_action_remove")
@@ -459,13 +555,16 @@ fun GroupInfoScreen(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
             )
             Text(
-                text = stringResource(R.string.group_info_add_member_precondition),
+                text = stringResource(
+                    if (relay) R.string.group_info_add_member_precondition_relay
+                    else R.string.group_info_add_member_precondition
+                ),
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                 color = RunGrey,
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
             Spacer(Modifier.height(6.dp))
-            if (eligibleToAdd.isEmpty()) {
+            if (addCandidates.isEmpty()) {
                 Text(
                     text = stringResource(R.string.group_info_add_member_empty),
                     style = MaterialTheme.typography.bodyLarge,
@@ -477,7 +576,7 @@ fun GroupInfoScreen(
                 )
             } else {
                 LazyColumn {
-                    items(eligibleToAdd, key = { it.contactId }) { contact ->
+                    items(addCandidates, key = { it.contactId }) { contact ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -524,7 +623,51 @@ fun GroupInfoScreen(
                     onClick = {
                         val id = target.memberId
                         makeAdminTarget = null
-                        runMembershipOp { viewModel.groupManager?.transferAdmin(groupId, id) }
+                        if (relay) {
+                            // Relay group: a false result means the hand-off has not gone through
+                            // yet (it resumes on the next try) — say so instead of "nothing changed".
+                            if (!working) {
+                                working = true
+                                viewModel.runGroupOpInBackground(op = { viewModel.groupManager?.transferAdmin(groupId, id) == true }) { ok ->
+                                    working = false
+                                    if (ok != true) transferFailed = true
+                                    refreshKey++
+                                }
+                            }
+                        } else {
+                            runMembershipOp { viewModel.groupManager?.transferAdmin(groupId, id) }
+                        }
+                    },
+                ),
+            ))
+        }
+    }
+
+    // ----- Remove-member confirmation (nothing is sent until confirmed) -----
+    removeTarget?.let { target ->
+        RuneScrimOverlay(
+            onDismiss = { removeTarget = null },
+            testTag = "group_remove_member_alert",
+        ) {
+            RuneCardBody {
+                RuneDialogTitle(stringResource(
+                    R.string.group_info_remove_confirm_title,
+                    String(Character.toChars(0x2068)) + target.alias + String(Character.toChars(0x2069))))
+                RuneDialogMessage(stringResource(R.string.group_info_remove_confirm_body))
+            }
+            // Destructive LAST (safety rule, RuneDialog.kt).
+            RuneActionRow(listOf(
+                runeSecondary(stringResource(R.string.common_cancel), testTag = "group_remove_member_cancel") {
+                    removeTarget = null
+                },
+                RuneDialogAction(
+                    label = stringResource(R.string.group_info_remove_confirm_action),
+                    color = RuneDanger,
+                    testTag = "group_remove_member_confirm",
+                    onClick = {
+                        val id = target.memberId
+                        removeTarget = null
+                        runMembershipOp { viewModel.groupManager?.removeMember(groupId, id) }
                     },
                 ),
             ))
@@ -539,14 +682,16 @@ fun GroupInfoScreen(
         ) {
             RuneCardBody {
                 RuneDialogTitle(stringResource(R.string.group_info_leave_confirm_title_android, group.name))
-                // Unread warning appended on every leave path (see ContactListScreen).
+                // Unread warning + kept note on every OLD-style leave path (see ContactListScreen);
+                // both are false for a relay group (posts stay shown, nothing is kept), so omitted.
                 RuneDialogMessage(
                     (if (group.isAdmin)
                         stringResource(R.string.group_info_leave_confirm_admin_message)
                     else
                         stringResource(R.string.group_info_leave_confirm_message))
-                        + "\n\n" + stringResource(R.string.group_info_leave_unread_warning)
-                        + "\n\n" + stringResource(R.string.group_info_leave_kept_note)
+                        + (if (relay) "" else
+                            "\n\n" + stringResource(R.string.group_info_leave_unread_warning)
+                                + "\n\n" + stringResource(R.string.group_info_leave_kept_note))
                 )
             }
             // Destructive LAST (safety rule, RuneDialog.kt).
@@ -567,7 +712,14 @@ fun GroupInfoScreen(
                             // here would cancel them mid-fan-out).
                             viewModel.leaveGroupInBackground(groupId) {
                                 working = false
-                                onLeft()
+                                // The callback also comes when nothing was left (a relay group's
+                                // admin who must hand the role over first, a write that failed):
+                                // then the group is still here and this screen stays.
+                                val gm = viewModel.groupManager
+                                val stillHere = try {
+                                    gm != null && gm.isRelayGroup(groupId) && !gm.isRelayGroupLeaving(groupId)
+                                } catch (_: Exception) { false }
+                                if (stillHere) refreshKey++ else onLeft()
                             }
                         }
                     },
@@ -592,10 +744,13 @@ fun GroupInfoScreen(
             // confirm), so this sheet carries the kept-record note of every leave path.
             Text(
                 text = stringResource(R.string.group_info_choose_admin_subtitle_android)
-                    + "\n\n" + stringResource(R.string.group_info_leave_kept_note),
+                    + (if (relay) "" else "\n\n" + stringResource(R.string.group_info_leave_kept_note)),
                 style = MaterialTheme.typography.bodySmall,
                 color = RunGrey,
             )
+            // Relay-aware roster (relay groups list their resolved names); named `members` here
+            // because AdminHandoffLeaveGateSourceTest pins this exact expression.
+            val members = shownMembers
             members.filter { !it.isSelf && it.resolved }.forEach { member ->
                 Box(
                     modifier = Modifier
@@ -660,8 +815,8 @@ fun GroupInfoScreen(
     if (transferFailed) {
         RuneDialog(
             onDismissRequest = { transferFailed = false },
-            title = stringResource(R.string.group_info_transfer_failed_title),
-            message = stringResource(R.string.group_info_transfer_failed_message),
+            title = stringResource(if (relay) R.string.group_info_transfer_pending_title else R.string.group_info_transfer_failed_title),
+            message = stringResource(if (relay) R.string.group_info_transfer_pending_message else R.string.group_info_transfer_failed_message),
             actions = listOf(
                 RuneDialogAction(
                     label = stringResource(R.string.common_ok),

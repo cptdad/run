@@ -14,7 +14,7 @@ Din boks ligger krypteret med AES-256 via SQLCipher, med en nøgle udledt med Ar
 
 På alle niveauer låser Rún sig selv ved inaktivitet, sletter alt efter for mange forkerte oplåsningsforsøg og selvdestruerer efter lang tid uden brug — hvor strengt det er, afgøres af det niveau, du vælger. En sletning ødelægger selve krypteringsnøglerne, så intet kan gendannes.
 
-Gruppesamtaler findes kun på medlemmernes telefoner — ingen gruppekonto, ingen medlemsliste. Hver besked sendes privat til hvert medlem: relæet ser én besked nå flere indbakker, aldrig hvem de er eller et ord af den.
+Gruppesamtaler er end-to-end-krypterede. Relæet kan se, at en gruppe findes, og hvor stor den er, men aldrig hvem der er med, hvad den hedder, eller et ord af det, der bliver sagt.
 
 Ingen analyser. Ingen sporing. Ingen reklamer. Ingen nedbrudsrapportering. Ingen sikkerhedskopier i skyen. Som standard er appen tavs — ingen notifikationer — og du ser blot dine beskeder, når du åbner den. Slår du dem til, sendes et indholdsløst vækkesignal gennem Googles pushservere (FCM), eller på en telefon uden Google-tjenester gennem en UnifiedPush-distributørapp, du vælger. Begge dele får kun at vide, at noget er kommet ind, og hvornår — aldrig hvem det er fra, eller hvad der står i det — og Rún fortæller dig præcis dette, før du slår det til.
 
@@ -27,7 +27,7 @@ Nøglefunktioner:
 - Al trafik over Tor — din IP-adresse og placering forbliver skjult
 - Ingen konto, telefonnummer eller mailadresse påkrævet
 - QR-udveksling ansigt til ansigt og betroede introduktioner
-- Gruppesamtaler uden gruppekonto eller medlemsliste
+- Gruppesamtaler, som relæet ikke kan læse
 - Beskeder holdes kun i hukommelsen — gemmes aldrig på disken
 - Krypteret lokal boks (SQLCipher, Argon2id, Android Keystore)
 - Tre beskyttelsesniveauer: God, Sikker, Maksimal

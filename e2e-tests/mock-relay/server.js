@@ -28,6 +28,8 @@
 //            reject bodies carrying either key (platform-exclusive).
 //   DELETE /inbox/{id}/push  + X-Read-Capability  → 200  (deregister; 200 even if none)
 //   gone / wrong-cap / locked / dropped inbox     → 404 {"error":"request rejected"}
+//   POST /group and /group/{gid}/…                → relay groups, see groups.js and
+//            docs/relay-groups-wire.md section 2 (GET /__control/groups lists them)
 //
 // PoW: difficulty defaults to 0, so the app solves counter=0 instantly and the
 // mint is effectively free — the handshake shape is preserved, the grind isn't.
@@ -69,6 +71,7 @@
 const http = require('http');
 const crypto = require('crypto');
 const L = require('./lease');
+const { createGroups } = require('./groups');
 
 // Standard base64 (matches java.util.Base64.getDecoder() the app uses to decode
 // drained blobs) and base64url (the inbox-id / cap / nonce / token alphabet).
@@ -109,6 +112,8 @@ function createMockRelay() {
   });
   const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
   const reject = (res) => json(res, 404, { error: 'request rejected' });
+  // Relay groups (docs/relay-groups-wire.md section 2) live in groups.js.
+  const G = createGroups({ inboxes, dropped, pushCounts, json, reject, readBody });
 
   const server = http.createServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
@@ -131,8 +136,9 @@ function createMockRelay() {
       let body = {};
       try { body = JSON.parse((await readBody(req)).toString() || '{}'); } catch { /* tolerate empty */ }
       switch (path.slice('/__control/'.length)) {
-        case 'reset': inboxes.clear(); tokens.clear(); dropped.clear(); pushCounts.clear(); state.difficulty = 0; state.rateLimit = false; versions.ios = null; versions.android = null; return json(res, 200, { ok: true });
+        case 'reset': G.reset(); inboxes.clear(); tokens.clear(); dropped.clear(); pushCounts.clear(); state.difficulty = 0; state.rateLimit = false; versions.ios = null; versions.android = null; return json(res, 200, { ok: true });
         case 'inboxes': return json(res, 200, { inboxes: [...inboxes.keys()], dropped: [...dropped] });
+        case 'groups': return json(res, 200, { groups: G.describe() });
         case 'pushes': return json(res, 200, { pushes: [...pushCounts.entries()].map(([inboxId, count]) => ({ inboxId, count })) });
         case 'drop': if (body.inboxId) dropped.add(body.inboxId); return json(res, 200, { ok: true, dropped: [...dropped] });
         case 'dropAll': for (const id of inboxes.keys()) dropped.add(id); return json(res, 200, { ok: true, dropped: [...dropped] });
@@ -179,6 +185,12 @@ function createMockRelay() {
       return json(res, 201, { inboxId: id, readCapability: readCap, writeCapability: writeCap, expiresAt });
     }
 
+    // --- Relay groups: POST /group and everything under /group/{gid} ---
+    if (path === '/group' || path.startsWith('/group/')) {
+      if (await G.handle(req, res, path, method, h)) return;
+      return reject(res);
+    }
+
     // --- Retrieve-ack (mirrors the real relay's POST /ack) ---
     if (path === '/ack' && method === 'POST') {
       const r = L.ack(await readBody(req), (id) => (dropped.has(id) ? undefined : inboxes.get(id)),
@@ -222,6 +234,7 @@ function createMockRelay() {
       // request must also be a NO-OP: the inbox and its caps stay untouched.
       if (method === 'DELETE' && suffix === '') {
         if (h['x-read-capability'] !== inbox.readCap) return reject(res);
+        G.onInboxDeleted(id);                                      // a bound inbox frees its group slot
         inboxes.delete(id); pushCounts.delete(id);
         return json(res, 200, { ok: true });
       }

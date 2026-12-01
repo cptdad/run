@@ -14,7 +14,7 @@ Votre coffre-fort est chiffré au repos en AES-256 via SQLCipher, sa clé dériv
 
 À chaque niveau, Rún se verrouille si elle reste inactive, s'efface après trop d'essais erronés et s'autodétruit après une longue inactivité — la sévérité dépend du niveau. Un effacement détruit les clés elles-mêmes : rien n'est récupérable.
 
-Les groupes n'existent que sur les téléphones de leurs membres — aucun compte de groupe, aucune liste de membres. Chaque message part en privé vers chaque membre : le relais voit un message atteindre plusieurs boîtes de réception, jamais qui elles sont ni un mot du contenu.
+Les discussions de groupe sont chiffrées de bout en bout. Le relais peut savoir qu'un groupe existe et quelle est sa taille, mais jamais qui en fait partie, comment il s'appelle, ni un mot de ce qui s'y dit.
 
 Pas de télémétrie. Pas de pistage. Pas de publicité. Pas de rapports de plantage. Pas de sauvegardes cloud. Par défaut, silence total : aucune notification, vous voyez vos messages en ouvrant l'appli. Vous pouvez les activer : un signal de réveil sans contenu passe alors par les serveurs push de Google (FCM), ou, sans services Google, par un distributeur UnifiedPush au choix. Il n'apprend que la survenue et l'heure — jamais l'expéditeur ni le contenu. Rún vous l'explique avant l'activation.
 
@@ -27,7 +27,7 @@ Fonctions clés :
 - Tout le trafic via Tor — IP et position masquées
 - Aucun compte, numéro ou e-mail requis
 - Échange de codes QR en personne et présentations cautionnées
-- Discussions de groupe sans compte ni liste de membres
+- Discussions de groupe illisibles pour le relais
 - Messages en mémoire seulement — jamais sur le disque
 - Coffre-fort local chiffré (SQLCipher, Argon2id, Android Keystore)
 - Trois niveaux de protection : Décent, Sécurisé, Maximum

@@ -15,6 +15,15 @@
     <string name="group_member_list_differs">⚠ medlemslisten avviker</string>
     <string name="group_delivery_not_delivered">ikke levert til %1$d</string>
     <string name="group_notice_not_delivered">Meldingen din nådde ikke %1$d av medlemmene: de kan ikke nås ennå fra denne telefonen, eller relayet avviste kopien deres. Rún beholder ingen kopi for å sende den senere.</string>
+    <string name="group_invite_introduction_note">Når du blir med, blir du introdusert, gjennom %1$s, for de medlemmene du ikke allerede har som kontakter.</string>
+    <string name="group_status_joining">Venter på at administratoren legger deg til.</string>
+    <string name="group_status_waiting_admin">Venter på telefonen til administratoren. Meldinger kan ikke sendes akkurat nå.</string>
+    <string name="group_status_removed">Du er ikke lenger med i denne gruppen.</string>
+    <string name="group_status_needs_invite">Denne telefonen er ikke lenger knyttet til gruppen. Be administratoren om en ny invitasjon.</string>
+    <plurals name="group_status_not_receiving">
+        <item quantity="one">%1$d medlem mottar ikke meldinger.</item>
+        <item quantity="other">%1$d medlemmer mottar ikke meldinger.</item>
+    </plurals>
 
     <!-- Gruppeinfo -->
     <string name="group_info_add_member">Legg til medlem</string>
@@ -27,7 +36,11 @@
     <string name="group_info_make_admin_confirm_title">Gjøre %1$s til admin?</string>
     <string name="group_info_make_admin_confirm_body">Du er ikke lenger admin. Bare admin kan legge til og fjerne medlemmer.</string>
     <string name="group_info_remove_from_group">Fjern fra gruppen</string>
+    <string name="group_info_remove_confirm_title">Fjerne %1$s fra gruppen?</string>
+    <string name="group_info_remove_confirm_body">Personen får ikke lenger gruppens meldinger. For å få personen tilbake må du invitere på nytt.</string>
+    <string name="group_info_remove_confirm_action">Fjern</string>
     <string name="group_info_add_member_precondition">Vedkommende må ha parkoblet ansikt til ansikt med alle medlemmene. Du går god for det.</string>
+    <string name="group_info_add_member_precondition_relay">Vedkommende blir introdusert for de andre medlemmene gjennom deg. Du går god for vedkommende.</string>
     <string name="group_info_add_member_empty">Ingen aktuelle kontakter – alle du har parkoblet med, er allerede i gruppen.</string>
     <string name="group_info_leave_confirm_title_android">Forlate %1$s?</string>
     <string name="group_info_leave_confirm_title_ios">Forlat gruppen</string>
@@ -42,11 +55,13 @@
     <string name="group_info_choose_admin_subtitle_ios">Velg hvem som skal bli ny administrator. Vedkommende kan legge til og fjerne medlemmer etter at du har forlatt gruppen.</string>
     <string name="group_info_transfer_failed_title">Kunne ikke overføre administratorrollen</string>
     <string name="group_info_transfer_failed_message">Ingenting ble endret – du er fortsatt administrator, så gruppen kan fortsatt styres. Prøv igjen.</string>
+    <string name="group_info_transfer_pending_title">Overføringen av administratorrollen er ikke fullført</string>
+    <string name="group_info_transfer_pending_message">Overføringen av administratorrollen har ikke gått gjennom ennå. Sjekk tilkoblingen og prøv igjen.</string>
 
     <!-- Opprett gruppe -->
     <string name="create_group_title">Ny gruppe</string>
     <string name="create_group_name_placeholder">Gruppenavn</string>
-    <string name="create_group_precondition">Alle i en gruppe må ha parkoblet ansikt til ansikt med alle andre. Du går god for det når du oppretter gruppen.</string>
+    <string name="create_group_precondition">Alle du inviterer, blir introdusert for de andre medlemmene gjennom deg. Du går god for dem.</string>
     <string name="create_group_failed">Kunne ikke opprette gruppen. Sjekk forbindelsen og prøv igjen.</string>
     <string name="create_group_creating">Oppretter…</string>
     <string name="create_group_select_members">Velg medlemmer</string>

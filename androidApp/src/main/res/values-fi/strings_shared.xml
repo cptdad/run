@@ -20,7 +20,7 @@
     <string name="about_referrals_title">Taatut esittelyt</string>
     <string name="about_referrals_body">Rún ei tarjoa hakemistoa siitä, kuka sitä käyttää. Sen sijaan joku, johon jo luotat, voi esitellä sinut jollekulle, johon hän luottaa — ja sinä päätät, hyväksytkö. Luottamus kulkee ihmiseltä ihmiselle, ei koskaan palvelimen kautta.</string>
     <string name="about_groups_title">Ryhmäkeskustelut</string>
-    <string name="about_groups_body">Ryhmä elää vain jäsentensä puhelimissa — ei ryhmätiliä, ei jäsenluetteloa, ei mitään takavarikoitavaa välityspalvelimella. Jokainen viesti lähetetään erikseen jokaiselle jäsenelle, joten välityspalvelin ei koskaan saa tietää ryhmän nimeä, keitä siinä on, eikä sanaakaan puheesta. Se kyllä näkee yhden viestin menevän useaan postilaatikkoon kerralla — sen verran, että ryhmän olemassaolo ja tavoitettujen määrä paljastuvat, ei koskaan keiden.</string>
+    <string name="about_groups_body">Ryhmän jäsenluettelo ja jokainen viesti salataan jäsenten puhelimissa. Välityspalvelin tuntee ryhmän vain satunnaisena numerona ja yhtenä postilaatikkona jäsentä kohden, jotta se voi välittää jokaisen viestin eteenpäin. Se näkee, että ryhmä on olemassa, montako postilaatikkoa siinä on ja milloin viesti lähetetään — ei koskaan ryhmän nimeä, keitä siinä on, eikä sanaakaan puheesta. Näet jokaisen jäsenen sillä nimellä, joka hänellä on omissa kontakteissasi; jäsen, jota et ole vielä tavannut, näkyy ylläpitäjän hänestä käyttämällä nimellä tai numeroituna jäsenenä. Ennen tätä versiota luodut ryhmät toimivat kuten ennenkin: jokainen viesti lähetetään erikseen jokaiselle jäsenelle.</string>
     <string name="about_vanish_title">Viestit katoavat</string>
     <string name="about_vanish_body">Tämä on ”palaa luettaessa”: viestit elävät vain muistissa, eivät koskaan levyllä. Sulje sovellus tai poistu keskustelusta, ja ne ovat lopullisesti poissa.</string>
     <string name="about_quiet_title">Hiljainen oletuksena</string>
@@ -89,6 +89,12 @@
     <string name="group_notice_left">%1$s poistui ryhmästä</string>
     <string name="group_notice_removed">%1$s poistettiin ryhmästä</string>
     <string name="group_notice_member_fallback">Jäsen</string>
+    <string name="group_notice_send_not_delivered">Lähettämääsi viestiä ei toimitettu.</string>
+    <string name="group_member_unnamed">Jäsen %1$d</string>
+    <string name="group_member_you">Sinä</string>
+    <string name="group_notice_joined">%1$s liittyi ryhmään.</string>
+    <string name="group_notice_new_admin">%1$s on nyt ylläpitäjä.</string>
+    <string name="group_notice_new_admin_you">Olet nyt ylläpitäjä.</string>
     <string name="menu_terms_contact">Ehdot ja yhteystiedot</string>
     <string name="terms_contact_report_line">Ilmoita väärinkäytöstä tai loukkaavasta sisällöstä</string>
     <string name="terms_contact_enforcement">Ilmoituksiin reagoidaan 24 tunnin kuluessa: loukkaava sisältö poistetaan ja väärinkäyttäjät suljetaan pois.</string>

@@ -41,8 +41,8 @@
 // accessibility-merging is configured.
 import { Ids, byId } from '../helpers/AccessibilityIds'
 import { enterPinRaw, waitForPinScreen, completePinSetupRaw, dismissPushPromptRaw, tapUntilGone } from '../helpers/PinHelper'
-import { resetApp, relaunchApp } from '../helpers/AppReset'
-import { currentVersion, higherThanCurrent, lowerThanCurrent } from '../helpers/AppVersion'
+import { resetApp, relaunchApp, resetAppWithArgs } from '../helpers/AppReset'
+import { currentVersion, higherThanCurrent, higherMajorThanCurrent, lowerThanCurrent } from '../helpers/AppVersion'
 import { appLanguageTag } from '../helpers/AppLocale'
 import { nudgeMessageNeedle } from '../helpers/l10nNeedles'
 import * as MockRelay from '../helpers/MockRelay'
@@ -158,6 +158,94 @@ describe('Update-available nudge', () => {
         await MockRelay.clearVersions()
         await resetApp()
         await expectNoDialogAfterUnlock()
+    })
+
+    it('FORCED: a higher MAJOR shows a one-button modal that back, an outside tap and a relaunch cannot get rid of', async function () {
+        this.timeout(480_000)
+        // Owner decision 2026-11-28: major bump => `update_nudge_dialog` holding
+        // ONLY `update_required_button` (no Later, no optional store button),
+        // no dismiss path, back again on every contact-list appearance. Raw
+        // unlock primitives only — the guard-free ones — and NEVER the
+        // auto-dismiss helpers (they throw on this modal by design).
+        await advertise(higherMajorThanCurrent())
+        await resetApp()
+        await waitForPinScreen()
+        await completePinSetupRaw(PIN)
+        await dismissPushPromptRaw()
+
+        const dialog = await $(byId(Ids.updateNudgeDialog))
+        // What marks the forced modal. iOS: the App Store button. Android: this emulator
+        // build was not installed from Google Play, so it gets the BUTTONLESS variant
+        // (owner decision 2026-11-30: a Play button that does nothing is a dead end) —
+        // known by its message, which says to install from where the app came from.
+        // The Play-install variant with its button is the next case.
+        const markerId = browser.isAndroid ? Ids.updateRequiredNoStoreMessage : Ids.updateRequiredButton
+        const requiredButton = await $(byId(markerId))
+        await dialog.waitForDisplayed({ timeout: 60_000 })
+        await requiredButton.waitForDisplayed({ timeout: 10_000 })
+        if (browser.isAndroid) {
+            expect(await (await $(byId(Ids.updateRequiredButton))).isExisting()).toBe(false)
+            // The dialog draws its message in capitals.
+            expect((await requiredButton.getText()).toLowerCase()).toContain('from where you got')
+        }
+        expect(await (await $(byId(Ids.updateNudgeLaterButton))).isExisting()).toBe(false)
+        expect(await (await $(byId(Ids.updateNudgeStoreButton))).isExisting()).toBe(false)
+
+        // System back (Android only — iOS has no back key).
+        if (browser.isAndroid) {
+            await browser.back()
+            await browser.pause(1_500)
+            expect(await dialog.isExisting()).toBe(true)
+        }
+
+        // Outside tap near the top-left corner, well clear of the centred card.
+        await driver.action('pointer')
+            .move({ x: 10, y: 120 })
+            .down()
+            .pause(100)
+            .up()
+            .perform()
+        await browser.pause(1_500)
+        expect(await dialog.isExisting()).toBe(true)
+        expect(await requiredButton.isExisting()).toBe(true)
+
+        // Relaunch (vault preserved): it must come back — nothing is throttled
+        // or persisted for the forced variant.
+        await relaunchApp()
+        await waitForPinScreen()
+        await enterPinRaw(PIN)
+        await (await $(byId(Ids.updateNudgeDialog))).waitForDisplayed({ timeout: 90_000 })
+        await (await $(byId(markerId))).waitForDisplayed({ timeout: 10_000 })
+        expect(await (await $(byId(Ids.updateNudgeLaterButton))).isExisting()).toBe(false)
+    })
+
+    it('FORCED on a Google Play install (Android): the one store button is there', async function () {
+        if (!browser.isAndroid) return this.skip()
+        this.timeout(360_000)
+        await advertise(higherMajorThanCurrent())
+        await resetAppWithArgs({ forceStoreInstall: true })
+        await waitForPinScreen()
+        await completePinSetupRaw(PIN)
+        await dismissPushPromptRaw()
+        await (await $(byId(Ids.updateNudgeDialog))).waitForDisplayed({ timeout: 60_000 })
+        await (await $(byId(Ids.updateRequiredButton))).waitForDisplayed({ timeout: 10_000 })
+        expect(await (await $(byId(Ids.updateRequiredNoStoreMessage))).isExisting()).toBe(false)
+        expect(await (await $(byId(Ids.updateNudgeLaterButton))).isExisting()).toBe(false)
+        expect(await (await $(byId(Ids.updateNudgeStoreButton))).isExisting()).toBe(false)
+    })
+
+    it('a higher MINOR keeps the optional nudge (Later present, no required button)', async function () {
+        this.timeout(360_000)
+        // MAJOR equal, MINOR higher: today's dismissible nudge, unchanged.
+        const v = currentVersion().split('.')
+        await advertise(`${v[0]}.${parseInt(v[1], 10) + 1}.0`)
+        await resetApp()
+        await waitForPinScreen()
+        await completePinSetupRaw(PIN)
+        await dismissPushPromptRaw()
+        await (await $(byId(Ids.updateNudgeDialog))).waitForDisplayed({ timeout: 30_000 })
+        expect(await (await $(byId(Ids.updateRequiredButton))).isExisting()).toBe(false)
+        await tapUntilGone(Ids.updateNudgeLaterButton, Ids.updateNudgeDialog)
     })
 
     for (const malformed of ['v9.9.9', '9.9', '9.9.9.9']) {

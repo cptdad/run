@@ -67,10 +67,34 @@ fun createSessionManagers(
     }
     val groupManager = GroupManager(vault, gatedProvider)
     groupManager.groupBackfillLauncher = groupBackfillLauncher
+    // Relay groups (v2): ONE GroupV2Manager per session, behind the same gated
+    // provider (its host mints / sends through it and its relay transport resolves
+    // the CURRENT MessageManager per request, so a Tor rebuild and the move freeze
+    // apply to it exactly as to every v1 path). GroupManager stays the one entry
+    // point and routes each group id to v1 or v2. Its background work (resume, admin
+    // duties, post-move rotation) runs on the platform launcher, never inside the v1
+    // control sweep; at unlock the prune + row sync + invite refresh go there too,
+    // off the caller's thread.
+    val relayHttp = SessionGroupRelayHttp(vault, gatedProvider)
+    val relayApi = RelayGroupApi(relayHttp) { relayHttp.baseUrl() }
+    val relayGroups = GroupV2Manager(vault, relayApi, MessageManagerGroupV2Host(vault, gatedProvider))
+    groupManager.attachRelayGroups(relayGroups, relayApi, relayHttp) { relayHttp.baseUrl() }
+    groupManager.relayGroupWorkLauncher = groupBackfillLauncher
+    groupBackfillLauncher { groupManager.relayGroupsAtUnlock() }
     val maximumShield = maximumLevelProbe?.let { MaximumShield(vault, it) }
     val referralManager = ReferralManager(vault, gatedProvider)
     groupManager.onReferralControl = { sender, kind, body ->
         referralManager.handleControl(sender, kind, body)
+    }
+    // Relay-group names and introductions (contract revision 5, docs/relay-groups-wire.md 6): the
+    // group side answers the referral manager's questions about a group offer and links a finished
+    // introduction; the referral side starts the admin's group introductions and supplies the offer
+    // aliases a member is named by. Neither calls the other under its own lock.
+    referralManager.groupIntroductions = relayGroups
+    relayGroups.introductions = object : GroupV2Introductions {
+        override fun start(groupId: String, contactA: String, pubA: ByteArray, contactB: String, pubB: ByteArray): GroupV2IntroStart =
+            referralManager.startGroupReferral(groupId, contactA, pubA, contactB, pubB)
+        override fun offerAlias(groupId: String, pub: ByteArray): String? = referralManager.groupOfferAlias(groupId, pub)
     }
     // Second bridge, same reason as the first: the referral handshake's TTL GC and
     // its two bounded redrive obligations (an accept whose delivery was never
@@ -87,6 +111,10 @@ fun createSessionManagers(
     // again). Order is irrelevant — they share no state.
     groupManager.onControlSweep = {
         referralManager.runMaintenance()
+        // Contract 6.4: held group introduction offers are dropped or accepted without asking. An
+        // accept mints an inbox pair with proof of work (minutes on a slow circuit), so the pass runs
+        // on the background launcher, never inside this sweep (single-flight inside the manager).
+        groupBackfillLauncher { referralManager.runGroupOfferPass() }
         groupManager.pruneExpiredScreenshotNotices()
         // Invite rate-window rows whose stamps have all aged out (the referral
         // offer twin is pruned inside runMaintenance above).

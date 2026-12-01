@@ -20,7 +20,7 @@
     <string name="about_referrals_title">Verbürgte Vorstellungen</string>
     <string name="about_referrals_body">Es gibt kein Verzeichnis, wer bei Rún ist. Stattdessen kann jemand, dem du bereits vertraust, dich jemandem vorstellen, dem er vertraut — und du entscheidest, ob du annimmst. Vertrauen wandert von Mensch zu Mensch, nie über einen Server.</string>
     <string name="about_groups_title">Gruppenchats</string>
-    <string name="about_groups_body">Eine Gruppe lebt nur auf den Telefonen ihrer Mitglieder — kein Gruppenkonto, keine Mitgliederliste, nichts auf dem Relay, das man beschlagnahmen könnte. Jede Nachricht geht einzeln an jedes Mitglied, deshalb erfährt das Relay weder den Namen der Gruppe noch wer dabei ist oder ein Wort des Gesagten. Es sieht nur, dass eine Nachricht an mehrere Postfächer zugleich geht — genug, um zu erkennen, dass eine Gruppe existiert und wie viele sie erreicht hat, nie aber wen.</string>
+    <string name="about_groups_body">Die Mitgliederliste einer Gruppe und jede Nachricht werden auf den Telefonen der Mitglieder verschlüsselt. Das Relay kennt die Gruppe nur als zufällige Nummer mit einem Postfach pro Mitglied, damit es jede Nachricht weitergeben kann. Es sieht, dass die Gruppe existiert, wie viele Postfächer sie hat und wann eine Nachricht gesendet wird — nie aber den Namen der Gruppe, wer dabei ist oder ein Wort des Gesagten. Du siehst jedes Mitglied unter dem Namen aus deinen eigenen Kontakten; wen du noch nicht kennst, siehst du unter dem Namen, den der Admin für die Person verwendet, oder als nummeriertes Mitglied. Gruppen, die vor dieser Version erstellt wurden, funktionieren weiter wie bisher: Jede Nachricht geht einzeln an jedes Mitglied.</string>
     <string name="about_vanish_title">Nachrichten verschwinden</string>
     <string name="about_vanish_body">Das ist „Nach dem Lesen verbrannt“: Nachrichten leben allein im Arbeitsspeicher, nie auf dem Datenträger. Schließe die App oder verlasse einen Chat, und sie sind für immer weg.</string>
     <string name="about_quiet_title">Standardmäßig still</string>
@@ -89,6 +89,12 @@
     <string name="group_notice_left">%1$s hat die Gruppe verlassen</string>
     <string name="group_notice_removed">%1$s wurde aus der Gruppe entfernt</string>
     <string name="group_notice_member_fallback">Ein Mitglied</string>
+    <string name="group_notice_send_not_delivered">Eine Nachricht, die du gesendet hast, wurde nicht zugestellt.</string>
+    <string name="group_member_unnamed">Mitglied %1$d</string>
+    <string name="group_member_you">Du</string>
+    <string name="group_notice_joined">%1$s ist der Gruppe beigetreten.</string>
+    <string name="group_notice_new_admin">%1$s ist jetzt Admin.</string>
+    <string name="group_notice_new_admin_you">Du bist jetzt Admin.</string>
     <string name="menu_terms_contact">Bedingungen &amp; Kontakt</string>
     <string name="terms_contact_report_line">Anstößige Inhalte oder Missbrauch melden</string>
     <string name="terms_contact_enforcement">Meldungen werden innerhalb von 24 Stunden bearbeitet: Anstößige Inhalte werden entfernt und missbräuchliche Nutzer werden gesperrt.</string>

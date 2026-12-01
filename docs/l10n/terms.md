@@ -251,6 +251,28 @@ AddContactView.swift). Hard rules in every locale:
 | Older pairing (label) | Older pairing |
 | How to pair again | How to pair again |
 
+### Relay-group sweep (2026-11-28)
+
+`group_nickname_*`, `group_invite_nickname_hint`, `group_status_*`,
+`group_notice_joined` / `_new_admin` / `_send_not_delivered`,
+`group_info_transfer_pending_*`, `about_groups_body`. Hard rules in every locale:
+
+- "admin" reuses the noun already in `group_info_admin_badge` /
+  `group_info_choose_admin_title` (sv/de/fr/da *admin*, nb/es *administrator(en)* /
+  *administrador*, fi *ylläpitäjä*, ar *المشرف*, fa *مدیر*, so *maamule(-ha)*,
+  ru/mk *администратор*). "Hand-off" reuses the noun of
+  `group_info_transfer_failed_title` (sv *överlämning*, de *Übergabe*, fr
+  *transfert*, es *cesión*, nb *overføring*, da *overdragelse*, fi *siirto*, ar
+  *تسليم*, fa *واگذاری*, so *wareejin*, ru/mk *передача* / *пренесување*).
+- `%1$s` in the two notices is a member's chosen name of unknown gender: use a
+  gender-neutral construction (ru *%1$s теперь в группе*, ar *%1$s الآن في
+  المجموعة* / *المشرف الآن: %1$s*, es *Ahora %1$s administra el grupo*, so
+  *Maamulaha cusub waa %1$s*). It can be the user's own name.
+- "lost its place in the group" = no longer attached/linked to the group: render
+  it as such (sv *inte längre kopplad till*, de *gehört nicht mehr zur*, fr *n'est
+  plus rattaché au*, ru *больше не привязан к*), not as a literal "lost its place".
+- "Your name in this group" (label + hint) is byte-identical in both keys.
+
 ## sv — Swedish
 
 | concept | rendering |

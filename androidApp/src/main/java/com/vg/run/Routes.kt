@@ -25,11 +25,9 @@ internal object Routes {
     const val CHANGE_PIN = "change_pin"
     const val ADD_CONTACT = "add_contact"
     const val GROUP = "group/{groupId}"
-    const val GROUP_INFO = "group_info/{groupId}"
     const val CONVERSATION = "conversation/{contactId}"
 
     fun group(id: String) = "group/$id"
-    fun groupInfo(id: String) = "group_info/$id"
     fun conversation(id: String) = "conversation/$id"
 }
 

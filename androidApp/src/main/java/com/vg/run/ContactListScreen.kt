@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -92,6 +93,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import kotlin.math.absoluteValue
 import com.vg.run.ui.theme.RunError
 import com.vg.run.ui.theme.RunSurfaceAlt
+import com.vg.run.ui.theme.RuneAsh
 import com.vg.run.ui.theme.RuneDanger
 import com.vg.run.ui.theme.RuneGold
 import com.vg.run.ui.theme.RuneParchment
@@ -136,6 +138,9 @@ fun ContactListScreen(
     // In-app update nudge — same deferral
     // pattern as the push prompt, see the gating `if` below.
     val showUpdateNudge by viewModel.showUpdateNudge.collectAsState()
+    // FORCED update modal (higher relay MAJOR): outranks every other dialog on this
+    // screen — the gates below read it, and its dialog is composed last.
+    val updateRequired by viewModel.updateRequired.collectAsState()
     // In-app store-review nudge (ReviewPromptPolicy.kt, commonMain) — a
     // one-shot per-session signal, not a dialog; see the LaunchedEffect below.
     val requestReviewFlow by viewModel.requestReviewFlow.collectAsState()
@@ -745,7 +750,7 @@ fun ContactListScreen(
                         }
                         items(
                             groupInviteRows(pendingConsent, deferredInviteIds, groupInvite, groupInviteBusy),
-                            key = { "group_invite_" + it.groupId },
+                            key = { "group_invite_" + it.inviteKey },
                         ) { inv ->
                             GroupInviteRow(invite = inv, onClick = { groupInvite = inv })
                         }
@@ -758,7 +763,11 @@ fun ContactListScreen(
                                     viewModel.markGroupRead(group.groupId)
                                     onGroupTapped(group.groupId)
                                 },
-                                onLongClick = { dialog = ContactListDialog.LeaveGroup(group) },
+                                onLongClick = {
+                                    viewModel.relayGroupLeaveFacts(group.groupId) { must, relay ->
+                                        dialog = ContactListDialog.LeaveGroup(group, must, relay)
+                                    }
+                                },
                             )
                         }
                         items(contacts, key = { it.contactId }) { contact ->
@@ -1174,7 +1183,7 @@ fun ContactListScreen(
         // per vault — see PushPromptOnboarding.kt). Neither button is
         // destructive, so "Yes" (affirmative) takes the safe reflex-tap slot
         // per RuneDialog.kt's ordering rule, "No" the secondary slot.
-        if (showPushPrompt) {
+        if (showPushPrompt && !updateRequired) {
             PushPromptDialog(
                 onYes = {
                     viewModel.dismissPushPrompt()
@@ -1196,7 +1205,7 @@ fun ContactListScreen(
         // so — unlike the push prompt above — the SAFE reflex-tap slot is
         // "Later", not the store button.
         val nudgeVersion = showUpdateNudge
-        if (nudgeVersion != null && !showPushPrompt) {
+        if (nudgeVersion != null && !showPushPrompt && !updateRequired) {
             UpdateNudgeDialog(
                 isPlayInstall = viewModel.isPlayInstall,
                 onLater = { viewModel.dismissUpdateNudge() },
@@ -1220,8 +1229,8 @@ fun ContactListScreen(
         // custom dialog, never a browser fallback. We only ever cared that the
         // request was MADE, already latched by markReviewPromptShown before this
         // fired; the OS alone decides whether its sheet renders.
-        LaunchedEffect(requestReviewFlow) {
-            if (requestReviewFlow) {
+        LaunchedEffect(requestReviewFlow, updateRequired) {
+            if (requestReviewFlow && !updateRequired) {
                 viewModel.consumeRequestReviewFlow()
                 try {
                     val activity = context.findActivity()
@@ -1265,11 +1274,11 @@ fun ContactListScreen(
         // startReferral returned null for at least one recipient (no transport
         // / invalid pairing) — the picker has already closed, so this is a
         // standalone dismissible alert rather than inline picker content.
-        introduceError?.let { msg ->
+        introduceError?.takeIf { !updateRequired }?.let { msg ->
             IntroduceErrorDialog(message = msg, onDismiss = { introduceError = null })
         }
 
-        referralOffer?.let { offer ->
+        referralOffer?.takeIf { !updateRequired }?.let { offer ->
             // Back press / tap-outside mean "Later": close WITHOUT deciding; the offer
             // stays pending and the list shows it as a row. Ignored while an accept
             // is in flight, like the Later button.
@@ -1279,11 +1288,17 @@ fun ContactListScreen(
                     viewModel.deferReferralOffer(offer.introId)
                 }
             }
+            val offerGroupName = if (offer.groupId != null) offer.groupName else null
             RuneDialog(
                 onDismissRequest = deferOffer,
                 testTag = "referral_offer_dialog",
                 title = stringResource(R.string.referral_offer_title),
-                message = stringResource(R.string.referral_offer_message, offer.introducerAlias, offer.peerAlias),
+                message = if (offerGroupName != null) {
+                    // Group introduction (contract 6.4): names the group; its name is peer-supplied.
+                    stringResource(R.string.referral_offer_message_group, offer.introducerAlias, offer.peerAlias, bidiIsolate(offerGroupName))
+                } else {
+                    stringResource(R.string.referral_offer_message, offer.introducerAlias, offer.peerAlias)
+                },
                 actions = listOf(
                     RuneDialogAction(
                     label = when {
@@ -1338,7 +1353,7 @@ fun ContactListScreen(
         // consent gate above — no fancy queueing between the two, just don't
         // show both at once: the offer dialog demands a decision, this one is
         // purely informational and can wait a beat.
-        if (referralOffer == null && dialog != ContactListDialog.DebugMode) {
+        if (referralOffer == null && dialog != ContactListDialog.DebugMode && !updateRequired) {
             referralRelayEvents.firstOrNull()?.let { event ->
                 val title = if (event.complete) {
                     stringResource(R.string.referral_relayed_complete_title)
@@ -1369,7 +1384,7 @@ fun ContactListScreen(
         // GROUP-1 consent gate: join a group only on explicit accept. Joining
         // discloses our group tag to the members, so it
         // must be the user's decision — never automatic.
-        groupInvite?.let { inv ->
+        groupInvite?.takeIf { !updateRequired }?.let { inv ->
             // Warn loudly when a DIFFERENT contact than this
             // group's original admin is inviting you (a re-invite eclipse).
             // Bidi-isolate the peer-supplied group name at the
@@ -1390,10 +1405,12 @@ fun ContactListScreen(
             // a join is in flight, like the Later button).
             // RuneDialog exposes testTags as resource-ids, so the buttons carry ids
             // now (e2e previously matched these by their "Join"/"Decline" text).
+            // Relay group (v2): nobody picks a name; the dialog says joining is an introduction
+            // to the members who are not contacts (contract 6).
             val deferInvite = {
                 if (!groupInviteBusy) {
                     groupInvite = null
-                    viewModel.deferGroupInvite(inv.groupId)
+                    viewModel.deferGroupInvite(inv.inviteKey)
                 }
             }
             RuneDialog(
@@ -1401,6 +1418,16 @@ fun ContactListScreen(
                 testTag = "group_invite_dialog",
                 title = stringResource(R.string.contact_list_group_invite_title),
                 message = body,
+                content = if (inv.isRelayGroup) {
+                    {
+                        Text(
+                            text = stringResource(R.string.group_invite_introduction_note, inv.inviterAlias),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RuneAsh,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else null,
                 actions = listOf(
                     RuneDialogAction(
                         label = if (groupInviteBusy) stringResource(R.string.contact_list_group_invite_joining) else stringResource(R.string.contact_list_group_invite_join),
@@ -1408,10 +1435,15 @@ fun ContactListScreen(
                         testTag = "group_invite_join",
                         onClick = {
                             val id = inv.groupId
+                            val inviterId = inv.inviterContactId
+                            val isRelay = inv.isRelayGroup
                             groupInvite = null
                             groupInviteBusy = true
                             // Accept on viewModelScope (survives the screen going away).
-                            viewModel.runGroupOpInBackground(op = { viewModel.groupManager?.acceptInvite(id) }) {
+                            viewModel.runGroupOpInBackground(op = {
+                                if (isRelay) viewModel.groupManager?.acceptRelayGroupInvite(id, inviterId)
+                                else viewModel.groupManager?.acceptInvite(id)
+                            }) {
                                 groupInviteBusy = false
                                 viewModel.refreshContactList()
                                 // Joining replays the activity notices parked while this
@@ -1429,6 +1461,9 @@ fun ContactListScreen(
                     ) { deferInvite() }.copy(enabled = !groupInviteBusy),
                     runeSecondary(stringResource(R.string.common_decline), testTag = "group_invite_decline") {
                         val id = inv.groupId
+                        // The tapped card only: another contact's invitation to the same
+                        // group stays (it may be the valid one).
+                        val inviterId = inv.inviterContactId.ifEmpty { null }
                         groupInvite = null
                         groupInviteBusy = true
                         // Mirrors the accept branch above: declineInvite now persists a
@@ -1436,7 +1471,7 @@ fun ContactListScreen(
                         // main thread. groupInviteBusy (reset in onDone) keeps the consent
                         // refresh above from re-presenting this same invite while the
                         // tombstone write is still in flight.
-                        viewModel.runGroupOpInBackground(op = { viewModel.groupManager?.declineInvite(id) }) {
+                        viewModel.runGroupOpInBackground(op = { viewModel.groupManager?.declineInvite(id, inviterId) }) {
                             groupInviteBusy = false
                         }
                     },
@@ -1497,9 +1532,12 @@ fun ContactListScreen(
         // anything already sent — and a member who has not yet read our texts
         // drops them on arrival once the leave notice removed us from their
         // roster, hence the unread warning paragraph.
-        (dialog as? ContactListDialog.LeaveGroup)?.g?.let { g ->
+        (dialog as? ContactListDialog.LeaveGroup)?.let { leave ->
+            val g = leave.g
             LeaveGroupDialog(
                 g = g,
+                mustHandOff = leave.mustHandOff,
+                relay = leave.relay,
                 onDismiss = { dialog = null },
                 onConfirm = {
                     val gid = g.groupId
@@ -1565,6 +1603,19 @@ fun ContactListScreen(
                     dialog = null
                     viewModel.saveContactMnemonicInBackground(c.contactId, "") { viewModel.refreshContactList() }
                 },
+            )
+        }
+
+        // FORCED update modal — composed LAST among the dialogs and every
+        // other dialog that can appear on its own is gated on !updateRequired
+        // above, so nothing covers it. One store button (none on an install that
+        // did not come from Google Play), no dismiss path (RuneDialog with a null
+        // onDismissRequest swallows back + outside tap).
+        // Shown again whenever this screen composes while the condition holds.
+        if (updateRequired) {
+            UpdateRequiredDialog(
+                isPlayInstall = viewModel.isPlayInstall,
+                onOpenStore = { viewModel.openPlayStoreForUpdate() },
             )
         }
 
@@ -1656,7 +1707,8 @@ private sealed interface ContactListDialog {
     data class EditMemory(val c: ContactListItem) : ContactListDialog
     /** The introduce (referral) recipient picker. */
     data class Introduce(val from: ContactListItem) : ContactListDialog
-    data class LeaveGroup(val g: GroupRecord) : ContactListDialog
+    /** [mustHandOff]: a relay group's admin with other members is steered to the hand-off (same as iOS). */
+    data class LeaveGroup(val g: GroupRecord, val mustHandOff: Boolean = false, val relay: Boolean = false) : ContactListDialog
     data object ReportBug : ContactListDialog
     data object DebugMode : ContactListDialog
     data object About : ContactListDialog
@@ -1829,7 +1881,7 @@ private fun DeleteContactDialog(c: ContactListItem, onDismiss: () -> Unit, onCon
 
 /** Leave-group confirmation (in-tree scrim; see the call site for the copy rationale). */
 @Composable
-private fun LeaveGroupDialog(g: GroupRecord, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+private fun LeaveGroupDialog(g: GroupRecord, mustHandOff: Boolean, relay: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     RuneScrimOverlay(
         onDismiss = onDismiss,
         testTag = "leave_group_alert",
@@ -1837,24 +1889,41 @@ private fun LeaveGroupDialog(g: GroupRecord, onDismiss: () -> Unit, onConfirm: (
         RuneCardBody {
             RuneDialogTitle(stringResource(R.string.group_info_leave_confirm_title_android, g.name))
             RuneDialogMessage(
-                (if (g.isAdmin)
+                if (mustHandOff)
+                    // A relay group cannot be left by its admin while it has other members:
+                    // steer to the hand-off in the group's info screen, as iOS does.
+                    stringResource(R.string.contact_list_leave_group_admin_message_ios)
+                else (if (g.isAdmin)
                     stringResource(R.string.contact_list_leave_group_admin_message_android)
                 else
                     stringResource(R.string.group_info_leave_confirm_message))
-                    + "\n\n" + stringResource(R.string.group_info_leave_unread_warning)
-                    + "\n\n" + stringResource(R.string.group_info_leave_kept_note)
+                    // Both paragraphs are false for a relay group (posts sent before leaving
+                    // stay shown; nothing about the group is kept), so only old-style groups get them.
+                    + (if (relay) "" else
+                        "\n\n" + stringResource(R.string.group_info_leave_unread_warning)
+                            + "\n\n" + stringResource(R.string.group_info_leave_kept_note))
             )
         }
-        // Destructive LAST (safety rule, RuneDialog.kt).
-        RuneActionRow(listOf(
-            runeSecondary(stringResource(R.string.common_cancel), onClick = onDismiss),
-            RuneDialogAction(
-                label = stringResource(R.string.group_info_leave_confirm_action),
-                color = RuneDanger,
-                testTag = "leave_group_confirm_button",
-                onClick = onConfirm,
-            ),
-        ))
+        if (mustHandOff) {
+            RuneActionRow(listOf(
+                RuneDialogAction(
+                    label = stringResource(R.string.common_ok),
+                    testTag = "leave_group_handoff_ok",
+                    onClick = onDismiss,
+                ),
+            ))
+        } else {
+            // Destructive LAST (safety rule, RuneDialog.kt).
+            RuneActionRow(listOf(
+                runeSecondary(stringResource(R.string.common_cancel), onClick = onDismiss),
+                RuneDialogAction(
+                    label = stringResource(R.string.group_info_leave_confirm_action),
+                    color = RuneDanger,
+                    testTag = "leave_group_confirm_button",
+                    onClick = onConfirm,
+                ),
+            ))
+        }
     }
 }
 
@@ -2767,6 +2836,41 @@ private fun UpdateNudgeDialog(isPlayInstall: Boolean, onLater: () -> Unit, onOpe
                     onClick = onLater,
                 ),
             )
+        },
+        testTag = "update_nudge_dialog",
+    )
+}
+
+/**
+ * FORCED update modal: title + message, no "Later", no dismiss path.
+ *
+ * On a Google Play install: ONE store button. On any other install (F-Droid, a
+ * sideloaded APK — [RunViewModel.isPlayInstall] false) the Play button would do
+ * nothing, and a forced modal with a dead button is a dead end that looks like a
+ * way out. So there is no button there, and the text says to install the new
+ * version from where the app came from (owner decision 2026-11-30). The message
+ * of that variant carries its own tag so a test can tell the forced modal is up
+ * without the button.
+ */
+@Composable
+private fun UpdateRequiredDialog(isPlayInstall: Boolean, onOpenStore: () -> Unit) {
+    RuneDialog(
+        onDismissRequest = null,
+        title = stringResource(R.string.nudge_required_title),
+        message = stringResource(
+            if (isPlayInstall) R.string.nudge_required_message else R.string.nudge_required_message_no_store
+        ),
+        messageTestTag = if (isPlayInstall) "update_nudge_message" else "update_required_no_store_message",
+        actions = if (isPlayInstall) {
+            listOf(
+                RuneDialogAction(
+                    label = stringResource(R.string.nudge_open_play_store),
+                    testTag = "update_required_button",
+                    onClick = onOpenStore,
+                ),
+            )
+        } else {
+            emptyList()
         },
         testTag = "update_nudge_dialog",
     )

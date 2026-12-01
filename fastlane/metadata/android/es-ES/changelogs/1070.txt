@@ -1,0 +1,4 @@
+• Los chats de grupo se han reconstruido y son mucho más fiables: un mensaje se envía una sola vez y llega a todos los miembros.
+• Al unirte a un grupo, se te presenta a los miembros que aún no conoces y pasáis a ser contactos.
+• Ahora se pide confirmación antes de quitar a un miembro.
+• Todo el mundo necesita esta versión: las versiones anteriores te pedirán que actualices.

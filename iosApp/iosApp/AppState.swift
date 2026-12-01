@@ -1576,6 +1576,13 @@ final class AppState: ObservableObject {
     // parity with Android's RunViewModel.showUpdateNudge.
     @Published var showUpdateNudge: String? = nil
 
+    // FORCED update modal (owner decision 2026-11-28): true when the relay
+    // advertises a higher MAJOR than this build (classifyUpdate in
+    // UpdateCheck.kt). No throttle, no vault write, no dismiss action; rendered
+    // by ContactListView above every other dialog. Parity with Android's
+    // RunViewModel.updateRequired. A bare Bool — no relay-chosen text is held.
+    @Published var updateRequired = false
+
     // Introducer-side "your intro got relayed" info modal: fed by
     // ReferralManager.onIntroRelayed (commonMain), fired whenever an
     // introducee's accept lands on this device (the introducer) and gets
@@ -2457,6 +2464,7 @@ final class AppState: ObservableObject {
         // commonMain). The vault's own copy is erased/re-arms with the vault; this
         // is only the in-RAM mirror.
         showUpdateNudge = nil
+        updateRequired = false
         // "Later" group-invite ids: a new session presents each pending invite once again.
         deferredGroupInviteIds = []
         deferredReferralOfferIds = []
@@ -3508,6 +3516,22 @@ final class AppState: ObservableObject {
                 if let ctlPending, ctlPending > 0 { gotAny = true; break }
                 if let grpPending, grpPending > 0 { gotAny = true; break }
             }
+            // Relay groups (v2): a relay-group text wakes the phone through the group's
+            // DELIVERY inbox, which belongs to no contact — the per-contact peeks above never
+            // see it, so a wake caused only by a relay-group message would show no banner.
+            // One call covers every delivery inbox (never drains a message a screen has to
+            // show; never-shown contact tags / asks may be taken off first). Runs AFTER the
+            // per-contact checks so a slow answer cannot eat their budget; skipped when
+            // something already arrived or the wake budget is spent. nil/0 = nothing.
+            if !gotAny && Date() < deadline {
+                // Contact tags / asks (never shown) are taken off before counting, but only
+                // within what is left of the wake budget; past it the plain peek counts.
+                let budgetMs = Int64(max(0, deadline.timeIntervalSinceNow) * 1000)
+                let relayGroupPending = await Task.detached(priority: .background) {
+                    ctrl.peekRelayGroupInboxesPending(budgetMs: budgetMs)?.intValue
+                }.value
+                if let relayGroupPending, relayGroupPending > 0 { gotAny = true }
+            }
             if gotAny {
                 Self.postLocalNotification(body: L10n.apnsNotificationBody)
             }
@@ -4346,6 +4370,11 @@ final class AppState: ObservableObject {
         // Never logs the version (update nudge).
         if !updateNudgeEvaluated, let nudgeVersion = controller.newerRelayVersionForNudge() {
             updateNudgeEvaluated = true
+            // Forced variant: ignores the daily throttle, writes nothing.
+            if controller.isForcedUpdate(version: nudgeVersion) {
+                updateRequired = true
+                return
+            }
             // Snapshot BEFORE the detached Task, same idiom as
             // refreshPushRegistrationIfNeeded()/deleteContactPurgingRelay() above
             // — `controller` is a plain Kotlin object reference, not itself
@@ -4393,7 +4422,7 @@ final class AppState: ObservableObject {
             // foreground is a fresh AppState (a fresh launch — see the class
             // doc on updateNudgeEvaluated above) and gets a fresh, unbiased
             // check.
-            if !showPushPrompt, showUpdateNudge == nil, let openVault = vault {
+            if !showPushPrompt, showUpdateNudge == nil, !updateRequired, let openVault = vault {
                 let isDebug = BuildFlagsKt.isDebugBuildPublic()
                 Task.detached(priority: .background) { [weak self] in
                     // The array itself carries N live,

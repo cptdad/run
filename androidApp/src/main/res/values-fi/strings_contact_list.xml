@@ -36,6 +36,9 @@
     <string name="nudge_later">Myöhemmin</string>
     <string name="nudge_open_play_store">Avaa Google Play</string>
     <string name="nudge_open_app_store">Avaa App Store</string>
+    <string name="nudge_required_title">Päivitys vaaditaan</string>
+    <string name="nudge_required_message">Tätä Rún-versiota ei voi enää käyttää. Asenna uusi versio, jotta voit jatkaa viestittelyä.</string>
+    <string name="nudge_required_message_no_store">Tätä Rún-versiota ei voi enää käyttää. Asenna uusi versio samasta paikasta, josta hankit sovelluksen, jotta voit jatkaa viestittelyä.</string>
 
     <!-- Referral / vouching (introduce + incoming offer) -->
     <string name="referral_introduce_title">Kenelle esittelet henkilön %1$s?</string>
@@ -48,6 +51,7 @@
     <string name="contact_list_referral_offer_row">Esittely: ”%1$s”</string>
     <string name="referral_offer_title">Yhteyspyyntö</string>
     <string name="referral_offer_message">%1$s haluaa esitellä sinut henkilölle ”%2$s”. Hyväksy, niin hänet lisätään kontaktiksi.</string>
+    <string name="referral_offer_message_group">%1$s lisäsi henkilön ”%2$s” ryhmään ”%3$s” ja haluaa esitellä teidät toisillenne. Hyväksy, niin hänet lisätään kontaktiksi.</string>
     <string name="referral_approve">Hyväksy</string>
     <string name="referral_relayed_title">Esittely hyväksytty</string>
     <string name="referral_relayed_first">%1$s hyväksyi esittelysi henkilölle %2$s. Yhteyden muodostamiseen tarvittavat tiedot on välitetty eteenpäin. Kun myös %2$s hyväksyy, he voivat viestiä keskenään.</string>

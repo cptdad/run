@@ -1,6 +1,7 @@
 package com.vg.run
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -78,21 +79,39 @@ class ConsentToShowTest {
     fun laterDefersTheInvite_theNextOnePresents_andNothingLoops() {
         val both = PendingConsent(null, inviteA, listOf(inviteA, inviteB))
         // A closed with Later: B presents instead; with both deferred, nothing.
-        assertSame(inviteB, consentToShow(both, none, false, false, false, setOf("g-a")).invite)
-        assertNull(consentToShow(both, none, false, false, false, setOf("g-a", "g-b")).invite)
+        assertSame(inviteB, consentToShow(both, none, false, false, false, setOf(inviteA.inviteKey)).invite)
+        assertNull(consentToShow(both, none, false, false, false, setOf(inviteA.inviteKey, inviteB.inviteKey)).invite)
         // Deferred set cleared (new session): A presents again.
         assertSame(inviteA, consentToShow(both, none, false, false, false, emptySet()).invite)
         // A deferred invite the user reopened from its row stays up.
-        assertSame(inviteA, consentToShow(both, ConsentShown(null, inviteA), false, false, false, setOf("g-a")).invite)
+        assertSame(inviteA, consentToShow(both, ConsentShown(null, inviteA), false, false, false, setOf(inviteA.inviteKey)).invite)
     }
 
     @Test
     fun groupInviteRows_areTheDeferredPendingInvitesNotShown() {
         val both = PendingConsent(null, inviteA, listOf(inviteA, inviteB))
         assertEquals(emptyList<GroupInvite>(), groupInviteRows(both, emptySet(), null, false))
-        assertEquals(listOf(inviteA), groupInviteRows(both, setOf("g-a"), null, false))
-        assertEquals(listOf(inviteB), groupInviteRows(both, setOf("g-a", "g-b"), inviteA, false))
-        assertEquals(emptyList<GroupInvite>(), groupInviteRows(both, setOf("g-a"), null, true))
+        assertEquals(listOf(inviteA), groupInviteRows(both, setOf(inviteA.inviteKey), null, false))
+        assertEquals(listOf(inviteB), groupInviteRows(both, setOf(inviteA.inviteKey, inviteB.inviteKey), inviteA, false))
+        assertEquals(emptyList<GroupInvite>(), groupInviteRows(both, setOf(inviteA.inviteKey), null, true))
+    }
+
+    @Test
+    fun twoCardsForOneGroup_areTwoRows_andLaterOnOneLeavesTheOther() {
+        // Two contacts each parked an invitation to the SAME group: the group id alone does not
+        // name a card. Before, both resolved to the first one and the list got two equal keys.
+        val fromC2 = invite("g-a")
+        val fromC3 = invite("g-a").copy(inviterContactId = "c3")
+        assertNotEquals(fromC2.inviteKey, fromC3.inviteKey)
+        val both = PendingConsent(null, fromC2, listOf(fromC2, fromC3))
+        // "Later" on the first card: the second presents, the first is a row.
+        val later = setOf(fromC2.inviteKey)
+        assertSame(fromC3, consentToShow(both, none, false, false, false, later).invite)
+        assertEquals(listOf(fromC2), groupInviteRows(both, later, fromC3, false))
+        // Both put off: two distinct rows, in order.
+        val rows = groupInviteRows(both, setOf(fromC2.inviteKey, fromC3.inviteKey), null, false)
+        assertEquals(listOf(fromC2, fromC3), rows)
+        assertEquals(2, rows.map { it.inviteKey }.toSet().size)
     }
 
     @Test
@@ -104,7 +123,7 @@ class ConsentToShowTest {
         assertNull(both.offer)
         assertSame(inviteA, both.invite)
         // And the reverse: invite deferred, offer still presents and outranks it.
-        val rev = consentToShow(p, none, false, false, false, deferredInviteIds = setOf("g-a"))
+        val rev = consentToShow(p, none, false, false, false, deferredInviteIds = setOf(inviteA.inviteKey))
         assertSame(offerA, rev.offer)
         assertNull(rev.invite)
         // Reopened from its row: stays up while deferred.

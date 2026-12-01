@@ -12,6 +12,8 @@ package com.vg.run
 internal expect class SyncLock() {
     fun lock()
     fun unlock()
+    /** Takes the lock only if it is free right now; true when taken (the caller must [unlock]). */
+    fun tryLock(): Boolean
 }
 
 internal inline fun <T> SyncLock.withLock(block: () -> T): T {

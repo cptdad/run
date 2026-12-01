@@ -29,6 +29,9 @@
     <string name="nudge_later">Позже</string>
     <string name="nudge_open_play_store">Открыть Google Play</string>
     <string name="nudge_open_app_store">Открыть App Store</string>
+    <string name="nudge_required_title">Требуется обновление</string>
+    <string name="nudge_required_message">Этой версией Rún больше нельзя пользоваться. Установите новую версию, чтобы продолжить переписку.</string>
+    <string name="nudge_required_message_no_store">Этой версией Rún больше нельзя пользоваться. Установите новую версию оттуда же, откуда вы получили Rún, чтобы продолжить переписку.</string>
     <string name="referral_introduce_title">Познакомить %1$s с…</string>
     <string name="referral_connecting">Подключение…</string>
     <string name="referral_introduce_button">Познакомить</string>
@@ -39,6 +42,7 @@
     <string name="contact_list_referral_offer_row">Знакомство: «%1$s»</string>
     <string name="referral_offer_title">Запрос на знакомство</string>
     <string name="referral_offer_message">%1$s хочет познакомить вас с «%2$s». Подтвердите, чтобы добавить этот контакт.</string>
+    <string name="referral_offer_message_group">%1$s добавил(а) «%2$s» в группу «%3$s» и хочет познакомить вас друг с другом. Подтвердите, чтобы добавить этот контакт.</string>
     <string name="referral_approve">Подтвердить</string>
     <string name="referral_relayed_title">Знакомство подтверждено</string>
     <string name="referral_relayed_first">%1$s принимает ваше предложение познакомиться с %2$s. Данные для связи переданы дальше. Как только %2$s тоже подтвердит, они смогут переписываться.</string>

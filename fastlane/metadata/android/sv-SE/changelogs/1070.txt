@@ -1,0 +1,4 @@
+• Gruppchattarna är ombyggda och betydligt pålitligare: ett meddelande skickas en gång och når alla medlemmar.
+• När du går med i en grupp introduceras du för de medlemmar du inte har träffat, och ni blir kontakter.
+• Appen frågar nu först innan en medlem tas bort.
+• Alla behöver den här versionen: äldre versioner ber dig uppdatera.

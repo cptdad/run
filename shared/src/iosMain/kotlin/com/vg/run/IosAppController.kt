@@ -133,6 +133,13 @@ class IosAppController {
     fun newerRelayVersionForNudge(): String? = messageManager?.newerRelayVersion()
 
     /**
+     * True when [version] (the rendered string [newerRelayVersionForNudge] returned)
+     * has a higher MAJOR than this build — the FORCED update modal (see
+     * [classifyUpdate] in commonMain). Pure, no vault access, no throttle.
+     */
+    fun isForcedUpdate(version: String): Boolean = isUpdateRequired(version, localAppVersionFromBundle())
+
+    /**
      * Throttled read against the CURRENTLY OPEN [vault] (VAULT META `_meta`, not
      * [store]). BLOCKING vault I/O — call off the main thread, exactly like
      * [consumePushPromptOnce]. False if the vault is closed or [version] fails to
@@ -1360,7 +1367,12 @@ class IosAppController {
     fun deleteContactAndPurgeRelay(contactId: String): Boolean = try {
         val v = vault
         // Fully qualified: the 3-arg commonMain top-level, not this 1-arg member.
-        if (v == null) false else com.vg.run.deleteContactAndPurgeRelay(v, messageManager, contactId)
+        val deleted = if (v == null) false else com.vg.run.deleteContactAndPurgeRelay(v, messageManager, contactId)
+        // Relay groups: drop the deleted contact from relay-group state (open invites from
+        // or to it, contact links), after the local delete — parity with Android's
+        // RunViewModel.deleteContactInBackground. Never throws.
+        if (deleted) groupManager?.forgetContactInRelayGroups(contactId)
+        deleted
     } catch (e: Throwable) {
         platformLogError("IosAppController", "deleteContactAndPurgeRelay failed: ${e::class.simpleName}")
         false
@@ -1592,6 +1604,21 @@ class IosAppController {
      * a wake is cheap for the 1:1-only majority.
      */
     fun peekGroupInboxPending(contactId: String): Int? = messageManager?.peekGroupInboxPending(contactId)
+
+    /**
+     * Relay groups (v2): the push-wake peek of every relay-group delivery inbox (a
+     * relay-group text wakes the phone through its delivery inbox, which belongs to
+     * no contact, so the per-contact peeks above never see it). Queued blobs that
+     * may still be shown, or `null` = UNKNOWN. Never drains a shown message:
+     * contact tags / asks (never shown, contract 6.3) are taken off first, within
+     * [budgetMs] (the wake's remaining time) and only when the group is not busy;
+     * otherwise the plain peek is counted.
+     */
+    fun peekRelayGroupInboxesPending(budgetMs: Long): Int? = try {
+        groupManager?.peekRelayGroupInboxesPending(budgetMs.coerceAtLeast(0L))
+    } catch (e: Throwable) {
+        null
+    }
 
     /**
      * True once [MessageManager.forwardSecrecyStalled] reports

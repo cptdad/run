@@ -59,17 +59,24 @@ private struct RefOffer: Identifiable {
     let id: String              // introId
     let introducerAlias: String
     let peerAlias: String
+    // Group introduction (contract 6.4): the relay group's name; nil for an ordinary introduction.
+    var groupName: String? = nil
 }
 
 /// A parked group invite lifted into a Swift Identifiable for presentation.
 private struct GroupInviteItem: Identifiable {
-    let id: String              // groupId
+    let id: String              // GroupInvite.inviteKey: one card = one invitation from one contact
+    let groupId: String
     let inviterAlias: String
     let groupName: String
     // This device previously held this group under a DIFFERENT
     // admin — warn so the user isn't silently eclipsed by a re-invite.
     let adminMismatch: Bool
     let priorAdminAlias: String?
+    // Relay group (v2) invite: joining is an introduction to the members who are not contacts.
+    var isRelayGroup: Bool = false
+    // The tapped card's inviter: the relay accept must act on THIS card (review K-L1).
+    var inviterContactId: String = ""
 }
 
 /// GROUP-1 consent gate dialog, factored into its own ViewModifier so the
@@ -86,7 +93,6 @@ private struct GroupInviteAlert: ViewModifier {
     let onChanged: () -> Void
     /// Fired after "Later" (button or scrim tap) so the list re-derives its rows now.
     let onDeferred: () -> Void
-
     func body(content: Content) -> some View {
         content.overlay {
             if let inv = invite {
@@ -94,7 +100,7 @@ private struct GroupInviteAlert: ViewModifier {
                 // Ignored while a join is in flight, like the button.
                 let later: () -> Void = {
                     guard !busy else { return }
-                    appState.deferGroupInvite(groupId: inv.id)
+                    appState.deferGroupInvite(inviteKey: inv.id)
                     invite = nil
                     onDeferred()
                 }
@@ -118,26 +124,42 @@ private struct GroupInviteAlert: ViewModifier {
                     a11yId: "group_invite_dialog",
                     onScrimTap: later,
                     actions: [
-                        RuneDialogAction(busy ? L10n.contactListGroupInviteJoining : L10n.contactListGroupInviteJoin, enabled: !busy,
+                        RuneDialogAction(busy ? L10n.contactListGroupInviteJoining : L10n.contactListGroupInviteJoin,
+                                         enabled: !busy,
                                          a11yId: "group_invite_join") {
-                            let gid = inv.id
+                            let gid = inv.groupId
+                            let isRelay = inv.isRelayGroup
+                            let inviterId = inv.inviterContactId
                             invite = nil
                             busy = true
                             Task {
-                                _ = await appState.acceptGroupInvite(groupId: gid)
+                                if isRelay {
+                                    _ = await appState.acceptGroupInvite(groupId: gid, inviterContactId: inviterId)
+                                } else {
+                                    _ = await appState.acceptGroupInvite(groupId: gid)
+                                }
                                 busy = false
                                 onChanged()
                             }
                         },
                         RuneDialogAction(L10n.nudgeLater, color: .runeAsh, enabled: !busy, a11yId: "group_invite_later") { later() },
                         .secondary(L10n.commonDecline, a11yId: "group_invite_decline") {
-                            appState.declineGroupInvite(groupId: inv.id)
+                            appState.declineGroupInvite(groupId: inv.groupId, inviterContactId: inv.inviterContactId)
                             invite = nil
                         },
-                    ]
+                    ],
+                    accessory: inv.isRelayGroup ? AnyView(introductionNote(inviterAlias: inv.inviterAlias)) : nil
                 )
             }
         }
+    }
+
+    /// Relay group: what joining means (contract 6.4) — the inviter's name as this phone shows it.
+    private func introductionNote(inviterAlias: String) -> some View {
+        Text(L10n.groupInviteIntroductionNote(inviterAlias))
+            .font(.runeCaption)
+            .foregroundColor(Color.runTextSecondary)
+            .multilineTextAlignment(.center)
     }
 }
 
@@ -165,7 +187,8 @@ private struct ReferralOfferAlert: ViewModifier {
                 }
                 RuneDialogOverlay(
                     title: L10n.referralOfferTitle,
-                    message: L10n.referralOfferMessage(o.introducerAlias, o.peerAlias),
+                    message: o.groupName.map { L10n.referralOfferMessageGroup(o.introducerAlias, o.peerAlias, bidiIsolate($0)) }
+                        ?? L10n.referralOfferMessage(o.introducerAlias, o.peerAlias),
                     a11yId: "referral_offer_dialog",
                     onScrimTap: later,
                     actions: [
@@ -418,6 +441,8 @@ struct ContactListView: View {
     @State private var showLeaveGroupAlert = false
     @State private var pendingLeaveGroupId: String? = nil
     @State private var pendingLeaveGroupIsAdmin = false
+    // Relay group: the confirmation omits the two old-style paragraphs (both false for it).
+    @State private var pendingLeaveGroupIsRelay = false
     // Debug log viewer — 5-tap on the bottom-left stone. TEMPORARY.
     // DEBUG-only: the tap target itself (stoneTapRect) is an always-on-top
     // overlay, so outside DEBUG it must not exist at all — a Release build
@@ -918,7 +943,34 @@ struct ContactListView: View {
     /// in three ordered layers (the modifier order is today's: actions, then the
     /// session prompts, then the safety dialogs).
     private func contactDialogs(_ content: some View) -> some View {
-        safetyDialogs(sessionPromptDialogs(contactActionDialogs(content)))
+        updateRequiredDialog(safetyDialogs(sessionPromptDialogs(contactActionDialogs(content))))
+    }
+
+    /// FORCED update modal (higher relay MAJOR). The OUTERMOST layer, so its
+    /// overlay draws above every dialog layered inside it regardless of when
+    /// those appear; one store button, no dismiss path (`dismissable: false`,
+    /// no "Later"). Re-rendered whenever this screen is up while
+    /// `appState.updateRequired` holds, so it is also back after the App Store.
+    /// Android sibling: ContactListScreen.kt UpdateRequiredDialog.
+    private func updateRequiredDialog(_ content: some View) -> some View {
+        content
+        .runeDialog(
+            isPresented: Binding(
+                get: { appState.updateRequired },
+                set: { _ in }
+            ),
+            title: L10n.nudgeRequiredTitle,
+            message: L10n.nudgeRequiredMessage,
+            a11yId: "update_nudge_dialog",
+            messageA11yId: "update_nudge_message",
+            dismissable: false,
+            actions: [
+                RuneDialogAction(L10n.nudgeOpenAppStore, a11yId: "update_required_button",
+                                  labelA11yId: "update_required_button_label") {
+                    openURL(StoreInstall.appStoreURL)
+                },
+            ]
+        )
     }
 
     /// Delete, reset relay access (confirm + result), introduce error.
@@ -974,8 +1026,14 @@ struct ContactListView: View {
         // Neither button is destructive, so "Yes" (affirmative) takes the safe
         // reflex-tap slot per UIComponents.swift's ordering rule, "No" the
         // secondary slot — mirrors Android ContactListScreen.kt.
+        // Not drawn while the forced update modal is up (Android: `showPushPrompt &&
+        // !updateRequired`): the forced modal is a layer above this one, and a tap
+        // aimed at "No" here landed on its store button (simulator run, 2026-11-29).
         .runeDialog(
-            isPresented: $appState.showPushPrompt,
+            isPresented: Binding(
+                get: { appState.showPushPrompt && !appState.updateRequired },
+                set: { if !$0 { appState.showPushPrompt = false } }
+            ),
             message: L10n.pushPromptMessage,
             a11yId: "push_prompt",
             dismissable: false,
@@ -1037,7 +1095,7 @@ struct ContactListView: View {
         // context) is handled entirely inside StoreKit — `requestReview()`
         // silently no-ops, never a custom dialog, never a Safari fallback.
         .onChange(of: appState.requestReviewFlow) { shouldRequest in
-            guard shouldRequest else { return }
+            guard shouldRequest, !appState.updateRequired else { return }
             appState.consumeRequestReviewFlow()
             requestReview()
         }
@@ -1093,22 +1151,23 @@ struct ContactListView: View {
                         },
                         .secondary(L10n.commonCancel) { pendingReportId = nil },
                     ])
-        // The non-admin path can actually leave, so it carries the unread warning:
-        // a member who has not read our texts yet drops them on arrival once the
-        // leave notice removed us from their roster (the admin path only steers
-        // to the handoff and leaves nothing).
+        // The non-admin path can actually leave, so an OLD-style group carries the unread
+        // warning (a member who has not read our texts yet drops them on arrival once the
+        // leave notice removed us from their roster) and the kept note; both are false for
+        // a relay group, which gets neither (the admin path only steers to the handoff).
         .runeDialog(isPresented: $showLeaveGroupAlert, title: L10n.groupInfoLeaveConfirmTitleIos,
                     message: pendingLeaveGroupIsAdmin
                         ? L10n.contactListLeaveGroupAdminMessageIos
-                        : L10n.groupInfoLeaveConfirmMessage + "\n\n" + L10n.groupInfoLeaveUnreadWarning
-                            + "\n\n" + L10n.groupInfoLeaveKeptNote,
+                        : L10n.groupInfoLeaveConfirmMessage
+                            + (pendingLeaveGroupIsRelay ? "" : "\n\n" + L10n.groupInfoLeaveUnreadWarning
+                                + "\n\n" + L10n.groupInfoLeaveKeptNote),
                     actions: pendingLeaveGroupIsAdmin
                         ? [
                             // The admin must hand the role to a chosen member before
                             // leaving; that picker (with each member's mnemonic) lives
                             // in the group's info screen. Steer them there rather than
                             // leaving admin-less.
-                            RuneDialogAction(L10n.commonOk) { pendingLeaveGroupId = nil },
+                            RuneDialogAction(L10n.commonOk, a11yId: "leave_group_handoff_ok") { pendingLeaveGroupId = nil },
                         ]
                         // Destructive LAST (safety rule — see RuneDialog in UIComponents).
                         : [
@@ -2233,7 +2292,7 @@ struct ContactListView: View {
 
     /// The update nudge never stacks on the push prompt (no dialog priority queue).
     private var updateNudgeVisible: Bool {
-        appState.showUpdateNudge != nil && !appState.showPushPrompt
+        appState.showUpdateNudge != nil && !appState.showPushPrompt && !appState.updateRequired
     }
 
     /// A referral OFFER consent gate (and the debug-mode dialog) always win over
@@ -2394,7 +2453,7 @@ struct ContactListView: View {
                     } label: {
                         GroupInviteListRow(invite: inv)
                     }
-                    .accessibilityIdentifier("group_invite_row_\(inv.id)")
+                    .accessibilityIdentifier("group_invite_row_\(inv.groupId)")
                 }
                 ForEach(groups) { group in
                     Button {
@@ -2418,6 +2477,7 @@ struct ContactListView: View {
                             guard rowsEnabled else { return }
                             pendingLeaveGroupId = group.id
                             pendingLeaveGroupIsAdmin = group.isAdmin
+                            pendingLeaveGroupIsRelay = appState.isRelayGroup(groupId: group.id)
                             showLeaveGroupAlert = true
                         } label: {
                             Label(L10n.groupInfoLeaveGroup, systemImage: "rectangle.portrait.and.arrow.right")
@@ -2576,7 +2636,8 @@ struct ContactListView: View {
         let deferred = Array(appState.deferredReferralOfferIds)
         func item(_ id: String) -> RefOffer? {
             pending.first(where: { $0.introId == id }).map {
-                RefOffer(id: $0.introId, introducerAlias: $0.introducerAlias, peerAlias: $0.peerAlias)
+                RefOffer(id: $0.introId, introducerAlias: $0.introducerAlias, peerAlias: $0.peerAlias,
+                         groupName: $0.groupId != nil ? $0.groupName : nil)
             }
         }
         if pendingIds.isEmpty {
@@ -2603,13 +2664,16 @@ struct ContactListView: View {
     /// time): the invite dialog is cleared unless a join is in flight.
     private func syncGroupInvites() {
         let pending = appState.pendingGroupInvites()
-        let pendingIds = pending.map { $0.groupId }
+        // A card is one invitation from one contact: two contacts can each have invited to
+        // the same group, so the group id alone does not name a card (Android: inviteKey too).
+        let pendingIds = pending.map { $0.inviteKey }
         appState.pruneDeferredGroupInvites(pendingIds: pendingIds)
         let deferred = Array(appState.deferredGroupInviteIds)
         func item(_ id: String) -> GroupInviteItem? {
-            pending.first(where: { $0.groupId == id }).map {
-                GroupInviteItem(id: $0.groupId, inviterAlias: $0.inviterAlias, groupName: $0.groupName,
-                                adminMismatch: $0.adminMismatch, priorAdminAlias: $0.priorAdminAlias)
+            pending.first(where: { $0.inviteKey == id }).map {
+                GroupInviteItem(id: $0.inviteKey, groupId: $0.groupId, inviterAlias: $0.inviterAlias, groupName: $0.groupName,
+                                adminMismatch: $0.adminMismatch, priorAdminAlias: $0.priorAdminAlias,
+                                isRelayGroup: $0.isRelayGroup, inviterContactId: $0.inviterContactId)
             }
         }
         if pendingOffer != nil {
@@ -2668,9 +2732,14 @@ struct ContactListView: View {
         // introducerAlias lookup inside the map above) is done. Mirrors
         // Android's ContactListScreen.kt / GroupInfoScreen.kt shape.
         for contact in allContacts { contact.sharedSecret.secureWipe() }
-        groups = vault.getAllGroups().map { group in
-            GroupItem(id: group.groupId, name: group.name, isAdmin: group.isAdmin)
-        }
+        // A relay group the user has left is gone to them at once, although the relay
+        // half of the leave may still be pending (GroupManager.isRelayGroupLeaving).
+        let gm = appState.controller.groupManager
+        groups = vault.getAllGroups()
+            .filter { !(gm?.isRelayGroupLeaving(groupId: $0.groupId) ?? false) }
+            .map { group in
+                GroupItem(id: group.groupId, name: group.name, isAdmin: group.isAdmin)
+            }
     }
 
     private func deleteContact(contactId: String) {
@@ -2773,6 +2842,7 @@ struct ContactListView: View {
                                   a11yId: "block_shared_groups_leave_button_\(idx)") {
                     pendingLeaveGroupId = g.id
                     pendingLeaveGroupIsAdmin = g.isAdmin
+                    pendingLeaveGroupIsRelay = appState.isRelayGroup(groupId: g.id)
                     showLeaveGroupAlert = true
                     if let id = pendingBlockId { blockContact(contactId: id) }
                 }

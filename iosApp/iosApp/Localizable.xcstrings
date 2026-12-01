@@ -588,79 +588,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "المجموعة لا توجد إلا على هواتف أعضائها — لا حساب للمجموعة، ولا قائمة أعضاء، ولا شيء على المُرحّل يمكن مصادرته. تُرسَل كل رسالة سرًّا إلى كل عضو على حدة، فلا يعرف المُرحّل أبدًا اسم المجموعة ولا من فيها ولا كلمة مما يُقال. لكنه يرى رسالة واحدة تذهب إلى عدة صناديق وارد في آن واحد — وهذا يكفي ليعرف أن هناك مجموعة وكم صندوقًا بلغته، لكن ليس أبدًا لمن هي."
+            "value": "تُشفَّر قائمة أعضاء المجموعة وكل رسالة على هواتف الأعضاء. لا يعرف المُرحّل المجموعة إلا بوصفها رقمًا عشوائيًا مع صندوق وارد لكل عضو، كي يتمكن من تمرير كل رسالة. يستطيع أن يرى أن المجموعة موجودة، وكم صندوق وارد فيها، ومتى تُرسَل رسالة — لكن ليس أبدًا اسم المجموعة ولا من فيها ولا كلمة مما يُقال. ترى كل عضو بالاسم المسجَّل له في جهات اتصالك أنت؛ ومن لم تتعرّف إليه بعد يظهر بالاسم الذي يستخدمه المشرف له، أو كعضو مرقَّم. أما المجموعات التي أُنشئت قبل هذا الإصدار فتظل تعمل بالطريقة القديمة: تُرسَل كل رسالة سرًّا إلى كل عضو على حدة."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "En gruppe findes kun på medlemmernes telefoner — ingen gruppekonto, ingen medlemsliste, intet på relæet at beslaglægge. Hver besked sendes privat til hvert medlem, så relæet aldrig får at vide, hvad gruppen hedder, hvem der er med, eller et eneste ord af det, der bliver sagt. Det ser dog, at én besked går til flere indbakker på én gang — nok til at vide, at der findes en gruppe, og hvor mange den nåede, aldrig hvem."
+            "value": "En gruppes medlemsliste og hver besked krypteres på medlemmernes telefoner. Relæet kender kun gruppen som et tilfældigt nummer med én indbakke pr. medlem, så det kan sende hver besked videre. Det kan se, at gruppen findes, hvor mange indbakker den har, og hvornår en besked sendes — aldrig gruppens navn, hvem der er med, eller et eneste ord af det, der bliver sagt. Du ser hvert medlem under navnet i dine egne kontakter; en person, du endnu ikke har mødt, vises under det navn, som admin bruger for personen, eller som et nummereret medlem. Grupper oprettet før denne version fungerer som før: hver besked sendes privat til hvert medlem."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eine Gruppe lebt nur auf den Telefonen ihrer Mitglieder — kein Gruppenkonto, keine Mitgliederliste, nichts auf dem Relay, das man beschlagnahmen könnte. Jede Nachricht geht einzeln an jedes Mitglied, deshalb erfährt das Relay weder den Namen der Gruppe noch wer dabei ist oder ein Wort des Gesagten. Es sieht nur, dass eine Nachricht an mehrere Postfächer zugleich geht — genug, um zu erkennen, dass eine Gruppe existiert und wie viele sie erreicht hat, nie aber wen."
+            "value": "Die Mitgliederliste einer Gruppe und jede Nachricht werden auf den Telefonen der Mitglieder verschlüsselt. Das Relay kennt die Gruppe nur als zufällige Nummer mit einem Postfach pro Mitglied, damit es jede Nachricht weitergeben kann. Es sieht, dass die Gruppe existiert, wie viele Postfächer sie hat und wann eine Nachricht gesendet wird — nie aber den Namen der Gruppe, wer dabei ist oder ein Wort des Gesagten. Du siehst jedes Mitglied unter dem Namen aus deinen eigenen Kontakten; wen du noch nicht kennst, siehst du unter dem Namen, den der Admin für die Person verwendet, oder als nummeriertes Mitglied. Gruppen, die vor dieser Version erstellt wurden, funktionieren weiter wie bisher: Jede Nachricht geht einzeln an jedes Mitglied."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A group lives only on its members' phones — no group account, no member list, nothing on the relay to seize. Each message is sent privately to every member, so the relay never learns the group's name, who's in it, or a word of what's said. It does see one message go to several inboxes at once — enough to tell a group exists and how many it reached, never whose."
+            "value": "A group's member list and every message are encrypted on the members' phones. The relay knows the group only as a random number with one inbox per member, so it can pass each message on. It can see that the group exists, how many inboxes it has and when a message is sent — never the group's name, who is in it, or a word of what's said. You see each member under the name in your own contacts; someone you have not met yet appears under the name the admin uses for them, or as a numbered member. Groups made before this version keep working the old way: each message is sent privately to every member."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un grupo vive solo en los teléfonos de sus miembros: sin cuenta de grupo, sin lista de miembros, sin nada que incautar en el relay. Cada mensaje se envía en privado a cada miembro, así que el relay nunca sabe el nombre del grupo, quién está en él ni una palabra de lo que se dice. Sí ve un mensaje ir a varios buzones a la vez: lo justo para saber que existe un grupo y a cuántos ha llegado, nunca a quiénes."
+            "value": "La lista de miembros de un grupo y cada mensaje se cifran en los teléfonos de los miembros. El relay solo conoce el grupo como un número aleatorio con un buzón por miembro, para poder hacer llegar cada mensaje. Puede ver que el grupo existe, cuántos buzones tiene y cuándo se envía un mensaje, pero nunca el nombre del grupo, quién está en él ni una palabra de lo que se dice. Ves a cada miembro con el nombre que tiene en tus propios contactos; quien aún no conoces aparece con el nombre que el administrador usa para esa persona, o como miembro numerado. Los grupos creados antes de esta versión siguen funcionando como antes: cada mensaje se envía en privado a cada miembro."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "یک گروه فقط روی گوشی اعضایش وجود دارد — نه حساب گروهی، نه فهرست اعضا، نه چیزی روی رله که بشود ضبط کرد. هر پیام جداگانه و خصوصی برای تک‌تک اعضا فرستاده می‌شود، پس رله هرگز نام گروه، اعضای آن یا حتی یک کلمه از گفته‌ها را نمی‌فهمد. فقط می‌بیند که یک پیام هم‌زمان به چند صندوق می‌رود — همین‌قدر که بفهمد گروهی هست و به چند نفر رسیده، اما هرگز به چه کسانی."
+            "value": "فهرست اعضای گروه و همهٔ پیام‌ها روی گوشی اعضا رمزگذاری می‌شوند. رله گروه را فقط به‌صورت یک عدد تصادفی با یک صندوق ورودی برای هر عضو می‌شناسد تا بتواند هر پیام را برساند. رله می‌تواند ببیند که گروه وجود دارد، چند صندوق دارد و چه زمانی پیامی فرستاده می‌شود — اما هرگز نام گروه، اعضای آن یا حتی یک کلمه از گفته‌ها را نمی‌بیند. هر عضو را با نامی می‌بینید که در مخاطبان خودتان دارد؛ کسی که هنوز با او آشنا نشده‌اید با نامی که مدیر برایش به کار می‌برد، یا به‌صورت عضوی شماره‌دار، نمایش داده می‌شود. گروه‌هایی که پیش از این نسخه ساخته شده‌اند به همان روش قبلی کار می‌کنند: هر پیام جداگانه و خصوصی برای تک‌تک اعضا فرستاده می‌شود."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ryhmä elää vain jäsentensä puhelimissa — ei ryhmätiliä, ei jäsenluetteloa, ei mitään takavarikoitavaa välityspalvelimella. Jokainen viesti lähetetään erikseen jokaiselle jäsenelle, joten välityspalvelin ei koskaan saa tietää ryhmän nimeä, keitä siinä on, eikä sanaakaan puheesta. Se kyllä näkee yhden viestin menevän useaan postilaatikkoon kerralla — sen verran, että ryhmän olemassaolo ja tavoitettujen määrä paljastuvat, ei koskaan keiden."
+            "value": "Ryhmän jäsenluettelo ja jokainen viesti salataan jäsenten puhelimissa. Välityspalvelin tuntee ryhmän vain satunnaisena numerona ja yhtenä postilaatikkona jäsentä kohden, jotta se voi välittää jokaisen viestin eteenpäin. Se näkee, että ryhmä on olemassa, montako postilaatikkoa siinä on ja milloin viesti lähetetään — ei koskaan ryhmän nimeä, keitä siinä on, eikä sanaakaan puheesta. Näet jokaisen jäsenen sillä nimellä, joka hänellä on omissa kontakteissasi; jäsen, jota et ole vielä tavannut, näkyy ylläpitäjän hänestä käyttämällä nimellä tai numeroituna jäsenenä. Ennen tätä versiota luodut ryhmät toimivat kuten ennenkin: jokainen viesti lähetetään erikseen jokaiselle jäsenelle."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un groupe n'existe que sur les téléphones de ses membres — pas de compte de groupe, pas de liste de membres, rien à saisir sur le relais. Chaque message est envoyé en privé à chaque membre, si bien que le relais n'apprend jamais le nom du groupe, qui en fait partie, ni un mot de ce qui s'y dit. Il voit seulement un message partir vers plusieurs boîtes à la fois — de quoi deviner qu'un groupe existe et combien de personnes il a touchées, jamais lesquelles."
+            "value": "La liste des membres d'un groupe et chaque message sont chiffrés sur les téléphones des membres. Le relais ne connaît le groupe que sous la forme d'un numéro aléatoire, avec une boîte de réception par membre, afin de pouvoir transmettre chaque message. Il peut voir que le groupe existe, combien de boîtes il compte et quand un message est envoyé — jamais le nom du groupe, qui en fait partie, ni un mot de ce qui s'y dit. Vous voyez chaque membre sous le nom qu'il porte dans vos propres contacts ; une personne que vous n'avez pas encore rencontrée apparaît sous le nom que l'admin utilise pour elle, ou comme membre numéroté. Les groupes créés avant cette version continuent de fonctionner comme avant : chaque message est envoyé en privé à chaque membre."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Групата постои само на телефоните на нејзините членови — нема групна сметка, нема листа на членови, ништо на релето што може да се заплени. Секоја порака се испраќа приватно до секој член, така што релето никогаш не го дознава името на групата, кој е во неа, ниту еден збор од она што е кажано. Тоа гледа само дека една порака оди до неколку сандачиња истовремено — доволно за да знае дека постои група и до колку луѓе стигнала, но никогаш чија."
+            "value": "Листата на членови на групата и секоја порака се шифрираат на телефоните на членовите. Релето ја знае групата само како случаен број, со по едно сандаче за секој член, за да може да ја проследи секоја порака. Тоа може да види дека групата постои, колку сандачиња има и кога е испратена порака — но никогаш името на групата, кој е во неа, ниту еден збор од она што е кажано. Секој член го гледате под името што го има во вашите контакти; оној што сè уште не сте го запознале се прикажува под името што администраторот го користи за него, или како нумериран член. Групите создадени пред оваа верзија продолжуваат да работат по стариот начин: секоја порака се испраќа приватно до секој член."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "En gruppe finnes bare på telefonene til medlemmene – ingen gruppekonto, ingen medlemsliste, ingenting på relayet å beslaglegge. Hver melding sendes privat til hvert medlem, så relayet får aldri vite navnet på gruppen, hvem som er med, eller et eneste ord av det som sies. Det ser at én melding går til flere innbokser samtidig – nok til å vite at en gruppe finnes og hvor mange den nådde, aldri hvem."
+            "value": "Medlemslisten til en gruppe og hver melding krypteres på telefonene til medlemmene. Relayet kjenner gruppen bare som et tilfeldig nummer med én innboks per medlem, slik at det kan sende hver melding videre. Det kan se at gruppen finnes, hvor mange innbokser den har og når en melding sendes – aldri navnet på gruppen, hvem som er med, eller et eneste ord av det som sies. Du ser hvert medlem under navnet i dine egne kontakter; en du ikke har møtt ennå, vises under navnet administratoren bruker for personen, eller som et nummerert medlem. Grupper som ble laget før denne versjonen, fungerer som før: hver melding sendes privat til hvert medlem."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Группа существует только на телефонах её участников — ни группового аккаунта, ни списка участников, ни чего-либо, что можно было бы изъять на ретрансляторе. Каждое сообщение отправляется отдельно и приватно каждому участнику, поэтому ретранслятор никогда не узнаёт ни название группы, ни её состав, ни единого слова из переписки. Он лишь видит, что одно сообщение уходит сразу в несколько почтовых ящиков — этого достаточно, чтобы понять, что группа существует и скольких участников она охватывает, но не то, кто они."
+            "value": "Список участников группы и каждое сообщение шифруются на телефонах участников. Ретранслятор знает группу только как случайный номер с отдельным почтовым ящиком для каждого участника, чтобы передавать каждое сообщение дальше. Он видит, что группа существует, сколько в ней почтовых ящиков и когда отправляется сообщение, — но никогда не видит ни названия группы, ни её состава, ни единого слова из переписки. Каждого участника вы видите под тем именем, под которым он записан в ваших контактах; тот, с кем вы ещё не знакомы, показывается под именем, которое использует для него администратор, или как участник с номером. Группы, созданные до этой версии, продолжают работать по-старому: каждое сообщение отправляется отдельно и приватно каждому участнику."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kooxdu waxay ku nooshahay kaliya taleefannada xubnaheeda — ma jirto xisaab kooxeed, ma jiro liis xubno, waxba relay-ga lagama qabsan karo. Fariin kastaa si gaar ah ayaa loogu diraa xubin kasta, sidaa darteed relay-gu weligiis ma ogaado magaca kooxda, cidda ku jirta, ama xitaa hal eray oo laga sheegay. Wuxuu arkaa hal fariin oo isla mar loo diray dhowr sanduuqood — taasoo ku filan inuu ogaado in koox jirto iyo intay xubno ay gaadhay, laakiin marnaba ma ogaado cidda ay yihiin."
+            "value": "Liiska xubnaha kooxda iyo fariin kastaba waxaa lagu sirsiiyaa taleefannada xubnaha. Relay-gu kooxda wuxuu u yaqaan oo keliya lambar kadis ah oo xubin kastaa sanduuq ku leedahay, si uu fariin kasta u gudbiyo. Wuxuu arki karaa in kooxdu jirto, inta sanduuq ee ay leedahay iyo goorta fariin la diro — laakiin marnaba magaca kooxda, cidda ku jirta, ama xitaa hal eray oo la yidhi. Xubin kasta waxaad ku aragtaa magaca uu ku leeyahay xiriiriyayaashaada; qof aanad weli la kulmin wuxuu ku muuqdaa magaca uu maamuluhu u isticmaalo, ama xubin lambar leh. Kooxaha la sameeyay ka hor noocan waxay u shaqeeyaan sidii hore: fariin kasta si gaar ah ayaa loogu diraa xubin kasta."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "En grupp finns bara på medlemmarnas telefoner — inget gruppkonto, ingen medlemslista, inget på reläet att beslagta. Varje meddelande skickas privat till varje medlem, så reläet får aldrig veta gruppens namn, vilka som är med eller ett enda ord av det som sägs. Det ser att ett meddelande går till flera inkorgar samtidigt — nog för att förstå att en grupp finns och hur många den nådde, aldrig vilka."
+            "value": "En grupps medlemslista och varje meddelande krypteras på medlemmarnas telefoner. Reläet känner bara till gruppen som ett slumpmässigt nummer med en inkorg per medlem, så att det kan skicka vidare varje meddelande. Det kan se att gruppen finns, hur många inkorgar den har och när ett meddelande skickas — aldrig gruppens namn, vilka som är med eller ett enda ord av det som sägs. Du ser varje medlem under namnet i dina egna kontakter; den du inte har träffat än visas under det namn som admin använder för personen, eller som en numrerad medlem. Grupper som skapades före den här versionen fungerar som förut: varje meddelande skickas privat till varje medlem."
           }
         }
       }
@@ -18236,79 +18236,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يجب أن يكون كل شخص في المجموعة قد اقترن شخصيًا مع كل الآخرين. وأنت تزكّي ذلك عندما تنشئها."
+            "value": "كل من تدعوه يجري تقديمه إلى الأعضاء الآخرين عن طريقك. وأنت تزكّيهم."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Alle i en gruppe skal være parret ansigt til ansigt med hinanden. Det går du god for, når du opretter den."
+            "value": "Alle, du inviterer, bliver introduceret for de andre medlemmer gennem dig. Du går god for dem."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Alle in einer Gruppe müssen sich persönlich mit allen anderen gekoppelt haben. Dafür bürgst du, wenn du sie erstellst."
+            "value": "Alle, die du einlädst, werden den anderen Mitgliedern über dich vorgestellt. Du bürgst für sie."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Everyone in a group must have paired in person with everyone else. You are vouching for that when you create it."
+            "value": "Everyone you invite is introduced to the other members through you. You are vouching for them."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Todos los miembros de un grupo tienen que haberse emparejado en persona entre sí. Tú lo avalas al crearlo."
+            "value": "Todas las personas que invitas son presentadas a los demás miembros a través de ti. Tú las avalas."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "همهٔ اعضای یک گروه باید حضوری با یکدیگر جفت‌سازی کرده باشند. با ساختن گروه، شما ضامن این هستید."
+            "value": "هر کسی که دعوت می‌کنید از طریق شما به اعضای دیگر معرفی می‌شود. شما ضامن آن‌ها هستید."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kaikkien ryhmän jäsenten on täytynyt tehdä paritus kasvokkain kaikkien muiden kanssa. Menet siitä takuuseen, kun luot ryhmän."
+            "value": "Kaikki kutsumasi esitellään muille jäsenille sinun kauttasi. Menet heistä takuuseen."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dans un groupe, chacun doit s'être appairé en personne avec tous les autres. Vous vous en portez garant en le créant."
+            "value": "Toutes les personnes que vous invitez sont présentées aux autres membres par votre intermédiaire. Vous vous portez garant d'elles."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сите во групата мора да се спарени лично едни со други. Вие гарантирате за тоа кога ја креирате."
+            "value": "Сите што ги поканувате се претставуваат на другите членови преку вас. Вие гарантирате за нив."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Alle i en gruppe må ha parkoblet ansikt til ansikt med alle andre. Du går god for det når du oppretter gruppen."
+            "value": "Alle du inviterer, blir introdusert for de andre medlemmene gjennom deg. Du går god for dem."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Все участники группы должны лично выполнить сопряжение друг с другом. Создавая группу, вы ручаетесь за это."
+            "value": "Всех, кого вы приглашаете, знакомят с остальными участниками через вас. Вы ручаетесь за них."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "Qof kasta oo koox ku jira waa inuu si toos ah ula lammaanaadaa qof kale oo dhan. Taas waxaad dammaanad u tahay markaad abuurayso kooxda."
+            "value": "Qof kasta oo aad casuunto adiga ayaa lagaga sii marayaa in la baro xubnaha kale. Iyaga waxaad dammaanad u tahay."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Alla i en grupp måste ha parkopplat personligen med alla andra. Du går i god för det när du skapar den."
+            "value": "Alla du bjuder in introduceras för de andra medlemmarna genom dig. Du går i god för dem."
           }
         }
       }
@@ -22795,6 +22795,89 @@
         }
       }
     },
+    "group_info_add_member_precondition_relay": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سيجري تقديمه إلى الأعضاء الآخرين عن طريقك. وأنت تزكّيه."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De bliver introduceret for de andre medlemmer gennem dig. Du går god for dem."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Person wird den anderen Mitgliedern über dich vorgestellt. Du bürgst für sie."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "They will be introduced to the other members through you. You are vouching for them."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esa persona será presentada a los demás miembros a través de ti. Tú la avalas."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "او از طریق شما به اعضای دیگر معرفی می‌شود. شما ضامن او هستید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hänet esitellään muille jäsenille sinun kauttasi. Menet hänestä takuuseen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette personne sera présentée aux autres membres par votre intermédiaire. Vous vous portez garant d'elle."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тие ќе бидат претставени на другите членови преку вас. Вие гарантирате за нив."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vedkommende blir introdusert for de andre medlemmene gjennom deg. Du går god for vedkommende."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нового участника познакомят с остальными через вас. Вы ручаетесь за него."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iyaga adiga ayaa lagaga sii marayaa in la baro xubnaha kale. Iyaga waxaad dammaanad u tahay."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personen introduceras för de andra medlemmarna genom dig. Du går i god för personen."
+          }
+        }
+      }
+    },
     "group_info_admin_badge": {
       "extractionState": "manual",
       "localizations": {
@@ -24730,6 +24813,255 @@
         }
       }
     },
+    "group_info_remove_confirm_action": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إزالة"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entfernen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quitar"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حذف"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poista"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retirer"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отстрани"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ka saar"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta bort"
+          }
+        }
+      }
+    },
+    "group_info_remove_confirm_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لن يتلقى هذا العضو رسائل المجموعة بعد الآن. لإعادته يجب أن تدعوه من جديد."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personen modtager ikke længere gruppens beskeder. Hvis personen skal med igen, skal du invitere på ny."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Person erhält keine Nachrichten dieser Gruppe mehr. Um sie zurückzuholen, musst du sie erneut einladen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "They will stop receiving this group's messages. To bring them back you have to invite them again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dejará de recibir los mensajes de este grupo. Para que vuelva tendrás que invitarle de nuevo."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "این عضو دیگر پیام‌های این گروه را دریافت نمی‌کند. برای بازگرداندنش باید دوباره دعوتش کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hän ei enää saa tämän ryhmän viestejä. Jos haluat hänet takaisin, sinun on kutsuttava hänet uudelleen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette personne ne recevra plus les messages de ce groupe. Pour la faire revenir, vous devrez l’inviter à nouveau."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Членот повеќе нема да ги добива пораките од групата. За да го вратите, ќе треба повторно да го поканите."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personen får ikke lenger gruppens meldinger. For å få personen tilbake må du invitere på nytt."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот участник перестанет получать сообщения группы. Чтобы вернуть его, вам придётся пригласить его снова."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xubintani mar dambe ma heli doonto fariimaha kooxdan. Si aad u soo celiso, waa inaad mar kale casuuntaa."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personen får inte längre gruppens meddelanden. För att få tillbaka personen måste du bjuda in igen."
+          }
+        }
+      }
+    },
+    "group_info_remove_confirm_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إزالة %1$@ من المجموعة؟"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern %1$@ fra gruppen?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ aus der Gruppe entfernen?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %1$@ from the group?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Quitar a %1$@ del grupo?"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ از گروه حذف شود؟"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poistetaanko %1$@ ryhmästä?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retirer %1$@ du groupe ?"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Да се отстрани %1$@ од групата?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjerne %1$@ fra gruppen?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить %1$@ из группы?"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ka saar %1$@ kooxda?"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta bort %1$@ från gruppen?"
+          }
+        }
+      }
+    },
     "group_info_remove_from_group": {
       "extractionState": "manual",
       "localizations": {
@@ -24979,6 +25311,172 @@
         }
       }
     },
+    "group_info_transfer_pending_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يكتمل تسليم الإشراف بعد. تحقّق من اتصالك وحاول مرة أخرى."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overdragelsen af admin er ikke gået igennem endnu. Tjek din forbindelse, og prøv igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Admin-Übergabe ist noch nicht durch. Prüf deine Verbindung und versuch es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The hand-off hasn't gone through yet. Check your connection and try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La cesión de la administración aún no se ha completado. Comprueba tu conexión e inténtalo de nuevo."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "واگذاری مدیریت هنوز انجام نشده است. اتصال خود را بررسی کنید و دوباره تلاش کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ylläpitäjyyden siirto ei ole vielä mennyt läpi. Tarkista yhteytesi ja yritä uudelleen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le transfert du rôle d'admin n'a pas encore abouti. Vérifiez votre connexion et réessayez."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пренесувањето на администраторската улога сè уште не е завршено. Проверете ја врската и обидете се повторно."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overføringen av administratorrollen har ikke gått gjennom ennå. Sjekk tilkoblingen og prøv igjen."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Передача прав администратора ещё не завершена. Проверьте соединение и повторите попытку."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wareejinta maamulnimada weli ma dhammaystirmin. Hubi xiriirkaaga oo isku day mar kale."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Överlämningen av adminrollen har inte gått igenom än. Kontrollera din anslutning och försök igen."
+          }
+        }
+      }
+    },
+    "group_info_transfer_pending_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يكتمل تسليم الإشراف"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overdragelsen af admin er ikke gennemført"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Admin-Übergabe nicht abgeschlossen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Admin change not finished"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cesión de la administración sin completar"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "واگذاری مدیریت کامل نشده"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ylläpitäjyyden siirto on kesken"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transfert du rôle d'admin non terminé"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пренесувањето на администраторската улога не е завршено"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overføringen av administratorrollen er ikke fullført"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Передача прав администратора не завершена"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wareejinta maamulnimada ma dhammaystirmin"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Överlämningen av adminrollen är inte klar"
+          }
+        }
+      }
+    },
     "group_info_you": {
       "extractionState": "manual",
       "localizations": {
@@ -25062,6 +25560,89 @@
         }
       }
     },
+    "group_invite_introduction_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بانضمامك يجري تقديمك، عن طريق %1$@، إلى الأعضاء الذين ليسوا ضمن جهات اتصالك بعد."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Når du tilslutter dig, bliver du gennem %1$@ introduceret for de medlemmer, du ikke allerede har som kontakter."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit dem Beitritt wirst du über %1$@ den Mitgliedern vorgestellt, die du noch nicht als Kontakte hast."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By joining you are introduced, through %1$@, to the members you do not already have as contacts."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Al unirte, %1$@ te presenta a los miembros que todavía no tienes como contactos."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "با پیوستن، از طریق %1$@ به اعضایی معرفی می‌شوید که هنوز در مخاطبان شما نیستند."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun liityt, %1$@ esittelee sinut niille jäsenille, jotka eivät vielä ole kontaktejasi."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En rejoignant le groupe, vous êtes présenté, par l'intermédiaire de %1$@, aux membres que vous n'avez pas encore parmi vos contacts."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Со приклучувањето, преку %1$@ ќе бидете претставени на членовите што сè уште не ги имате како контакти."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Når du blir med, blir du introdusert, gjennom %1$@, for de medlemmene du ikke allerede har som kontakter."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вступая в группу, вы через %1$@ знакомитесь с участниками, которых ещё нет среди ваших контактов."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markaad ku biirto, %1$@ ayaa ku baraya xubnaha aanad weli xiriiriye ahaan u haysan."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "När du går med introduceras du, genom %1$@, för de medlemmar du inte redan har som kontakter."
+          }
+        }
+      }
+    },
     "group_member_list_differs": {
       "extractionState": "manual",
       "localizations": {
@@ -25141,6 +25722,255 @@
           "stringUnit": {
             "state": "translated",
             "value": "⚠ medlemslistan skiljer sig"
+          }
+        }
+      }
+    },
+    "group_member_unnamed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "عضو %1$lld"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medlem %1$lld"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mitglied %1$lld"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Member %1$lld"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Miembro %1$lld"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "عضو %1$lld"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jäsen %1$lld"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Membre %1$lld"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Член %1$lld"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medlem %1$lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Участник %1$lld"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xubin %1$lld"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medlem %1$lld"
+          }
+        }
+      }
+    },
+    "group_member_you": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أنت"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dig"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tú"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "شما"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sinä"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вие"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deg"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вы"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adiga"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du"
+          }
+        }
+      }
+    },
+    "group_notice_joined": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ الآن في المجموعة."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ er nu med i gruppen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ist der Gruppe beigetreten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ joined the group."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ se ha unido al grupo."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ به گروه پیوست."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ liittyi ryhmään."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ a rejoint le groupe."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ се приклучи на групата."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ble med i gruppen."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ теперь в группе."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kooxda waxaa ku soo biiray %1$@."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ gick med i gruppen."
           }
         }
       }
@@ -25311,6 +26141,172 @@
         }
       }
     },
+    "group_notice_new_admin": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "المشرف الآن: %1$@."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ er nu admin."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ist jetzt Admin."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is now the admin."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ahora %1$@ administra el grupo."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ اکنون مدیر گروه است."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ on nyt ylläpitäjä."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ est maintenant l'admin."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ сега е администратор."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ er nå administrator."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ теперь администратор."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maamulaha cusub waa %1$@."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ är nu admin."
+          }
+        }
+      }
+    },
+    "group_notice_new_admin_you": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أنت المشرف الآن."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du er nu admin."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du bist jetzt Admin."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You are now the admin."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ahora tú administras el grupo."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "شما اکنون مدیر گروه هستید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Olet nyt ylläpitäjä."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous êtes maintenant l'admin."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вие сега сте администратор."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du er nå administrator."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Теперь вы администратор."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hadda adiga ayaa ah maamulaha."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du är nu admin."
+          }
+        }
+      }
+    },
     "group_notice_not_delivered": {
       "extractionState": "manual",
       "localizations": {
@@ -25473,6 +26469,89 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ togs bort från gruppen"
+          }
+        }
+      }
+    },
+    "group_notice_send_not_delivered": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم تُسلَّم رسالة أرسلتها."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En besked, du sendte, blev ikke leveret."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine Nachricht, die du gesendet hast, wurde nicht zugestellt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A message you sent was not delivered."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un mensaje que enviaste no se entregó."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "پیامی که فرستادید تحویل داده نشد."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lähettämääsi viestiä ei toimitettu."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un message que vous avez envoyé n'a pas été remis."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Порака што ја испративте не беше доставена."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En melding du sendte, ble ikke levert."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправленное вами сообщение не было доставлено."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fariin aad dirtay lama gaarsiin."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ett meddelande du skickade levererades inte."
           }
         }
       }
@@ -25888,6 +26967,613 @@
           "stringUnit": {
             "state": "translated",
             "value": "Privat till %1$@"
+          }
+        }
+      }
+    },
+    "group_status_joining": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بانتظار أن يضيفك المشرف."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Venter på, at admin tilføjer dig."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warten, bis der Admin dich hinzufügt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the admin to add you."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando a que el administrador te añada."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در انتظار اینکه مدیر شما را اضافه کند."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odotetaan, että ylläpitäjä lisää sinut."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En attente que l'admin vous ajoute."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Се чека администраторот да ве додаде."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Venter på at administratoren legger deg til."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидание, пока администратор добавит вас."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waxaa la sugayaa in maamuluhu ku daro."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Väntar på att admin lägger till dig."
+          }
+        }
+      }
+    },
+    "group_status_needs_invite": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يعد هذا الهاتف مرتبطًا بالمجموعة. اطلب من المشرف دعوة جديدة."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne telefon er ikke længere knyttet til gruppen. Bed admin om en ny invitation."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Telefon gehört nicht mehr zur Gruppe. Bitte den Admin um eine neue Einladung."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This phone is no longer connected to the group. Ask the admin for a new invite."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este teléfono ya no está vinculado al grupo. Pide al administrador una nueva invitación."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "این گوشی دیگر به گروه وصل نیست. از مدیر دعوت تازه‌ای بخواهید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tämä puhelin ei ole enää mukana ryhmässä. Pyydä ylläpitäjältä uusi kutsu."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce téléphone n'est plus rattaché au groupe. Demandez une nouvelle invitation à l'admin."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Овој телефон повеќе не е поврзан со групата. Побарајте нова покана од администраторот."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne telefonen er ikke lenger knyttet til gruppen. Be administratoren om en ny invitasjon."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот телефон больше не привязан к группе. Попросите у администратора новое приглашение."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taleefankan mar dambe kuma xidhna kooxda. Maamulaha ka codso casuumad cusub."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den här telefonen är inte längre kopplad till gruppen. Be admin om en ny inbjudan."
+          }
+        }
+      }
+    },
+    "group_status_not_receiving": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "variations": {
+            "plural": {
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld أعضاء لا يتلقّون الرسائل."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld عضوًا لا يتلقّون الرسائل."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "عضو واحد لا يتلقّى الرسائل."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld عضو لا يتلقّون الرسائل."
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "عضوان لا يتلقّيان الرسائل."
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "لا يتلقّى %1$lld من الأعضاء الرسائل."
+                }
+              }
+            }
+          }
+        },
+        "da": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld medlem modtager ikke beskeder."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld medlemmer modtager ikke beskeder."
+                }
+              }
+            }
+          }
+        },
+        "de": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld Mitglied empfängt keine Nachrichten."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld Mitglieder empfangen keine Nachrichten."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld member isn't receiving messages."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld members aren't receiving messages."
+                }
+              }
+            }
+          }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld miembro no está recibiendo mensajes."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld miembros no están recibiendo mensajes."
+                }
+              }
+            }
+          }
+        },
+        "fa": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld عضو پیام دریافت نمی‌کند."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld عضو پیام دریافت نمی‌کنند."
+                }
+              }
+            }
+          }
+        },
+        "fi": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld jäsen ei vastaanota viestejä."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld jäsentä ei vastaanota viestejä."
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld membre ne reçoit pas les messages."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld membres ne reçoivent pas les messages."
+                }
+              }
+            }
+          }
+        },
+        "mk": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld член не прима пораки."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld членови не примаат пораки."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld medlem mottar ikke meldinger."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld medlemmer mottar ikke meldinger."
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld участника не получают сообщения."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld участников не получают сообщения."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld участник не получает сообщения."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld участников не получают сообщения."
+                }
+              }
+            }
+          }
+        },
+        "so": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld xubin ma helayso fariimaha."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld xubnood ma helayaan fariimaha."
+                }
+              }
+            }
+          }
+        },
+        "sv": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld medlem tar inte emot meddelanden."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld medlemmar tar inte emot meddelanden."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "group_status_removed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم تعد في هذه المجموعة."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du er ikke længere med i denne gruppe."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du bist nicht mehr in dieser Gruppe."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You are no longer in this group."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ya no estás en este grupo."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "شما دیگر در این گروه نیستید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et ole enää tässä ryhmässä."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous ne faites plus partie de ce groupe."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повеќе не сте во оваа група."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du er ikke lenger med i denne gruppen."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вы больше не состоите в этой группе."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mar dambe kuma jirtid kooxdan."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du är inte längre med i den här gruppen."
+          }
+        }
+      }
+    },
+    "group_status_waiting_admin": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بانتظار هاتف المشرف. لا يمكن إرسال الرسائل الآن."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Venter på admins telefon. Beskeder kan ikke sendes lige nu."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warten auf das Telefon des Admins. Nachrichten können gerade nicht gesendet werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the admin's phone. Messages can't be sent right now."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando al teléfono del administrador. Ahora mismo no se pueden enviar mensajes."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در انتظار گوشی مدیر. فعلاً نمی‌توان پیام فرستاد."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odotetaan ylläpitäjän puhelinta. Viestejä ei voi lähettää juuri nyt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En attente du téléphone de l'admin. Impossible d'envoyer des messages pour le moment."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Се чека телефонот на администраторот. Пораките не можат да се испраќаат во моментов."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Venter på telefonen til administratoren. Meldinger kan ikke sendes akkurat nå."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидание телефона администратора. Сейчас сообщения отправить нельзя."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waxaa la sugayaa taleefanka maamulaha. Hadda fariimo lama diri karo."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Väntar på admins telefon. Meddelanden kan inte skickas just nu."
           }
         }
       }
@@ -34603,6 +36289,255 @@
           "stringUnit": {
             "state": "translated",
             "value": "Öppna Google Play"
+          }
+        }
+      }
+    },
+    "nudge_required_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يعد بالإمكان استخدام هذا الإصدار من Rún. ثبّت الإصدار الجديد لمواصلة المراسلة."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne version af Rún kan ikke længere bruges. Installer den nye version for at fortsætte med at sende beskeder."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Version von Rún kann nicht mehr verwendet werden. Installiere die neue Version, um weiterhin Nachrichten auszutauschen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version of Rún can no longer be used. Install the new version to keep messaging."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta versión de Rún ya no se puede usar. Instala la nueva versión para seguir enviando mensajes."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "این نسخهٔ Rún دیگر قابل استفاده نیست. برای ادامهٔ پیام‌رسانی، نسخهٔ جدید را نصب کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tätä Rún-versiota ei voi enää käyttää. Asenna uusi versio, jotta voit jatkaa viestittelyä."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette version de Rún ne peut plus être utilisée. Installez la nouvelle version pour continuer à échanger des messages."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оваа верзија на Rún повеќе не може да се користи. Инсталирајте ја новата верзија за да продолжите да разменувате пораки."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne versjonen av Rún kan ikke lenger brukes. Installer den nye versjonen for å fortsette å sende meldinger."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этой версией Rún больше нельзя пользоваться. Установите новую версию, чтобы продолжить переписку."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noocan Rún mar dambe lama isticmaali karo. Ku rakib nooca cusub si aad u sii wadato fariimaha."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den här versionen av Rún kan inte längre användas. Installera den nya versionen för att fortsätta skicka meddelanden."
+          }
+        }
+      }
+    },
+    "nudge_required_message_no_store": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يعد بالإمكان استخدام هذا الإصدار من Rún. ثبّت الإصدار الجديد من المصدر الذي حصلت منه على Rún لمواصلة المراسلة."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne version af Rún kan ikke længere bruges. Installer den nye version derfra, hvor du hentede Rún, for at fortsætte med at sende beskeder."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Version von Rún kann nicht mehr verwendet werden. Installiere die neue Version von dort, wo du Rún bezogen hast, um weiterhin Nachrichten auszutauschen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version of Rún can no longer be used. Install the new version from where you got Rún to keep messaging."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta versión de Rún ya no se puede usar. Instala la nueva versión desde donde obtuviste Rún para seguir enviando mensajes."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "این نسخهٔ Rún دیگر قابل استفاده نیست. برای ادامهٔ پیام‌رسانی، نسخهٔ جدید را از همان‌جایی که Rún را دریافت کرده‌اید نصب کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tätä Rún-versiota ei voi enää käyttää. Asenna uusi versio samasta paikasta, josta hankit sovelluksen, jotta voit jatkaa viestittelyä."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette version de Rún ne peut plus être utilisée. Installez la nouvelle version depuis l'endroit où vous avez obtenu Rún pour continuer à échanger des messages."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оваа верзија на Rún повеќе не може да се користи. Инсталирајте ја новата верзија од местото од каде што ја преземавте Rún за да продолжите да разменувате пораки."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne versjonen av Rún kan ikke lenger brukes. Installer den nye versjonen fra der du hentet Rún, for å fortsette å sende meldinger."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этой версией Rún больше нельзя пользоваться. Установите новую версию оттуда же, откуда вы получили Rún, чтобы продолжить переписку."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noocan Rún mar dambe lama isticmaali karo. Ka rakib nooca cusub meeshii aad Rún ka heshay si aad u sii wadato fariimaha."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den här versionen av Rún kan inte längre användas. Installera den nya versionen därifrån du hämtade Rún för att fortsätta skicka meddelanden."
+          }
+        }
+      }
+    },
+    "nudge_required_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يلزم التحديث"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opdatering påkrævet"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktualisierung erforderlich"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update required"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualización necesaria"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "به‌روزرسانی لازم است"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Päivitys vaaditaan"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à jour requise"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Потребно е ажурирање"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdatering kreves"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Требуется обновление"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cusboonaysiin ayaa loo baahan yahay"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uppdatering krävs"
           }
         }
       }
@@ -43816,6 +45751,89 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ vill introducera dig för ”%2$@”. Godkänn för att lägga till personen som kontakt."
+          }
+        }
+      }
+    },
+    "referral_offer_message_group": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أضاف %1$@ «%2$@» إلى المجموعة «%3$@» ويريد تعريف كل منكما بالآخر. وافق لإضافته كجهة اتصال."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ har føjet “%2$@” til gruppen “%3$@” og vil introducere jer for hinanden. Godkend for at tilføje dem som kontakt."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ hat „%2$@“ zur Gruppe „%3$@“ hinzugefügt und möchte euch einander vorstellen. Bestätige, um die Person als Kontakt hinzuzufügen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ added “%2$@” to the group “%3$@” and wants to introduce you. Approve to add them as a contact."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ha añadido a “%2$@” al grupo “%3$@” y quiere presentaros. Aprueba la solicitud para añadir a esa persona a tus contactos."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ «%2$@» را به گروه «%3$@» اضافه کرده و می‌خواهد شما را به یکدیگر معرفی کند. برای افزودن او به مخاطبان، تأیید کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ lisäsi henkilön ”%2$@” ryhmään ”%3$@” ja haluaa esitellä teidät toisillenne. Hyväksy, niin hänet lisätään kontaktiksi."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ a ajouté « %2$@ » au groupe « %3$@ » et souhaite vous présenter l'un à l'autre. Approuvez pour l'ajouter à vos contacts."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ го додаде „%2$@“ во групата „%3$@“ и сака да ве претстави еден на друг. Одобрете за да ги додадете како контакт."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ har lagt til «%2$@» i gruppen «%3$@» og vil introdusere dere for hverandre. Godkjenn for å legge vedkommende til som kontakt."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ добавил(а) «%2$@» в группу «%3$@» и хочет познакомить вас друг с другом. Подтвердите, чтобы добавить этот контакт."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wuxuu “%2$@” ku daray kooxda “%3$@” wuxuuna doonayaa inuu idin is baro. Ansixi si aad xiriiriye ahaan ugu darto."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ har lagt till ”%2$@” i gruppen ”%3$@” och vill introducera er för varandra. Godkänn för att lägga till personen som kontakt."
           }
         }
       }

@@ -19,7 +19,7 @@
     <string name="about_referrals_title">Vouched introductions</string>
     <string name="about_referrals_body">There\'s no directory of who\'s on Rún. Instead, someone you already trust can introduce you to someone they trust — and you choose whether to accept. Trust travels person to person, never through a server.</string>
     <string name="about_groups_title">Group chats</string>
-    <string name="about_groups_body">A group lives only on its members\' phones — no group account, no member list, nothing on the relay to seize. Each message is sent privately to every member, so the relay never learns the group\'s name, who\'s in it, or a word of what\'s said. It does see one message go to several inboxes at once — enough to tell a group exists and how many it reached, never whose.</string>
+    <string name="about_groups_body">A group\'s member list and every message are encrypted on the members\' phones. The relay knows the group only as a random number with one inbox per member, so it can pass each message on. It can see that the group exists, how many inboxes it has and when a message is sent — never the group\'s name, who is in it, or a word of what\'s said. You see each member under the name in your own contacts; someone you have not met yet appears under the name the admin uses for them, or as a numbered member. Groups made before this version keep working the old way: each message is sent privately to every member.</string>
     <string name="about_vanish_title">Messages vanish</string>
     <string name="about_vanish_body">This is \"burn on read\": messages live in memory alone, never on disk. Close the app or leave a chat, and they\'re gone for good.</string>
     <string name="about_quiet_title">Quiet by default</string>
@@ -94,6 +94,22 @@
     <string name="group_notice_left">%1$s left the group</string>
     <string name="group_notice_removed">%1$s was removed from the group</string>
     <string name="group_notice_member_fallback">A member</string>
+    <!-- Relay group: local system note when a message that was being sent when the app
+         closed could not be delivered after all (GroupManager.NOTICE_SEND_NOT_DELIVERED_KEY) -->
+    <string name="group_notice_send_not_delivered">A message you sent was not delivered.</string>
+    <!-- Relay group: the name of a member who is not a contact and has no introduction
+         yet; %1$d = a small number that tells the members apart (GroupV2Manager.MEMBER_UNNAMED_KEY) -->
+    <string name="group_member_unnamed">Member %1$d</string>
+    <!-- Relay group: the user's own entry in the member list (GroupV2Manager.MEMBER_SELF_KEY) -->
+    <string name="group_member_you">You</string>
+    <!-- Relay group: local system note when a member joined; %1$s = the member's name on this
+         phone (GroupManager.NOTICE_JOINED_KEY) -->
+    <string name="group_notice_joined">%1$s joined the group.</string>
+    <!-- Relay group: local system note when the admin role moved to someone else; %1$s = the
+         new admin's name on this phone (GroupManager.NOTICE_NEW_ADMIN_KEY) -->
+    <string name="group_notice_new_admin">%1$s is now the admin.</string>
+    <!-- Relay group: the same note when the user is the new admin (GroupManager.NOTICE_NEW_ADMIN_SELF_KEY) -->
+    <string name="group_notice_new_admin_you">You are now the admin.</string>
 
     <!-- Terms & contact settings surface, iOS only (App Store Guideline 1.2 bullet 8:
          an in-app way to re-read the Terms of Use and find our contact address after

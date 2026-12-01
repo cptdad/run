@@ -192,6 +192,7 @@ export async function dismissPushPromptIfPresent(): Promise<void> {
  * connected/revealed state is by definition already past unlock.
  */
 export async function dismissPostConnectModalsIfPresent(probeMs = 250): Promise<void> {
+    await assertNoForcedUpdateModal()
     const prompt = await $(byId(Ids.pushPrompt))
     const deadline = Date.now() + probeMs
     let promptPresent = false
@@ -239,6 +240,27 @@ export async function dismissPostConnectModalsIfPresent(probeMs = 250): Promise<
 }
 
 /**
+ * Fail fast, with a message naming the cause, when the FORCED update modal
+ * (`update_required_button`: the relay advertised a higher MAJOR) is up. It has
+ * no dismiss action, so every auto-dismiss guard that would otherwise wait for
+ * the optional nudge to go away (and every later wait that can never be
+ * satisfied behind its scrim) must throw here instead of spinning to a generic
+ * timeout. update-nudge.spec.ts's required case uses the Raw primitives and
+ * never calls this.
+ */
+export async function assertNoForcedUpdateModal(): Promise<void> {
+    // Either variant: the store button, or (Android, not installed from Google Play) the
+    // buttonless one, known by its message.
+    if (await (await $(byId(Ids.updateRequiredButton))).isExisting().catch(() => false)
+        || await (await $(byId(Ids.updateRequiredNoStoreMessage))).isExisting().catch(() => false)) {
+        throw new Error(
+            'FORCED UPDATE MODAL (update_required_button) is showing: the mock relay advertises a '
+            + 'higher MAJOR version than the app under test. It cannot be dismissed — reset the '
+            + 'advertised version (MockRelay.reset()/clearVersions()) before this flow.')
+    }
+}
+
+/**
  * Dismiss the update-available nudge iff it is currently showing —
  * tapping `update_nudge_later_button`, which is REUSED for both the
  * dismissible "Later" (store-capable install) and the sole "OK" of the
@@ -279,6 +301,7 @@ export async function dismissUpdateNudgeIfPresent(): Promise<void> {
         if (await modal.isExisting()) { present = true; break }
     }
     if (!present) return
+    await assertNoForcedUpdateModal()
     // VERIFY-UNTIL-GONE (mirrors dismissPushPromptIfPresent, same rationale:
     // a tap landing during the dialog's entrance animation can be reported
     // delivered while the underlying action never fires): tap, confirm the

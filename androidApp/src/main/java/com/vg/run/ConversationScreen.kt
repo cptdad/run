@@ -283,6 +283,9 @@ fun ConversationScreen(
     // composable leaves the composition (i.e. when the user navigates away or
     // the Activity is destroyed).
     val messages = remember { mutableStateListOf<DisplayMessage>() }
+    // New sent bubbles are in `messages` at once but drawn only after SENT_BUBBLE_SHOW_DELAY_MS.
+    val heldSent = rememberHeldSentBubbles()
+    val shownMessages = messages.filter { !heldSent.isHeld(it.id) }
 
     // One-time burn-on-read onboarding (shared BurnOnReadNotice.kt) — shown on
     // the very FIRST conversation ever opened per vault, keyed on a durable
@@ -537,8 +540,8 @@ fun ConversationScreen(
     // re-serve of a known blob is deduped away) — and matches both the LogViewer's
     // auto-scroll and iOS (.onChange(of: messages.count)).
     var lastScrolledCount by remember(contactId) { mutableIntStateOf(0) }
-    LaunchedEffect(contactId, messages.size) {
-        val count = messages.size
+    LaunchedEffect(contactId, shownMessages.size) {
+        val count = shownMessages.size
         val appendedNew = count > lastScrolledCount
         lastScrolledCount = count
         if (ConversationRunes.shouldAutoScrollToLatest(appendedNew, count > 0)) {
@@ -753,7 +756,7 @@ fun ConversationScreen(
         ) {
             item { Spacer(Modifier.height(8.dp)) }
 
-            items(messages, key = { it.id }) { message ->   // stable key, no position re-assoc on delete
+            items(shownMessages, key = { it.id }) { message ->   // stable key, no position re-assoc on delete
                 val delivered = deliveredIds[message.id] == true
                 val echoGroupId = message.echoGroupId
                 if (echoGroupId != null) {
@@ -925,6 +928,7 @@ fun ConversationScreen(
                     // key the bubble and the deliveredIds map.
                     val msgId = UUID.randomUUID().toString()
                     messages.add(DisplayMessage(msgId, text, isSent = true, timestamp = System.currentTimeMillis()))
+                    heldSent.hold(msgId)   // drawn after the hold (1 s); the send below starts now
                     knownIds.add(msgId)
                     inputText = ""
                     // The system clipboard is NOT cleared

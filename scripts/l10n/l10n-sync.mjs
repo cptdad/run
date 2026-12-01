@@ -101,7 +101,7 @@ const LOCALE_INFO = {
 const STORE_TARGETS = [
   { id: "play-short", kind: "file", limit: 80, label: "Play short description" },
   { id: "play-full", kind: "file", limit: 4000, label: "Play full description" },
-  { id: "whatsnew", kind: "block", limit: 500, label: "What's New bullets (both stores; Play caps at 500)" },
+  { id: "whatsnew", kind: "block", limit: 499, label: "What's New bullets (both stores; Play caps at 500 including the file's final line break)" },
   { id: "appstore-full", kind: "file", limit: 4000, ascOnly: true, label: "App Store description" },
   { id: "play-title", kind: "line", file: "play-title.txt", limit: 30, key: "play", label: "Play title" },
   { id: "appstore-name", kind: "line", file: "appstore-name.txt", limit: 30, ascOnly: true, label: "App Store name" },
@@ -551,7 +551,7 @@ translations shown with each item.
   current translation) and answer in that exact shape; a unit is one paragraph or one bullet
   line — keep it one unit (no added blank lines).
 - \`play-short\` ≤ 80 chars. \`play-full\` / \`appstore-full\` ≤ 4000 chars.
-- \`whatsnew\` = bullets only, each line starting with \`• \`, ≤ 500 chars total, no header.
+- \`whatsnew\` = bullets only, each line starting with \`• \`, ≤ 499 chars total, no header.
 - \`appstore-name\` ≤ 30 chars: the App Store NAME, shape \`Rún Messenger – <private chat>\`:
   the literal brand phrase "Rún Messenger" in EVERY language (owner's choice 2026-11-21, so a
   search for "rún messenger" is an exact name match in every storefront — never translate

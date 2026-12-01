@@ -25,6 +25,21 @@
          reach every member -->
     <string name="group_notice_not_delivered">Your message did not reach %1$d of the members: not yet reachable from this phone, or the relay refused their copy. Rún keeps no copy to send later.</string>
 
+    <!-- Relay group invite dialog: joining is also the yes to being introduced to the members
+         one does not know; %1$s = the name of the contact who sent the invite -->
+    <string name="group_invite_introduction_note">By joining you are introduced, through %1$s, to the members you do not already have as contacts.</string>
+
+    <!-- Relay groups (v2): one-line status above the composer (GroupConversationScreen /
+         GroupConversationView); the plural counts members the relay does not list as receiving -->
+    <string name="group_status_joining">Waiting for the admin to add you.</string>
+    <string name="group_status_waiting_admin">Waiting for the admin\'s phone. Messages can\'t be sent right now.</string>
+    <string name="group_status_removed">You are no longer in this group.</string>
+    <string name="group_status_needs_invite">This phone is no longer connected to the group. Ask the admin for a new invite.</string>
+    <plurals name="group_status_not_receiving">
+        <item quantity="one">%1$d member isn\'t receiving messages.</item>
+        <item quantity="other">%1$d members aren\'t receiving messages.</item>
+    </plurals>
+
     <!-- Group info (GroupInfoScreen.kt / GroupViews.swift GroupInfoView) -->
     <string name="group_info_add_member">Add member</string>
     <string name="group_info_you">You</string>
@@ -36,7 +51,12 @@
     <string name="group_info_make_admin_confirm_title">Make %1$s admin?</string>
     <string name="group_info_make_admin_confirm_body">You will no longer be admin. Only the admin can add and remove members.</string>
     <string name="group_info_remove_from_group">Remove from group</string>
+    <string name="group_info_remove_confirm_title">Remove %1$s from the group?</string>
+    <string name="group_info_remove_confirm_body">They will stop receiving this group\'s messages. To bring them back you have to invite them again.</string>
+    <string name="group_info_remove_confirm_action">Remove</string>
     <string name="group_info_add_member_precondition">They must have paired in person with every member. You are vouching for that.</string>
+    <!-- Relay group: the admin introduces a new member to the others and answers for whom it lets in. -->
+    <string name="group_info_add_member_precondition_relay">They will be introduced to the other members through you. You are vouching for them.</string>
     <string name="group_info_add_member_empty">No eligible contacts — everyone you\'ve paired with is already in the group.</string>
     <!-- Leave-confirm dialog title differs by platform pre-existing: Android
          interpolates the group name, iOS shows a static "Leave Group" — kept
@@ -67,10 +87,15 @@
     <string name="group_info_transfer_failed_title">Couldn’t hand off admin</string>
     <string name="group_info_transfer_failed_message">Nothing changed — you’re still the admin, so the group stays manageable. Try again.</string>
 
+    <!-- Relay group (v2): the admin hand-off returned false (relay unreachable / not through yet);
+         the same hand-off resumes when the user tries again -->
+    <string name="group_info_transfer_pending_title">Admin change not finished</string>
+    <string name="group_info_transfer_pending_message">The hand-off hasn\'t gone through yet. Check your connection and try again.</string>
+
     <!-- Create group (CreateGroupScreen.kt / GroupViews.swift CreateGroupView) -->
     <string name="create_group_title">New group</string>
     <string name="create_group_name_placeholder">Group name</string>
-    <string name="create_group_precondition">Everyone in a group must have paired in person with everyone else. You are vouching for that when you create it.</string>
+    <string name="create_group_precondition">Everyone you invite is introduced to the other members through you. You are vouching for them.</string>
     <string name="create_group_failed">Could not create the group. Check the connection and try again.</string>
     <string name="create_group_creating">Creating…</string>
     <string name="create_group_select_members">Select members</string>

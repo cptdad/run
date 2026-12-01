@@ -74,6 +74,8 @@ private class AcceptRelay : MintingRelay(challengeBody = AO_CHALLENGE, deleteRep
 
     var mintsCompleted = 0
     val deletes: Int get() = deleteCalls.size
+    /** Runs after each completed mint (a test interleaves something "during" the slow mint). */
+    var afterMint: () -> Unit = {}
 
     init {
         onSend = { sendReply }
@@ -82,6 +84,7 @@ private class AcceptRelay : MintingRelay(challengeBody = AO_CHALLENGE, deleteRep
             else {
                 val next = mintQueue.removeAt(0)
                 mintsCompleted++
+                afterMint()
                 HttpResult(201, aoMintBody(next.first, next.second, next.third), true)
             }
         }
@@ -404,3 +407,152 @@ class ReferralAcceptOfferTest {
         assertEquals(AO_MINT_1, confirmed.minted.main.inboxId, "same minted pair")
     }
 }
+
+/**
+ * Review b6d61a4 (P1): a GROUP introduction's accept is staged and sent only while the group side
+ * still takes the offer (contract 6.4) — checked when the user approves, again after the slow mint,
+ * and before a staged accept is re-sent (the user's Retry and the maintenance redrive).
+ */
+class ReferralGroupAcceptRecheckTest {
+
+    private val gid = "G".repeat(32)
+    private val mp = ByteArray(32) { (it + 3).toByte() }
+
+    /** The group side, scripted: one decision per call (the last one repeats). */
+    private class ScriptedPolicy(vararg val answers: GroupOfferDecision) : GroupIntroductionPolicy {
+        var calls = 0
+        override fun admitGroupOffer(groupId: String, memberPub: ByteArray, introducerContactId: String) = true
+        override fun decideGroupOffer(groupId: String, memberPub: ByteArray, introducerContactId: String): GroupOfferDecision =
+            answers[minOf(calls++, answers.size - 1)]
+        override fun groupNameFor(groupId: String): String? = "Hikers"
+        override fun introductionFinished(groupId: String, memberPub: ByteArray, contactId: String) {}
+    }
+
+    private fun groupOffer(f: IntroduceeFixture, rm: ReferralManager, introId: String) = rm.handleControl(
+        "alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER,
+        """{"ii":${jsonEscapeString(introId)},"pa":"Running Fox","g":"$gid","mp":"${encodeBase64Url(mp)}"}""",
+    )
+
+    @Test
+    fun theAdminHandedOffAfterTheDialogOpened_theAcceptIsNotSent() = runTest {
+        if (!aoCryptoUp()) return@runTest
+        val f = IntroduceeFixture()
+        val rm = f.newManager()
+        rm.groupIntroductions = ScriptedPolicy(GroupOfferDecision.SHOW)
+        groupOffer(f, rm, "g1")
+        assertEquals(listOf("g1"), rm.pendingOffers().map { it.introId }, "shown")
+        // The user taps Approve; meanwhile the introducer stopped being the group's admin link.
+        rm.groupIntroductions = ScriptedPolicy(GroupOfferDecision.DROP)
+        assertFalse(rm.acceptOffer("g1"))
+        assertEquals(0, f.relay.mintsCompleted, "nothing minted")
+        assertTrue(f.relay.sendUrls.isEmpty(), "nothing sent")
+        assertNull(f.vault.getMeta(ReferralMetaKeys.OFFER_PREFIX + "g1"), "the offer is dropped")
+        assertNull(rm.groupOfferAlias(gid, mp))
+    }
+
+    @Test
+    fun theGroupChangedDuringTheMint_theAcceptIsNotStagedOrSent() = runTest {
+        if (!aoCryptoUp()) return@runTest
+        val f = IntroduceeFixture()
+        val rm = f.newManager()
+        rm.groupIntroductions = ScriptedPolicy(GroupOfferDecision.SHOW)
+        groupOffer(f, rm, "g2")
+        // SHOW when the user approves, DROP once the mint is done.
+        rm.groupIntroductions = ScriptedPolicy(GroupOfferDecision.SHOW, GroupOfferDecision.DROP)
+        assertFalse(rm.acceptOffer("g2"))
+        assertTrue(f.relay.sendUrls.isEmpty(), "nothing sent")
+        assertNull(storedAcceptFor(f.vault, "g2"), "nothing staged")
+    }
+
+    /** Review 7baa237 (P1): the offer is dropped by a pass while the accept mints: nothing is staged or sent. */
+    @Test
+    fun anOfferDroppedDuringTheMint_cancelsTheAccept() = runTest {
+        if (!aoCryptoUp()) return@runTest
+        val f = IntroduceeFixture()
+        val rm = f.newManager()
+        rm.groupIntroductions = ScriptedPolicy(GroupOfferDecision.SHOW)
+        groupOffer(f, rm, "g4")
+        f.relay.afterMint = {
+            f.relay.afterMint = {}
+            rm.groupIntroductions = ScriptedPolicy(GroupOfferDecision.DROP)
+            rm.runGroupOfferPass()
+        }
+        assertFalse(rm.acceptOffer("g4"))
+        assertTrue(f.relay.sendUrls.isEmpty(), "nothing sent to the former introducer")
+        assertNull(storedAcceptFor(f.vault, "g4"), "nothing staged (not even as an ordinary introduction)")
+    }
+
+    /** Review 7baa237 (P1): the user declines while the accept mints: nothing is staged or sent. */
+    @Test
+    fun anOfferDeclinedDuringTheMint_cancelsTheAccept() = runTest {
+        if (!aoCryptoUp()) return@runTest
+        val f = IntroduceeFixture()
+        val rm = f.newManager()
+        rm.groupIntroductions = ScriptedPolicy(GroupOfferDecision.SHOW)
+        groupOffer(f, rm, "g5")
+        f.relay.afterMint = { f.relay.afterMint = {}; rm.declineOffer("g5") }
+        assertFalse(rm.acceptOffer("g5"))
+        assertTrue(f.relay.sendUrls.isEmpty())
+        assertNull(storedAcceptFor(f.vault, "g5"))
+    }
+
+    /**
+     * Review 7baa237 (P2): a pass decides from a snapshot; if the user's retry confirmed the accept
+     * meanwhile, the pass's DROP must not wipe the sent record the peer's answer needs.
+     */
+    @Test
+    fun aStaleDrop_neverDropsAConfirmedAccept() = runTest {
+        if (!aoCryptoUp()) return@runTest
+        val f = IntroduceeFixture()
+        val rm = f.newManager()
+        rm.groupIntroductions = ScriptedPolicy(GroupOfferDecision.SHOW)
+        groupOffer(f, rm, "g6")
+        val offer = rm.pendingOffers().single()
+        var confirmed = false
+        rm.groupIntroductions = object : GroupIntroductionPolicy {
+            override fun admitGroupOffer(groupId: String, memberPub: ByteArray, introducerContactId: String) = true
+            override fun decideGroupOffer(groupId: String, memberPub: ByteArray, introducerContactId: String): GroupOfferDecision {
+                // While the pass decides, the user's retry goes out and is confirmed.
+                if (!confirmed) { confirmed = true; rm.registerAccepted("g6", offer, x25519GenerateKeypair(), gtMintForRecheck()) }
+                return GroupOfferDecision.DROP
+            }
+            override fun groupNameFor(groupId: String): String? = null
+            override fun introductionFinished(groupId: String, memberPub: ByteArray, contactId: String) {}
+        }
+        rm.runGroupOfferPass()
+        assertTrue(confirmed)
+        val rec = assertNotNull(storedAcceptFor(f.vault, "g6"), "the confirmed accept is kept")
+        assertTrue(rec.sent)
+    }
+
+    @Test
+    fun aStagedGroupAccept_isNotResent_onceTheGroupSideDropsIt() = runTest {
+        if (!aoCryptoUp()) return@runTest
+        val f = IntroduceeFixture()
+        val rm = f.newManager()
+        rm.groupIntroductions = ScriptedPolicy(GroupOfferDecision.SHOW)
+        groupOffer(f, rm, "g3")
+        f.relay.sendReply = HttpResult(500, "nope", false)
+        assertFalse(rm.acceptOffer("g3"), "the first send fails: the accept is staged")
+        assertNotNull(storedAcceptFor(f.vault, "g3"))
+        val sends = f.relay.sendUrls.size
+        f.relay.sendReply = HttpResult(202, "", true)
+        // HOLD: neither the Retry nor the redrive sends; the material is kept.
+        rm.groupIntroductions = ScriptedPolicy(GroupOfferDecision.HOLD)
+        assertFalse(rm.acceptOffer("g3"))
+        rm.runMaintenance()
+        assertEquals(sends, f.relay.sendUrls.size, "nothing re-sent while held")
+        assertNotNull(storedAcceptFor(f.vault, "g3"))
+        // DROP: dropped, the staged material with it, nothing sent.
+        rm.groupIntroductions = ScriptedPolicy(GroupOfferDecision.DROP)
+        rm.runMaintenance()
+        assertFalse(rm.acceptOffer("g3"))
+        assertEquals(sends, f.relay.sendUrls.size, "nothing re-sent")
+        assertNull(storedAcceptFor(f.vault, "g3"), "the staged accept is gone")
+    }
+}
+
+private fun gtMintForRecheck() = MintedInboxPair(
+    MintedInbox("gm" + "E".repeat(30), "R".repeat(43), "W".repeat(43), Long.MAX_VALUE),
+    MintedInbox("gm" + "F".repeat(30), "S".repeat(43), "X".repeat(43), Long.MAX_VALUE),
+)

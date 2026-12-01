@@ -92,3 +92,6 @@ fastlane/.env*
 # contain real seeded PINs/passphrases/canary plaintext and must never be
 # committed. See security-tests/device-extraction/RUNBOOK.md.
 /security-tests/device-extraction/out/
+
+# Local Codex files
+/.codex/

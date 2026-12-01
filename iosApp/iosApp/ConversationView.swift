@@ -22,6 +22,40 @@ import shared
 //   • Send button pulses while Tor bootstrapping, disabled until ready
 // ---------------------------------------------------------------------------
 
+/// Owner request 2026-11-29 (two seconds; lowered to one second 2026-11-30): a NEW sent bubble is drawn one second after the tap, so that people
+/// do not leave the app right after sending. Only the DRAWING waits: the send starts at the tap,
+/// the list entry is appended at once, and the delivered map / re-drive keep using its id.
+/// Android twin: `SENT_BUBBLE_SHOW_DELAY_MS` in SentBubbleHold.kt (keep the two in step).
+let sentBubbleShowDelayNanos: UInt64 = 1_000_000_000
+
+/// The ids of sent bubbles that are in the list but not drawn yet (lives in ConversationView and
+/// GroupConversationView, which both skip these rows). Its timers die with the screen
+/// (`cancelAll()` on disappear), so leaving within that second leaves nothing behind.
+/// A Retry on an existing bubble never calls `hold`. Android twin: HeldSentBubbles.
+@MainActor
+final class HeldSentBubbles: ObservableObject {
+    @Published private(set) var ids: Set<String> = []
+    private var timers: [String: Task<Void, Never>] = [:]
+
+    func isHeld(_ id: String) -> Bool { ids.contains(id) }
+
+    func hold(_ id: String) {
+        ids.insert(id)
+        timers[id] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: sentBubbleShowDelayNanos)
+            if Task.isCancelled { return }
+            self?.ids.remove(id)
+            self?.timers[id] = nil
+        }
+    }
+
+    func cancelAll() {
+        for t in timers.values { t.cancel() }
+        timers.removeAll()
+        ids.removeAll()
+    }
+}
+
 struct ConversationView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
@@ -31,6 +65,9 @@ struct ConversationView: View {
     var onOpenGroup: (String) -> Void = { _ in }
 
     @State private var messages:  [ChatMessage] = []
+    // New sent bubbles are in `messages` at once but drawn only after sentBubbleShowDelayNanos.
+    @StateObject private var heldSent = HeldSentBubbles()
+    private var shownMessages: [ChatMessage] { messages.filter { !heldSent.isHeld($0.id) } }
     @State private var inputText  = ""
     @State private var isSending  = false
     @State private var pollTask:  Task<Void, Never>? = nil
@@ -230,6 +267,7 @@ struct ConversationView: View {
             // not this disappearing view).
             sendTasks.removeAll()
             let count = messages.count
+            heldSent.cancelAll()
             messages.removeAll()
             LogBuffer.shared.append(level: "D", tag: "Chat", message: "conversation closed, \(count) message(s) erased from memory")
         }
@@ -426,7 +464,7 @@ struct ConversationView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    ForEach(messages) { msg in
+                    ForEach(shownMessages) { msg in
                         if let echoGroupId = msg.echoGroupId {
                             GroupEchoBubbleView(
                                 groupName: msg.echoGroupName,
@@ -449,8 +487,8 @@ struct ConversationView: View {
                 .padding(.vertical, 8)
             }
             .accessibilityIdentifier("message_list")
-            .onChange(of: messages.count) { _ in
-                guard let last = messages.last else { return }
+            .onChange(of: shownMessages.count) { _ in
+                guard let last = shownMessages.last else { return }
                 withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
             }
         }
@@ -582,6 +620,7 @@ struct ConversationView: View {
         pollTask?.cancel()
         for t in sendTasks { t.cancel() }
         sendTasks.removeAll()
+        heldSent.cancelAll()
         messages.removeAll()
         NotificationCenter.default.post(name: .contactsChanged, object: nil)
         dismiss()
@@ -664,6 +703,7 @@ struct ConversationView: View {
         // in-memory list only and disappear when the user leaves the view.
         let msgId = UUID().uuidString
         messages.append(ChatMessage(id: msgId, text: text, isSent: true, delivered: false, failed: false, timestamp: Int64(Date().timeIntervalSince1970 * 1000)))
+        heldSent.hold(msgId)   // drawn after the hold (1 s); the send below starts now
         LogBuffer.shared.append(level: "D", tag: "Chat", message: "displayed sent message (pending relay)")
 
         // The session this send belongs to, captured at tap time. The send Task is

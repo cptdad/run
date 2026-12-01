@@ -20,7 +20,7 @@
     <string name="about_referrals_title">تقديمات بالتزكية</string>
     <string name="about_referrals_body">لا يوجد دليل بمن يستخدم Rún. بدلًا من ذلك، يمكن لشخص تثق به أصلًا أن يقدّمك إلى شخص يثق هو به — وأنت من يقرر القبول أو الرفض. الثقة تنتقل من شخص إلى شخص، ولا تمرّ أبدًا عبر خادم.</string>
     <string name="about_groups_title">محادثات جماعية</string>
-    <string name="about_groups_body">المجموعة لا توجد إلا على هواتف أعضائها — لا حساب للمجموعة، ولا قائمة أعضاء، ولا شيء على المُرحّل يمكن مصادرته. تُرسَل كل رسالة سرًّا إلى كل عضو على حدة، فلا يعرف المُرحّل أبدًا اسم المجموعة ولا من فيها ولا كلمة مما يُقال. لكنه يرى رسالة واحدة تذهب إلى عدة صناديق وارد في آن واحد — وهذا يكفي ليعرف أن هناك مجموعة وكم صندوقًا بلغته، لكن ليس أبدًا لمن هي.</string>
+    <string name="about_groups_body">تُشفَّر قائمة أعضاء المجموعة وكل رسالة على هواتف الأعضاء. لا يعرف المُرحّل المجموعة إلا بوصفها رقمًا عشوائيًا مع صندوق وارد لكل عضو، كي يتمكن من تمرير كل رسالة. يستطيع أن يرى أن المجموعة موجودة، وكم صندوق وارد فيها، ومتى تُرسَل رسالة — لكن ليس أبدًا اسم المجموعة ولا من فيها ولا كلمة مما يُقال. ترى كل عضو بالاسم المسجَّل له في جهات اتصالك أنت؛ ومن لم تتعرّف إليه بعد يظهر بالاسم الذي يستخدمه المشرف له، أو كعضو مرقَّم. أما المجموعات التي أُنشئت قبل هذا الإصدار فتظل تعمل بالطريقة القديمة: تُرسَل كل رسالة سرًّا إلى كل عضو على حدة.</string>
     <string name="about_vanish_title">الرسائل تتلاشى</string>
     <string name="about_vanish_body">هذا هو «الحرق عند القراءة»: الرسائل تعيش في الذاكرة وحدها ولا تُكتب على القرص أبدًا. أغلق التطبيق أو غادر محادثة، فتختفي إلى الأبد.</string>
     <string name="about_quiet_title">صامت افتراضيًا</string>
@@ -89,6 +89,12 @@
     <string name="group_notice_left">غادر %1$s المجموعة</string>
     <string name="group_notice_removed">تمت إزالة %1$s من المجموعة</string>
     <string name="group_notice_member_fallback">أحد الأعضاء</string>
+    <string name="group_notice_send_not_delivered">لم تُسلَّم رسالة أرسلتها.</string>
+    <string name="group_member_unnamed">عضو %1$d</string>
+    <string name="group_member_you">أنت</string>
+    <string name="group_notice_joined">%1$s الآن في المجموعة.</string>
+    <string name="group_notice_new_admin">المشرف الآن: %1$s.</string>
+    <string name="group_notice_new_admin_you">أنت المشرف الآن.</string>
     <string name="menu_terms_contact">الشروط والتواصل</string>
     <string name="terms_contact_report_line">الإبلاغ عن محتوى مرفوض أو إساءة</string>
     <string name="terms_contact_enforcement">تُراجَع البلاغات ويُتَّخذ إجراء بشأنها خلال 24 ساعة: يُحذف المحتوى المخالف ويُمنَع المستخدمون المسيئون.</string>

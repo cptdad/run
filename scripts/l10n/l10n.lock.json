@@ -21,11 +21,18 @@
         "other": "%1$d members"
       },
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_status_not_receiving": {
+      "en": {
+        "one": "%1$d member isn't receiving messages.",
+        "other": "%1$d members aren't receiving messages."
+      },
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     }
   },
   "store": {
     "appstore-full": {
-      "en": "Rún is a secure messenger built for people who refuse to compromise on privacy. Every message is end-to-end encrypted before it leaves your device. Once a conversation goes back and forth, the keys ratchet forward as you chat — so even if one key were ever exposed, the rest of the conversation stays sealed.\n\nRún requires no account, no phone number, and no email address. There is nothing to link back to your identity. Contacts are added in person by scanning QR codes, or through a vouched introduction from someone you already trust — no central directory, no contact discovery, no social graph.\n\nAll traffic is routed through the Tor network, hiding your IP address and location even from Rún's own relay. An observer monitoring your network sees only encrypted Tor traffic — they cannot tell who you are talking to or what you are saying. Messages are padded to fixed sizes, so not even the length of a message leaks.\n\nMessages live in memory only — they are never written to disk. Leave a chat or close the app, and they are gone. There is no message history to scroll through, no archive to subpoena, and no backup to leak. The relay stores only temporary encrypted blobs it cannot read, in inboxes that expire on their own.\n\nYour vault is encrypted at rest with AES-256 via SQLCipher, its key derived with Argon2id and protected by the device keychain, tied to this device only. You choose how hard it is to reach:\n\n• Decent — quick PIN unlock, with relaxed auto-lock and self-wipe timers.\n• Secure — the vault key is also bound to the Secure Enclave, behind Face ID or Touch ID. A seized phone strongly resists offline attacks.\n• Maximum — the PIN is replaced by a strong passphrase and the timers are at their tightest. Even a fully imaged phone stays shut.\n\nAt every level Rún locks itself when idle, wipes after too many wrong unlock attempts, and self-destructs after a long stretch of inactivity — how strict is set by the level you choose. A wipe erases the encryption keys themselves, leaving nothing recoverable.\n\nGroup chats live only on their members' phones — no group account, no member list. Each message goes privately to every member: the relay sees one message reach several inboxes, never who they are or a word of it.\n\nNo analytics. No tracking. No advertising. No crash reporting. No cloud backups. By default it stays silent — no notifications — and you simply see your messages when you open the app. You can optionally turn notifications on; if you do, a content-free wake-up signal routes through Apple's push servers, which learn only that something arrived and when — never who it is from or what it says — and Rún tells you exactly this before you enable it.\n\nThe client's source code is public under the GPL at github.com/cptdad/run: read it, build it yourself, or report a security issue there. The relay server is not published yet.\n\nRún is built for journalists, activists, whistleblowers, and anyone who believes private conversation is a fundamental right.\n\nKey features:\n- End-to-end encryption, with forward secrecy once a conversation goes both ways (AES-256-GCM + Double Ratchet)\n- All traffic over Tor — your IP and location stay hidden\n- No account, phone number, or email required\n- In-person QR contact exchange and vouched introductions\n- Group chats with no group account or member list\n- Messages held in memory only — never stored on disk\n- Encrypted local vault (SQLCipher, Argon2id, device keychain)\n- Three protection levels: Decent, Secure, Maximum\n- Auto-lock, wipe on repeated wrong attempts, self-destruct on inactivity\n- No analytics, tracking, ads, or crash reporting\n- Move phones with a sealed transfer, never a cloud backup\n- Available in 13 languages",
+      "en": "Rún is a secure messenger built for people who refuse to compromise on privacy. Every message is end-to-end encrypted before it leaves your device. Once a conversation goes back and forth, the keys ratchet forward as you chat — so even if one key were ever exposed, the rest of the conversation stays sealed.\n\nRún requires no account, no phone number, and no email address. There is nothing to link back to your identity. Contacts are added in person by scanning QR codes, or through a vouched introduction from someone you already trust — no central directory, no contact discovery, no social graph.\n\nAll traffic is routed through the Tor network, hiding your IP address and location even from Rún's own relay. An observer monitoring your network sees only encrypted Tor traffic — they cannot tell who you are talking to or what you are saying. Messages are padded to fixed sizes, so not even the length of a message leaks.\n\nMessages live in memory only — they are never written to disk. Leave a chat or close the app, and they are gone. There is no message history to scroll through, no archive to subpoena, and no backup to leak. The relay stores only temporary encrypted blobs it cannot read, in inboxes that expire on their own.\n\nYour vault is encrypted at rest with AES-256 via SQLCipher, its key derived with Argon2id and protected by the device keychain, tied to this device only. You choose how hard it is to reach:\n\n• Decent — quick PIN unlock, with relaxed auto-lock and self-wipe timers.\n• Secure — the vault key is also bound to the Secure Enclave, behind Face ID or Touch ID. A seized phone strongly resists offline attacks.\n• Maximum — the PIN is replaced by a strong passphrase and the timers are at their tightest. Even a fully imaged phone stays shut.\n\nAt every level Rún locks itself when idle, wipes after too many wrong unlock attempts, and self-destructs after a long stretch of inactivity — how strict is set by the level you choose. A wipe erases the encryption keys themselves, leaving nothing recoverable.\n\nGroup chats are encrypted end to end. The relay can tell that a group exists and how big it is, but never who is in it, what it is called, or a word of what is said.\n\nNo analytics. No tracking. No advertising. No crash reporting. No cloud backups. By default it stays silent — no notifications — and you simply see your messages when you open the app. You can optionally turn notifications on; if you do, a content-free wake-up signal routes through Apple's push servers, which learn only that something arrived and when — never who it is from or what it says — and Rún tells you exactly this before you enable it.\n\nThe client's source code is public under the GPL at github.com/cptdad/run: read it, build it yourself, or report a security issue there. The relay server is not published yet.\n\nRún is built for journalists, activists, whistleblowers, and anyone who believes private conversation is a fundamental right.\n\nKey features:\n- End-to-end encryption, with forward secrecy once a conversation goes both ways (AES-256-GCM + Double Ratchet)\n- All traffic over Tor — your IP and location stay hidden\n- No account, phone number, or email required\n- In-person QR contact exchange and vouched introductions\n- Group chats the relay cannot read\n- Messages held in memory only — never stored on disk\n- Encrypted local vault (SQLCipher, Argon2id, device keychain)\n- Three protection levels: Decent, Secure, Maximum\n- Auto-lock, wipe on repeated wrong attempts, self-destruct on inactivity\n- No analytics, tracking, ads, or crash reporting\n- Move phones with a sealed transfer, never a cloud backup\n- Available in 13 languages",
       "ok": "ar,da,de,es,fi,fr,nb,ru,sv"
     },
     "appstore-keywords": {
@@ -41,7 +48,7 @@
       "ok": "ar,da,de,es,fi,fr,nb,ru,sv"
     },
     "play-full": {
-      "en": "Rún Messenger is a private chat app over Tor, built for people who refuse to compromise on privacy. Every message is end-to-end encrypted before it leaves your device. Once a conversation goes back and forth, the keys ratchet forward as you chat — so even if one key were ever exposed, the rest of the conversation stays sealed.\n\nRún requires no account, no phone number, and no email address. There is nothing to link back to your identity. Contacts are added in person by scanning QR codes, or through a vouched introduction from someone you already trust — no central directory, no contact discovery, no social graph.\n\nAll traffic is routed through the Tor network, hiding your IP address and location even from Rún's own relay. An observer monitoring your network sees only encrypted Tor traffic — they cannot tell who you are talking to or what you are saying. Messages are padded to fixed sizes, so not even the length of a message leaks.\n\nMessages live in memory only — they are never written to disk. Leave a chat or close the app, and they are gone. There is no message history to scroll through, no archive to subpoena, and no backup to leak. The relay stores only temporary encrypted blobs it cannot read, in inboxes that expire on their own.\n\nYour vault is encrypted at rest with AES-256 via SQLCipher, its key derived with Argon2id and backed by the Android Keystore. You choose how hard it is to reach:\n\n• Decent — quick PIN unlock, with relaxed auto-lock and self-wipe timers.\n• Secure — the vault key is also bound to the phone's security chip, behind your fingerprint or face. A seized phone strongly resists offline attacks.\n• Maximum — the PIN is replaced by a strong passphrase and the timers are at their tightest. Even a fully imaged phone stays shut.\n\nAt every level Rún locks itself when idle, wipes after too many wrong unlock attempts, and self-destructs after a long stretch of inactivity — how strict is set by the level you choose. A wipe erases the encryption keys themselves, leaving nothing recoverable.\n\nGroup chats live only on their members' phones — no group account, no member list. Each message goes privately to every member: the relay sees one message reach several inboxes, never who they are or a word of it.\n\nNo analytics. No tracking. No advertising. No crash reporting. No cloud backups. By default it stays silent — no notifications — and you simply see your messages when you open the app. You can optionally turn notifications on; if you do, a content-free wake-up signal routes through Google's push servers (FCM), or on a phone without Google services through a UnifiedPush distributor app you choose. Either learns only that something arrived and when — never who it is from or what it says — and Rún tells you exactly this before you enable it.\n\nThe client's source code is public under the GPL at github.com/cptdad/run: read it, build it yourself, or report a security issue there. The relay server is not published yet.\n\nRún is built for journalists, activists, whistleblowers, and anyone who believes private conversation is a fundamental right.\n\nKey features:\n- End-to-end encryption, with forward secrecy once a conversation goes both ways (AES-256-GCM + Double Ratchet)\n- All traffic over Tor — your IP and location stay hidden\n- No account, phone number, or email required\n- In-person QR contact exchange and vouched introductions\n- Group chats with no group account or member list\n- Messages held in memory only — never stored on disk\n- Encrypted local vault (SQLCipher, Argon2id, Android Keystore)\n- Three protection levels: Decent, Secure, Maximum\n- Auto-lock, wipe on repeated wrong attempts, self-destruct on inactivity\n- Screenshots blocked\n- No analytics, tracking, ads, or crash reporting\n- Move phones with a sealed transfer, never a cloud backup\n- Available in 13 languages",
+      "en": "Rún Messenger is a private chat app over Tor, built for people who refuse to compromise on privacy. Every message is end-to-end encrypted before it leaves your device. Once a conversation goes back and forth, the keys ratchet forward as you chat — so even if one key were ever exposed, the rest of the conversation stays sealed.\n\nRún requires no account, no phone number, and no email address. There is nothing to link back to your identity. Contacts are added in person by scanning QR codes, or through a vouched introduction from someone you already trust — no central directory, no contact discovery, no social graph.\n\nAll traffic is routed through the Tor network, hiding your IP address and location even from Rún's own relay. An observer monitoring your network sees only encrypted Tor traffic — they cannot tell who you are talking to or what you are saying. Messages are padded to fixed sizes, so not even the length of a message leaks.\n\nMessages live in memory only — they are never written to disk. Leave a chat or close the app, and they are gone. There is no message history to scroll through, no archive to subpoena, and no backup to leak. The relay stores only temporary encrypted blobs it cannot read, in inboxes that expire on their own.\n\nYour vault is encrypted at rest with AES-256 via SQLCipher, its key derived with Argon2id and backed by the Android Keystore. You choose how hard it is to reach:\n\n• Decent — quick PIN unlock, with relaxed auto-lock and self-wipe timers.\n• Secure — the vault key is also bound to the phone's security chip, behind your fingerprint or face. A seized phone strongly resists offline attacks.\n• Maximum — the PIN is replaced by a strong passphrase and the timers are at their tightest. Even a fully imaged phone stays shut.\n\nAt every level Rún locks itself when idle, wipes after too many wrong unlock attempts, and self-destructs after a long stretch of inactivity — how strict is set by the level you choose. A wipe erases the encryption keys themselves, leaving nothing recoverable.\n\nGroup chats are encrypted end to end. The relay can tell that a group exists and how big it is, but never who is in it, what it is called, or a word of what is said.\n\nNo analytics. No tracking. No advertising. No crash reporting. No cloud backups. By default it stays silent — no notifications — and you simply see your messages when you open the app. You can optionally turn notifications on; if you do, a content-free wake-up signal routes through Google's push servers (FCM), or on a phone without Google services through a UnifiedPush distributor app you choose. Either learns only that something arrived and when — never who it is from or what it says — and Rún tells you exactly this before you enable it.\n\nThe client's source code is public under the GPL at github.com/cptdad/run: read it, build it yourself, or report a security issue there. The relay server is not published yet.\n\nRún is built for journalists, activists, whistleblowers, and anyone who believes private conversation is a fundamental right.\n\nKey features:\n- End-to-end encryption, with forward secrecy once a conversation goes both ways (AES-256-GCM + Double Ratchet)\n- All traffic over Tor — your IP and location stay hidden\n- No account, phone number, or email required\n- In-person QR contact exchange and vouched introductions\n- Group chats the relay cannot read\n- Messages held in memory only — never stored on disk\n- Encrypted local vault (SQLCipher, Argon2id, Android Keystore)\n- Three protection levels: Decent, Secure, Maximum\n- Auto-lock, wipe on repeated wrong attempts, self-destruct on inactivity\n- Screenshots blocked\n- No analytics, tracking, ads, or crash reporting\n- Move phones with a sealed transfer, never a cloud backup\n- Available in 13 languages",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "play-short": {
@@ -53,7 +60,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• Each contact shows whether it uses the current or an older pairing.\n• After a phone move, the menu shows when your inboxes have switched to new access keys.\n• A wipe confirms every deletion; deleted groups and contacts leave fewer traces.\n• Group changes cut short by closing the app reach the members who missed them next time.\n• Layout fixes, including the passphrase field and right-to-left languages.",
+      "en": "• Group chats are rebuilt and far more dependable: a message is sent once and reaches every member.\n• Joining a group introduces you to the members you have not met, and you become contacts.\n• Removing a member now asks first.\n• Everyone needs this version: older versions will ask you to update.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },
@@ -83,7 +90,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "about_groups_body": {
-      "en": "A group lives only on its members' phones — no group account, no member list, nothing on the relay to seize. Each message is sent privately to every member, so the relay never learns the group's name, who's in it, or a word of what's said. It does see one message go to several inboxes at once — enough to tell a group exists and how many it reached, never whose.",
+      "en": "A group's member list and every message are encrypted on the members' phones. The relay knows the group only as a random number with one inbox per member, so it can pass each message on. It can see that the group exists, how many inboxes it has and when a message is sent — never the group's name, who is in it, or a word of what's said. You see each member under the name in your own contacts; someone you have not met yet appears under the name the admin uses for them, or as a numbered member. Groups made before this version keep working the old way: each message is sent privately to every member.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "about_groups_title": {
@@ -911,7 +918,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "create_group_precondition": {
-      "en": "Everyone in a group must have paired in person with everyone else. You are vouching for that when you create it.",
+      "en": "Everyone you invite is introduced to the other members through you. You are vouching for them.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "create_group_select_members": {
@@ -1130,6 +1137,10 @@
       "en": "They must have paired in person with every member. You are vouching for that.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "group_info_add_member_precondition_relay": {
+      "en": "They will be introduced to the other members through you. You are vouching for them.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "group_info_admin_badge": {
       "en": "Admin",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -1210,6 +1221,18 @@
       "en": "%1$d not yet reachable",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "group_info_remove_confirm_action": {
+      "en": "Remove",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_info_remove_confirm_body": {
+      "en": "They will stop receiving this group's messages. To bring them back you have to invite them again.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_info_remove_confirm_title": {
+      "en": "Remove %1$s from the group?",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "group_info_remove_from_group": {
       "en": "Remove from group",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -1222,12 +1245,48 @@
       "en": "Couldn’t hand off admin",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "group_info_transfer_pending_message": {
+      "en": "The hand-off hasn't gone through yet. Check your connection and try again.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_info_transfer_pending_title": {
+      "en": "Admin change not finished",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "group_info_you": {
       "en": "You",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "group_invite_introduction_note": {
+      "en": "By joining you are introduced, through %1$s, to the members you do not already have as contacts.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_invite_nickname_hint": {
+      "en": "Your name in this group",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "group_member_list_differs": {
       "en": "⚠ member list differs",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_member_unnamed": {
+      "en": "Member %1$d",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_member_you": {
+      "en": "You",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_nickname_helper": {
+      "en": "The other members see this name.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_nickname_label": {
+      "en": "Your name in this group",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_notice_joined": {
+      "en": "%1$s joined the group.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_notice_left": {
@@ -1238,12 +1297,24 @@
       "en": "A member",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "group_notice_new_admin": {
+      "en": "%1$s is now the admin.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_notice_new_admin_you": {
+      "en": "You are now the admin.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "group_notice_not_delivered": {
       "en": "Your message did not reach %1$d of the members: not yet reachable from this phone, or the relay refused their copy. Rún keeps no copy to send later.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_notice_removed": {
       "en": "%1$s was removed from the group",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_notice_send_not_delivered": {
+      "en": "A message you sent was not delivered.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_private_from": {
@@ -1264,6 +1335,22 @@
     },
     "group_private_to": {
       "en": "Private to %1$s",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_status_joining": {
+      "en": "Waiting for the admin to add you.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_status_needs_invite": {
+      "en": "This phone is no longer connected to the group. Ask the admin for a new invite.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_status_removed": {
+      "en": "You are no longer in this group.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_status_waiting_admin": {
+      "en": "Waiting for the admin's phone. Messages can't be sent right now.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "infoplist_camera_usage": {
@@ -1696,6 +1783,18 @@
     },
     "nudge_open_play_store": {
       "en": "Open Google Play",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "nudge_required_message": {
+      "en": "This version of Rún can no longer be used. Install the new version to keep messaging.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "nudge_required_message_no_store": {
+      "en": "This version of Rún can no longer be used. Install the new version from where you got Rún to keep messaging.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "nudge_required_title": {
+      "en": "Update required",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "pin_backoff_hint": {
@@ -2140,6 +2239,10 @@
     },
     "referral_offer_message": {
       "en": "%1$s wants to introduce you to “%2$s”. Approve to add them as a contact.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "referral_offer_message_group": {
+      "en": "%1$s added “%2$s” to the group “%3$s” and wants to introduce you. Approve to add them as a contact.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "referral_offer_title": {

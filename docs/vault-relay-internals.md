@@ -305,6 +305,10 @@ Custom **capability-based** HTTP API on the relay (not REST-conventional):
   - `"di"` — **destination-inbox id**. Distinguishes DIRECTION within a channel, which `ch` cannot: it defeats a relay reflecting your own outbound blob onto your inbound inbox (both are `"m"`, and the two directions have separate counter baselines). Same capable-peer downgrade rule as `ch`.
 - Padding: power-of-two buckets 256 B → 131 KB + random fill, hides plaintext length from the relay and any observer.
 - Envelope: richer than `{"t","m"}` — carries epoch/counter/routing fields. Legacy no-counter / plaintext-only envelopes are **hard-dropped** on receive (`parseEnvelope` returns null → the caller `?: continue`s) — consistent with the anti-replay rule above, NOT "still accepted".
+- Groups come in two kinds. Old-style groups ride the pairwise inboxes described in this section. **Relay groups** use
+  a group object on the relay (`/group…` endpoints, `RELAY_SPEC.md` 3.16 to 3.26) and one delivery inbox per member and
+  group; their client side is `GroupV2*.kt`, described in "Relay groups ("groups v2")" below. Statements in this file
+  about groups mean old-style groups unless they say otherwise.
 - Self-healing: the relay collapses NOT_FOUND/UNAUTHORIZED/LOCKED into a single `404`. A **persistent 404 streak** (relay up, inbox gone — e.g. cap rotated out) flags the contact for re-pair on the control and message channels (the GROUP channel is deliberately excluded — it self-heals in band by re-mint + re-announce; see the third-inbox-pair section below). Relay-loss state is `SyncLock`-guarded since the channels poll on different coroutines. A 404 on a SEND is separate evidence about the PEER's inbox: it never badges anything, it only ends automatic re-drives once proven (see "A 404 on a send ends the automatic re-drive of that item" below). `429` backs off silently. Inbound and outbound use **separate inboxes** (plus a separate control-inbox pair and, since v10, a group-text pair) to avoid echo loops.
 
 ### Retrieve-ack: the relay deletes on ACK, not on fetch; the screens persist + ack only once a message is on screen (2026-11-03)
@@ -521,6 +525,11 @@ Two consequences to know:
   | **Group unread markers** `grp-unread/<C>` → `v1;<G>=ms…;*=ms` | Row kept, this group's units **detached** (`*`) by `leaveGroup` / the removal; the next session's restore detaches what a failed write left | **Purged** (`ratchetMetaKeysForContact`) | App expiry 24 h; physical delete at `record` for that contact and at every session start (`restore`) | **Not carried** (denied) | Erased |
   | **Leave obligations** `grp_ctl_pend:<G>:<C>` (kind `leave`) | **Created** by the leave AFTER the local delete (one per member the leave did not reach), naming the left group and that member | **Purged** (`isGroupMetaResidueForContact`) | Removed on an accepted send, on a send-404 GONE verdict, on re-accepting that group, or at the 7-day ceiling — all through the control sweep, so only in a session with a live transport | **Carried** (`grp_`) | Erased |
   | **Decline tokens** `grp_declined` (singleton, ≤ 128) | Kept | Kept | None; oldest evicted past 128 | **Carried** (`grp_`) | Erased |
+
+  The table is about old-style groups. A relay group writes no admin record, unread marker, leave obligation or
+  decline token; a screenshot notice from a member this phone knows as a contact is stored as an `ssn:` row exactly as
+  above and purged the same way. The rest of what a relay group keeps, and what deleting it removes, is in "Relay
+  groups ("groups v2")" below (Purge lists).
 
   Decided and pinned (`GroupDeletionResidueTest.kt`, commonTest; `GroupAdminTombstoneParityTest`,
   androidUnitTest source guard over both actuals + the test double):
@@ -1200,6 +1209,8 @@ depths in a single request. It supersedes an earlier proposal to make only the p
 
 ### A THIRD inbox pair carries GROUP texts; the contact dot is correct BY CONSTRUCTION (2026-09-24)
 
+(Old-style groups. A relay group's texts never use this pair: they arrive on that group's own delivery inbox.)
+
 **The product invariant, restated as the acceptance criterion: a group message must NEVER put the unread bubble on the
 contact name.** Before this change that was enforced by subtraction (§ above, "CONTROL-BEFORE-TEXT") — a race across
 two independent Tor round-trips. The structural fix gives every pairing a THIRD inbox pair, minted and announced
@@ -1694,6 +1705,248 @@ injecting tags; never loosen it.
   already processed the first, and dropping it would strand that member in the roster (and in every later roster)
   forever. The memberId test catches every stale-redrive case the epoch test would, with none of that cost. A peer that
   predates both fields sends `{}` and is accepted exactly as before.
+
+### Relay groups ("groups v2"): the relay holds the group, the phone holds one vault value per group (2026-11-28)
+
+**Scope.** There are now two kinds of group. Every other group section in this file describes **old-style (v1)
+groups**: pairwise fan-out over each pairing's group inbox, membership by pairwise `invite`/`join`/`roster`/`leave`, no
+group object on the relay. Those groups keep working unchanged and are never converted (there is no upgrade action in
+the code). **Relay groups** are the second kind: the relay holds a group object with 64 numbered slots, each bound to
+one *delivery inbox* of one member, plus one opaque roster blob, and fans a post out to every other active slot. The
+byte-level contract is `docs/relay-groups-wire.md` (section 5 overrides section 4, which overrides sections 2 and 3;
+section 5.4 lists what can still be lost); the decisions and accepted costs are in
+`docs/plan-relay-groups-2026-11-27.md`; the relay side is `docs/RELAY_SPEC.md` 3.16 to 3.27 (3.27: the limits of 2026-11-28). Code: `GroupV2Wire.kt`
+(codecs), `GroupV2Crypto.kt` (keys, roster and message sealing, acceptance), `GroupV2Chains.kt` (sender chains, pure),
+`RelayGroupApi.kt` (relay calls, strict answer parsing), `GroupV2Store.kt` (vault records), `GroupV2Manager.kt` (the
+stateful client), `GroupV2Hookup.kt` (glue); `GroupManager.kt` stays the one entry point both platforms call and
+routes each group id to v1 or v2. Not released and the relay part not deployed as of this section's date.
+
+- **Which kind a new group gets: always a relay group (decided 2026-11-28).** There is no capability advert and
+  no per-contact check (the first implementation's `"g2"` envelope field and its `dr-rxseen-g2` / `dr-rxseen-g2step`
+  latch were removed before release; every send assembly is again exactly the `cr`-only one). `GroupManager.createGroup(name,
+  ids)` makes a relay group whenever relay groups are wired (revision 5: no nickname is asked for or carried).
+  `relayGroupPossible` checks only the selection's shape
+  (non-empty, distinct, ≤ 64); `canAddToRelayGroup` checks admin, not already a member, size and `contactFullyPaired`.
+  A contact on an app without relay groups (≤ 1.6.76) decrypts a `g2inv`, drops it as an unsealable ratchet blob on
+  its control inbox, acknowledges it and shows nothing; it sees the group only after updating and being invited again.
+  A contact this phone cannot reach on the sealed path (a legacy pairing without `dr-on` + the peer's `cr`, or no
+  sending chain yet) gets no static fallback: the create still succeeds, the invite stays reserved (`PENDING`) and is
+  re-tried by the admin's sweep until the 7-day reservation lapses.
+- **Three sealed control kinds: `g2inv` (admin → invitee), `g2join`, `g2dec` (invitee → admin).** Group-scoped (`"g"`
+  = group id), 7-day TTL (`CONTROL_APPEND_TTL_SECONDS`), flat JSON with string values only (`"v":"1"`, ≤ 4 096
+  characters). They are in `RATCHET_SEALED_GROUP_CONTROL_KINDS` and also in `GROUP_V2_CONTROL_KINDS`, which adds one
+  rule each way: **never sent on the static envelope** (`ratchetOnly`: without the peer's `cr` advert and a live
+  sending chain the send fails before any counter is spent; every one of them has a retry path), and a static-envelope
+  copy is **dropped on receive whatever the watermark says**, without advancing the counter. `g2inv` wakes the invitee
+  (no `X-No-Push`); `g2join`/`g2dec` do not. A received invite is parked for consent in `grp_v2i:<groupId>:<contactId>`
+  (7-day TTL, ≤ 64), is not shown when the inviter is blocked, is ignored when this phone already holds that group
+  (unless as removed or needing a new invite), and is dropped when an old-style group with that id exists here; v1's per-contact invite rate limit and forced-group
+  cap apply to it in the façade. The admin takes a `g2join` only from the contact the slot was reserved for and only
+  while that invite is pending, and only with a public key no other member or invite holds.
+- **Where the state lives (plan D15: no schema change).** Everything is in `_meta`:
+
+  | Key | Holds |
+  |---|---|
+  | `grp_v2s:<groupId>` | The whole coupled state of one group (`GroupV2State`): own slot, member key pair, member capability, delivery inbox id + read capability; roster version, members (slot, public key), admin slot and pinned admin key, name, hand-off records; admin capability, its pending replacement and the kept handed value (5.3); the admin's invite records; the write-ahead records (pending roster blob, ≤ 8 pending posts as ciphertext, the admin self-heal); members lost by the relay; contact links; the serialized chain state (bounded at 24 MiB, a theoretical ceiling). **Format 2** (2026-11-28) adds per invite the time its `g2inv` last left, and per group the time of the last `g2join` announce, the admin's **removal intents** (≤ 63 member public keys, S-M3) and the **undelivered count** (≤ 255, S-M4). **Format 3** (2026-11-29) adds the **departed names**: public key + display name of members a roster dropped (since format 4, revision 5, the name the phone shows for them, never a nickname), kept while a held (current or kept superseded) version still lists the key, so their queued messages and leaving notices show that name and member id after the advance (≤ 64; pruned on install and at unlock). Formats 1 and 2 still read (the new fields take their defaults: last send = invite creation, announce 0, no intents, count 0, no departed names) and are rewritten as format 3 on the next commit |
+  | `grp_v2i:<groupId>:<contactId>` | A received invite parked for consent, or the tombstone of one the user declined (same key, same 7-day lapse) |
+  | `grp_v2c:<opId>` | A create in flight (≤ 8): caps, member key pair and minted inbox chosen before the first request |
+  | `grp_v2a:<opId>` | Abandon marker of a create that must not be finished later (`createOrAbandon`) |
+  | `grp_v2nick` | No longer written (revision 5 has no nicknames); a value left by a pre-release build is ignored |
+  | `grp_v2tg` | "A contact was gained" (contract 6.3), a fresh random value per gain: the sweep turns it into a per-group owed tag re-send (`tagsOwed`, record format 5; format 4 still reads as not owed) and deletes it only when every group took it (a record that cannot be read just now has not) and only if it still holds the value it read (a gain written meanwhile stays) |
+  | `grp_v2lf:<groupId>:<inboxId>` | Until when a lease this phone took on that delivery inbox of a group it is OUT of may still hide blobs at the relay (decimal ms, review 7baa237): a re-accept does not delete the inbox before. Written when the lease is taken, put back / dropped when it is settled, dropped at unlock once passed, purged with the group |
+  | `grp_v2tw` | End of the random 10–60 min gap between two spaced tag posts (contact-gain re-sends and answers to asks, decimal ms), written before the post; deleted once spent with nothing owed. Names no group or contact |
+  | `mig_g2rot`, `mig_g2rot_done`, `mig_g2rc:<inboxId>` | Post-move read-capability rotation of the delivery inboxes (below) |
+
+  Values are base64 of a strict binary layout (magic, format byte, explicit lengths, no trailing bytes); decoders never
+  throw. **The commit point of every step is ONE `putMeta` of `grp_v2s:<groupId>`** (`GroupV2Store.putGroup`): no
+  multi-key transaction is relied upon for `_meta` on either platform, so a kill between two writes can never leave a
+  half-applied roster or a chain behind a message already posted. A read is four-valued (`Absent`, `Unreadable`,
+  `Corrupt`, `Present`): an unreadable read is never treated as "no group" (`hasGroup` answers true on failure), a
+  corrupt record is left untouched. The existing screens see relay groups through ordinary `GroupRecord` /
+  `GroupMemberRecord` rows that `syncRows` keeps in step (member id = first 16 hex characters of SHA-256 of the member
+  key; `epoch` = roster version). **Order:** a new group is written record first, rows second; a deleted group rows
+  first (the vault's `deleteGroup` purges the record in the same transaction), record last. Rows without a record would
+  look like an old-style group to the v1 code. The record holds key material exactly as `dr/` does: inside the vault,
+  nowhere else, and no log line carries an identifier, capability, key or nickname.
+- **Every multi-step relay flow is written ahead and resumable** (`resumePending`, idempotent): create (caps, member key
+  and minted inbox before `POST /group`), invite (join token before the reservation), accept (member key, member
+  capability and minted inbox before the join, then the `g2join`), roster commit, hand-off, leave and dissolve (status
+  `LEAVING`/`DISSOLVING` before the relay call), admin self-heal. Capabilities and join tokens are client-chosen
+  (plan D14), so every mutating relay call can be repeated after a lost answer. A create the UI reported as failed is
+  abandoned, never finished later: the marker exists from before the op is chosen until the call ends, and whatever is
+  left at the next sweep is abandoned (record removed, minted inbox deleted at the relay).
+- **Key hierarchy (contract 3).** One X25519 **member key** per member per membership (a re-accept after a removal makes
+  a new one). **Pair key** of two members: `HKDF(X25519, salt = groupId, info = "run-grp2-pair" ‖ min(pub) ‖ max(pub))`,
+  with sub-keys `Kwrap`, `Ktag`, `Kho`; a member's pair key with itself wraps the author's own copy. A fresh 32-byte
+  **group secret** per roster version, wrapped (through a per-roster content key) to every member under `Kwrap(admin,
+  member)`. Per-sender **chains**: `CK0 = HMAC(GS, "RG2C" ‖ u32(version) ‖ u8(slot))`, `MK(i) = HMAC(CK(i), 0x01)`,
+  `CK(i+1) = HMAC(CK(i), 0x02)`; on install every member's `CK0` is derived and the group secret erased. A message is
+  AES-GCM under `MK(counter)` plus one 16-byte tag per other member, `HMAC(Ktag(sender, recipient), …)` over the header
+  and `SHA-256(ciphertext)`; a receiver checks its own tag in constant time **before** touching chain state (the type
+  system enforces it: only the tag check constructs a `GroupV2VerifiedMessage`). Skipped keys: ≤ 256 per chain, 48 h;
+  a gap of 257 to 65 536 advances without storing; a larger gap drops the blob. **Window:** superseded versions keep
+  their receive chains (the own send chain is erased) for **48 h** after they were replaced, at most **32** of them,
+  oldest first (`GroupV2ChainState.PREVIOUS_KEEP_MS` / `MAX_PREVIOUS_VERSIONS`); `unlock()` prunes. No Double Ratchet
+  and no member-key refresh in this phase: keys move forward per message, and only the next roster (a membership
+  change, or the admin's 7-day renewal, plan D8) starts all chains afresh.
+- **Roster acceptance and the stepwise advance (contract 3.1, 5.2).** Acceptance parses strictly, needs a version above
+  the held one, opens the own wrap (whose associated data covers `SHA-256` of the body ciphertext, so a member cannot
+  swap the body), and accepts the author only if it is the pinned admin or is reached from the pin through hand-off
+  records, verifying this phone's own tag on each; the member list must hold the own slot with the own key and the
+  author, member keys must be distinct. A rejected roster changes nothing. `advance()` always asks for **held + 1**
+  (`GET …/roster?version=`); the relay serves the lowest version it holds at or above it; each accepted version is
+  installed **and committed on its own**, even when the next step supersedes it at once, so queued blobs of every
+  version in between open and a kill resumes from the last committed version. A rejected step is skipped once by
+  trying the newest roster directly; only a rejected newest roster marks the group `NEEDS_INVITE`. A joining member
+  (held 0) walks from version 1, passing over served versions it cannot accept (no wrap, or an earlier holder's wrap of
+  its slot), until one accepts or the roster is empty (not added yet). **A relay reporting a version below the held one
+  is never followed:** a member sets `relayBehind` and its sends answer `WAITING_FOR_ADMIN`; the admin commits a fresh
+  roster above both versions for the slots the relay still has and lists the rest as "needs a new invite".
+- **The 32-version rule (contract 5.2).** A phone never installs a version that would push a kept version out while
+  blobs may still wait in its delivery inbox: peek above zero or unknown, or a lease answer lost (or a lease of ours not
+  confirmed settled) within the last 70 s (`LEASE_EVICT_GUARD_MS`, RAM: the relay's default lease plus margin; a relay
+  configured with a longer lease, up to RELAY_SPEC 3.3's 3 600 s, can still lose kept keys here when the window is full
+  — residual, review 7baa237, because the longest lease would hold every send's roster advance back for an hour). Such a state-driven advance (refresh, a `409` on a post) or admin commit is DEFERRED
+  (`DRAIN_FIRST`, `advanceDeferred`), and the façade drains and retries. A drain advances only as far as the blob it is
+  opening, so reading in order never waits. A removal and an admin self-heal are not deferred (contract 5.4 lists the
+  loss this allows). **The façade never drains a relay group on its own** (review S-M1, 2026-11-28): a drain
+  acknowledges, and items held only in a RAM screen buffer burn with the session. A deferred step (`DRAIN_FIRST`,
+  `advanceDeferred`) is reported as not done; the conversation screen's own drain (show, persist, acknowledge) makes
+  room and the next attempt goes ahead. Only the old `pollGroupIntoBuffer` screen path still drains at once, for the
+  screen that takes the items straight away.
+- **Admin commit order.** Seal version held + 1 → write it ahead as `pendingRoster` (one commit) → `PUT` the identical
+  bytes on every retry → after the `200`, install by **accepting the phone's own blob** (so no chain start is ever
+  written ahead) and clear the pending record in the same commit. `409 version` follows the relay's roster; `409 slot`
+  drops that slot and seals again; a generic `404` first tries the kept capability (5.3), then decides removed /
+  needs-heal. The admin's sweep (`adminRefreshLocked`) adds reported joins whose slot is joined, drops members the relay
+  no longer lists, re-rosters on `stale`, renews every 7 days while online, retires lapsed reservations, and repairs a
+  relay that is behind. An admin whose own delivery inbox was lost heals itself (mint, reserve, join, commit a roster
+  with the new own slot), written ahead step by step in `heal`.
+- **A removal is a durable intent (review S-M3, 2026-11-28).** `removeMember` first commits the member's public key
+  to `removals`, then seals and PUTs. Every roster this phone builds from then on leaves the member out: the resumed
+  PUT, a roster rebuilt after a `409` or a refused PUT, the sweep's re-roster, a heal, a renewal. The intent is dropped
+  only when an installed roster no longer lists the member (also when the relay lost the slot and the sweep dropped
+  it), or when this phone stops being admin. `OK` = committed now; `PENDING` = the intent is durable and the sweep
+  finishes it (the façade reports both as done). The screens stop listing the member at once; a hand-off first
+  finishes every open intent (`RETRY_LATER` until then).
+- **Send and receive persistence order.** *Send:* sealing advances the own chain; the chain state and the sealed
+  ciphertext (`pendingPosts`) go in **one commit before the post**; a transport failure repeats the same bytes; a
+  `409` advances and seals again (≤ 3 rounds); a generic `404` is checked before anything is decided (state read with
+  the member capability, then the admin capability, then a peek of the own inbox: refused ⇒ inbox lost ⇒
+  `NEEDS_INVITE`, answered ⇒ `REMOVED`). At resume a pending post is re-posted only if its version is still current and
+  it is ≤ 10 minutes old; otherwise it is dropped and reported as "not delivered" (`SEND_NOT_DELIVERED`) — only the
+  ciphertext was kept, so it cannot be sealed again (contract 5.4). **The report is durable** (review S-M4): the
+  drop and `undelivered + 1` are one commit; every drain shows one `SEND_NOT_DELIVERED` per count, and only that
+  drain's `commit()` lowers the count, so a lock, an eviction, a session end or an abandoned drain shows it again
+  later. A post the relay answered `202` whose written-ahead copy could not be cleared (the vault refused the write) is
+  noted in RAM (SHA-256 of the blob, ≤ 64, scrubbed with the session) and dropped silently at resume, never reported
+  as not delivered; a session end before that resume is the remaining false-alarm case. A `429`, `507`, `503` or
+  transport failure at resume keeps the post written ahead. The façade repeats a send only after a deferred
+  advance (nothing was posted); any other retry could duplicate a post whose answer was lost. *Receive:* a leased
+  retrieve of the delivery inbox is opened against a **copy** of the chain state; on a screen drain the messages are
+  shown first, then `commit()` re-applies the processed blobs to the live chain state, persists (one commit), and only
+  then acknowledges them (`POST /ack`); `abandon()` releases the lease. A blob of a newer version advances to that
+  version and is opened again; if still not held the drain stops and the rest is released, not acknowledged. Dropped
+  blobs are acknowledged. **Messages are never written to the vault**; only chain state is.
+- **Re-sends (review S-H2, 2026-11-28).** Invite, join and decline are no longer sent once only. The admin re-sends a
+  `g2inv` at once when the same contact is added again, and from the sweep while the relay reports the slot reserved
+  (back-off: due when the time since the last send is at least the age of that send, clamped to 15 min … 24 h;
+  `lastSentAt` per invite). A joiner whose slot reads joined but that no roster lists re-announces its `g2join` on the
+  same back-off (`lastAnnounceAt`). Receivers: a repeat of an accepted invite (same join token) is ignored; a declined
+  invite becomes a tombstone under its own invite key and a repeat re-sends the decline without prompting; the façade
+  lets a repeat past the per-contact invite rate limit uncharged (`isRepeatInvite`).
+- **Accepting an invite (review K-L1 / K-L2, 2026-11-28).** The accept takes the card the user tapped
+  (`GroupManager.acceptRelayGroupInvite(groupId, inviterContactId)`; a blocked inviter is refused). Only that invite is
+  removed: if it was a forgery by a contact who knew the group id, the join is refused and the admin's real invite is
+  still there. The one-argument `acceptInvite(groupId)` accepts only when exactly one card for the group is shown
+  and otherwise answers false. A group record that reads but does not decode is never written over (accept and create
+  refuse and leave the bytes).
+- **Hand-off.** A hand-off tag exists only for members of the hand-off roster, so an invitee joining later could not
+  follow it: the hand-off first withdraws every unanswered invite and lets the admin's refresh take answered ones into
+  a roster (review S-M6); `INVITE_OPEN` now only means that could not be finished yet. The outgoing admin writes one tag per other member
+  under `Kho`; later admins copy the newest 8 records. The capability travels inside the body wrapped under
+  `Kwrap(old, new)`; the old admin's state drops it on install; the new admin chooses a replacement and rotates it at
+  the relay (2.10) **before any other admin call** (`usableAdminCap` / `finishRotation`; a lost rotation answer is
+  settled by a state read with the new value), and keeps the handed value until its own next hand-off, to recover
+  after a relay roll-back past the rotation (5.3). An admin cannot leave while other members exist
+  (`MUST_HAND_OFF`); a sole admin's leave dissolves the group. The hand-off-then-leave path treats a pending hand-off
+  as not done and does not leave yet.
+- **How v1 code is kept away from relay groups.** Every v1 enumeration and lookup in `GroupManager` goes through
+  `GroupV1VaultView`: relay groups are invisible to it (no pairwise roster, unresolved-member polling, buffering, unread
+  tally or redrive) and a v1 write of their rows throws `RelayGroupWriteRefused`. `GroupV2Presence` answers "is this a
+  relay group?" from the record key, three-valued, caching only positive answers; an unreadable answer routes to
+  NEITHER path, and a received item whose group kind cannot be read is held in RAM (bounded, TTL-limited, scrubbed with
+  the session) and replayed when the answer comes, because by then its ratchet step is already persisted. An
+  old-style control or a pairwise group text naming a relay group is dropped.
+- **Purge lists.** `deleteGroup` (both actuals and `InMemoryVault`) purges `grp_v2s:<groupId>` and every
+  `grp_v2i:<groupId>:…` in the same loop and transaction as the group-meta classifiers (`isGroupV2ResidueForGroup`).
+  `deleteContact` purges the invites that contact sent (`isGroupV2ResidueForContact`); records that merely name the
+  contact are rewritten by `GroupManager.forgetContactInRelayGroups` (both platforms, after the local delete): open
+  invites to it are withdrawn at the relay, contact links and the inviter reference are dropped, in-flight creates lose
+  it. Membership itself does not depend on the pairing and stays. Relay groups write no `group_admin:` record and no
+  decline token; a leave or local delete removes the record and rows entirely, while a group the phone was removed from
+  stays (status `REMOVED`, keys and history kept) until the user deletes it. Any new relay-group key must be added to
+  `isGroupV2MetaKey` and the right classifier.
+- **Device move.** `grp_v2*` travels under the existing `grp_` allow prefix of `MoveMetaPolicy`. Delivery inboxes are in
+  `allPushableInboxes`, so the old phone deregisters them before the freeze. On the new phone `GroupV2MoveRotation`
+  rotates the read capability of every member and healing delivery inbox (they have no `inbox_ids` row, so the
+  ordinary pass skips them): seeded once per import, and only from a COMPLETE inventory (review b6d61a4: a failed key
+  scan or a record that cannot be read just now writes no `mig_g2rot_done`, the next pass tries again; a record that
+  does not decode is accounted for, and is left out of the admin-rotation worklist so it cannot block the others).
+  Because the iOS SQLite bridge answers a failed query with an empty or shortened result instead of an error (review
+  7baa237), the inventory must also list `mig_imported` (the key just read), every group row whose `grp_v2s:` record
+  reads must be in the scan, and two passes must see the same inventory (`mig_g2rot_inv`, a fingerprint) before it
+  seeds. A rotation refused with both the old and the new capability is re-probed with the new one (a timed-out PUT
+  may land between the probes) and retired only once its PUT is at least 10 minutes old (the marker holds the only
+  copy of the new capability); an attempt still unresolved goes to the back of the queue so it never starves the ones
+  behind it; new value written to `mig_g2rc:<inboxId>` before the relay call,
+  the outcome decided by peeking with the new and the old value, written back compare-and-set
+  (`GroupV2Manager.replaceReadCap`), at most 4 per pass, never while frozen. Host and transport answer nothing while the
+  vault is move-frozen. **Admin capability (review K-M1, 2026-11-28):** in the same once-per-import seeding, before
+  `mig_g2rot_done` is written, every group this phone administers gets a fresh admin capability written ahead
+  (`adminCapNew`) and rotated at the relay (2.10) at once or before the next admin call, so the old phone's frozen copy
+  can no longer reserve slots or commit rosters. **Residual:** the old copy's member capability and member key stay
+  valid. The relay has no call to replace a member capability, and a new member key needs a roster entry the member
+  cannot ask for, so whoever extracts the old vault can, with the relay's help, read later rosters and messages, and can
+  post as the user (the real phone's next posts are then dropped as repeats) until the user is removed and invited again
+  (contract 5.4).
+- **Push, peek and background work.** Delivery inboxes are added to `allInboundInboxes` / `allPushableInboxes`
+  (`groupV2InboundInboxes`, read straight from the vault), so they get push registration and the wipe-time and
+  move-time deregistration. Posts carry no `X-No-Push`, so every post wakes every recipient with push on. A delivery
+  inbox carries only its group's messages, so the unread dot is its peek count: one batch peek of all delivery inboxes
+  per unread sweep (single peeks as fallback). The iOS push wake peeks them (`peekRelayGroupInboxesPending`) and,
+  within the wake's remaining budget and only when the group's lock is free (`absorbSilentNow`, one lease attempt),
+  takes contact tags / asks off a member inbox before counting (the unread step uses the same non-waiting
+  `absorbSilentNow`: it never waits for a group's lock, and a group it cannot look at now is UNKNOWN for that round and
+  keeps its last dot, never the raw peek count); a blob that would be shown is released at once and counted, never
+  acknowledged. Every lease this phone holds on a delivery inbox — an absorb's, or a screen drain's while it is open and
+  after an abandon whose release went unanswered — is tracked per inbox and token until the relay confirms it settled
+  (or the lease lapses): a re-accept that peeks the old inbox answers `DRAIN_FIRST` instead of deleting blobs it never
+  saw, and no kept version is evicted for them (reviews 2026-11-30 and b6d61a4). For that destructive re-accept, an
+  unconfirmed lease counts for the relay's LONGEST lease plus a minute (`LEASE_UNKNOWN_MS`, 61 min: RELAY_SPEC 3.3
+  allows up to 3 600 s and the answer does not say which), and a lease on an inbox of a group this phone is out of is
+  also written to the vault (`grp_v2lf:<groupId>:<inboxId>`, the end time), so a lock or app exit before the
+  settlement does not forget it (review 7baa237). "Settled" means the matching item of
+  the `POST /ack` answer says so (RELAY_SPEC 3.4 answers 200 even when an item failed); out of the group, an absorb that found only never-openable blobs says
+  so (`unreadableLeft`), so such a re-accept needs no screen drain. Both count what may still be SHOWN (`GroupV2Left.showable`):
+  a phone that is out of the group (removed, needs a new invite) cannot fetch a newer roster, so a blob that needs one
+  is never opened; it stays queued until its TTL (released, never acknowledged: review S-H1, "removed" may be a relay
+  that lost its groups for a while) and is not counted, or the row would keep a dot that opening the group cannot
+  clear (found by the dynamic phone run of 2026-11-30). The last absorb result is reused while the queued count and
+  the in / out-of-the-group state are unchanged, keyed by delivery inbox id (a re-accepted group has a new inbox) and
+  forgotten when a drain of the group commits. Every kind 4 after a membership's first — contact-gain re-sends and
+  answers to an ask — goes out one group per random 10–60 min gap (`serveOwedTags`, contract 6.3; a group whose
+  introduction just finished goes first). The gap holds back only the OTHER groups: the group served last (RAM;
+  unknown after a restart or lock, when the gap holds every group) may post again during it, and its new gap end is
+  never earlier than the running one; kinds 4 and 5 carry time 0 and kind 4 a per-post nonce. A finished group
+  introduction links no member key (only a matching contact tag does): the offer's member key is the admin's claim
+  (review 2026-11-30). A group offer is taken and kept only from the contact linked to the group's admin, for a group
+  this phone holds; a parked invite admits none; the group side is asked again when the user approves, after the
+  accept's slow mint, and before a staged accept is re-sent (review b6d61a4). An admin's removal or hand-off names the
+  selected member by member id and is resolved to its key under the group's lock, so a slot reused meanwhile never
+  turns it onto the replacement (`removeMemberById` / `transferAdminById`; review b6d61a4). Two parked relay invites for
+  one group are two cards (`GroupInvite.inviteKey`), and a decline names the inviter. Android's push services post the generic banner without any peek. Resume, admin duties, the move rotation and invite refresh run on their own launcher, single-flight, at most
+  once per 45 s, after the v1 control sweep, so a slow relay never holds v1 work.
 
 ### Skipped ratchet keys expire; the responder's legacy fallback is counted (2026-09-08)
 

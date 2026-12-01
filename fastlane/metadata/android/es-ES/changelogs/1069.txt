@@ -1,5 +1,4 @@
-• Cada contacto muestra si usa el emparejamiento actual o uno antiguo.
-• Tras cambiar de teléfono, el menú muestra cuándo tus buzones han pasado a claves de acceso nuevas.
-• Un borrado confirma cada eliminación; los grupos y contactos eliminados dejan menos rastro.
-• Los cambios de grupo interrumpidos al cerrar la app llegan la próxima vez a los miembros que no los recibieron.
-• Correcciones de diseño, entre ellas el campo de la frase de contraseña y los idiomas de derecha a izquierda.
+• Los chats de grupo se han reconstruido y son mucho más fiables: un mensaje se envía una sola vez y llega a todos los miembros.
+• Al unirte a un grupo, se te presenta a los miembros que aún no conoces y pasáis a ser contactos.
+• Ahora se pide confirmación antes de quitar a un miembro.
+• Todo el mundo necesita esta versión: las versiones anteriores te pedirán que actualices.

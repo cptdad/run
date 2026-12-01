@@ -78,8 +78,8 @@ struct CreateGroupView: View {
                             }
                         }
 
-                    // The IRL precondition — stated because it cannot be
-                    // enforced (no global identities, by design).
+                    // Who the creator answers for: the members of a relay
+                    // group are not paired with each other.
                     Text(L10n.createGroupPrecondition)
                         .font(.runeCaption)
                         .foregroundColor(Color.runTextSecondary)
@@ -155,7 +155,9 @@ struct CreateGroupView: View {
                         .accessibilityIdentifier("create_group_back")
                 }
             }
-            .onAppear { loadEligibleContacts() }
+            .onAppear {
+                loadEligibleContacts()
+            }
         }
         .preferredColorScheme(.dark)
     }
@@ -202,6 +204,9 @@ struct GroupConversationView: View {
     @State private var privateReplyTo: (contactId: String, alias: String)? = nil
 
     @State private var messages: [GroupChatMessage] = []
+    // New sent bubbles are in `messages` at once but drawn only after sentBubbleShowDelayNanos.
+    @StateObject private var heldSent = HeldSentBubbles()
+    private var shownMessages: [GroupChatMessage] { messages.filter { !heldSent.isHeld($0.id) } }
     @State private var inputText = ""
     @State private var pollTask: Task<Void, Never>? = nil
     @State private var sendTasks: [Task<Void, Never>] = []
@@ -211,6 +216,11 @@ struct GroupConversationView: View {
     @State private var groupName = ""
     @State private var subtitle = ""
     @State private var showInfo = false
+    // Relay group (v2): no "not reachable" state — the header count comes from the relay
+    // group's own roster and a one-line status banner sits above the composer. Mirrors
+    // GroupConversationScreen.kt.
+    @State private var isRelay = false
+    @State private var relayStatus: GroupV2GroupStatus? = nil
     // Long-press on a received bubble: VIEW the sender's personal memory —
     // read-only here; editing lives in the contact list.
     @State private var memoryPopup: (alias: String, mnemonic: String)? = nil
@@ -233,6 +243,8 @@ struct GroupConversationView: View {
         let isSent: Bool    // true = outbound (right), false = inbound (left) — layout auto-mirrors under RTL (leading/trailing are reading-relative)
         let senderAlias: String
         let senderContactId: String
+        // Relay group: the sender's stable member id (empty for an old group). Avatar colour only.
+        var senderKey: String = ""
         let timestamp: Int64
         let membershipOk: Bool
         // System notice (e.g. "X left the group") — centered/muted, no bubble.
@@ -294,6 +306,7 @@ struct GroupConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             messageList
+            statusBanner
             Divider().background(Color.runDivider)
             inputBar
         }
@@ -361,8 +374,18 @@ struct GroupConversationView: View {
             }
         }
         .onAppear {
+            isRelay = appState.isRelayGroup(groupId: groupId)
             refreshHeader()
             startPolling()
+            if isRelay {
+                // On open: state check, roster fetch, admin duties (blocking relay call,
+                // off the main thread inside the wrapper).
+                let gid = groupId
+                Task { @MainActor in
+                    if let st = await appState.refreshRelayGroup(groupId: gid) { relayStatus = st }
+                    refreshHeader()
+                }
+            }
             LogBuffer.shared.append(level: "D", tag: "GroupChat", message: "group conversation opened")
             // Fourth FAST control-cadence condition (2026-10-01): while this group
             // conversation is on screen — GroupInfoView is a sheet over it, so it is
@@ -404,6 +427,7 @@ struct GroupConversationView: View {
             // their own; just drop our references.
             sendTasks.removeAll()
             let count = messages.count
+            heldSent.cancelAll()
             messages.removeAll()
             LogBuffer.shared.append(level: "D", tag: "GroupChat", message: "group conversation closed, \(count) message(s) erased from memory")
         }
@@ -455,7 +479,7 @@ struct GroupConversationView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    ForEach(messages) { msg in
+                    ForEach(shownMessages) { msg in
                         if msg.kind == .groupEcho {
                             GroupEchoBubbleView(
                                 groupName: msg.echoGroupName,
@@ -493,10 +517,44 @@ struct GroupConversationView: View {
                 .padding(.vertical, 8)
             }
             .accessibilityIdentifier("group_message_list")
-            .onChange(of: messages.count) { _ in
-                guard let last = messages.last else { return }
+            .onChange(of: shownMessages.count) { _ in
+                guard let last = shownMessages.last else { return }
                 withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
             }
+        }
+    }
+
+    /// Relay group: the "removed" and "needs a new invite" states — nothing can be sent any more.
+    private var composerLocked: Bool {
+        guard isRelay, let kind = relayStatus?.kind else { return false }
+        return kind == GroupV2StatusKind.removed || kind == GroupV2StatusKind.needsNewInvite
+    }
+
+    /// Relay group status: one line above the composer when the group is not fully OK.
+    private var statusBannerText: String? {
+        guard isRelay, let st = relayStatus else { return nil }
+        switch st.kind {
+        case GroupV2StatusKind.joining: return L10n.groupStatusJoining
+        case GroupV2StatusKind.waitingForAdmin: return L10n.groupStatusWaitingAdmin
+        case GroupV2StatusKind.removed: return L10n.groupStatusRemoved
+        case GroupV2StatusKind.needsNewInvite: return L10n.groupStatusNeedsInvite
+        case GroupV2StatusKind.ok:
+            return st.membersNotReceiving > 0 ? L10n.groupStatusNotReceiving(Int(st.membersNotReceiving)) : nil
+        default: return nil
+        }
+    }
+
+    @ViewBuilder
+    private var statusBanner: some View {
+        if let text = statusBannerText {
+            Text(text)
+                .font(.runeCaption)
+                .foregroundColor(Color.runTextSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color.runBackground)
+                .accessibilityIdentifier("group_status_banner")
         }
     }
 
@@ -546,6 +604,7 @@ struct GroupConversationView: View {
                     .noLearningComposerStyle()
                     .onSubmit { sendMessage() }
                     .accessibilityIdentifier("group_message_input")
+                    .disabled(composerLocked)
 
                 Button { sendMessage() } label: {
                     Image(systemName: "arrow.up.circle.fill")
@@ -569,7 +628,7 @@ struct GroupConversationView: View {
     private var transportReady: Bool { appState.isTorConnected && appState.isRelayReachable }
 
     private var canSend: Bool {
-        hasDraft && transportReady
+        hasDraft && transportReady && !composerLocked
     }
 
     // MARK: - Logic
@@ -577,18 +636,30 @@ struct GroupConversationView: View {
     private func refreshHeader() {
         guard let vault = appState.vault else { return }
         let gid = groupId
+        let relay = isRelay
+        let gm = appState.controller.groupManager
         // Read the header rows OFF the main actor — this runs after
         // EVERY 3–8 s poll and does 2 SQLCipher decrypts. pollGroup already reads/writes the
         // vault off-main, so a detached read is safe; state + dismiss hop back to main.
         Task.detached(priority: .userInitiated) {
             let group = vault.getGroup(groupId: gid)
             let members = vault.getGroupMembers(groupId: gid)
+            // Relay group: roster size + status from the group's own record (takes the
+            // group's lock, so never on the main actor).
+            let relayCount: Int? = relay ? (gm?.relayGroupMembers(groupId: gid) ?? []).count : nil
+            let relayStatusNow: GroupV2GroupStatus? = relay ? gm?.relayGroupStatus(groupId: gid) : nil
             await MainActor.run {
                 guard let group else {
                     dismiss()   // admin removed us (roster applied during some poll)
                     return
                 }
                 groupName = group.name
+                if relay {
+                    if let st = relayStatusNow { relayStatus = st }
+                    let n = (relayCount ?? 0) > 0 ? relayCount ?? 0 : members.count
+                    subtitle = L10n.groupInfoMembers(n) + (group.isAdmin ? " · " + L10n.groupInfoAdminSuffix : "")
+                    return
+                }
                 let resolved = members.filter { $0.contactId != nil }.count + 1   // self
                 if resolved < members.count {
                     subtitle = L10n.groupInfoMembers(members.count) + " · " + L10n.groupInfoNotReachableSuffix(members.count - resolved)
@@ -649,6 +720,7 @@ struct GroupConversationView: View {
                 timestamp: Int64(Date().timeIntervalSince1970 * 1000),
                 membershipOk: true, kind: .privateSent
             ))
+            heldSent.hold(msgId)   // drawn after the hold (1 s); the send below starts now
             let cid = target.contactId
             // Captured at tap time: the reply's attempts run under this session only
             // (AppState.sendPrivateReply re-checks it before every attempt).
@@ -674,6 +746,7 @@ struct GroupConversationView: View {
             timestamp: Int64(Date().timeIntervalSince1970 * 1000),
             membershipOk: true
         ))
+        heldSent.hold(msgId)   // drawn after the hold (1 s); the send below starts now
 
         let task = Task { @MainActor in
             // Fan-out (shuffled + jittered) happens inside GroupManager.
@@ -752,6 +825,11 @@ struct GroupConversationView: View {
                 }
                 firstPoll = false
                 guard appState.isConversationPollCurrent(session) else { break }
+                // The group info sheet lies over this screen: nothing fetched now would be
+                // seen, and showing is what lets a fetch be acknowledged (the relay then drops
+                // it). A user who leaves the app from the sheet would lose it unseen. Wait
+                // until the sheet is closed. Android: GroupConversationScreen `covered`.
+                if showInfo { continue }
                 // NO per-iteration checkRelayReachability() here (Android parity):
                 // AppState.startRelayCheck's 8–12 s health loop owns reachability —
                 // and everything that rides along with it (the update nudge, the
@@ -779,6 +857,19 @@ struct GroupConversationView: View {
                     break
                 }
                 let drain = drainOpt
+                // The info sheet was opened while that fetch was on its way: its messages would
+                // be appended and acknowledged behind the sheet without ever being seen. HOLD the
+                // fetch, uncommitted, until the sheet is closed, then show and commit it as usual.
+                // Not given back: a fetch also carries roster notices (joined, left, new admin)
+                // that are handed out once (review 7baa237). Leaving meanwhile abandons it, so
+                // nothing is acknowledged unseen. Android: GroupConversationScreen, `while (covered)`.
+                while showInfo && !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+                if Task.isCancelled || !appState.isConversationPollCurrent(session) {
+                    if let d = drain { appState.abandonDrain(d) }
+                    break
+                }
                 let received = (drain?.messages ?? []) as [GroupMessage]
                 appState.noteShownGroupEchoes(received)
                 for gm in received {
@@ -787,14 +878,16 @@ struct GroupConversationView: View {
                     // NO-PARK: PRIVATE / GROUP_ECHO rows get their own namespaces.
                     let stableId: String
                     let kind: RowKind
+                    // Relay group: no contact id — the member id keeps the key per sender.
+                    let who = gm.senderContactId.isEmpty ? gm.senderKey : gm.senderContactId
                     if gm.isSystem {
-                        stableId = "g-sys-\(gm.senderContactId)-\(gm.timestamp)"; kind = .group
+                        stableId = "g-sys-\(who)-\(gm.timestamp)"; kind = .group
                     } else if gm.isPrivate {
                         stableId = "gp-\(gm.senderContactId)-\(gm.dedupeId)"; kind = .privateReceived
                     } else if gm.isGroupEcho {
                         stableId = "ge-\(gm.groupId)-\(gm.senderContactId)-\(gm.dedupeId)"; kind = .groupEcho
                     } else {
-                        stableId = "g-\(gm.senderContactId)-\(gm.dedupeId)"; kind = .group   // T1: dedupeId is rx-/dr- namespaced
+                        stableId = "g-\(who)-\(gm.dedupeId)"; kind = .group   // T1: dedupeId is rx-/dr- namespaced
                     }
                     if messages.contains(where: { $0.id == stableId }) { continue }
                     insertByTimestamp(GroupChatMessage(
@@ -803,6 +896,7 @@ struct GroupConversationView: View {
                         isSent: false,
                         senderAlias: gm.senderAlias,
                         senderContactId: gm.senderContactId,
+                        senderKey: gm.senderKey,
                         timestamp: gm.timestamp,
                         membershipOk: gm.membershipOk,
                         isSystem: gm.isSystem,
@@ -900,12 +994,22 @@ struct GroupInfoView: View {
     @State private var showAddPicker = false
     @State private var showLeaveConfirm = false
     @State private var showChooseAdmin = false
+    /// The relay group's member list has been read at least once (it is read off the main
+    /// thread and waits for the group's lock, which a relay call may hold for seconds).
+    @State private var relayLoaded = false
+    /// "Leave group" was tapped before that: the choice is made when the list has arrived.
+    @State private var leaveAsked = false
     @State private var actionMember: MemberDisplay? = nil
     @State private var makeAdminTarget: MemberDisplay? = nil
     @State private var showMakeAdminConfirm = false
+    // Remove-from-group confirmation. Android sibling: GroupInfoScreen.kt removeTarget.
+    @State private var removeTarget: MemberDisplay? = nil
+    @State private var showRemoveConfirm = false
     // Surfaced when the admin-handoff write fails
     // so we do NOT leave into a permanently unmanageable (no-admin) group.
     @State private var transferFailed = false
+    // Relay group (v2): set by reload(); a failed hand-off then reads "not through yet".
+    @State private var isRelay = false
 
     struct MemberDisplay: Identifiable {
         let id: String          // memberId
@@ -915,6 +1019,8 @@ struct GroupInfoView: View {
         let isSelf: Bool
         let isAdmin: Bool
         let resolved: Bool
+        // Relay group own row: the "You" tag is shown next to the member's name.
+        var youTag: Bool = false
     }
 
     struct Candidate: Identifiable {
@@ -935,9 +1041,12 @@ struct GroupInfoView: View {
                         // (else nobody can ever change the member list). Force the
                         // choice when there's an eligible successor; if there's
                         // none reachable, fall back to the plain confirm.
-                        let eligible = members.contains { !$0.isSelf && $0.resolved }
-                        if isAdmin && eligible { showChooseAdmin = true }
-                        else { showLeaveConfirm = true }
+                        // Relay group whose member list has not arrived yet: the choice is
+                        // made when it has (reloadRelay). Decided on an empty list, an admin
+                        // got the plain confirm, the leave was refused (hand the role over
+                        // first) and the sheet closed as if the group had been left.
+                        if isRelay && !relayLoaded { leaveAsked = true }
+                        else { decideLeave() }
                     } label: {
                         Text(L10n.groupInfoLeaveGroup)
                             .font(.runeHeadline)
@@ -964,21 +1073,30 @@ struct GroupInfoView: View {
                 }
             }
             .onAppear { reload() }
-            .task { await watchRoster() }
+            .task {
+                // Relay group: state check, roster fetch, admin duties when the sheet opens
+                // (blocking relay call, off the main thread inside the wrapper).
+                if appState.isRelayGroup(groupId: groupId) {
+                    _ = await appState.refreshRelayGroup(groupId: groupId)
+                    if !Task.isCancelled && !working { reload() }
+                }
+                await watchRoster()
+            }
             // Member actions (admin only): remove / transfer admin. Transfer
             // is offered only for RESOLVED members — an unreachable admin
             // could never coordinate the group. A Rune menu card (tap-outside
             // dismisses), mirroring Android's member-action overlay.
             .overlay { memberActionOverlay }
-            // Unread warning appended on every leave path (see ContactListView's
+            // Unread warning + kept note on every OLD-style leave path (see ContactListView's
             // leave dialog): a member who has not read our texts yet drops them on
-            // arrival once the leave notice removed us from their roster.
+            // arrival once the leave notice removed us from their roster. Both are false
+            // for a relay group (posts stay shown, nothing is kept), so it gets neither.
             .runeDialog(isPresented: $showLeaveConfirm, title: L10n.groupInfoLeaveConfirmTitleIos,
                         message: (isAdmin
                             ? L10n.groupInfoLeaveConfirmAdminMessage
                             : L10n.groupInfoLeaveConfirmMessage)
-                            + "\n\n" + L10n.groupInfoLeaveUnreadWarning
-                            + "\n\n" + L10n.groupInfoLeaveKeptNote,
+                            + (isRelay ? "" : "\n\n" + L10n.groupInfoLeaveUnreadWarning
+                                + "\n\n" + L10n.groupInfoLeaveKeptNote),
                         // Destructive LAST (safety rule — see RuneDialog in UIComponents).
                         actions: [
                             .secondary(L10n.commonCancel) { },
@@ -994,8 +1112,19 @@ struct GroupInfoView: View {
                                 if let m = makeAdminTarget { transferAdmin(to: m) }
                             },
                         ])
-            .runeDialog(isPresented: $transferFailed, title: L10n.groupInfoTransferFailedTitle,
-                        message: L10n.groupInfoTransferFailedMessage,
+            .runeDialog(isPresented: $showRemoveConfirm,
+                        title: L10n.groupInfoRemoveConfirmTitle(bidiIsolate(removeTarget?.alias ?? "")),
+                        message: L10n.groupInfoRemoveConfirmBody,
+                        a11yId: "group_remove_member_alert",
+                        actions: [
+                            .secondary(L10n.commonCancel, a11yId: "group_remove_member_cancel") { },
+                            RuneDialogAction(L10n.groupInfoRemoveConfirmAction, color: .runeDanger, a11yId: "group_remove_member_confirm") {
+                                if let m = removeTarget { remove(m) }
+                            },
+                        ])
+            .runeDialog(isPresented: $transferFailed,
+                        title: isRelay ? L10n.groupInfoTransferPendingTitle : L10n.groupInfoTransferFailedTitle,
+                        message: isRelay ? L10n.groupInfoTransferPendingMessage : L10n.groupInfoTransferFailedMessage,
                         actions: [RuneDialogAction(L10n.commonOk, a11yId: "group_info_transfer_failed_ok") { }])
             .sheet(isPresented: $showAddPicker) {
                 addPicker
@@ -1082,9 +1211,9 @@ struct GroupInfoView: View {
                         .accessibilityIdentifier("member_action_make_admin")
                     }
                     Button {
-                        let m = member
+                        removeTarget = member
                         actionMember = nil
-                        remove(m)
+                        showRemoveConfirm = true
                     } label: {
                         Text(L10n.groupInfoRemoveFromGroup)
                             .font(.runeBody)
@@ -1109,7 +1238,7 @@ struct GroupInfoView: View {
                 VStack(spacing: 8) {
                     // Tapping a member below hands over AND leaves at once (no further
                     // confirm), so this picker carries the kept-record note of every leave path.
-                    Text(L10n.groupInfoChooseAdminSubtitleIos + "\n\n" + L10n.groupInfoLeaveKeptNote)
+                    Text(L10n.groupInfoChooseAdminSubtitleIos + (isRelay ? "" : "\n\n" + L10n.groupInfoLeaveKeptNote))
                         .font(.runeCaption)
                         .foregroundColor(Color.runTextSecondary)
                         .padding(.horizontal)
@@ -1178,11 +1307,20 @@ struct GroupInfoView: View {
                         .foregroundColor(.white)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(member.alias)
-                        .font(.runeBody)
-                        .foregroundColor(member.resolved ? Color.runTextPrimary : Color.runTextSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    HStack(spacing: 0) {
+                        Text(member.alias)
+                            .font(.runeBody)
+                            .foregroundColor(member.resolved ? Color.runTextPrimary : Color.runTextSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if member.youTag {
+                            Text(" · " + L10n.groupInfoYou)
+                                .font(.runeCaption2)
+                                .foregroundColor(Color.runTextSecondary)
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                        }
+                    }
                     if !member.resolved {
                         Text(L10n.groupInfoNoVerifiedPairing)
                             .font(.runeCaption2)
@@ -1223,7 +1361,7 @@ struct GroupInfoView: View {
             ZStack {
                 Color.runBackground.ignoresSafeArea()
                 VStack(spacing: 8) {
-                    Text(L10n.groupInfoAddMemberPrecondition)
+                    Text(isRelay ? L10n.groupInfoAddMemberPreconditionRelay : L10n.groupInfoAddMemberPrecondition)
                         .font(.runeCaption)
                         .foregroundColor(Color.runTextSecondary)
                         .padding(.horizontal)
@@ -1293,7 +1431,9 @@ struct GroupInfoView: View {
                 GroupRosterStampKt.groupRosterStamp(vault: vault, groupId: gid)
             }.value
             if Task.isCancelled { return }
-            if now == GroupRosterStampKt.ROSTER_STAMP_UNAVAILABLE || now == rosterStamp || working { continue }
+            // Relay group: names / admin role are not in the member rows the stamp covers,
+            // so every tick re-reads the roster.
+            if now == GroupRosterStampKt.ROSTER_STAMP_UNAVAILABLE || (now == rosterStamp && !isRelay) || working { continue }
             reload()
             if now == nil { return }   // left or removed: reload() called onLeft()
         }
@@ -1309,6 +1449,14 @@ struct GroupInfoView: View {
         rosterStamp = GroupRosterStampKt.groupRosterStamp(vault: vault, groupId: groupId)
         groupName = group.name
         isAdmin = group.isAdmin
+        // Relay group (v2): members are not necessarily contacts; each is shown under `info.name` (resolved by the shared code).
+        // The roster goes through the group's lock (a relay refresh holds it), so it is
+        // read OFF the main thread; the plain presence check above is just a vault read.
+        isRelay = appState.isRelayGroup(groupId: groupId)
+        if isRelay {
+            reloadRelay(vault: vault)
+            return
+        }
         let rows = vault.getGroupMembers(groupId: groupId)
         members = rows.map { m in
             let isSelf = m.memberId == group.myMemberId
@@ -1346,6 +1494,44 @@ struct GroupInfoView: View {
         for contact in allContacts { contact.sharedSecret.secureWipe() }
     }
 
+    /// Relay-group half of [reload]: name rows (own row keeps "You"), the mnemonic only for a
+    /// known contact, and add-candidates decided by the shared core (`canAddToRelayGroup`).
+    private func reloadRelay(vault: VaultDatabase) {
+        let gid = groupId
+        Task { @MainActor in
+            let infos = await appState.relayGroupMembers(groupId: gid)
+            let shown: [MemberDisplay] = infos.map { info in
+                // getContact() carries a raw sharedSecret; project alias/mnemonic into
+                // locals, THEN wipe — never let the record escape this scope.
+                let contact = info.contactId.flatMap { vault.getContact(contactId: $0) }
+                let mnemonic = contact?.mnemonic ?? ""
+                contact?.sharedSecret.secureWipe()
+                return MemberDisplay(
+                    id: info.memberId,
+                    contactId: info.contactId,
+                    alias: info.name,
+                    mnemonic: mnemonic,
+                    isSelf: info.isSelf,
+                    isAdmin: info.isAdmin,
+                    resolved: true,
+                    youTag: info.isSelf
+                )
+            }.sorted { a, b in
+                if a.isSelf != b.isSelf { return a.isSelf }
+                if a.isAdmin != b.isAdmin { return a.isAdmin }
+                return a.alias < b.alias
+            }
+            members = shown
+            relayLoaded = true
+            if leaveAsked { leaveAsked = false; decideLeave() }
+            let allContacts = vault.getAllContacts()
+            let projected = allContacts.map { Candidate(id: $0.contactId, alias: $0.alias) }
+            for contact in allContacts { contact.sharedSecret.secureWipe() }
+            let ok = await appState.relayGroupAddCandidates(groupId: gid, contactIds: projected.map { $0.id })
+            eligibleToAdd = projected.filter { ok.contains($0.id) }
+        }
+    }
+
     private func runOp(_ op: @escaping () async -> Void) {
         guard !working else { return }
         working = true
@@ -1367,7 +1553,19 @@ struct GroupInfoView: View {
 
     private func transferAdmin(to member: MemberDisplay) {
         actionMember = nil
-        runOp { _ = await appState.transferGroupAdmin(groupId: groupId, newAdminMemberId: member.id) }
+        runOp {
+            let ok = await appState.transferGroupAdmin(groupId: groupId, newAdminMemberId: member.id)
+            // Relay group: false = the hand-off has not gone through yet (it resumes on the
+            // next try). Old groups keep their silent behaviour.
+            if !ok && isRelay { transferFailed = true }
+        }
+    }
+
+    /// The plain confirmation, or "choose a successor" for an admin with someone to hand over to.
+    private func decideLeave() {
+        let eligible = members.contains { !$0.isSelf && $0.resolved }
+        if isAdmin && eligible { showChooseAdmin = true }
+        else { showLeaveConfirm = true }
     }
 
     private func leave() {
@@ -1376,7 +1574,10 @@ struct GroupInfoView: View {
         Task { @MainActor in
             await appState.leaveGroup(groupId: groupId)
             working = false
-            onLeft()
+            // The call also returns when nothing was left (a relay group's admin who must hand
+            // the role over first, a write that failed): then the group is still here and
+            // this sheet stays.
+            if appState.relayGroupStillHere(groupId: groupId) { reload() } else { onLeft() }
         }
     }
 
@@ -1463,7 +1664,7 @@ private struct PrivateBubble: View {
                     .font(.runeBody)
                     .foregroundColor(.white)
                 HStack(spacing: 8) {
-                    if !sent {
+                    if !sent && !message.senderContactId.isEmpty {
                         Button(action: onReply) {
                             Text(L10n.groupPrivateReply)
                                 .font(.runeCaption)
@@ -1597,6 +1798,10 @@ private struct GroupBubble: View {
                             .font(.system(size: 9))
                             .foregroundColor(Color(hex: 0x666666))
                             .opacity(alpha)
+                            // Test hook, same idea as the 1:1 bubble's message_sent_*: pending until
+                            // the send's result is back, delivered once it came back as sent
+                            // (old group: >= 1 member got it; relay group: the relay accepted it).
+                            .accessibilityIdentifier(!message.isSent ? "" : ((message.delivered ?? 0) > 0 ? "group_message_sent_delivered" : "group_message_sent_pending"))
                     }
                     if message.isSent {
                         deliveryMark
@@ -1645,7 +1850,8 @@ private struct GroupBubble: View {
     }
 
     private var senderColor: Color {
-        let idx = avatarColorIndex(message.senderContactId, count: Self.senderColors.count)
+        // Relay group: the sender's member id; old group: the contact id.
+        let idx = avatarColorIndex(message.senderKey.isEmpty ? message.senderContactId : message.senderKey, count: Self.senderColors.count)
         return Self.senderColors[idx]
     }
 

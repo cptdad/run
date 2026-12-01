@@ -50,6 +50,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.Dialog
@@ -1191,41 +1194,46 @@ private fun NavGraphBuilder.sessionRoutes(
         )
     ) { backStackEntry ->
         val groupId = backStackEntry.arguments?.getString("groupId") ?: return@composable
+        // Group info lies OVER the conversation, in this same destination (owner decision
+        // 2026-11-30, parity with the sheet on iOS). As a destination of its own it took the
+        // conversation out of the composition, and a conversation that leaves the composition
+        // erases the messages on its screen: looking at the member list cost the user what they
+        // were reading. Two siblings, no wrapping layout (the conversation keeps its constraints).
+        var infoOpen by rememberSaveable(groupId) { mutableStateOf(false) }
+        val focusManager = LocalFocusManager.current
         GroupConversationScreen(
             viewModel = viewModel,
             groupId = groupId,
             onBack = {
-                navController.popBackStack()
+                // Only while this entry is still the top one. The info drawn over it can pop
+                // to the contact list first (left or removed); a bare pop after that would take
+                // the contact list away too and leave an empty screen.
+                if (navController.currentBackStackEntry?.id == backStackEntry.id) navController.popBackStack()
             },
             onOpenInfo = {
-                navController.navigate(Routes.groupInfo(groupId))
+                focusManager.clearFocus()   // the keyboard must not stay up under the info
+                infoOpen = true
             },
             // NO-PARK: another group's GROUP_ECHO "Open group" replaces this one.
             onOpenGroup = { otherGroupId ->
                 navController.replaceTop(Routes.group(otherGroupId))
-            }
-        )
-    }
-
-    composable(
-        route = Routes.GROUP_INFO,
-        arguments = listOf(
-            navArgument("groupId") { type = NavType.StringType }
-        )
-    ) { backStackEntry ->
-        val groupId = backStackEntry.arguments?.getString("groupId") ?: return@composable
-        GroupInfoScreen(
-            viewModel = viewModel,
-            groupId = groupId,
-            onLeft = {
-                // Left or removed — drop out of the group's
-                // conversation stack entirely.
-                navController.popBackStack(Routes.CONTACTS, inclusive = false)
             },
-            onBack = {
-                navController.popBackStack()
-            }
+            infoOpen = infoOpen,
         )
+        if (infoOpen) {
+            // Composed after the conversation's own BackHandler: system back closes the info.
+            BackHandler { infoOpen = false }
+            GroupInfoScreen(
+                viewModel = viewModel,
+                groupId = groupId,
+                onLeft = {
+                    // Left or removed — drop out of the group's
+                    // conversation stack entirely.
+                    navController.popBackStack(Routes.CONTACTS, inclusive = false)
+                },
+                onBack = { infoOpen = false }
+            )
+        }
     }
 
     composable(Routes.CHANGE_PIN) {

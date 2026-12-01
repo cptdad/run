@@ -49,6 +49,10 @@
     <string name="nudge_later">Later</string>
     <string name="nudge_open_play_store">Open Google Play</string>
     <string name="nudge_open_app_store">Open App Store</string>
+    <string name="nudge_required_title">Update required</string>
+    <string name="nudge_required_message">This version of Rún can no longer be used. Install the new version to keep messaging.</string>
+    <!-- Android only: an install that did not come from Google Play (F-Droid, an APK). No button there. -->
+    <string name="nudge_required_message_no_store">This version of Rún can no longer be used. Install the new version from where you got Rún to keep messaging.</string>
 
     <!-- Referral / vouching (introduce + incoming offer) -->
     <string name="referral_introduce_title">Introduce %1$s to…</string>
@@ -61,6 +65,9 @@
     <string name="contact_list_referral_offer_row">Introduction: “%1$s”</string>
     <string name="referral_offer_title">Connection request</string>
     <string name="referral_offer_message">%1$s wants to introduce you to “%2$s”. Approve to add them as a contact.</string>
+    <!-- The same request when it comes from a group: %1$s = the group's admin, %2$s = the new
+         member's alias, %3$s = the group's name -->
+    <string name="referral_offer_message_group">%1$s added “%2$s” to the group “%3$s” and wants to introduce you. Approve to add them as a contact.</string>
     <string name="referral_approve">Approve</string>
     <!-- Introducer-side modal: shown when an introducee's accept lands on the introducer
          and is passed on to the other party (ReferralManager.onIntroRelayed). The

@@ -14,8 +14,8 @@ enum L10n {
     static var aboutForensicBody: String { NSLocalizedString("about_forensic_body", value: "A seized phone gives up nothing useful. Everything at rest is sealed with SQLCipher, and a wipe erases the keys themselves — leaving only noise, no caches or fragments. How hard it is to open is your choice: Decent leans on your PIN; Secure binds the key to this phone's security chip, behind your fingerprint or face; Maximum swaps the PIN for a passphrase only you know — so even a fully imaged phone stays shut.", comment: "") }
     /// en: "Forensic-safe"
     static var aboutForensicTitle: String { NSLocalizedString("about_forensic_title", value: "Forensic-safe", comment: "") }
-    /// en: "A group lives only on its members' phones — no group account, no member list, nothing on the relay to seize. Each message is sent privately to every member, so the relay never learns the group's name, who's in it, or a word of what's said. It does see one message go to several inboxes at once — enough to tell a group exists and how many it reached, never whose."
-    static var aboutGroupsBody: String { NSLocalizedString("about_groups_body", value: "A group lives only on its members' phones — no group account, no member list, nothing on the relay to seize. Each message is sent privately to every member, so the relay never learns the group's name, who's in it, or a word of what's said. It does see one message go to several inboxes at once — enough to tell a group exists and how many it reached, never whose.", comment: "") }
+    /// en: "A group's member list and every message are encrypted on the members' phones. The relay knows the group only as a random number with one inbox per member, so it can pass each message on. It can see that the group exists, how many inboxes it has and when a message is sent — never the group's name, who is in it, or a word of what's said. You see each member under the name in your own contacts; someone you have not met yet appears under the name the admin uses for them, or as a numbered member. Groups made before this version keep working the old way: each message is sent privately to every member."
+    static var aboutGroupsBody: String { NSLocalizedString("about_groups_body", value: "A group's member list and every message are encrypted on the members' phones. The relay knows the group only as a random number with one inbox per member, so it can pass each message on. It can see that the group exists, how many inboxes it has and when a message is sent — never the group's name, who is in it, or a word of what's said. You see each member under the name in your own contacts; someone you have not met yet appears under the name the admin uses for them, or as a numbered member. Groups made before this version keep working the old way: each message is sent privately to every member.", comment: "") }
     /// en: "Group chats"
     static var aboutGroupsTitle: String { NSLocalizedString("about_groups_title", value: "Group chats", comment: "") }
     /// en: "%1$s opens in your browser over the normal internet — not Tor. The website and your network can see your device's IP address."
@@ -432,8 +432,8 @@ enum L10n {
     static var createGroupFailed: String { NSLocalizedString("create_group_failed", value: "Could not create the group. Check the connection and try again.", comment: "") }
     /// en: "Group name"
     static var createGroupNamePlaceholder: String { NSLocalizedString("create_group_name_placeholder", value: "Group name", comment: "") }
-    /// en: "Everyone in a group must have paired in person with everyone else. You are vouching for that when you create it."
-    static var createGroupPrecondition: String { NSLocalizedString("create_group_precondition", value: "Everyone in a group must have paired in person with everyone else. You are vouching for that when you create it.", comment: "") }
+    /// en: "Everyone you invite is introduced to the other members through you. You are vouching for them."
+    static var createGroupPrecondition: String { NSLocalizedString("create_group_precondition", value: "Everyone you invite is introduced to the other members through you. You are vouching for them.", comment: "") }
     /// en: "Select members"
     static var createGroupSelectMembers: String { NSLocalizedString("create_group_select_members", value: "Select members", comment: "") }
     /// en: "New group"
@@ -542,6 +542,8 @@ enum L10n {
     static var groupInfoAddMemberEmpty: String { NSLocalizedString("group_info_add_member_empty", value: "No eligible contacts — everyone you've paired with is already in the group.", comment: "") }
     /// en: "They must have paired in person with every member. You are vouching for that."
     static var groupInfoAddMemberPrecondition: String { NSLocalizedString("group_info_add_member_precondition", value: "They must have paired in person with every member. You are vouching for that.", comment: "") }
+    /// en: "They will be introduced to the other members through you. You are vouching for them."
+    static var groupInfoAddMemberPreconditionRelay: String { NSLocalizedString("group_info_add_member_precondition_relay", value: "They will be introduced to the other members through you. You are vouching for them.", comment: "") }
     /// en: "Admin"
     static var groupInfoAdminBadge: String { NSLocalizedString("group_info_admin_badge", value: "Admin", comment: "") }
     /// en: "you are admin"
@@ -584,24 +586,48 @@ enum L10n {
     static var groupInfoNotReachable: String { NSLocalizedString("group_info_not_reachable", value: "Not yet reachable", comment: "") }
     /// en: "%1$d not yet reachable"
     static func groupInfoNotReachableSuffix(_ p1: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("group_info_not_reachable_suffix", value: "%1$lld not yet reachable", comment: ""), p1) }
+    /// en: "Remove"
+    static var groupInfoRemoveConfirmAction: String { NSLocalizedString("group_info_remove_confirm_action", value: "Remove", comment: "") }
+    /// en: "They will stop receiving this group's messages. To bring them back you have to invite them again."
+    static var groupInfoRemoveConfirmBody: String { NSLocalizedString("group_info_remove_confirm_body", value: "They will stop receiving this group's messages. To bring them back you have to invite them again.", comment: "") }
+    /// en: "Remove %1$s from the group?"
+    static func groupInfoRemoveConfirmTitle(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_info_remove_confirm_title", value: "Remove %1$@ from the group?", comment: ""), p1) }
     /// en: "Remove from group"
     static var groupInfoRemoveFromGroup: String { NSLocalizedString("group_info_remove_from_group", value: "Remove from group", comment: "") }
     /// en: "Nothing changed — you’re still the admin, so the group stays manageable. Try again."
     static var groupInfoTransferFailedMessage: String { NSLocalizedString("group_info_transfer_failed_message", value: "Nothing changed — you’re still the admin, so the group stays manageable. Try again.", comment: "") }
     /// en: "Couldn’t hand off admin"
     static var groupInfoTransferFailedTitle: String { NSLocalizedString("group_info_transfer_failed_title", value: "Couldn’t hand off admin", comment: "") }
+    /// en: "The hand-off hasn't gone through yet. Check your connection and try again."
+    static var groupInfoTransferPendingMessage: String { NSLocalizedString("group_info_transfer_pending_message", value: "The hand-off hasn't gone through yet. Check your connection and try again.", comment: "") }
+    /// en: "Admin change not finished"
+    static var groupInfoTransferPendingTitle: String { NSLocalizedString("group_info_transfer_pending_title", value: "Admin change not finished", comment: "") }
     /// en: "You"
     static var groupInfoYou: String { NSLocalizedString("group_info_you", value: "You", comment: "") }
+    /// en: "By joining you are introduced, through %1$s, to the members you do not already have as contacts."
+    static func groupInviteIntroductionNote(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_invite_introduction_note", value: "By joining you are introduced, through %1$@, to the members you do not already have as contacts.", comment: ""), p1) }
     /// en: "⚠ member list differs"
     static var groupMemberListDiffers: String { NSLocalizedString("group_member_list_differs", value: "⚠ member list differs", comment: "") }
+    /// en: "Member %1$d"
+    static func groupMemberUnnamed(_ p1: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("group_member_unnamed", value: "Member %1$lld", comment: ""), p1) }
+    /// en: "You"
+    static var groupMemberYou: String { NSLocalizedString("group_member_you", value: "You", comment: "") }
+    /// en: "%1$s joined the group."
+    static func groupNoticeJoined(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_notice_joined", value: "%1$@ joined the group.", comment: ""), p1) }
     /// en: "%1$s left the group"
     static func groupNoticeLeft(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_notice_left", value: "%1$@ left the group", comment: ""), p1) }
     /// en: "A member"
     static var groupNoticeMemberFallback: String { NSLocalizedString("group_notice_member_fallback", value: "A member", comment: "") }
+    /// en: "%1$s is now the admin."
+    static func groupNoticeNewAdmin(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_notice_new_admin", value: "%1$@ is now the admin.", comment: ""), p1) }
+    /// en: "You are now the admin."
+    static var groupNoticeNewAdminYou: String { NSLocalizedString("group_notice_new_admin_you", value: "You are now the admin.", comment: "") }
     /// en: "Your message did not reach %1$d of the members: not yet reachable from this phone, or the relay refused their copy. Rún keeps no copy to send later."
     static func groupNoticeNotDelivered(_ p1: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("group_notice_not_delivered", value: "Your message did not reach %1$lld of the members: not yet reachable from this phone, or the relay refused their copy. Rún keeps no copy to send later.", comment: ""), p1) }
     /// en: "%1$s was removed from the group"
     static func groupNoticeRemoved(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_notice_removed", value: "%1$@ was removed from the group", comment: ""), p1) }
+    /// en: "A message you sent was not delivered."
+    static var groupNoticeSendNotDelivered: String { NSLocalizedString("group_notice_send_not_delivered", value: "A message you sent was not delivered.", comment: "") }
     /// en: "Private from %1$s · only you can see this"
     static func groupPrivateFrom(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_private_from", value: "Private from %1$@ · only you can see this", comment: ""), p1) }
     /// en: "Reply privately"
@@ -612,6 +638,16 @@ enum L10n {
     static var groupPrivateReplyChipClose: String { NSLocalizedString("group_private_reply_chip_close", value: "End private reply", comment: "") }
     /// en: "Private to %1$s"
     static func groupPrivateTo(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_private_to", value: "Private to %1$@", comment: ""), p1) }
+    /// en: "Waiting for the admin to add you."
+    static var groupStatusJoining: String { NSLocalizedString("group_status_joining", value: "Waiting for the admin to add you.", comment: "") }
+    /// en: "This phone is no longer connected to the group. Ask the admin for a new invite."
+    static var groupStatusNeedsInvite: String { NSLocalizedString("group_status_needs_invite", value: "This phone is no longer connected to the group. Ask the admin for a new invite.", comment: "") }
+    /// en (other): "%1$d members aren't receiving messages."
+    static func groupStatusNotReceiving(_ n: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("group_status_not_receiving", comment: ""), n) }
+    /// en: "You are no longer in this group."
+    static var groupStatusRemoved: String { NSLocalizedString("group_status_removed", value: "You are no longer in this group.", comment: "") }
+    /// en: "Waiting for the admin's phone. Messages can't be sent right now."
+    static var groupStatusWaitingAdmin: String { NSLocalizedString("group_status_waiting_admin", value: "Waiting for the admin's phone. Messages can't be sent right now.", comment: "") }
     /// en: "System default"
     static var languageOptionSystem: String { NSLocalizedString("language_option_system", value: "System default", comment: "") }
     /// en: "Terms & contact"
@@ -822,6 +858,12 @@ enum L10n {
     static var nudgeOpenAppStore: String { NSLocalizedString("nudge_open_app_store", value: "Open App Store", comment: "") }
     /// en: "Open Google Play"
     static var nudgeOpenPlayStore: String { NSLocalizedString("nudge_open_play_store", value: "Open Google Play", comment: "") }
+    /// en: "This version of Rún can no longer be used. Install the new version to keep messaging."
+    static var nudgeRequiredMessage: String { NSLocalizedString("nudge_required_message", value: "This version of Rún can no longer be used. Install the new version to keep messaging.", comment: "") }
+    /// en: "This version of Rún can no longer be used. Install the new version from where you got Rún to keep messaging."
+    static var nudgeRequiredMessageNoStore: String { NSLocalizedString("nudge_required_message_no_store", value: "This version of Rún can no longer be used. Install the new version from where you got Rún to keep messaging.", comment: "") }
+    /// en: "Update required"
+    static var nudgeRequiredTitle: String { NSLocalizedString("nudge_required_title", value: "Update required", comment: "") }
     /// en: "Try again in %1$d s"
     static func pinBackoffHint(_ p1: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("pin_backoff_hint", value: "Try again in %1$lld s", comment: ""), p1) }
     /// en: "Choose new PIN"
@@ -1044,6 +1086,8 @@ enum L10n {
     static var referralNoCandidates: String { NSLocalizedString("referral_no_candidates", value: "No other contacts to introduce.", comment: "") }
     /// en: "%1$s wants to introduce you to “%2$s”. Approve to add them as a contact."
     static func referralOfferMessage(_ p1: String, _ p2: String) -> String { String.localizedStringWithFormat(NSLocalizedString("referral_offer_message", value: "%1$@ wants to introduce you to “%2$@”. Approve to add them as a contact.", comment: ""), p1, p2) }
+    /// en: "%1$s added “%2$s” to the group “%3$s” and wants to introduce you. Approve to add them as a contact."
+    static func referralOfferMessageGroup(_ p1: String, _ p2: String, _ p3: String) -> String { String.localizedStringWithFormat(NSLocalizedString("referral_offer_message_group", value: "%1$@ added “%2$@” to the group “%3$@” and wants to introduce you. Approve to add them as a contact.", comment: ""), p1, p2, p3) }
     /// en: "Connection request"
     static var referralOfferTitle: String { NSLocalizedString("referral_offer_title", value: "Connection request", comment: "") }
     /// en: "Both %1$s and %2$s approved. Each now has what they need to reach the other. You have no part in their conversation and cannot read it."

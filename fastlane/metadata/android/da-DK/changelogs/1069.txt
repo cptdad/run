@@ -1,5 +1,4 @@
-• Hver kontakt viser, om den bruger en aktuel eller en ældre parring.
-• Efter flytning til ny telefon viser menuen, hvornår dine indbakker er skiftet til nye adgangsnøgler.
-• En sletning bekræfter hver fjernelse; slettede grupper og kontakter efterlader færre spor.
-• Gruppeændringer, der blev afbrudt, da appen lukkede, når næste gang de medlemmer, der gik glip af dem.
-• Layoutrettelser, bl.a. feltet til adgangssætning og sprog, der skrives fra højre mod venstre.
+• Gruppesamtaler er bygget om og langt mere pålidelige: en besked sendes én gang og når alle medlemmer.
+• Når du tilslutter dig en gruppe, bliver du introduceret for de medlemmer, du ikke har mødt, og I bliver kontakter.
+• Appen spørger nu først, før et medlem fjernes.
+• Alle skal bruge denne version: ældre versioner beder dig om at opdatere.

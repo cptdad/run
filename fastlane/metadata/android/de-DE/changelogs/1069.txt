@@ -1,5 +1,4 @@
-• Jeder Kontakt zeigt, ob er die aktuelle oder eine ältere Kopplung nutzt.
-• Nach einem Telefonwechsel zeigt das Menü, wann deine Postfächer neue Zugangsschlüssel nutzen.
-• Eine Löschung prüft jeden Löschvorgang; gelöschte Gruppen und Kontakte hinterlassen weniger Spuren.
-• Durch das Schließen der App unterbrochene Gruppenänderungen erreichen fehlende Mitglieder beim nächsten Mal.
-• Layoutkorrekturen, u. a. beim Passphrase-Feld und bei Sprachen mit Schreibrichtung rechts nach links.
+• Gruppenchats sind neu aufgebaut und deutlich zuverlässiger: Eine Nachricht wird einmal gesendet und erreicht jedes Mitglied.
+• Beim Beitritt zu einer Gruppe wirst du den Mitgliedern vorgestellt, die du noch nicht kennst, und ihr werdet Kontakte.
+• Vor dem Entfernen eines Mitglieds wird jetzt zuerst nachgefragt.
+• Alle brauchen diese Version: Ältere Versionen fordern dich zur Aktualisierung auf.

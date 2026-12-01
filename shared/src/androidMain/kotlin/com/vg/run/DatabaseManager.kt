@@ -1032,7 +1032,13 @@ class DatabaseManager(
             for (key in metaKeys()) {
                 if (isGroupMetaResidueForGroup(key, groupId) ||
                     isScreenshotNoticeResidueForGroup(key, groupId) ||
-                    isGroupInviteResidueForGroup(key, groupId)
+                    isGroupInviteResidueForGroup(key, groupId) ||
+                    // RELAY GROUPS (v2, same rule, same loop): the group's record
+                    // `grp_v2s:<groupId>` (identity, chain keys, write-ahead state) and its
+                    // parked invites `grp_v2i:<groupId>:…` go in the SAME transaction as the
+                    // rows, so a crash can never leave rows without a record (which the old
+                    // group code would take for an old-style group). Mirrors iOS.
+                    isGroupV2ResidueForGroup(key, groupId)
                 ) deleteMeta(key)
             }
         }
@@ -1118,6 +1124,10 @@ class DatabaseManager(
                 if (isGroupMetaResidueForContact(key, contactId)) { deleteMeta(key); continue }
                 if (isScreenshotNoticeResidueForContact(key, contactId)) { deleteMeta(key); continue }
                 if (isGroupInviteResidueForContact(key, contactId)) { deleteMeta(key); continue }
+                // RELAY GROUPS (v2): a parked relay-group invite FROM this contact
+                // (`grp_v2i:<groupId>:<contactId>`). References inside a group record are
+                // removed by GroupManager.forgetContactInRelayGroups. Mirrors iOS.
+                if (isGroupV2ResidueForContact(key, contactId)) { deleteMeta(key); continue }
                 if (key.startsWith(GroupAdminTombstone.PREFIX)) {
                     if (groupAdminTombstoneNamesContact(key, getMeta(key), contactId)) {
                         putMeta(key, GroupAdminTombstone.DELETED_ADMIN)

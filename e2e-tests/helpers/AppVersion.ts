@@ -7,7 +7,7 @@
  * push, so a hardcoded "next" version would silently go stale (or, worse,
  * collide with the real current version and stop being "higher").
  *
- *   import { currentVersion, higherThanCurrent, lowerThanCurrent } from '../helpers/AppVersion'
+ *   import { currentVersion, higherThanCurrent, higherMajorThanCurrent, lowerThanCurrent } from '../helpers/AppVersion'
  */
 import * as fs from 'fs'
 import * as path from 'path'
@@ -57,6 +57,16 @@ export function currentVersion(): string {
 export function higherThanCurrent(): string {
     const t = parse(readVersionName())
     return format({ ...t, patch: t.patch + 1 })
+}
+
+/**
+ * A version whose MAJOR is strictly higher than the app's (MAJOR + 1, minor and
+ * patch zero) — the input that arms the FORCED update modal
+ * (UpdateCheck.kt classifyUpdate → REQUIRED).
+ */
+export function higherMajorThanCurrent(): string {
+    const t = parse(readVersionName())
+    return format({ major: t.major + 1, minor: 0, patch: 0 })
 }
 
 /**

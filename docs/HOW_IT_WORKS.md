@@ -18,11 +18,16 @@ bound to **both** the PIN and a device key (CR-1) — extracting either one alon
 cannot open it. The device-key factor is **hardware-*rooted at rest*** (not
 hardware-*backed* by default — see §3.2); the opt-in **Lever B** makes it
 hardware auth-bound. All relay traffic goes **over Tor** to a custom `.onion`
-relay using a **capability-based inbox protocol** — there is no account, no
-phone number, no central group object. Messages are **end-to-end encrypted**,
+relay using a **capability-based inbox protocol** — there is no account and no
+phone number. Messages are **end-to-end encrypted**,
 **length-padded**, **never written to disk**, and **wiped from RAM** the instant
 the app backgrounds. Creating an inbox costs **proof-of-work** (anti-spam).
-Groups are pure client-side fan-out over 1:1 inboxes.
+Groups come in two kinds. **Old-style groups** are client-side fan-out over the
+pairwise inboxes, and the relay holds no object for them. **Relay groups**, used
+for a new group when every chosen contact's app supports them, are a group object
+on the relay: numbered member slots, each bound to one delivery inbox, and an
+encrypted member list the relay cannot read; one post is copied by the relay to
+every other member.
 
 ---
 
@@ -115,6 +120,12 @@ Custom, capability-authenticated, non-REST API (all over Tor):
 | `GET /inbox/{id}/peek` | `X-Read-Capability` | Non-destructive pending **count** |
 | `DELETE /inbox/{id}` | `X-Read-Capability` | Delete inbox |
 | `PUT /inbox/{id}/{read,write}-capability` | `X-Read-Capability` + new cap | Rotate caps |
+| `POST /group`, `/group/{gid}/slot`, `/group/{gid}/join` | inbox read cap / admin cap / join token | Relay groups: create, reserve a slot for an invitation, bind a delivery inbox |
+| `PUT` / `GET /group/{gid}/roster`, `GET /group/{gid}` | admin cap (PUT); admin or member cap (GET) | Relay groups: commit / read the encrypted roster, read slot states |
+| `POST /group/{gid}` | `X-Member-Capability` + `X-Group-Slot` + `X-Roster-Version` | Relay groups: post; the relay copies it to every other active slot |
+| `DELETE /group/{gid}/member/{n}`, `DELETE /group/{gid}` | member cap / admin cap | Relay groups: leave / dissolve |
+
+(The full relay behaviour, including the remaining group endpoints, is `docs/RELAY_SPEC.md`.)
 
 - **Errors**: `404 "request rejected"` collapses *gone / wrong-cap / locked* into
   one indistinguishable response — a persistent 404 **streak (4)** flags the contact
@@ -151,8 +162,11 @@ minted **sequentially** so two grinds don't oversubscribe cores.
   `InboxIdRecord`s (`inbound`/`outbound`/`inbound-ctl`/`outbound-ctl`, each with a
   43-char capability). States: **stale** (re-pair), **pending** (awaiting peer's
   inbox announce), **fully paired**.
-- **Groups are client-side only** — the relay never sees a group *object*, and
-  never learns the group name, membership or content. A group message is fanned
+- **Two kinds of group.** A new group is a relay group when every chosen
+  contact's app has advertised support (`"g2":"1"` in its envelopes), otherwise
+  an old-style group. Existing groups keep their kind; there is no conversion.
+- **Old-style groups are client-side only** — the relay holds no group object for
+  them, and never learns the group name, membership or content. A group message is fanned
   out as individual 1:1 sends. Note this is not invisible to the relay: the
   fan-out is k POSTs into k distinct inboxes in one window (plus an
   equal-cardinality control burst), and opening a group re-drains those same k
@@ -161,6 +175,25 @@ minted **sequentially** so two grinds don't oversubscribe cores.
   a contact via a **pairwise HMAC tag** `HMAC(sharedSecret,"grp-tag:"+groupId)`.
   Control messages (`invite`/`join`/`roster`/`leave`) over the control channel
   manage membership; a 12-char `membershipHash` detects roster splits.
+- **Relay groups** — the relay holds a group object: up to 64 numbered slots,
+  each bound to one **delivery inbox** a member minted for that group, plus one
+  **roster** blob the admin uploads. The roster is encrypted: group name, each
+  member's slot and per-group public key, and a fresh **group secret**
+  per roster version, wrapped to every member under a pair key of admin and
+  member. The relay cannot read it, but it sees that the group exists, its slot
+  count, which delivery inboxes belong to it, when rosters change and which slot
+  posts when. A post is one request; the relay copies it into every other active
+  member's delivery inbox. Messages are sealed under per-sender chains derived
+  from the group secret and carry one 16-byte MAC per recipient (proof of
+  sender to each recipient, no signature). Nobody picks a name in a group: each
+  phone shows a member under the name it has for that contact; a member who is
+  not a contact yet shows under the name the admin uses for them, or as a
+  numbered member. Joining introduces the new member to the members who are not
+  yet their contacts (through the admin, as any introduction), and members tell
+  each other which of them are already contacts with short keyed codes. Invitations,
+  joins and declines travel on the pairwise ratchet as sealed control kinds
+  `g2inv` / `g2join` / `g2dec`. Details: `docs/vault-relay-internals.md`
+  ("Relay groups").
 
 ### 3.7 Device hardening
 - **Screenshots/recording**: Android `FLAG_SECURE`; iOS `isSecureTextEntry`
@@ -281,13 +314,16 @@ by the background poller (§4.6), so counting never consumes unseen texts.
 Relay-reachability probe   every 8–12s  → drives runestone "lit/dim" + UI gating
 Control-channel poll       every 25–45s  → GET each contact's INBOUND-CTL inbox:
    ═══ GET /inbox/<inbound-ctl> X-Read-Capability:… ═══► Relay ◄═ {"blobs":[…]} ═
-   applies: inbox-announce / group invite / roster / leave  (never shown as bubbles)
-   + peek sweep for unread badges
+   applies: inbox-announce / group invite / roster / leave / g2inv / g2join / g2dec
+            (never shown as bubbles)
+   + peek sweep for unread badges (incl. one batch peek of all relay-group delivery inboxes)
+Relay-group pass           at most every 45 s → resume written-ahead steps, admin duties
+                                                (joins, stale re-roster, 7-day renewal)
 ```
 This is why group invites and membership changes appear on every member's device
 without opening any conversation.
 
-### 4.7 Create a group & send (client-side fan-out, relay sees only 1:1)
+### 4.7 Create an old-style group & send (client-side fan-out, relay sees only 1:1)
 ```
 Admin picks name + members (all must already be paired) ─► local GroupRecord,
   assigns each a random memberId; computes pairwise HMAC tags.
@@ -303,10 +339,44 @@ Group text "yo":  fanned out as N independent 1:1 sends, each:
       env = {"e":…, "c":…, "t":…, "g":groupId, "h":membershipHash, "m":"yo"}
 Receiver maps sender's pairwise tag → contact; checks membershipHash (split detect).
 ```
-No central group object exists on the relay; leaving/removing is best-effort
-pairwise notices + local state.
+For an old-style group no group object exists on the relay; leaving/removing is
+best-effort pairwise notices + local state.
 
-### 4.8 Emergency wipe (LOCAL ONLY)
+### 4.8 Create a relay group, invite, send (the relay holds the group and fans out)
+```
+Admin picks name + members; new member key pair
+Admin ═══ POST /inbox (PoW, as §4.3) ═══► Relay   → delivery inbox D0 (write cap discarded)
+Admin ═══ POST /group   X-Inbox-Id:D0  X-Read-Capability:…
+          X-New-Group-Capability:<admin cap>  X-New-Member-Capability:<mc0> ═══► Relay
+Admin ◄═ 201 {"groupId","slot":0,"expiresAt"}                (D0's write capability is now void)
+Admin ═══ PUT /group/<gid>/roster  X-Group-Capability:…
+          {"v":1,"version":1,"slots":[0],"roster":"<b64 encrypted roster>"} ═══► Relay
+For each invitee M:
+  Admin ═══ POST /group/<gid>/slot  X-New-Join-Token:<jt> ═══► Relay ◄═ 201 {"slot":n}
+  Admin ═══ g2inv to M on the pairwise ratchet  {name, slot, jt, admin slot, admin pub, count}
+M accepts (new member key pair):
+  M ═══ POST /inbox (PoW) → delivery inbox Dn
+  M ═══ POST /group/<gid>/join  {"v":1,"slot":n,"jt","inboxId":Dn,"rc","mc"} ═══► Relay
+  M ═══ g2join to the admin on the pairwise ratchet  {slot, member pub}
+Admin ═══ PUT /group/<gid>/roster  version 2, slots [0,n] ═══► Relay    (slot n → ACTIVE)
+M ═══ GET /group/<gid>/roster?version=1 … takes the first roster it can open, then
+      advances one version at a time
+
+Group text "yo" (any active member):
+  blob = "RG2M" | version | slot | counter | one 16-byte MAC per other member
+         | AES-GCM( key = MK(counter) of the sender's chain, pad(kind | time | "yo") )
+  Sender ═══ POST /group/<gid>  X-Member-Capability  X-Group-Slot  X-Roster-Version:v ═══► Relay
+  Relay copies the blob into every other ACTIVE slot's delivery inbox (one push wake each)
+  Sender ◄═ 202 {"delivered","skipped","version"}   |  409 → fetch the newer roster, seal again
+  Members drain their delivery inbox (GET ?lease=1, then POST /ack after the chain is saved)
+```
+Leaving frees the slot at the relay at once (`DELETE /group/<gid>/member/<n>`);
+the admin then commits a roster without it, with a new group secret. A removal
+is a roster without that slot. The admin hands the role on with a roster that
+names the successor, who rotates the admin capability at the relay before
+anything else.
+
+### 4.9 Emergency wipe (LOCAL ONLY)
 ```
 Trigger: N consecutive wrong PINs | 30 wrong/24h | change-PIN abuse cap | idle past window | tamper
         (N and the idle window are PER LEVEL — Decent 10/180d, Secure 8/90d, Maximum 5/7d)
@@ -351,7 +421,9 @@ Result: blank screen, indistinguishable from a fresh install; next launch = firs
 4. **Forward/replay safety** — epoch-scoped monotonic counters persisted before
    send; strict-monotonic receive; AEAD with domain-separated context.
 5. **Ephemerality** — messages live in RAM only, purged on background; relay
-   retains only padded ciphertext under a TTL. Carve-out: a received
+   retains only padded ciphertext under a TTL. (A relay group's encrypted roster
+   is the exception on the relay side: it is kept, also on disk, for the life of
+   the group, and replaced rosters for up to 7 days.) Carve-out: a received
    "screenshot taken" notice is now a bounded, self-expiring **exception** —
    persisted for 24 h in the vault's `_meta` store (`ssn:` keys; ids +
    timestamps only, no alias/text) so it survives a background/relaunch

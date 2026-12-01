@@ -79,6 +79,21 @@ export const Ids = {
      * ABSENCE, never its presence or a tap on it.
      */
     updateNudgeStoreButton: 'update_nudge_store_button',
+    /**
+     * The FORCED update modal's ONE button (owner decision 2026-11-28: a
+     * higher advertised MAJOR). The container is the same `update_nudge_dialog`;
+     * this id is present INSTEAD of later/store, the modal has no dismiss path,
+     * and it exists on every install source. Identical id on both platforms.
+     * Auto-dismiss helpers must never loop on it — see PinHelper's
+     * assertNoForcedUpdateModal.
+     */
+    updateRequiredButton: 'update_required_button',
+    /**
+     * Android only: the forced modal on an install that did not come from Google Play
+     * (every sideloaded / emulator debug build) has NO button — its message carries this id
+     * instead, and says to install the new version from where the app came from.
+     */
+    updateRequiredNoStoreMessage: 'update_required_no_store_message',
 
     // ---- Contact list ----
     /** The scrollable list containing contacts. */
@@ -276,6 +291,10 @@ export const Ids = {
     createGroupButton: 'create_group_button',
     /** Back/Cancel affordance on the create-group screen/sheet. */
     createGroupBack: 'create_group_back',
+    /** Relay groups: the one-line status above the group composer (joining, waiting for the admin, removed, …). */
+    groupStatusBanner: 'group_status_banner',
+    // Long-press leave on a relay group whose admin is this phone: the only button (steers to the hand-off).
+    leaveGroupHandoffOk: 'leave_group_handoff_ok',
     /**
      * GROUP-1 consent gate: the incoming-invite Rune dialog. Since the
      * RuneDialog rework the dialog + its buttons carry stable ids on BOTH
@@ -353,6 +372,9 @@ export const Ids = {
     /** Confirm / cancel buttons of the "Make <name> admin?" dialog (the role is transferred). */
     makeAdminConfirm: 'make_admin_confirm',
     makeAdminCancel: 'make_admin_cancel',
+    /** Confirm / cancel buttons of the "Remove <name>?" dialog (admin removing a member). */
+    groupRemoveMemberConfirm: 'group_remove_member_confirm',
+    groupRemoveMemberCancel: 'group_remove_member_cancel',
     /** The Play Billing tip-jar body inside the Support modal (Android). */
     tipJarBody: 'tip_jar_body',
     /** Unread "●" badge on a group row in the contact list. Append the groupId. */

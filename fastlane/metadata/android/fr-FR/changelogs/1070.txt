@@ -1,0 +1,4 @@
+• Les discussions de groupe ont été reconstruites et sont bien plus fiables : un message est envoyé une seule fois et parvient à chaque membre.
+• En rejoignant un groupe, vous êtes présenté aux membres que vous ne connaissez pas encore, et vous devenez contacts.
+• Retirer un membre demande désormais une confirmation.
+• Tout le monde a besoin de cette version : les versions plus anciennes vous demanderont de faire la mise à jour.

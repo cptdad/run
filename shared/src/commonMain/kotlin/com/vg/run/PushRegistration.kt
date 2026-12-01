@@ -558,7 +558,7 @@ fun allInboundInboxes(vault: VaultDatabase): List<InboundInboxRef> =
     collectInboundInboxes(
         vault,
         arrayOf("inbound", MessageManager.DIR_INBOUND_CTL, MessageManager.DIR_INBOUND_GRP),
-    )
+    ) + groupV2InboundInboxes(vault)
 
 /**
  * Enumerates ONLY inbound TEXT inboxes (`"inbound"` direction) across every
@@ -674,7 +674,12 @@ fun allPushableInboxes(db: VaultDatabase): List<InboundInboxRef> {
         // silently make every group message unable to wake a sleeping device —
         // the wake semantics must be preserved EXACTLY, not merely not-regressed.
         arrayOf("inbound", MessageManager.DIR_INBOUND_CTL, MessageManager.DIR_INBOUND_GRP),
-    )
+    ) +
+        // Relay groups (v2): each group's delivery inbox is an ordinary inbox this
+        // device owns and the relay wakes it on every fan-out append, so it is on the
+        // wake surface (and, through this same list, in the wipe-time and move-time
+        // deregistration). Not tied to a contact, hence its own enumeration.
+        groupV2InboundInboxes(db)
 }
 
 /**

@@ -41,8 +41,13 @@ no cloud copy, nothing readable on the relay, nothing left on A after the wipe.
 5. **Ratchet state is a fork hazard.** Two devices holding the same `dr/<id>/text` chain: one DH
    step on A orphans B's chain into `onCorruptReinit` (legacy re-bootstrap = forward-secrecy hole).
    Receiving also advances the chain, so A must stop *polling* too, not only sending.
-6. **Groups carry no inbox material** (rosters are memberId+tags); a moved admin or member needs
-   nothing group-specific. Referral records `ref_p/ref_a/ref_r` embed freshly minted inbox pairs
+6. **Old-style groups carry no inbox material** (rosters are memberId+tags); a moved admin or member
+   needs nothing group-specific. **Relay groups do** (2026-11-28): each `grp_v2s:<groupId>` record
+   holds the member key, the member capability, the group's own delivery inbox and its read
+   capability (and, for the admin, the admin capability). They travel under the `grp_` prefix; the
+   old phone deregisters push on the delivery inboxes before the freeze, and the new phone rotates
+   their read capabilities with `GroupV2MoveRotation` (`docs/vault-relay-internals.md`, "Relay
+   groups"). Referral records `ref_p/ref_a/ref_r` embed freshly minted inbox pairs
    that must stay valid until the handshake resolves or TTLs out (7 d idle / 28 d max).
 7. **Push is keyed by inboxId** (`PUT/DELETE /inbox/{id}/push`, auth = that inbox's read cap);
    tokens are RAM-only. A must unregister before it wipes; B registers through its normal prompt.

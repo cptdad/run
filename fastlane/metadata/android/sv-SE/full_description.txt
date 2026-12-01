@@ -14,7 +14,7 @@ Ditt valv är krypterat i vila med AES-256 via SQLCipher, med en Argon2id-härle
 
 På alla nivåer låser Rún sig självt vid inaktivitet, raderar allt efter för många felaktiga upplåsningsförsök och förstör sig självt efter en längre tids oanvändning — hur strikt avgörs av nivån du valt. En radering förstör själva krypteringsnycklarna, så inget går att återskapa.
 
-Gruppchattar finns bara på medlemmarnas telefoner — inget gruppkonto, ingen medlemslista. Varje meddelande går privat till varje medlem: reläet ser ett meddelande nå flera inkorgar, aldrig vilka de är eller ett ord av det.
+Gruppchattar är end-to-end-krypterade. Reläet kan se att en grupp finns och hur stor den är, men aldrig vilka som är med, vad den heter eller ett ord av det som sägs.
 
 Ingen analys. Ingen spårning. Ingen reklam. Ingen kraschrapportering. Inga molnsäkerhetskopior. Som standard är appen tyst — inga notiser — och du ser bara dina meddelanden när du öppnar den. Du kan välja att slå på notiser; om du gör det skickas en innehållslös väckningssignal via Googles pushservrar (FCM), eller via en valfri UnifiedPush-distributör om Google-tjänster saknas. Endera får bara veta att något kommit in och när — aldrig från vem eller vad det innehåller — och Rún berättar exakt detta innan du aktiverar det.
 
@@ -27,7 +27,7 @@ Viktiga funktioner:
 - All trafik via Tor — din IP-adress och plats förblir dolda
 - Inget konto, telefonnummer eller e-post krävs
 - Kontaktutbyte med QR-kod personligen samt betrodda introduktioner
-- Gruppchattar utan gruppkonto eller medlemslista
+- Gruppchattar som reläet inte kan läsa
 - Meddelanden hålls bara i arbetsminnet — lagras aldrig på disk
 - Krypterat lokalt valv (SQLCipher, Argon2id, Android Keystore)
 - Tre skyddsnivåer: Normal, Säker, Maximal

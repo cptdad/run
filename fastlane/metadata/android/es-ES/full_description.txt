@@ -14,7 +14,7 @@ Tu caja fuerte está cifrada en reposo con AES-256 mediante SQLCipher, con clave
 
 En todos los niveles Rún se bloquea solo cuando está inactivo, se borra tras muchos intentos fallidos de desbloqueo y se autodestruye tras un largo tiempo sin uso, según el nivel que elijas. Un borrado destruye las propias claves de cifrado y no deja nada recuperable.
 
-Los chats de grupo viven solo en los teléfonos de sus miembros: sin cuenta de grupo, sin lista de miembros. Cada mensaje se envía en privado a cada miembro; el relay ve un mensaje llegar a varios buzones, nunca quiénes son ni una palabra de él.
+Los chats de grupo están cifrados de extremo a extremo. El relay puede saber que un grupo existe y qué tamaño tiene, pero nunca quién está en él, cómo se llama ni una palabra de lo que se dice.
 
 Sin analíticas. Sin rastreo. Sin publicidad. Sin informes de fallos. Sin copias en la nube. Por defecto se mantiene en silencio, sin notificaciones, y simplemente ves tus mensajes al abrir la app. Puedes activar las notificaciones si quieres; si lo haces, una señal de activación sin contenido pasa por los servidores push de Google (FCM), o, sin servicios de Google, por una app distribuidora de UnifiedPush que elijas. En ambos casos solo se sabe cuándo llegó algo, nunca de quién ni qué dice, y Rún te explica esto antes de que las actives.
 
@@ -27,7 +27,7 @@ Funciones principales:
 - Todo el tráfico por Tor: tu IP y tu ubicación quedan ocultas
 - Sin cuenta, número de teléfono ni correo
 - Intercambio de contactos por QR en persona y presentaciones avaladas
-- Chats de grupo sin cuenta de grupo ni lista de miembros
+- Chats de grupo que el relay no puede leer
 - Mensajes solo en memoria: nunca guardados en disco
 - Caja fuerte local cifrada (SQLCipher, Argon2id, Android Keystore)
 - Tres niveles de protección: Aceptable, Seguro, Máximo

@@ -20,7 +20,7 @@
     <string name="about_referrals_title">Isbarasho la dammaanad qaaday</string>
     <string name="about_referrals_body">Ma jiro liis sheegaya cidda Rún isticmaasha. Taa beddelkeeda, qof aad hore ugu kalsoon tahay ayaa kuu soo bari kara qof uu isna ku kalsoon yahay — adiguna waxaad doorataa inaad aqbasho iyo in kale. Kalsoonidu waxay u socotaa qof ilaa qof, marnaba server kama gudubto.</string>
     <string name="about_groups_title">Sheekaysi kooxeed</string>
-    <string name="about_groups_body">Kooxdu waxay ku nooshahay kaliya taleefannada xubnaheeda — ma jirto xisaab kooxeed, ma jiro liis xubno, waxba relay-ga lagama qabsan karo. Fariin kastaa si gaar ah ayaa loogu diraa xubin kasta, sidaa darteed relay-gu weligiis ma ogaado magaca kooxda, cidda ku jirta, ama xitaa hal eray oo laga sheegay. Wuxuu arkaa hal fariin oo isla mar loo diray dhowr sanduuqood — taasoo ku filan inuu ogaado in koox jirto iyo intay xubno ay gaadhay, laakiin marnaba ma ogaado cidda ay yihiin.</string>
+    <string name="about_groups_body">Liiska xubnaha kooxda iyo fariin kastaba waxaa lagu sirsiiyaa taleefannada xubnaha. Relay-gu kooxda wuxuu u yaqaan oo keliya lambar kadis ah oo xubin kastaa sanduuq ku leedahay, si uu fariin kasta u gudbiyo. Wuxuu arki karaa in kooxdu jirto, inta sanduuq ee ay leedahay iyo goorta fariin la diro — laakiin marnaba magaca kooxda, cidda ku jirta, ama xitaa hal eray oo la yidhi. Xubin kasta waxaad ku aragtaa magaca uu ku leeyahay xiriiriyayaashaada; qof aanad weli la kulmin wuxuu ku muuqdaa magaca uu maamuluhu u isticmaalo, ama xubin lambar leh. Kooxaha la sameeyay ka hor noocan waxay u shaqeeyaan sidii hore: fariin kasta si gaar ah ayaa loogu diraa xubin kasta.</string>
     <string name="about_vanish_title">Fariimuhu way baabba\'aan</string>
     <string name="about_vanish_body">Tani waa “gub marka la akhriyo”: fariimuhu waxay ku nool yihiin xusuusta kaliya, weligoodna kuma jiraan disk-ga. Xir app-ka ama ka bax sheekaysiga, si joogto ahna way u baabba\'aan.</string>
     <string name="about_quiet_title">Aamusnaan asal ahaan</string>
@@ -77,6 +77,12 @@
     <string name="group_notice_left">Kooxda waxaa ka baxay %1$s</string>
     <string name="group_notice_removed">Kooxda waxaa laga saaray %1$s</string>
     <string name="group_notice_member_fallback">Xubin</string>
+    <string name="group_notice_send_not_delivered">Fariin aad dirtay lama gaarsiin.</string>
+    <string name="group_member_unnamed">Xubin %1$d</string>
+    <string name="group_member_you">Adiga</string>
+    <string name="group_notice_joined">Kooxda waxaa ku soo biiray %1$s.</string>
+    <string name="group_notice_new_admin">Maamulaha cusub waa %1$s.</string>
+    <string name="group_notice_new_admin_you">Hadda adiga ayaa ah maamulaha.</string>
     <string name="menu_terms_contact">Shuruudaha iyo Xiriirka</string>
     <string name="terms_contact_report_line">Ka warbixi waxyaabaha aan la aqbali karin ama xad-gudubka</string>
     <string name="terms_contact_enforcement">Warbixinnada waa laga qaadaa tallaabo 24 saacadood gudahood: waxyaabaha aan la aqbali karin waa laga saaraa, isticmaalayaasha xad-gudbayana waa la xannibaa.</string>

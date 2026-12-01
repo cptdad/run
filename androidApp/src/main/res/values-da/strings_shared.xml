@@ -25,7 +25,7 @@
     <string name="about_referrals_title">Betroede introduktioner</string>
     <string name="about_referrals_body">Der findes ingen fortegnelse over, hvem der bruger Rún. I stedet kan en, du allerede stoler på, introducere dig for en, de stoler på — og du vælger selv, om du vil sige ja. Tillid vandrer fra person til person, aldrig gennem en server.</string>
     <string name="about_groups_title">Gruppesamtaler</string>
-    <string name="about_groups_body">En gruppe findes kun på medlemmernes telefoner — ingen gruppekonto, ingen medlemsliste, intet på relæet at beslaglægge. Hver besked sendes privat til hvert medlem, så relæet aldrig får at vide, hvad gruppen hedder, hvem der er med, eller et eneste ord af det, der bliver sagt. Det ser dog, at én besked går til flere indbakker på én gang — nok til at vide, at der findes en gruppe, og hvor mange den nåede, aldrig hvem.</string>
+    <string name="about_groups_body">En gruppes medlemsliste og hver besked krypteres på medlemmernes telefoner. Relæet kender kun gruppen som et tilfældigt nummer med én indbakke pr. medlem, så det kan sende hver besked videre. Det kan se, at gruppen findes, hvor mange indbakker den har, og hvornår en besked sendes — aldrig gruppens navn, hvem der er med, eller et eneste ord af det, der bliver sagt. Du ser hvert medlem under navnet i dine egne kontakter; en person, du endnu ikke har mødt, vises under det navn, som admin bruger for personen, eller som et nummereret medlem. Grupper oprettet før denne version fungerer som før: hver besked sendes privat til hvert medlem.</string>
     <string name="about_vanish_title">Beskeder forsvinder</string>
     <string name="about_vanish_body">Det kaldes “brænd efter læsning”: beskeder findes kun i hukommelsen, aldrig på disken. Luk appen eller forlad en samtale, og de er væk for altid.</string>
     <string name="about_quiet_title">Stille som standard</string>
@@ -94,6 +94,12 @@
     <string name="group_notice_left">%1$s forlod gruppen</string>
     <string name="group_notice_removed">%1$s blev fjernet fra gruppen</string>
     <string name="group_notice_member_fallback">Et medlem</string>
+    <string name="group_notice_send_not_delivered">En besked, du sendte, blev ikke leveret.</string>
+    <string name="group_member_unnamed">Medlem %1$d</string>
+    <string name="group_member_you">Dig</string>
+    <string name="group_notice_joined">%1$s er nu med i gruppen.</string>
+    <string name="group_notice_new_admin">%1$s er nu admin.</string>
+    <string name="group_notice_new_admin_you">Du er nu admin.</string>
     <string name="menu_terms_contact">Vilkår og kontakt</string>
     <string name="terms_contact_report_line">Anmeld anstødeligt indhold eller misbrug</string>
     <string name="terms_contact_enforcement">Anmeldelser bliver håndteret inden for 24 timer: anstødeligt indhold bliver fjernet, og brugere, der misbruger tjenesten, bliver udelukket.</string>

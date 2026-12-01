@@ -137,6 +137,9 @@ class PendingDrain<T : Any> internal constructor(
     private val parts: List<MessageManager.PendingPart>,
     private val owner: MessageManager?,
     private val onCommitted: (() -> Unit)? = null,
+    // Relay groups (v2): a v2 screen drain holds a lease of its own outside [parts];
+    // releasing it on abandon hands the blobs back at once instead of after the lease.
+    private val onAbandoned: (() -> Unit)? = null,
 ) {
     private val lock = SyncLock()
     private var settled = false
@@ -160,6 +163,9 @@ class PendingDrain<T : Any> internal constructor(
         if (!settle()) return
         try { owner?.abandonPendingParts(parts) } catch (e: Exception) {
             platformLogWarn(LOG_TAG, "retrieve-ack: abandon threw: ${e::class.simpleName}")
+        }
+        try { onAbandoned?.invoke() } catch (e: Exception) {
+            platformLogWarn(LOG_TAG, "retrieve-ack: abandon hook threw: ${e::class.simpleName}")
         }
     }
 
@@ -2550,6 +2556,9 @@ class MessageManager(
         // Invite/join/roster/leave ride the text ratchet once the peer
         // advertised it accepts them; `act`/`screenshot` stay on the static envelope.
         sealedControl = isRatchetSealedControlKind(kind, groupScoped = true),
+        // Relay-group kinds (g2inv/g2join/g2dec) NEVER travel on the static envelope:
+        // they ride the ratchet or the send fails (every one has a retry path).
+        ratchetOnly = kind in GROUP_V2_CONTROL_KINDS,
     )
 
     /**
@@ -2803,6 +2812,9 @@ class MessageManager(
         // An integrity-critical control kind ([isRatchetSealedControlKind]) —
         // takes the ratchet branch when the peer advertised it accepts that.
         sealedControl: Boolean = false,
+        // A sealed kind that must NEVER fall back to the static envelope (relay-group
+        // control, [GROUP_V2_CONTROL_KINDS]): no ratchet path ⇒ `false`.
+        ratchetOnly: Boolean = false,
     ): Boolean {
         // "Move to new device" FREEZE GATE. THE single choke point for every
         // contact-facing send — [sendMessage], [sendGroupText], [sendInboxAnnounce],
@@ -2820,7 +2832,7 @@ class MessageManager(
         // control all funnel through here) so POST order == counter order. See
         // sendOrderLock for why this is safe against the receive path + deadlock.
         return sendOrderLock(contactId).withLock {
-            sendEnvelopeSerialized(contactId, plaintext, extraFieldsJson, chan, noPush, ttlSeconds, announce, status, sealedControl)
+            sendEnvelopeSerialized(contactId, plaintext, extraFieldsJson, chan, noPush, ttlSeconds, announce, status, sealedControl, ratchetOnly)
         }
     }
 
@@ -2834,6 +2846,7 @@ class MessageManager(
         announce: Boolean = false,
         status: SendStatus? = null,
         sealedControl: Boolean = false,
+        ratchetOnly: Boolean = false,
     ): Boolean {
         // Freeze gate again, one layer in. [sendEnvelope] is the only caller today,
         // so this is redundant BY DESIGN: it is what keeps a future direct caller of
@@ -2988,7 +3001,16 @@ class MessageManager(
             }
             val peerSealsControl = capability == true
             val sealThisControl = sealedControl && chan == Chan.CTL && peerSealsControl
-            if ((chan.isText || announce || sealThisControl) && ratchetSendOn(contactId)) {
+            val sendOnRatchet = (chan.isText || announce || sealThisControl) && ratchetSendOn(contactId)
+            if (ratchetOnly && !(sealThisControl && sendOnRatchet)) {
+                // Relay-group control has no static-envelope form at all (the receiver
+                // drops one unconditionally): without a sealed control channel (v3, or the
+                // peer's `cr` advert + `dr-on`) and a live sending chain the send fails here,
+                // before any counter is spent.
+                platformLogWarn(LOG_TAG, "relay-group control not sent: no sealed channel to this contact yet")
+                return false
+            }
+            if (sendOnRatchet) {
                 // Non-MAIN → post to the resolved row while the TEXT ratchet seals it:
                 // the announce onto the control inbox and a group text onto the
                 // group inbox both do this. The ratchet instance/role is ALWAYS keyed on
@@ -3031,7 +3053,13 @@ class MessageManager(
                     // sending chain, which is exactly what is missing here — except after
                     // the onCorruptReinit local-corruption path, the same known
                     // limitation as the sticky text lock.)
-                    null -> if (chan.isText || announce) noteRatchetFallbackToLegacy(contactId)
+                    null -> {
+                        if (ratchetOnly) {
+                            platformLogWarn(LOG_TAG, "relay-group control not sent: the ratchet has no sending chain yet")
+                            return false
+                        }
+                        if (chan.isText || announce) noteRatchetFallbackToLegacy(contactId)
+                    }
                 }
             }
 
@@ -5220,6 +5248,9 @@ class MessageManager(
         } catch (_: Exception) { /* best effort — see kdoc */ }
     }
 
+    /** The relay base URL this instance sends to right now (relay groups share it). */
+    internal fun currentRelayBaseUrl(): String = relayBaseUrl
+
     /**
      * Arm the sticky text receive-lock (dr-rxlock) iff the
      * ratchet has advanced past the sharedSecret-forgeable bootstrap window
@@ -7147,6 +7178,14 @@ class MessageManager(
                 isRatchetSealedControlKind(env.controlKind, groupScoped = env.groupId != null)
             ) {
                 platformLogWarn(LOG_TAG, "poll: dropping legacy integrity control after the peer's ratchet commitment (sealed-control watermark)")
+                continue
+            }
+            // Relay-group control is never sent on the static envelope by any build
+            // (sendEnvelopeSerialized refuses it), so a static-key copy can only be a
+            // forgery from a stolen sharedSecret: dropped unconditionally, WITHOUT
+            // advancing the counter (same shape as the watermark drop above).
+            if (env.groupId != null && env.controlKind in GROUP_V2_CONTROL_KINDS) {
+                platformLogWarn(LOG_TAG, "poll: dropping relay-group control on the static envelope")
                 continue
             }
             // Direct inbox announce: apply to the vault, never surface as a
@@ -9227,6 +9266,19 @@ class MessageManager(
         internal val RATCHET_SEALED_GROUP_CONTROL_KINDS: Set<String> = setOf(
             GroupManager.KIND_INVITE, GroupManager.KIND_JOIN,
             GroupManager.KIND_ROSTER, GroupManager.KIND_LEAVE,
+            // Relay groups (v2): sealed like the membership kinds, and stricter — see
+            // [GROUP_V2_CONTROL_KINDS].
+            GroupV2Manager.KIND_INVITE, GroupV2Manager.KIND_JOIN, GroupV2Manager.KIND_DECLINE,
+        )
+
+        /**
+         * The relay-group (v2) control kinds (`g2inv` / `g2join` / `g2dec`). A subset of
+         * [RATCHET_SEALED_GROUP_CONTROL_KINDS] with one extra rule each way: never SENT
+         * on the static envelope (no sealed channel or no sending chain ⇒ the send fails), and
+         * a static-envelope copy is DROPPED on receive whatever the watermark says.
+         */
+        internal val GROUP_V2_CONTROL_KINDS: Set<String> = setOf(
+            GroupV2Manager.KIND_INVITE, GroupV2Manager.KIND_JOIN, GroupV2Manager.KIND_DECLINE,
         )
 
         /**

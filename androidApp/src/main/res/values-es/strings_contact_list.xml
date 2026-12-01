@@ -40,6 +40,9 @@
     <string name="nudge_later">Más tarde</string>
     <string name="nudge_open_play_store">Abrir Google Play</string>
     <string name="nudge_open_app_store">Abrir App Store</string>
+    <string name="nudge_required_title">Actualización necesaria</string>
+    <string name="nudge_required_message">Esta versión de Rún ya no se puede usar. Instala la nueva versión para seguir enviando mensajes.</string>
+    <string name="nudge_required_message_no_store">Esta versión de Rún ya no se puede usar. Instala la nueva versión desde donde obtuviste Rún para seguir enviando mensajes.</string>
 
     <!-- Referral / vouching -->
     <string name="referral_introduce_title">Presentar a %1$s a…</string>
@@ -52,6 +55,7 @@
     <string name="contact_list_referral_offer_row">Presentación: “%1$s”</string>
     <string name="referral_offer_title">Solicitud de conexión</string>
     <string name="referral_offer_message">%1$s quiere presentarte a “%2$s”. Aprueba la solicitud para añadir a esa persona a tus contactos.</string>
+    <string name="referral_offer_message_group">%1$s ha añadido a “%2$s” al grupo “%3$s” y quiere presentaros. Aprueba la solicitud para añadir a esa persona a tus contactos.</string>
     <string name="referral_approve">Aprobar</string>
     <string name="referral_relayed_title">Presentación aprobada</string>
     <string name="referral_relayed_first">%1$s ha aprobado tu presentación a %2$s. Sus datos de conexión ya se han enviado. En cuanto %2$s la apruebe también, podrán escribirse.</string>

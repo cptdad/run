@@ -1,0 +1,4 @@
+• Group chats are rebuilt and far more dependable: a message is sent once and reaches every member.
+• Joining a group introduces you to the members you have not met, and you become contacts.
+• Removing a member now asks first.
+• Everyone needs this version: older versions will ask you to update.

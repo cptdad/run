@@ -13,7 +13,7 @@ Contents
 1. Overview
 2. Conventions
 3. Endpoints
-4. Inbox lifecycle
+4. Inbox and group lifecycle
 5. Push delivery
 6. What the relay can and cannot see
 7. Logging and off-box telemetry
@@ -33,21 +33,30 @@ Contents
   the others. The relay ignores the `Host` header. Clients may race the addresses and use
   whichever answers first.
 - **HTTP/1.1 over Tor.** Clients open one Tor stream per request and send `Connection: close`.
-- **No accounts.** The relay knows nothing about users or devices. Its only unit of state is an
+- **No accounts.** The relay knows nothing about users or devices. Its basic unit of state is an
   *inbox*: a queue of opaque blobs with a random identifier and two independent bearer
   capabilities:
   - the **read capability** belongs to the inbox owner. It drains, peeks, acknowledges, deletes,
     rotates both capabilities, and manages push registration;
   - the **write capability** lets the holder append blobs and do nothing else.
+- **Relay groups.** The relay also holds *group* objects (sections 3.16 to 3.26): up to 64
+  numbered member slots, each bound to one ordinary inbox of that member, plus one opaque roster
+  blob written by the group's admin. A post to the group is copied by the relay into the inbox of
+  every other active member. Groups created by older app versions do not use this: their messages
+  are ordinary appends to pairwise inboxes, and the relay holds no object for them.
 - **Proof of work gates minting.** The only way to get an inbox is `POST /inbox`. The relay
   generates the identifier and both capabilities itself, and requires a solved, single-use,
-  server-issued proof-of-work challenge first. No other request creates an inbox or sets a
-  capability.
+  server-issued proof-of-work challenge first. No other request creates an inbox. (The group
+  endpoints take capabilities chosen by the client, but never create an inbox.)
 - **Blobs are opaque.** Everything in an inbox is ciphertext produced by the clients. The relay
   never parses, decrypts or inspects a blob. The message format, padding, anti-replay and ratchet
-  are client concerns, documented in the client repository (`docs/vault-relay-internals.md`).
+  are client concerns, documented in the client repository (`docs/vault-relay-internals.md`). A
+  group's roster blob is opaque in the same way: the relay stores it, compares it byte for byte
+  and hands it back.
 - **Blobs live in memory only.** No message blob is ever written to persistent storage. Section 4
   covers the one exception, a hand-off file in RAM-backed storage used during a graceful restart.
+  Group roster blobs are not message blobs: they are written to the group snapshot file
+  (section 4).
 
 ## 2. Conventions
 
@@ -74,7 +83,13 @@ Contents
 | `X-Write-Capability` | request | Write capability, 43 base64url characters |
 | `X-New-Read-Capability` / `X-New-Write-Capability` | request | New value for a capability rotation |
 | `X-PoW-Token` / `X-PoW-Counter` | request | Proof-of-work answer on `POST /inbox` |
-| `X-No-Push: 1` | request | On an append: do not send a push wake for this blob. Only the literal value `1` counts; any other value is ignored |
+| `X-No-Push: 1` | request | On an append or a group post: do not send a push wake for this blob. Only the literal value `1` counts; any other value is ignored |
+| `X-Inbox-Id` | request | On `POST /group`: the creator's delivery inbox |
+| `X-Group-Capability` / `X-New-Group-Capability` | request | Admin capability of a group / its new value (create, rotation) |
+| `X-Member-Capability` + `X-Group-Slot` | request | Member capability of one slot, and that slot's number |
+| `X-New-Member-Capability` | request | On `POST /group`: the creator's member capability for slot 0 |
+| `X-New-Join-Token` | request | On a slot reservation: the join token for that slot |
+| `X-Roster-Version` | request | On a group post: the roster version the sender holds |
 | `ios-version` / `android-version` | response | Latest published client version (see below) |
 
 Clients send no `User-Agent`.
@@ -82,7 +97,13 @@ Clients send no `User-Agent`.
 ### Identifier formats
 
 - **Inbox id:** 24 random bytes, base64url without padding, exactly 32 characters.
-- **Capability:** 32 random bytes, base64url without padding, exactly 43 characters.
+- **Group id:** 24 random bytes, base64url without padding, exactly 32 characters. Minted by the
+  relay.
+- **Capability:** 32 random bytes, base64url without padding, exactly 43 characters. A group's
+  admin capability, member capabilities and join tokens have the same shape and are chosen by the
+  client.
+- **Slot:** an integer from 0 to 63. **Roster version:** an integer from 0 (no roster yet) to
+  2^31 − 1.
 - **Blob id and lease token:** 16 random bytes, base64url without padding, exactly 22 characters.
 - **Timestamps** in relay responses (`expiresAt`) are milliseconds since the Unix epoch, on the
   relay's clock.
@@ -112,7 +133,10 @@ Clients send no `User-Agent`.
 - `429 {"error":"inbox full"}`: the target inbox is at its blob-count or byte limit. Only a
   writer holding a valid write capability can receive it.
 - `507`: a relay-wide capacity limit was hit. The body says which: `"server inbox limit reached"`,
-  `"storage quota exceeded"`, `"bug report storage full"` or `"debug log storage full"`.
+  `"server group limit reached"`, `"storage quota exceeded"`, `"bug report storage full"` or
+  `"debug log storage full"`.
+- `409`: used only by the group endpoints (3.16 to 3.26), for a state conflict. It is answered
+  only after the caller's capability or join token has been accepted. The body names it, for example `{"error":"roster version","version":<n>}`.
 - `500 {"error":"request rejected"}`: an unhandled server error. The response never includes
   exception text.
 - Any path or method not listed here gets the server's built-in `404` with an empty body. Clients
@@ -334,8 +358,10 @@ access line described in section 7, with the inbox id replaced by `***`.
   log only.
 - **Limits:** the same 8-failing-items cap as `POST /ack`.
 - **Note:** this request shows the relay, in a single request, every inbox a device holds. Clients
-  send it once per connection, for the initial unread counts only. After that they peek one inbox
-  per request.
+  send it once per connection for the initial unread counts of their pairwise inboxes, and after
+  that peek those one inbox per request. The delivery inboxes of relay groups (3.16) are the
+  exception: clients peek all of them together in one batch on every unread sweep, in a request of
+  their own.
 
 ### 3.7 `DELETE /inbox/{id}`: delete an inbox
 
@@ -344,6 +370,7 @@ access line described in section 7, with the inbox id replaced by `***`.
 - **Effect:** the inbox, its queued blobs, its capability hashes, its lockout counters and its push
   registration are removed from memory at once. They stay in the snapshot file until the next
   snapshot write, and in the one kept previous generation until the write after that (section 4).
+  If the inbox is a group delivery inbox, its slot is freed (3.16).
 - **Logged at INFO:** the access line only.
 - **Limits:** read budget.
 
@@ -368,7 +395,9 @@ access line described in section 7, with the inbox id replaced by `***`.
   lockout are reset.
 - **Logged at INFO:** the access line and the fixed line `Write cap rotated (counter+lockout reset)`.
 - **Limits:** read budget.
-- Current clients never call this endpoint.
+- Current clients never call this endpoint. It is not refused on a group delivery inbox, bound or
+  not: the owner can use it to set a working write capability on their own delivery inbox and
+  then append to it (3.16). Nobody else can.
 
 ### 3.10 `PUT /inbox/{id}/push` and `DELETE /inbox/{id}/push`: push registration
 
@@ -408,7 +437,8 @@ access line described in section 7, with the inbox id replaced by `***`.
   or `Push deregistered`. Neither includes a token, endpoint, key or inbox id.
 - **Limits:** read budget. `413 {"error":"payload too large"}` for a declared body over 4 096
   bytes.
-- Clients register the same device token on each of the device's inbound inboxes. Clients send
+- Clients register the same device token on each of the device's inbound inboxes, including the
+  delivery inbox of every relay group the device is in (3.16). Clients send
   `DELETE …/push` when the user turns notifications off and again during a wipe. The wipe request
   is best-effort: an offline device cannot send it.
 
@@ -528,10 +558,10 @@ It never sends the version headers.
 
 | Route | Purpose |
 |---|---|
-| `GET /health` | `{"status":"ok","inboxes":<n>,"totalBytes":<n>,"snapshotTainted":<bool>,"snapshotTaintReason":<string or null>}` |
+| `GET /health` | `{"status":"ok","inboxes":<n>,"totalBytes":<n>,"snapshotTainted":<bool>,"snapshotTaintReason":<string or null>,"groups":<n>,"groupsSnapshotTainted":<bool>,"groupsSnapshotTaintReason":<string or null>}` |
 | `GET /metrics` | Request and inbox counters as JSON |
 | `GET /prometheus` | Prometheus metrics (section 7) |
-| `POST /snapshot/resume` | Re-enables snapshot saving after a failed snapshot load (section 9) |
+| `POST /snapshot/resume` | Re-enables snapshot saving after a failed snapshot load (section 9), for both the inbox and the group snapshot |
 | `GET /inboxes/stale?expiresAfterMs=&expiresBeforeMs=` | Read-only count of inboxes whose expiry falls in a window |
 | `DELETE /inboxes/stale?…` | Removes those inboxes. Limited to a window of at most 48 h that contains only inboxes idle for at least 90 days (section 9) |
 | `GET/DELETE /bugreports[/<name>]`, `DELETE /bugreports?olderThanDays=N` | List, read, delete, prune bug reports |
@@ -546,9 +576,364 @@ Besides forwarding to the relay, the reverse proxy on the relay host forwards on
 `/loki/`, to the operator's log server. Requests to it are refused with `401` unless they carry a
 secret header known only to the operator. No released client uses this route.
 
+### 3.16 Shared rules for the group endpoints
+
+These apply to every path that starts with `/group`. Sections 3.17 to 3.26 describe the endpoints.
+
+**What a group is.** A relay-minted group id; one admin capability; a roster `version` with its
+roster blob; the superseded roster blobs (below); a `stale` flag; an expiry; and 64 slots. Each
+slot is in one of four states:
+
+| State | Meaning |
+|---|---|
+| `FREE` | Unused |
+| `RESERVED` | A join token was issued for an invitation (3.18) |
+| `JOINED` | A member bound a delivery inbox to the slot (3.20) but is not yet in a roster |
+| `ACTIVE` | Listed in the current roster: receives fan-out and may post |
+
+The relay never parses the roster blob. Which slots are `ACTIVE` is set only by the slot list the
+admin sends with each roster (3.21), and by a member's own leave (3.24).
+
+**Authentication and the generic rejection.** Everything in 3.0 applies, with the group's
+capabilities in place of the inbox's: an unknown or expired group, a wrong, malformed or locked
+capability, a slot in the wrong state and a malformed group id all get
+`404 {"error":"request rejected"}`, the same bytes an inbox rejection carries. Capabilities and join
+tokens are stored as salted SHA-256 hashes and compared in constant time; a dummy hash runs on the
+paths that would otherwise skip hashing; only failed requests are charged to the probe budget, and
+before any lockout state changes. The admin capability of a group, and the member capability of
+each slot, each keep their own failure counter under the inbox rules (5 wrong well-formed
+capabilities lock it for 5 minutes, doubling to 1 hour; a correct capability is always accepted and
+clears the state). A join token has no lockout: a wrong one is a charged failure.
+
+**Order of checks.** The checks of a request's shape (body size, `Content-Type`, JSON, the version
+header and query parameter) answer before the group is looked up or a capability is tried, so they
+say nothing about whether a group exists. A malformed group id or capability header is answered
+with the generic rejection first.
+
+**One lock per group.** Every operation verifies its capability and changes the group under one
+lock per group. An operation that also touches inboxes takes the group first, then the inboxes
+one at a time in ascending inbox id.
+
+**Bound delivery inboxes.** A member's *delivery inbox* is an ordinary inbox the member minted
+with `POST /inbox` (proof of work), then bound to one slot of one group (3.17, 3.20).
+
+- Binding replaces the inbox's write-capability hash with the hash of a random value that is
+  thrown away at once, so no write capability for it exists and `POST /inbox/{id}` cannot succeed
+  on it. Nothing restores the old hash when the slot is freed. The owner can still set a new write
+  capability with 3.9 (which does not check the binding); only the owner can, on their own inbox.
+- An inbox can be bound to at most one slot. A second bind gets `409 {"error":"inbox already bound"}`.
+- Retrieve, lease and acknowledge, peek, batch peek, push registration, read-capability rotation
+  and deletion work as for any inbox.
+- Deleting a bound inbox (3.7), or its expiry, frees its slot before the next group request is
+  served. If the slot was `ACTIVE`, the group's `stale` flag is set.
+- A fan-out append (3.23) does **not** extend the delivery inbox's lifetime. Only the owner's own
+  operations do.
+- When a slot is freed, its inbox is unbound and keeps the blobs already queued in it. The owner
+  drains and deletes it.
+
+**Budgets** (fixed 60 s windows):
+
+| Budget | Default | Charged by | Over budget |
+|---|---|---|---|
+| Admin budget | 60 requests per group | Every call authenticated with the admin capability | `429 "cap rate limited"` |
+| Member budget | 120 requests per slot | Member calls other than posts | `429 "cap rate limited"` |
+| Post budget | 30 posts per slot **and** 120 posts per group | `POST /group/{gid}`. Both must have room before either is charged; the token is spent before the roster version is compared | `429 "cap rate limited"` |
+| Inbox read budget | as in 3.0 | `POST /group` and `POST /group/{gid}/join`, which authenticate with an inbox's read capability | `429 "cap rate limited"` |
+
+A fan-out does not use the recipient inboxes' write budgets.
+
+**Limits.**
+
+- At most **5 000** groups. `POST /group` over it: `507 {"error":"server group limit reached"}`.
+- **64** slots per group.
+- The current roster blobs of all groups share one relay-wide byte pool of **64 MiB**. A roster
+  commit that would exceed it gets `507 {"error":"storage quota exceeded"}`. Only current rosters
+  count toward this pool.
+- Superseded roster blobs (3.21) have their own relay-wide pool of **64 MiB**. It never causes a
+  refusal: when it is full, a replaced roster is simply not kept.
+- Every delivery inbox is an ordinary inbox and counts toward the 15 000-inbox ceiling (3.1).
+
+**Logging.** No line at INFO or above contains a group id, a slot number, a capability, a join
+token, an inbox id or any roster or message content. The access line replaces the group id in the
+path with `***`, and the slot number too where the path carries one, for example
+`DELETE /group/***/member/*** -> 204`. The roster blob is never logged at any level.
+
+### 3.17 `POST /group`: create a group
+
+- **Auth:** `X-Inbox-Id` and `X-Read-Capability` of the creator's delivery inbox, which must not
+  be bound. Charged to that inbox's read budget, and it renews that inbox as any owner operation
+  does.
+- **Request:** headers `X-New-Group-Capability` (the admin capability) and
+  `X-New-Member-Capability` (the creator's member capability for slot 0). No body.
+- **Effect:** a new group at roster version 0, with slot 0 `ACTIVE` and bound to that inbox (3.16).
+- **Response:** `201 {"groupId":"<32>","slot":0,"expiresAt":<ms>}`.
+- **Repeat-safe:** if the inbox is already bound to slot 0 of a group whose admin capability and
+  slot-0 member capability equal the two supplied, the same `201` is returned.
+- **Errors:** inbox already bound otherwise: `409 {"error":"inbox already bound"}` (an inbox bound
+  to an expired group that has not yet been swept gets this for up to 60 s). Malformed `X-New-*`
+  headers: the generic rejection. Group limit: `507 "server group limit reached"`.
+- **Stored:** the group id; the salt and hash of the admin capability and of the slot-0 member
+  capability; version 0; the expiry; the slot-0 binding. In memory, and in the group snapshot
+  (section 4).
+- **Logged at INFO:** the access line only.
+
+### 3.18 `POST /group/{gid}/slot`: reserve a slot for an invitation
+
+- **Auth:** admin capability. **Request:** header `X-New-Join-Token`.
+- **Effect:** the lowest `FREE` slot becomes `RESERVED` for **7 days**, with the salted hash of
+  the join token.
+- **Response:** `201 {"slot":<n>,"expiresAt":<ms>}`.
+- **Repeat-safe:** a slot already `RESERVED` or `JOINED` under the same token is returned again. A
+  token whose slot is already `ACTIVE` is not matched, so a new slot is reserved.
+- **Errors:** no free slot: `409 {"error":"group full"}`.
+- **Expiry:** only `RESERVED` slots expire. An expired reservation returns to `FREE` on the
+  maintenance tick or when the group is next touched.
+- **Logged at INFO:** the access line only.
+
+### 3.19 `DELETE /group/{gid}/slot/{n}`: withdraw an invitation
+
+- **Auth:** admin capability. `{n}` must be plain decimal 0 to 63, otherwise the generic rejection.
+- **Effect:** a `RESERVED` or `JOINED` slot is freed (3.16, bound delivery inboxes).
+- **Response:** `204`, also when the slot is already `FREE`. An `ACTIVE` slot:
+  `409 {"error":"slot active"}`.
+- **Logged at INFO:** the access line only.
+
+### 3.20 `POST /group/{gid}/join`: bind a delivery inbox to a reserved slot
+
+- **Auth:** the join token, in the body. No capability header. The read capability in the body is
+  checked through the inbox's own path and charged to that inbox's read budget.
+- **Request:** `application/json`, at most 1 024 bytes:
+  `{"v":1,"slot":<n>,"jt":"<join token>","inboxId":"<32>","rc":"<read capability of inboxId>","mc":"<member capability the joiner chose>"}`.
+- **Effect:** the slot goes from `RESERVED` to `JOINED`, bound to the inbox, with the salted hash
+  of the member capability. The join token hash is kept until the slot is freed.
+- **Response:** `200 {"joined":true}`.
+- **Repeat-safe:** the same request against a slot that is already `JOINED` or `ACTIVE` with the
+  same token, inbox and member capability gets `200` again.
+- **Errors:** unreadable JSON, wrong field types, `v` not the number 1 or a wrong `Content-Type`:
+  `400 {"error":"request rejected"}`. Body over 1 024 bytes: `413`. Well-typed but malformed values,
+  an unknown group, a slot that is not reserved, a wrong token, a bad inbox or read capability:
+  the generic rejection. Inbox bound elsewhere: `409 {"error":"inbox already bound"}`.
+- **Logged at INFO:** the access line only.
+
+### 3.21 `PUT /group/{gid}/roster`: commit a roster
+
+The only way membership changes, apart from a member's own leave (3.24).
+
+- **Auth:** admin capability.
+- **Request:** `application/json`, at most 98 304 bytes:
+  `{"v":1,"version":<n>,"slots":[<n>,…],"roster":"<b64>"}`. `roster` is canonical padded
+  base64; it decodes to 1 to 49 152 bytes the relay does not interpret. `slots` lists 1 to 64
+  distinct slot numbers.
+- **Checks, in this order:**
+  1. **Repeat:** if the stored version equals `version` and the stored blob is byte-equal, the
+     answer is `200` and nothing changes.
+  2. **Version:** `version` must be **greater than** the stored version, and at most 2^31 − 1. It
+     need not be exactly one more. Otherwise:
+     `409 {"error":"version conflict","version":<stored>}` (this covers the stored version with
+     other bytes, and every lower version).
+  3. **Slots:** every listed slot must be `JOINED` or `ACTIVE`. Otherwise:
+     `409 {"error":"slot not joined","slot":<n>}`.
+  4. **Pool:** the relay-wide current-roster pool (3.16) must have room for the new blob minus the
+     one it replaces. Otherwise: `507 {"error":"storage quota exceeded"}`.
+- **Effect, in one step under the group lock:** the blob and version are stored; the listed slots
+  become `ACTIVE`; every `ACTIVE` slot that is not listed is freed (its member capability no longer
+  works); `JOINED` and `RESERVED` slots that are not listed stay as they are; the `stale` flag is
+  cleared. A refused commit changes nothing.
+- **Roster history.** A commit that replaces a stored roster keeps the replaced blob as a
+  *superseded roster*, with its version and the time it was replaced. A superseded roster is
+  dropped at the first of: 7 days after it was replaced (`MAX_TTL_SECONDS`, the longest lifetime a
+  queued blob can have, so no blob sealed under that version can still be queued); the group
+  holding more than 64 superseded rosters, or more than 1 048 576 bytes of them (the oldest goes);
+  the group's removal. Keeping a replaced roster is best effort and never fails the commit: if the
+  superseded-roster pool (3.16) has no room, the relay first drops that group's own oldest
+  superseded rosters, and if the replaced roster still does not fit it is not kept. Another group's
+  history is never touched. The versions held need not be consecutive.
+- **Response:** `200 {"version":<n>}`. `400 {"error":"request rejected"}` for a bad shape;
+  `413` for a body over 98 304 bytes.
+- **Push:** none. A roster commit wakes nobody.
+- **Lifetime:** renews the group (3.16, section 4).
+- **Stored:** the blob (ciphertext) and version, the slot states, the superseded rosters. In
+  memory, and in the group snapshot.
+- **Logged at INFO:** the access line only. The blob is never logged.
+
+### 3.22 `GET /group/{gid}/roster` and `GET /group/{gid}`: read a roster or the group state
+
+- **Auth:** the admin capability, or the member capability of a `JOINED` or `ACTIVE` slot. When
+  `X-Group-Capability` is present, only admin authentication is tried.
+- **Roster:** `GET /group/{gid}/roster[?version=<n>]` answers, with or without the parameter,
+  `200 {"version":<n>,"roster":"<b64 or empty string>","current":<n>,"oldest":<n>}`.
+  - `current` is the stored (newest) version. `oldest` is the lowest version the relay can still
+    serve: equal to `current` when no superseded roster is held, and both are 0 before the first
+    roster.
+  - Without the parameter, `version` equals `current` and `roster` is the newest blob.
+  - With the parameter, the relay serves the **lowest version it holds that is at least the one
+    asked for**, superseded or current, and `version` names the version served. Only a request
+    above `current` gets an empty `roster`; `version` then echoes the request.
+  - The parameter must be plain decimal 1 to 2^31 − 1 and given once. Anything else gets
+    `400 {"error":"request rejected"}`, before the group is looked up or a capability is tried
+    (after the shape checks of the group id and capability headers, which give the generic
+    rejection).
+  - Reading a superseded roster needs no more than reading the newest one.
+- **State:** `GET /group/{gid}` answers
+  `200 {"version":<n>,"active":[…],"joined":[…],"reserved":[…],"stale":<bool>,"expiresAt":<ms>}`.
+  Lists are ascending slot numbers. `reserved` is empty unless the admin capability was used.
+- **Lifetime:** both reads renew a group from version 1 on.
+- **Limits:** the admin or member budget.
+- **Logged at INFO:** the access line only. Query strings are never logged.
+
+### 3.23 `POST /group/{gid}`: post a message to the group
+
+- **Auth:** `X-Member-Capability` and `X-Group-Slot` of an `ACTIVE` slot. Header
+  `X-Roster-Version: <n>` is required: a missing or non-decimal value gets
+  `400 {"error":"request rejected"}` before authentication.
+- **Request:** raw body, 1 to 16 384 bytes. `Content-Length` is required (`411` otherwise, `413`
+  over the limit). `?ttl=` and `X-No-Push: 1` work exactly as on `POST /inbox/{id}` (3.2).
+- **Version check:** if `X-Roster-Version` is not the stored version, the answer is
+  `409 {"error":"roster version","version":<stored>}` and nothing is delivered.
+- **Effect:** the blob is appended to the delivery inbox of every **other** `ACTIVE` slot, each
+  copy with its own blob id, through the same path as `POST /inbox/{id}`: the per-inbox limits
+  (200 blobs, 2 MiB), the relay-wide quota and the fairness reclaim (3.2) apply per recipient. An
+  inbox at its limit is skipped. So is an inbox that no longer exists (its slot is then freed and
+  `stale` set) and any recipient for whom the relay-wide quota could not be freed. The queued
+  copies are ordinary blobs (lease and acknowledge, peek, expiry, queue hand-off). The relay may
+  share one byte array between the copies; every inbox is still charged the full size.
+- **Push:** one wake per recipient inbox that has a push registration, unless `X-No-Push: 1` was
+  sent (section 5).
+- **Response:** `202 {"stored":true,"delivered":<k>,"skipped":<j>,"version":<n>}`.
+- **Lifetime:** a post answered `202` renews the group. It does **not** renew the recipient
+  inboxes (3.16).
+- **Stored:** the copies, in memory only, like any appended blob.
+- **Limits:** the post budget (3.16).
+- **Logged at INFO:** the access line only.
+
+### 3.24 `DELETE /group/{gid}/member/{n}`: leave
+
+- **Auth:** the member capability of slot `{n}`, which must be `JOINED` or `ACTIVE`. The slot comes
+  from the path (plain decimal 0 to 63, otherwise the generic rejection); `X-Group-Slot` is
+  optional but must agree if sent.
+- **Effect:** the slot is freed (3.16). If it was `ACTIVE`, the group's `stale` flag is set, which
+  tells the admin's next state read that a new roster is due.
+- **Response:** `204`.
+- **Logged at INFO:** the access line only.
+
+### 3.25 `PUT /group/{gid}/admin-capability`: rotate the admin capability
+
+- **Auth:** current admin capability. **Request:** `X-New-Group-Capability`.
+- **Response:** `200 {"rotated":true}`. The old value stops working at once; the admin lockout
+  state is reset. Clients call this right after the admin role was handed to a new member.
+- **Logged at INFO:** the access line and the fixed line `Group admin capability rotated`.
+
+### 3.26 `DELETE /group/{gid}`: dissolve a group
+
+- **Auth:** admin capability.
+- **Effect:** every slot is freed (3.16) and the group, its roster and its superseded rosters are
+  removed from memory. The delivery inboxes stay, unbound, with what is queued in them, until their
+  owners delete them or they expire.
+- **Response:** `204`.
+- **Logged at INFO:** the access line only.
+
+### 3.27 Limits added 2026-11-28
+
+**Status: implemented in the relay source, not yet deployed.** These limits come from the
+independent review of the group endpoints (`docs/review-relay-groups-2026-11-28.md`, section 2).
+They change no request or response shape and no status code of a successful call. Where this
+subsection differs from 3.2, 3.3, 3.9, 3.16, 3.17, 3.19, 3.23, 3.24, section 4, section 5 or
+section 9, this subsection is the current behaviour.
+
+**A group lives only while it holds a slot (R-H2).**
+
+- A group with no `RESERVED`, `JOINED` or `ACTIVE` slot is removed at once, with its roster and its
+  superseded rosters, and both byte pools get those bytes back. This happens when the last slot is
+  freed by a leave (3.24), by a withdrawn invitation (3.19), by a delivery inbox that was deleted
+  or expired, or by a reservation that lapsed (when the group is next touched, or on the 60 s
+  sweep).
+- The call that frees the last slot answers as before (`204`). Every later call for that group,
+  with any capability, gets the generic rejection `404 {"error":"request rejected"}`.
+- A group whose members have all left but that still has a reserved slot stays until that
+  reservation is used, withdrawn or lapses (at most 7 days).
+
+**One group per creating inbox per day (R-H2).**
+
+| Limit | Default | Over it |
+|---|---|---|
+| `POST /group` calls that create a group, per inbox | 1 per 86 400 s | `429 {"error":"cap rate limited"}` |
+
+- Counted per inbox from its last successful create. It is told only to a caller who sent the
+  inbox's valid read capability; anyone else gets the generic rejection as before.
+- The repeat of a create that already succeeded (same inbox, same two capabilities, inbox still
+  bound) answers the same `201` as before and is not counted.
+- Joining a group (3.20) is not limited by this.
+- Kept in memory only: after a relay restart each inbox can create one group again.
+- Current clients mint a new delivery inbox for every group they create, so they never meet this
+  limit.
+
+**A lease does not shield a queue from the fairness reclaim (R-H1).** In 3.2 and 3.3: a backlog
+dates from the moment a blob was appended to an empty queue, and it ends only when the queue is
+empty again (an acknowledgement or a plain retrieve that deletes the last blob, expiry, the
+reclaim itself). A leasing retrieve no longer ends it. Blobs that are leased and not yet
+acknowledged can therefore be evicted by the reclaim like any other queued blob, once their
+backlog is at least 60 s old and the relay-wide pool is full; acknowledging an evicted blob
+deletes nothing and is not an error. Lease, acknowledgement and release are otherwise unchanged.
+
+**Charged-byte budgets for group posts (R-H1).** A post is charged its size times the number of
+other `ACTIVE` slots, whether or not every one of those inboxes then takes the blob.
+
+| Budget (fixed 60 s windows) | Default | Over it |
+|---|---|---|
+| Charged bytes per slot | 2 097 152 | `429 {"error":"cap rate limited"}`, nothing delivered |
+| Charged bytes per group | 8 388 608 | `429 {"error":"cap rate limited"}`, nothing delivered |
+
+- Both must have room before either is charged. They apply next to the post budgets of 3.16
+  (30 posts per slot, 120 per group), whose token is spent first.
+- A 16 384-byte post to a full group (63 recipients) charges 1 032 192 bytes: a member can send
+  two of those a minute, a group eight. An ordinary text message charges about 86 000 bytes in a
+  full group of 64 and about 4 000 in a group of ten, so a client can meet these budgets only in
+  the largest groups: more than about 24 ordinary messages a minute from one member of a full
+  group, or about 97 from all members together.
+- A group of one charges nothing.
+
+**Lifetime of a group post (R-H1).** `?ttl=` on `POST /group/{gid}` is limited to the default
+blob lifetime (86 400 s) instead of the 7-day maximum of 3.2; a larger value is lowered silently.
+Current clients send no `ttl` on a group post, so their group messages already get the default
+lifetime, like their text messages.
+
+**`503` while the groups could not be loaded (R-M2).** If the relay started without being able to
+load its group snapshot (the file failed to load, or it was not read because the shell snapshot
+failed, section 9), every request to a path that starts with `/group` gets
+`503 {"error":"groups unavailable"}`. It is answered before any other check, is the same for
+every caller and every group, and is not charged to any budget. It lasts until the operator
+restores the file and restarts the relay, or gives the groups up with `POST /snapshot/resume`
+(after which the relay holds no groups and answers the generic `404` for all of them). The inbox
+endpoints are not affected. A client treats the `503` like any other 5xx: it retries later and
+changes nothing. Operators see the state as `groupsSnapshotTainted` on `/health` and as a
+groups-unavailable gauge in the relay's metrics.
+
+**Push wakes of a group post (R-M1).** In 3.23 and section 5, "one wake per recipient inbox"
+now has three limits. All recipients still get the blob; only the wake is held back.
+
+| Limit | Value |
+|---|---|
+| Wakes dispatched for one post | at most 16 |
+| Wakes dispatched for one group | at most 32 per 10 s (fixed windows) |
+| Wakes to one inbox | none while a wake sent to that inbox less than 10 s ago has not been followed by a retrieve or peek of it |
+
+- When a limit holds wakes back, the recipients that do get one are chosen at random for each
+  post.
+- A group of up to 17 members is woken in full by a post, within the 32 per 10 s.
+- Wakes for `POST /inbox/{id}` are unchanged: one per append.
+- Counted, without identifiers, in a wake counter with the results `dispatched` and `capped`.
+
+**Write capability of a bound inbox (R-L2).** `PUT /inbox/{id}/write-capability` (3.9) on an
+inbox that is bound to a group slot answers `409 {"error":"inbox already bound"}` (after the read
+capability was accepted) and changes nothing. Once the slot is freed the call works again, as
+3.16 says. Current clients never call it on a delivery inbox.
+
+**Not changed.** Reserved slots are still not counted against any pool (R-M3): up to 63 per group,
+about 128 bytes each in memory.
+
 ---
 
-## 4. Inbox lifecycle
+## 4. Inbox and group lifecycle
 
 **Mint.** `POST /inbox` creates the inbox shell with `expiresAt = now + 90 days` (the bootstrap
 window).
@@ -614,13 +999,57 @@ its backlog start time, followed by a SHA-256 checksum.
 - **Not covered:** a crash, a forced kill or an out-of-memory kill. In those cases every queued blob
   is lost, and so is any shell change made since the last snapshot.
 
+**Group lifecycle.**
+
+- **Create.** `POST /group` (3.17) makes a group at roster version 0. A group at version 0
+  expires **7 days** after creation; nothing renews it.
+- **Renewal.** From version 1 on, a group expires **365 days** after the last roster commit, post
+  answered `202`, or roster or state read. No other call renews it. Group calls never renew the
+  delivery inboxes they deliver to; those follow the inbox rules above, renewed only by their
+  owners.
+- **Reservations** expire 7 days after they were made (3.18). `JOINED` and `ACTIVE` slots do not
+  expire by themselves; they are freed when their delivery inbox goes (deletion or expiry).
+- **Superseded rosters** are dropped 7 days after they were replaced, or earlier under the
+  per-group and relay-wide caps (3.21).
+- **Removal.** Dissolve (3.26), or expiry. The 60 s maintenance tick removes expired groups,
+  expired reservations and expired superseded rosters; an expired group that is accessed before
+  the tick reaches it is removed on the spot. Removing a group frees every slot; the delivery
+  inboxes stay, unbound, with their queued blobs.
+
+**The group snapshot.** Groups are written to their **own** file next to the shell snapshot (by
+default the shell snapshot's path with `.groups` appended). The shell snapshot's format does not
+change for groups.
+
+- **Contents per group:** group id; the admin capability's salt, hash and lockout state; roster
+  version; the current roster blob (client ciphertext, opaque to the relay); the superseded rosters
+  (version, time replaced, blob); the `stale` flag; the expiry; and per slot: its state, the bound
+  inbox id, the member capability's salt, hash and lockout state, the join token's salt and hash,
+  and the reservation expiry.
+- **Never in it:** message blobs, plaintext capabilities or join tokens, rate budgets.
+- **When, where, how:** the same interval as the shell snapshot (every 300 s) and on a graceful
+  shutdown; the same encrypted volume, a temporary file of mode 0600 renamed into place, one kept
+  `.prev` generation, and a SHA-256 checksum over the file. A file that fails to load is kept
+  aside, as for the shell snapshot, and group saves are refused until the operator acts
+  (section 9).
+- **Consequence:** a group's roster blobs, and the inbox ids that make up the group, are on disk
+  for the life of the group, plus up to one snapshot interval in the current file and one more in
+  the `.prev` copy after they change or the group is removed. A superseded roster stays on disk for
+  as long as it is kept (at most 7 days), plus the same two intervals.
+- **On restart:** the group file is read after the shell snapshot. A slot whose inbox no longer
+  exists is freed (if it was `ACTIVE`, the group is marked `stale`); bindings are rebuilt from the
+  group file. If the shell snapshot failed to load, the group file is not read at all. The two
+  files are written separately, so after a crash they can disagree by up to one interval; each
+  disagreement resolves on load as just described, and a group's roster version can fall back to
+  the last saved one (section 9).
+
 ---
 
 ## 5. Push delivery
 
 **Trigger.** One wake per successful append to an inbox with a push registration, unless the
-writer sent `X-No-Push: 1`. Current clients set `X-No-Push: 1` on control messages that should not
-wake the recipient.
+writer sent `X-No-Push: 1`. A group post (3.23) counts as one append per recipient delivery inbox.
+Current clients set `X-No-Push: 1` on control messages that should not wake the recipient; they
+send group posts without it. A roster commit sends no wake.
 
 **The wake carries no content.** Each wake is one of a few fixed payloads. None contains blob
 data, an inbox id, a sender, a count, or any value that varies per message:
@@ -675,8 +1104,12 @@ log line contains a token, an endpoint, a key or an inbox id.
 
 **It cannot see:**
 
-- message content, sender, recipient name, contact names, or group membership. Blobs are
-  end-to-end encrypted by the clients and the relay never decrypts them;
+- message content, recipient name or contact names. Blobs are end-to-end encrypted by the clients
+  and the relay never decrypts them;
+- for a group made by an older app version (pairwise fan-out): the group's name or membership. It
+  holds no object for such a group;
+- for a relay group (3.16): the group's name, the members' identities, or anything
+  in a message. Those are inside the roster blob and the message blobs, which it cannot open;
 - client IP addresses or locations. Every request arrives through Tor and then the local proxy
   from `127.0.0.1`;
 - which app version a client runs, except where a Debug mode upload or bug report states it.
@@ -701,6 +1134,27 @@ log line contains a token, an endpoint, a key or an inbox id.
 - **Inboxes of one pairing.** A conversation between two devices uses several inboxes (separate
   text, control and group inboxes in each direction). The ids are unrelated random values, but
   inboxes minted, polled or written close together in time can be matched up by timing.
+- **Groups made by older app versions.** A group message is one append per member, into k
+  distinct inboxes in one short window, so the existence and size of such a group can be inferred
+  from timing.
+- **Relay groups (3.16 to 3.26).** Here the relay holds the group explicitly, in memory and in the
+  group snapshot (section 4):
+  - that the group exists, its slot count, which slots are reserved, joined or active, and which
+    delivery inbox belongs to each slot;
+  - when each invitation is reserved and joined, when each roster is committed, which slots it
+    makes active, and when a member leaves;
+  - every post: the time, the sending slot (from its member capability), the size, and how many
+    copies were delivered;
+  - from the cleartext headers that the client formats put on the blobs: the roster version, the
+    slot of the roster's author (the admin) and the admin's public key for that group, and, for each
+    message, the roster version, sending slot and a per-sender counter;
+  - with push enabled, the push token on each delivery inbox, which is the same token as on that
+    device's pairwise inboxes, so the relay can tie a device's relay groups to its other inboxes;
+  - the batch peek (3.6) of a device's delivery inboxes, which clients send on every unread sweep,
+    shows the relay which relay groups one device is in.
+
+  It cannot open the roster: it does not know the group's name, the members or which
+  slot is which person, beyond what the inbox and timing links above give it.
 - **Inboxes of one device.** The batch `POST /peek` (3.6) lists every inbox a device holds in one
   request, once per connection. A device that turned on notifications registers the same push token
   on each of its inbound inboxes, so the relay can group those inboxes by token. The relay's own
@@ -720,6 +1174,13 @@ log line contains a token, an endpoint, a key or an inbox id.
 version header (clients show only a fixed notice and link only to the official store). It cannot
 create a blob that clients accept, since it holds no keys, and it cannot read a blob.
 
+For relay groups it can also: deliver a post to only some members; keep fanning out to a slot the
+admin removed, or accept posts under an old roster version (members who have not fetched a newer
+roster keep sealing under the old group key); report an older roster version than it holds, or
+hide a newer one; and refuse or roll back commits. It cannot add a reader (a slot without a key wrap
+in the roster cannot decrypt), forge a roster or a message that clients accept, or read either. The
+client side of this is described in the client's security overview.
+
 ---
 
 ## 7. Logging and off-box telemetry
@@ -728,13 +1189,18 @@ create a blob that clients accept, since it holds no keys, and it cannot read a 
 
 - Production runs at **INFO**. The log goes to the host's system journal, which is forwarded to a
   log server operated by the same operator.
-- **No line at INFO or above contains an inbox id, a capability, a blob id, a lease token, a push
-  token, endpoint or key, or blob data.** An automated test enforces this for the inbox store's
-  log lines.
+- **No line at INFO or above contains an inbox id, a group id, a slot number, a capability, a join
+  token, a blob id, a lease token, a push token, endpoint or key, or blob or roster data.** An
+  automated test enforces this for the inbox store's log lines.
 - What INFO does contain:
   - **one access line per request:** `<METHOD> <path> -> <status>`. Any inbox id in the path is
-    replaced, for example `GET /inbox/*** -> 200`. Query strings and headers are never logged;
+    replaced, for example `GET /inbox/*** -> 200`, and so are a group id and a slot number
+    (`POST /group/*** -> 202`, `DELETE /group/***/slot/*** -> 204`). Query strings and headers are
+    never logged;
   - the fixed lines named per endpoint in section 3;
+  - for groups: a cleanup line with counts only (groups removed, reservations expired, superseded
+    rosters dropped, groups alive), group snapshot results (a group count and the file path), and
+    a lockout notice that says only whether an admin or a member capability was locked;
   - the one `telemetry connect …` line per accepted connect-time report (3.12), which includes the
     reported app version;
   - aggregate operational lines with counts only: cleanup runs, fairness reclaims (at most one line
@@ -742,7 +1208,9 @@ create a blob that clients accept, since it holds no keys, and it cannot read a 
     configuration.
 - **Per-inbox detail exists only at DEBUG, which production does not enable.** Even at DEBUG an
   inbox appears only as an 8-character prefix of its id, and blob sizes as their power-of-two
-  rounding, never the exact length. The operator's separate test relay runs its inbox log at DEBUG
+  rounding, never the exact length. Group detail at DEBUG is the same: an 8-character prefix of the
+  group id, a roster version, slot counts and delivery counts. A roster blob is never logged at
+  any level. The operator's separate test relay runs its inbox log at DEBUG
   for automated tests; it never carries production traffic.
 - **Retention (production, read from the running configuration on 2026-11-05).**
   - On the relay host, `systemd-journald` keeps the journal for at most **30 days**
@@ -770,7 +1238,10 @@ exposes:
 - append counters by push disposition (`no_token`, `suppressed`, `waked`) and by whether a `ttl` was
   given;
 - the connect-time histograms and code counters from 3.12;
-- queue hand-off counts after a restart, and the host's Tor version.
+- queue hand-off counts after a restart, and the host's Tor version;
+- for groups: the number of groups, the bytes of current and of superseded roster blobs, accepted
+  posts, fan-out copies by result (`delivered`, `skipped`), and replaced rosters that were not kept
+  for lack of room. No group metric has a label that can carry a group id, a slot or an inbox id.
 
 No metric label contains an inbox id, a token, an app version string, or any other value a client
 chooses. The only client-supplied values used as labels come from fixed lists: platform and
@@ -808,6 +1279,24 @@ something.
   Anyone can fill their storage limits, after which they answer `507` (bug reports, Debug mode
   logs) or stop storing timelines (connect reports) until old files age out. Message traffic is
   unaffected.
+- **Group existence stays behind the generic rejection.** An unknown group and a wrong capability
+  get the same `404`, and the shape checks of the group endpoints answer before any lookup. What
+  the group endpoints do reveal goes only to a caller whose capability or join token was accepted:
+  `409 "roster version"` tells a member that a roster was committed since it last read one,
+  `409 "group full"` and `409 "slot active"` describe the slots, and `delivered`/`skipped` on a post
+  say how many members it reached.
+- **`507` on group creation and roster commits.** `POST /group` answers
+  `507 "server group limit reached"` when 5 000 groups exist, and a roster commit answers
+  `507 "storage quota exceeded"` when the current-roster pool is full. Both go only to an
+  authenticated caller, but anyone who can mint an inbox can create groups.
+- **The two group byte pools can be filled.** The group limit, the current-roster pool and the
+  superseded-roster pool are relay-wide. Anyone willing to mint inboxes (one proof of work per
+  group) can create groups and commit large rosters until a pool is full. Then other groups' roster
+  commits that grow their roster get `507`, so members cannot be added, and the superseded-roster
+  pool keeps no history for other groups, so members who were away across several roster changes
+  lose the messages sealed under the versions in between. Superseded rosters age out after 7 days,
+  so filling that pool has to be kept up; a group with a committed roster lives 365 days after its
+  last use, so a filled group count or current-roster pool lasts.
 - **A planned restart can repeat or lose a blob.** The relay keeps serving requests while its
   shutdown routine runs. A blob retrieved after the hand-off copy is made can be delivered once
   more after the restart, and the client drops the repeat. A blob appended after the copy is made
@@ -819,26 +1308,32 @@ something.
 
 | What | When | Effect on users |
 |---|---|---|
-| Expiry sweep (blobs, inboxes, rate-limit state, spent nonces) | every 60 s | Expired data leaves memory within a minute |
+| Expiry sweep (blobs, inboxes, rate-limit state, spent nonces; groups, reservations, superseded rosters) | every 60 s | Expired data leaves memory within a minute |
 | Diagnostic retention sweep (bug reports 90 d, connect timelines 30 d, debug logs 14 d) | hourly, with the first run about a minute after start | A file is deleted within about an hour of reaching its retention age |
-| Shell snapshot | every 300 s and on graceful shutdown | See section 4 |
+| Shell snapshot and group snapshot | every 300 s and on graceful shutdown | See section 4 |
 | Queue hand-off | on graceful shutdown only | Queued messages survive a planned restart |
 
 **Restart behaviour.**
 
-- *Graceful restart* (deploys, planned maintenance): shells and push registrations survive; queued
+- *Graceful restart* (deploys, planned maintenance): shells, push registrations and groups survive; queued
   blobs survive through the hand-off (section 4); leases are released, so blobs that were leased
   become visible again; every outstanding proof-of-work challenge is invalidated (clients request a
   new one); rate budgets and lockout backoff steps start over (lockout counters and deadlines
   themselves survive in the snapshot); metrics and histograms reset.
 - *Crash or forced kill:* all queued blobs are lost, along with any shell changes since the last
   snapshot (at most 300 s). An inbox minted in that gap no longer exists. Its owner's client sees
-  persistent `404`s and asks the user to pair again.
+  persistent `404`s and asks the user to pair again. Group changes since the last group snapshot
+  are lost the same way: a group can come back at an older roster version, with joins, leaves,
+  rotations and superseded rosters of that gap undone. Because a roster commit only has to be
+  newer than the stored version (3.21), the admin's client heals this by committing a roster above
+  the version it holds; members whose slot did not survive need a new invitation.
 - *Failed snapshot load:* the relay starts with no inboxes and keeps serving requests. It keeps
   the unreadable file aside and refuses to overwrite it with any further snapshot until the
   operator either restores the previous copy (with a restart) or explicitly accepts the running
   state (`POST /snapshot/resume`). Until then, every client sees `404`s and pairs again if the
-  state is not restored.
+  state is not restored. The group snapshot has the same latch of its own, and is not read at all
+  when the shell snapshot failed to load (reading it against an empty inbox table would free every
+  slot); `POST /snapshot/resume` clears both latches.
 
 **Manual stale-inbox removal.** The operator can delete inboxes by expiry window through the admin
 port (3.14). The relay refuses any window wider than 48 h, and any window that reaches into the
@@ -854,13 +1349,18 @@ a user asking for deletion has to give the approximate time and platform.
 
 ## 10. Versioning of this specification
 
+- **Spec version 1.3**, 2026-11-28: adds relay groups (sections 3.16 to 3.26, the group parts of
+  sections 4 to 9). Their byte-level contract, shared by the relay and the client, is the client
+  repository's `docs/relay-groups-wire.md`. The relay build with the group endpoints is not yet
+  deployed; until it is, the production relay answers every `/group` path with the built-in `404`
+  and everything else in this document is unchanged.
 - **Spec version 1.2**, published 2026-11-05 (same day): the host journal now has a 30-day
   limit and the forwarder ships only the relay, Tor and proxy units. No wire change.
 - **Spec version 1.1**, published 2026-11-05: section 7 first stated the production log
   retention (journal: size-capped, no time limit; log server: 30 days). No wire change.
 - **Spec version 1.0**, published 2026-11-04. It describes the relay at source revision `0ab7f56`.
 - The request and response bodies that carry `"v":1` (`/peek`, `/ack`, `/bugreport`,
-  `/telemetry/connect`, `/debuglog`) are wire contracts. An incompatible change to any of them
+  `/telemetry/connect`, `/debuglog`, the group join and roster bodies) are wire contracts. An incompatible change to any of them
   will use a new `v` value and will be listed here.
 - Values marked as limits or retention periods are the relay's built-in defaults. Where the
   production instance differs, this document says so. A change to any retention period, any

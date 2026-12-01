@@ -41,6 +41,9 @@
     <string name="nudge_later">لاحقًا</string>
     <string name="nudge_open_play_store">فتح Google Play</string>
     <string name="nudge_open_app_store">فتح App Store</string>
+    <string name="nudge_required_title">يلزم التحديث</string>
+    <string name="nudge_required_message">لم يعد بالإمكان استخدام هذا الإصدار من Rún. ثبّت الإصدار الجديد لمواصلة المراسلة.</string>
+    <string name="nudge_required_message_no_store">لم يعد بالإمكان استخدام هذا الإصدار من Rún. ثبّت الإصدار الجديد من المصدر الذي حصلت منه على Rún لمواصلة المراسلة.</string>
 
     <!-- Referral / vouching (introduce + incoming offer) -->
     <string name="referral_introduce_title">تقديم %1$s إلى…</string>
@@ -53,6 +56,7 @@
     <string name="contact_list_referral_offer_row">تقديم: «%1$s»</string>
     <string name="referral_offer_title">طلب تواصل</string>
     <string name="referral_offer_message">يريد %1$s تقديمك إلى «%2$s». وافق لإضافته كجهة اتصال.</string>
+    <string name="referral_offer_message_group">أضاف %1$s «%2$s» إلى المجموعة «%3$s» ويريد تعريف كل منكما بالآخر. وافق لإضافته كجهة اتصال.</string>
     <string name="referral_approve">موافقة</string>
     <string name="referral_relayed_title">تمت الموافقة على التقديم</string>
     <string name="referral_relayed_first">وافق %1$s على التقديم إلى %2$s. وقد مُرِّرت تفاصيل الاتصال. وبمجرد موافقة %2$s أيضًا، يمكنهما مراسلة بعضهما.</string>

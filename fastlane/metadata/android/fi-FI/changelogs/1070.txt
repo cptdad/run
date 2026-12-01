@@ -1,0 +1,4 @@
+• Ryhmäkeskustelut on rakennettu uudelleen ja ne ovat paljon luotettavampia: viesti lähetetään kerran ja se tavoittaa jokaisen jäsenen.
+• Kun liityt ryhmään, sinut esitellään jäsenille, joita et ole vielä tavannut, ja teistä tulee kontakteja.
+• Sovellus kysyy nyt ensin ennen jäsenen poistamista.
+• Kaikki tarvitsevat tämän version: vanhemmat versiot pyytävät sinua päivittämään.

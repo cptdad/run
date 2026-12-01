@@ -81,6 +81,10 @@ internal open class InMemoryVault : VaultDatabase {
         meta.keys.toList()
             .filter { isGroupInviteResidueForGroup(it, groupId) }
             .forEach { meta.remove(it) }
+        // Mirror production: purge the relay-group (v2) record and its parked invites.
+        meta.keys.toList()
+            .filter { isGroupV2ResidueForGroup(it, groupId) }
+            .forEach { meta.remove(it) }
     }
     override fun insertGroupMember(member: GroupMemberRecord): Long {
         groupMembers.removeAll { it.groupId == member.groupId && it.memberId == member.memberId }
@@ -108,6 +112,10 @@ internal open class InMemoryVault : VaultDatabase {
         // invite from a deleted contact can never be accepted.
         meta.keys.toList()
             .filter { isGroupInviteResidueForContact(it, contactId) }
+            .forEach { meta.remove(it) }
+        // Mirror production: purge parked relay-group (v2) invites from this contact.
+        meta.keys.toList()
+            .filter { isGroupV2ResidueForContact(it, contactId) }
             .forEach { meta.remove(it) }
         // Mirror production (referral): persisted handshake records name the contact
         // in the VALUE (they are keyed by introId), so the classifier takes the value.

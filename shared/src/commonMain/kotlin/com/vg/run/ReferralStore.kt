@@ -212,6 +212,9 @@ internal class StoredAccept(
      * and decodes as false: that introduction stays on the legacy bootstrap.
      */
     val bootstrapV3: Boolean = false,
+    /** Contract 6.4: the relay group and member key of a group introduction (both or neither; absent = an ordinary one). */
+    val groupId: String? = null,
+    val memberPub: ByteArray? = null,
 )
 
 /** A received offer parked for consent (introducee role). */
@@ -222,6 +225,15 @@ internal class StoredOffer(
     val createdAt: Long,
     /** See [REFERRAL_RECORD_MAX_LIFETIME_MS]; legacy records migrate on read. */
     val firstSeenAt: Long = createdAt,
+    /**
+     * Contract 6.4: a group introduction offer carries the relay group id and the other party's
+     * member key (both or neither; an ordinary offer and every record written before 2.0 have
+     * neither). [declined]: the user declined it; it is kept only so the member keeps the offer's
+     * alias as its name in the group (6.2 step 2), never shown, never accepted.
+     */
+    val groupId: String? = null,
+    val memberPub: ByteArray? = null,
+    val declined: Boolean = false,
 )
 
 /**
@@ -253,6 +265,10 @@ internal class StoredSession(
     val offerAttempts: Int = 0,
     /** See [REFERRAL_RECORD_MAX_LIFETIME_MS]; legacy records migrate on read. */
     val firstSeenAt: Long = createdAt,
+    /** Contract 6.4: a group introduction's group id and the two parties' member keys (all or none). */
+    val groupId: String? = null,
+    val pubA: ByteArray? = null,
+    val pubB: ByteArray? = null,
 )
 
 /** A peer accept relayed to us before we consented. */
@@ -334,7 +350,8 @@ internal fun encodeStoredAccept(r: StoredAccept): String =
         "," + f("t0", r.firstSeenAt.toString()) +
         // Written only when set, so a legacy record re-persisted by this build keeps
         // its exact shape (and its legacy decision).
-        (if (r.bootstrapV3) "," + f(STORED_ACCEPT_BOOTSTRAP_FIELD, REFERRAL_BOOTSTRAP_V3) else "") + "}"
+        (if (r.bootstrapV3) "," + f(STORED_ACCEPT_BOOTSTRAP_FIELD, REFERRAL_BOOTSTRAP_V3) else "") +
+        groupFields(r.groupId, r.memberPub) + "}"
 
 /** The [StoredAccept.bootstrapV3] field of a `ref_p` record (absent = legacy). */
 internal const val STORED_ACCEPT_BOOTSTRAP_FIELD = "bv"
@@ -403,7 +420,33 @@ internal fun decodeStoredAccept(raw: String): StoredAccept? {
         createdAt = ts,
         firstSeenAt = firstSeen(raw, ts),
         bootstrapV3 = storedAcceptCarriesBootstrapV3(raw),
+        groupId = groupOf(raw)?.first,
+        memberPub = groupOf(raw)?.second,
     )
+}
+
+/**
+ * Contract 6.4 group fields of a record (`"g"` group id, `"mp"` member key, base64url): written only
+ * for a group introduction, so an ordinary record keeps its exact shape.
+ */
+private fun groupFields(groupId: String?, pub: ByteArray?): String =
+    if (groupId == null || pub == null) "" else "," + f("g", groupId) + "," + f("mp", encodeBase64Url(pub))
+
+/** Both group fields when present and well formed; null otherwise (an ordinary or a pre-2.0 record). */
+private fun groupOf(raw: String): Pair<String, ByteArray>? {
+    val g = firstStringFieldAnywhere(raw, "g") ?: return null
+    val mp = firstStringFieldAnywhere(raw, "mp") ?: return null
+    return groupIntroFields(g, mp)
+}
+
+/**
+ * Validates the contract 6.4 offer fields: a canonical 32-character relay group id and a canonical
+ * base64url 32-byte member key. Null when either is malformed.
+ */
+internal fun groupIntroFields(groupId: String, memberKey: String): Pair<String, ByteArray>? {
+    if (GroupV2Wire.groupIdBytes(groupId) == null) return null
+    val pub = GroupV2Wire.decodeBase64UrlStrict(memberKey, GroupV2Wire.PUB_BYTES) ?: return null
+    return groupId to pub
 }
 
 internal fun encodeStoredOffer(r: StoredOffer): String =
@@ -411,14 +454,22 @@ internal fun encodeStoredOffer(r: StoredOffer): String =
         "," + f("ia", r.introducerAlias) +
         "," + f("pa", r.peerAlias) +
         "," + f("ts", r.createdAt.toString()) +
-        "," + f("t0", r.firstSeenAt.toString()) + "}"
+        "," + f("t0", r.firstSeenAt.toString()) +
+        groupFields(r.groupId, r.memberPub) +
+        (if (r.groupId != null && r.declined) "," + f("dc", "1") else "") + "}"
 
 internal fun decodeStoredOffer(raw: String): StoredOffer? {
     val ic = nonEmptyField(raw, "ic") ?: return null
     val ia = firstStringFieldAnywhere(raw, "ia") ?: return null
     val pa = firstStringFieldAnywhere(raw, "pa") ?: return null
     val ts = longField(raw, "ts") ?: return null
-    return StoredOffer(ic, ia, pa, ts, firstSeen(raw, ts))
+    // An ordinary offer (and every record written before 2.0) has no group fields: unchanged.
+    val g = groupOf(raw)
+    return StoredOffer(
+        ic, ia, pa, ts, firstSeen(raw, ts),
+        groupId = g?.first, memberPub = g?.second,
+        declined = g != null && firstStringFieldAnywhere(raw, "dc") == "1",
+    )
 }
 
 internal fun encodeStoredSession(r: StoredSession): String =
@@ -431,7 +482,9 @@ internal fun encodeStoredSession(r: StoredSession): String =
         // supplies the "nothing delivered yet" default rather than failing.
         "," + f("of", r.offered.joinToString(",")) +
         "," + f("on", r.offerAttempts.toString()) +
-        "," + f("t0", r.firstSeenAt.toString()) + "}"
+        "," + f("t0", r.firstSeenAt.toString()) +
+        (if (r.groupId != null && r.pubA != null && r.pubB != null)
+            "," + f("g", r.groupId) + "," + f("pka", encodeBase64Url(r.pubA)) + "," + f("pkb", encodeBase64Url(r.pubB)) else "") + "}"
 
 internal fun decodeStoredSession(raw: String): StoredSession? {
     val a = nonEmptyField(raw, "a") ?: return null
@@ -447,7 +500,14 @@ internal fun decodeStoredSession(raw: String): StoredSession? {
     val offered = (firstStringFieldAnywhere(raw, "of") ?: "")
         .split(",").filter { it == a || it == b }.toSet()
     val offerAttempts = firstStringFieldAnywhere(raw, "on")?.toIntOrNull() ?: 0
-    return StoredSession(a, b, relayed, ts, offered, offerAttempts, firstSeen(raw, ts))
+    // Contract 6.4 group introduction (all three or none; an ordinary session has none).
+    val g = firstStringFieldAnywhere(raw, "g")
+    val pka = firstStringFieldAnywhere(raw, "pka")
+    val pkb = firstStringFieldAnywhere(raw, "pkb")
+    val ga = if (g != null && pka != null) groupIntroFields(g, pka) else null
+    val gb = if (g != null && pkb != null) groupIntroFields(g, pkb) else null
+    if ((g != null) && (ga == null || gb == null)) return null
+    return StoredSession(a, b, relayed, ts, offered, offerAttempts, firstSeen(raw, ts), ga?.first, ga?.second, gb?.second)
 }
 
 internal fun encodeStoredStash(r: StoredStash): String =

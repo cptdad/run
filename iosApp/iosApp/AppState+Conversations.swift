@@ -257,10 +257,58 @@ extension AppState {
     // jittered fan-out network sends.
     // -----------------------------------------------------------------------
 
+    /// Every new group is a relay group and nobody picks a name for it (contract 6); the shared
+    /// create falls back to the old-style group only when no relay-group manager is wired.
+    /// Blocking (relay + proof of work) — so off the main thread. Mirrors RunViewModel's create.
     func createGroup(name: String, memberContactIds: [String]) async -> String? {
         let gm = controller.groupManager
         return await Task.detached(priority: .userInitiated) {
-            gm?.createGroup(name: name, memberContactIds: memberContactIds)
+            gm?.createRelayGroup(name: name, memberContactIds: memberContactIds)
+        }.value
+    }
+
+    /// True for a relay group (a plain vault read).
+    func isRelayGroup(groupId: String) -> Bool {
+        controller.groupManager?.isRelayGroup(groupId: groupId) ?? false
+    }
+
+    /// True when a relay group is still held and no leave is under way: a "leave" that just
+    /// returned did not leave (an admin who must hand the role over first, a failed write).
+    func relayGroupStillHere(groupId: String) -> Bool {
+        guard let gm = controller.groupManager else { return false }
+        return gm.isRelayGroup(groupId: groupId) && !gm.isRelayGroupLeaving(groupId: groupId)
+    }
+
+    /// The roster of a relay group. Goes through the group's lock (a relay refresh holds it) → off main.
+    func relayGroupMembers(groupId: String) async -> [GroupV2MemberInfo] {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            (gm?.relayGroupMembers(groupId: groupId) ?? []) as [GroupV2MemberInfo]
+        }.value
+    }
+
+    /// Local status of a relay group (no relay call, but takes the group's lock → off main).
+    func relayGroupStatus(groupId: String) async -> GroupV2GroupStatus? {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            gm?.relayGroupStatus(groupId: groupId)
+        }.value
+    }
+
+    /// What a relay-group screen calls when it opens: state check, roster fetch, admin
+    /// duties. Blocks on the relay → off main.
+    func refreshRelayGroup(groupId: String) async -> GroupV2GroupStatus? {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            gm?.refreshRelayGroup(groupId: groupId)
+        }.value
+    }
+
+    /// Of [contactIds], those the admin can invite to relay group [groupId] now.
+    func relayGroupAddCandidates(groupId: String, contactIds: [String]) async -> Set<String> {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            Set(contactIds.filter { gm?.canAddToRelayGroup(groupId: groupId, contactId: $0) ?? false })
         }.value
     }
 
@@ -361,8 +409,8 @@ extension AppState {
     /// "Later" on a group invite: the dialog closes without deciding, the invite
     /// stays pending, and the consent surface stops auto-presenting it this
     /// session (GroupInvitePresentation.kt in commonMain is the shared rule).
-    func deferGroupInvite(groupId: String) {
-        deferredGroupInviteIds.insert(groupId)
+    func deferGroupInvite(inviteKey: String) {
+        deferredGroupInviteIds.insert(inviteKey)
     }
 
     /// Drops deferred ids whose invite is no longer pending (a re-invite then
@@ -408,15 +456,29 @@ extension AppState {
         return ok
     }
 
+    /// Accept a parked RELAY-group invite (no name is chosen, contract 6.1; blocking: relay +
+    /// proof of work, so off the main thread). Same follow-ups as the old accept.
+    /// `inviterContactId` is the tapped card's inviter (review K-L1): only that card is accepted.
+    func acceptGroupInvite(groupId: String, inviterContactId: String) async -> Bool {
+        let gm = controller.groupManager
+        let ok = await Task.detached(priority: .userInitiated) {
+            gm?.acceptRelayGroupInvite(groupId: groupId, inviterContactId: inviterContactId) ?? false
+        }.value
+        NotificationCenter.default.post(name: .contactsChanged, object: nil)
+        refreshGroupUnreadCounts()
+        return ok
+    }
+
     /// Decline a parked group invite: persists a decline tombstone (a vault
     /// write) via `putMeta` — off the main thread, mirroring acceptGroupInvite
     /// above. Fire-and-forget from the caller's perspective (the dialog
     /// dismisses immediately on tap); the tombstone write finishes on the
     /// detached task.
-    func declineGroupInvite(groupId: String) {
+    func declineGroupInvite(groupId: String, inviterContactId: String) {
         let gm = controller.groupManager
         Task.detached(priority: .userInitiated) {
-            gm?.declineInvite(groupId: groupId)
+            // The tapped card only: another contact's invitation to the same group stays.
+            gm?.declineInvite(groupId: groupId, inviterContactId: inviterContactId.isEmpty ? nil : inviterContactId)
         }
     }
 }

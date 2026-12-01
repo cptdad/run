@@ -20,7 +20,7 @@
     <string name="about_referrals_title">Presentaciones avaladas</string>
     <string name="about_referrals_body">No existe ningún directorio de quién está en Rún. En su lugar, alguien en quien ya confías puede presentarte a alguien en quien confía, y tú decides si aceptas. La confianza viaja de persona a persona, nunca a través de un servidor.</string>
     <string name="about_groups_title">Chats de grupo</string>
-    <string name="about_groups_body">Un grupo vive solo en los teléfonos de sus miembros: sin cuenta de grupo, sin lista de miembros, sin nada que incautar en el relay. Cada mensaje se envía en privado a cada miembro, así que el relay nunca sabe el nombre del grupo, quién está en él ni una palabra de lo que se dice. Sí ve un mensaje ir a varios buzones a la vez: lo justo para saber que existe un grupo y a cuántos ha llegado, nunca a quiénes.</string>
+    <string name="about_groups_body">La lista de miembros de un grupo y cada mensaje se cifran en los teléfonos de los miembros. El relay solo conoce el grupo como un número aleatorio con un buzón por miembro, para poder hacer llegar cada mensaje. Puede ver que el grupo existe, cuántos buzones tiene y cuándo se envía un mensaje, pero nunca el nombre del grupo, quién está en él ni una palabra de lo que se dice. Ves a cada miembro con el nombre que tiene en tus propios contactos; quien aún no conoces aparece con el nombre que el administrador usa para esa persona, o como miembro numerado. Los grupos creados antes de esta versión siguen funcionando como antes: cada mensaje se envía en privado a cada miembro.</string>
     <string name="about_vanish_title">Los mensajes desaparecen</string>
     <string name="about_vanish_body">Esto es “arder al leerse”: los mensajes viven solo en memoria, nunca en disco. Cierra la app o sal de un chat y desaparecen para siempre.</string>
     <string name="about_quiet_title">Silencioso por defecto</string>
@@ -89,6 +89,12 @@
     <string name="group_notice_left">%1$s ha salido del grupo</string>
     <string name="group_notice_removed">Se ha expulsado a %1$s del grupo</string>
     <string name="group_notice_member_fallback">Un miembro</string>
+    <string name="group_notice_send_not_delivered">Un mensaje que enviaste no se entregó.</string>
+    <string name="group_member_unnamed">Miembro %1$d</string>
+    <string name="group_member_you">Tú</string>
+    <string name="group_notice_joined">%1$s se ha unido al grupo.</string>
+    <string name="group_notice_new_admin">Ahora %1$s administra el grupo.</string>
+    <string name="group_notice_new_admin_you">Ahora tú administras el grupo.</string>
     <string name="menu_terms_contact">Términos y contacto</string>
     <string name="terms_contact_report_line">Denunciar contenido objetable o abuso</string>
     <string name="terms_contact_enforcement">Las denuncias se atienden en menos de 24 horas: el contenido objetable se elimina y los usuarios abusivos son expulsados.</string>

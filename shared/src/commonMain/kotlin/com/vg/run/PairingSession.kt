@@ -190,6 +190,8 @@ class PairingSession private constructor(
                     )
                     // A legacy pairing never uses the one-time key: drop it now.
                     keys.takePrivateKeyForSave()?.secureWipe()
+                    // Contract 6.3: a contact was gained — the relay groups send their contact tags again.
+                    GroupV2ContactGain.mark(vault)
                     PairingSaveOutcome.SAVED_LEGACY
                 } catch (_: InboxInUseException) {
                     PairingSaveOutcome.INBOX_IN_USE
@@ -212,7 +214,10 @@ class PairingSession private constructor(
                 peerGrpInboxId = peer.grpInboxId, peerGrpWriteCap = peer.grpWriteCap,
                 myGrpInboxId = myGrpInboxId, myGrpReadCap = myGrpReadCap,
             )
-            return outcomeOf(r)
+            val outcome = outcomeOf(r)
+            // Contract 6.3: a contact was gained — the relay groups send their contact tags again.
+            if (outcome == PairingSaveOutcome.SAVED_V3) GroupV2ContactGain.mark(vault)
+            return outcome
         } finally {
             peerHalf.secureWipe()
             pairingSecret?.secureWipe()

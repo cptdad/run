@@ -41,6 +41,9 @@
     <string name="nudge_later">بعداً</string>
     <string name="nudge_open_play_store">باز کردن Google Play</string>
     <string name="nudge_open_app_store">باز کردن App Store</string>
+    <string name="nudge_required_title">به‌روزرسانی لازم است</string>
+    <string name="nudge_required_message">این نسخهٔ Rún دیگر قابل استفاده نیست. برای ادامهٔ پیام‌رسانی، نسخهٔ جدید را نصب کنید.</string>
+    <string name="nudge_required_message_no_store">این نسخهٔ Rún دیگر قابل استفاده نیست. برای ادامهٔ پیام‌رسانی، نسخهٔ جدید را از همان‌جایی که Rún را دریافت کرده‌اید نصب کنید.</string>
 
     <!-- Referral / vouching (introduce + incoming offer) -->
     <string name="referral_introduce_title">معرفی %1$s به…</string>
@@ -53,6 +56,7 @@
     <string name="contact_list_referral_offer_row">معرفی: «%1$s»</string>
     <string name="referral_offer_title">درخواست ارتباط</string>
     <string name="referral_offer_message">%1$s می‌خواهد شما را به «%2$s» معرفی کند. برای افزودن او به مخاطبان، تأیید کنید.</string>
+    <string name="referral_offer_message_group">%1$s «%2$s» را به گروه «%3$s» اضافه کرده و می‌خواهد شما را به یکدیگر معرفی کند. برای افزودن او به مخاطبان، تأیید کنید.</string>
     <string name="referral_approve">تأیید</string>
     <string name="referral_relayed_title">معرفی تأیید شد</string>
     <string name="referral_relayed_first">%1$s معرفی به %2$s را تأیید کرد. اطلاعات اتصال او ارسال شد. به‌محض اینکه %2$s هم تأیید کند، می‌توانند به هم پیام بدهند.</string>

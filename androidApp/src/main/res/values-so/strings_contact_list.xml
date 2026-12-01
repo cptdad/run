@@ -29,6 +29,9 @@
     <string name="nudge_later">Hadhow</string>
     <string name="nudge_open_play_store">Fur Google Play</string>
     <string name="nudge_open_app_store">Fur App Store</string>
+    <string name="nudge_required_title">Cusboonaysiin ayaa loo baahan yahay</string>
+    <string name="nudge_required_message">Noocan Rún mar dambe lama isticmaali karo. Ku rakib nooca cusub si aad u sii wadato fariimaha.</string>
+    <string name="nudge_required_message_no_store">Noocan Rún mar dambe lama isticmaali karo. Ka rakib nooca cusub meeshii aad Rún ka heshay si aad u sii wadato fariimaha.</string>
     <string name="referral_introduce_title">Isu bar %1$s…</string>
     <string name="referral_connecting">La xidhiidhaya…</string>
     <string name="referral_introduce_button">Isu bar</string>
@@ -39,6 +42,7 @@
     <string name="contact_list_referral_offer_row">Isbarasho: “%1$s”</string>
     <string name="referral_offer_title">Codsi xidhiidh</string>
     <string name="referral_offer_message">Waxaa jira codsi ka yimid %1$s oo ah in lagu soo baro “%2$s”. Ansixi si aad xiriiriye ahaan ugu darto.</string>
+    <string name="referral_offer_message_group">%1$s wuxuu “%2$s” ku daray kooxda “%3$s” wuxuuna doonayaa inuu idin is baro. Ansixi si aad xiriiriye ahaan ugu darto.</string>
     <string name="referral_approve">Ansixi</string>
     <string name="referral_relayed_title">Isbarashada waa la ansixiyay</string>
     <string name="referral_relayed_first">Isbarashada aad %2$s u samaysay waxaa ansixiyay %1$s. Faahfaahinta xidhiidhka waa la gudbiyay. Marka %2$s isna ansixiyo, waxay fariimo isu diri karaan.</string>

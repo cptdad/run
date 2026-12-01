@@ -14,7 +14,7 @@ Your vault is encrypted at rest with AES-256 via SQLCipher, its key derived with
 
 At every level Rún locks itself when idle, wipes after too many wrong unlock attempts, and self-destructs after a long stretch of inactivity — how strict is set by the level you choose. A wipe erases the encryption keys themselves, leaving nothing recoverable.
 
-Group chats live only on their members' phones — no group account, no member list. Each message goes privately to every member: the relay sees one message reach several inboxes, never who they are or a word of it.
+Group chats are encrypted end to end. The relay can tell that a group exists and how big it is, but never who is in it, what it is called, or a word of what is said.
 
 No analytics. No tracking. No advertising. No crash reporting. No cloud backups. By default it stays silent — no notifications — and you simply see your messages when you open the app. You can optionally turn notifications on; if you do, a content-free wake-up signal routes through Google's push servers (FCM), or on a phone without Google services through a UnifiedPush distributor app you choose. Either learns only that something arrived and when — never who it is from or what it says — and Rún tells you exactly this before you enable it.
 
@@ -27,7 +27,7 @@ Key features:
 - All traffic over Tor — your IP and location stay hidden
 - No account, phone number, or email required
 - In-person QR contact exchange and vouched introductions
-- Group chats with no group account or member list
+- Group chats the relay cannot read
 - Messages held in memory only — never stored on disk
 - Encrypted local vault (SQLCipher, Argon2id, Android Keystore)
 - Three protection levels: Decent, Secure, Maximum

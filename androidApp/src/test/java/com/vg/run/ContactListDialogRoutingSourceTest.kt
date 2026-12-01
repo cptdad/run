@@ -29,8 +29,8 @@ class ContactListDialogRoutingSourceTest {
         "reset_relay_result_ok", "report_bug_dialog", "report_bug_text_field", "report_bug_error",
         "report_bug_cancel_button", "report_bug_send_button", "report_bug_thanks_dialog",
         "report_bug_thanks_ok_button", "debug_mode_dialog", "debug_mode_cancel", "debug_mode_confirm",
-        "push_prompt", "push_prompt_yes", "push_prompt_no", "update_nudge_dialog", "update_nudge_message",
-        "update_nudge_store_button", "introduce_confirm", "introduce_error_dialog", "referral_offer_dialog",
+        "push_prompt", "push_prompt_yes", "push_prompt_no",
+        "update_nudge_store_button", "update_required_button", "introduce_confirm", "introduce_error_dialog", "referral_offer_dialog",
         "referral_approve", "referral_decline", "referral_relayed_dialog", "referral_relayed_ok",
         "group_invite_dialog", "group_invite_join", "group_invite_decline", "settings_button",
         "settings_ext_proxy", "settings_debug_mode", "report_bug_menu_item", "add_contact_button",
@@ -42,6 +42,9 @@ class ContactListDialogRoutingSourceTest {
     ).associateWith { 1 } + mapOf(
         // Both nudge variants (Play: Later; sideload: OK) reuse one e2e selector.
         "update_nudge_later_button" to 2,
+        // The optional nudge and the FORCED update modal share the container and message ids.
+        "update_nudge_dialog" to 2,
+        "update_nudge_message" to 2,
     )
 
     @Test

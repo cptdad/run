@@ -14,7 +14,7 @@ Dein Tresor ist im Ruhezustand mit AES-256 über SQLCipher verschlüsselt; sein 
 
 Auf jeder Stufe sperrt sich Rún bei Untätigkeit, löscht sich nach zu vielen Fehlversuchen und zerstört sich nach langer Inaktivität — wie streng, bestimmt die gewählte Stufe. Eine Löschung vernichtet die Schlüssel selbst; nichts bleibt wiederherstellbar.
 
-Gruppenchats leben nur auf den Telefonen ihrer Mitglieder — kein Gruppenkonto, keine Mitgliederliste. Jede Nachricht geht einzeln an jedes Mitglied: Das Relay sieht eine Nachricht mehrere Postfächer erreichen, nie wen und kein Wort davon.
+Gruppenchats sind Ende-zu-Ende-verschlüsselt. Das Relay erkennt, dass eine Gruppe existiert und wie groß sie ist, aber nie, wer dabei ist, wie sie heißt, oder ein Wort des Gesagten.
 
 Keine Analyse. Kein Tracking. Keine Werbung. Keine Absturzberichte. Keine Cloud-Backups. Standardmäßig bleibt es still: Du siehst deine Nachrichten, wenn du die App öffnest. Du kannst Benachrichtigungen einschalten; dann läuft ein inhaltsloses Wecksignal über Googles Push-Server (FCM) oder, auf einem Telefon ohne Google-Dienste, über eine UnifiedPush-Distributor-App deiner Wahl. Beide erfahren nur, dass etwas angekommen ist und wann — nie den Absender oder den Inhalt. Rún sagt dir genau das, bevor du sie aktivierst.
 
@@ -27,7 +27,7 @@ Wichtigste Funktionen:
 - Aller Verkehr über Tor — IP-Adresse und Standort bleiben verborgen
 - Kein Konto, keine Telefonnummer, keine E-Mail nötig
 - Persönlicher QR-Kontaktaustausch und verbürgte Vorstellungen
-- Gruppenchats ohne Gruppenkonto und Mitgliederliste
+- Gruppenchats, die das Relay nicht lesen kann
 - Nachrichten nur im Arbeitsspeicher — nie auf dem Datenträger
 - Verschlüsselter lokaler Tresor (SQLCipher, Argon2id, Android-Keystore)
 - Drei Schutzstufen: Solide, Sicher, Maximum

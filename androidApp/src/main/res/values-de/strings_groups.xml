@@ -19,6 +19,15 @@
     <string name="group_member_list_differs">⚠ Mitgliederliste weicht ab</string>
     <string name="group_delivery_not_delivered">nicht zugestellt an %1$d</string>
     <string name="group_notice_not_delivered">Deine Nachricht hat %1$d der Mitglieder nicht erreicht: von diesem Handy aus noch nicht erreichbar, oder das Relay hat ihre Kopie abgelehnt. Rún behält keine Kopie, um sie später zu senden.</string>
+    <string name="group_invite_introduction_note">Mit dem Beitritt wirst du über %1$s den Mitgliedern vorgestellt, die du noch nicht als Kontakte hast.</string>
+    <string name="group_status_joining">Warten, bis der Admin dich hinzufügt.</string>
+    <string name="group_status_waiting_admin">Warten auf das Telefon des Admins. Nachrichten können gerade nicht gesendet werden.</string>
+    <string name="group_status_removed">Du bist nicht mehr in dieser Gruppe.</string>
+    <string name="group_status_needs_invite">Dieses Telefon gehört nicht mehr zur Gruppe. Bitte den Admin um eine neue Einladung.</string>
+    <plurals name="group_status_not_receiving">
+        <item quantity="one">%1$d Mitglied empfängt keine Nachrichten.</item>
+        <item quantity="other">%1$d Mitglieder empfangen keine Nachrichten.</item>
+    </plurals>
 
     <!-- Group info -->
     <string name="group_info_add_member">Mitglied hinzufügen</string>
@@ -31,7 +40,11 @@
     <string name="group_info_make_admin_confirm_title">%1$s zum Admin machen?</string>
     <string name="group_info_make_admin_confirm_body">Du bist dann nicht mehr Admin. Nur der Admin kann Mitglieder hinzufügen und entfernen.</string>
     <string name="group_info_remove_from_group">Aus Gruppe entfernen</string>
+    <string name="group_info_remove_confirm_title">%1$s aus der Gruppe entfernen?</string>
+    <string name="group_info_remove_confirm_body">Die Person erhält keine Nachrichten dieser Gruppe mehr. Um sie zurückzuholen, musst du sie erneut einladen.</string>
+    <string name="group_info_remove_confirm_action">Entfernen</string>
     <string name="group_info_add_member_precondition">Diese Person muss sich mit jedem Mitglied persönlich gekoppelt haben. Dafür bürgst du.</string>
+    <string name="group_info_add_member_precondition_relay">Diese Person wird den anderen Mitgliedern über dich vorgestellt. Du bürgst für sie.</string>
     <string name="group_info_add_member_empty">Keine passenden Kontakte — alle, mit denen du gekoppelt bist, sind schon in der Gruppe.</string>
     <!-- Leave-confirm dialog title differs by platform (pre-existing) -->
     <string name="group_info_leave_confirm_title_android">%1$s verlassen?</string>
@@ -49,11 +62,13 @@
     <!-- iOS-only admin-handoff-failure dialog -->
     <string name="group_info_transfer_failed_title">Admin-Übergabe fehlgeschlagen</string>
     <string name="group_info_transfer_failed_message">Es hat sich nichts geändert — du bist weiterhin Admin, die Gruppe bleibt also verwaltbar. Versuch es erneut.</string>
+    <string name="group_info_transfer_pending_title">Admin-Übergabe nicht abgeschlossen</string>
+    <string name="group_info_transfer_pending_message">Die Admin-Übergabe ist noch nicht durch. Prüf deine Verbindung und versuch es erneut.</string>
 
     <!-- Create group -->
     <string name="create_group_title">Neue Gruppe</string>
     <string name="create_group_name_placeholder">Gruppenname</string>
-    <string name="create_group_precondition">Alle in einer Gruppe müssen sich persönlich mit allen anderen gekoppelt haben. Dafür bürgst du, wenn du sie erstellst.</string>
+    <string name="create_group_precondition">Alle, die du einlädst, werden den anderen Mitgliedern über dich vorgestellt. Du bürgst für sie.</string>
     <string name="create_group_failed">Die Gruppe konnte nicht erstellt werden. Prüfe die Verbindung und versuch es erneut.</string>
     <string name="create_group_creating">Wird erstellt…</string>
     <string name="create_group_select_members">Mitglieder wählen</string>

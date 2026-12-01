@@ -64,7 +64,9 @@ class PairAgainFlowTest {
     private fun oldPrint(v: V3TestVault) = Triple(
         rowPrint(v.inner.contacts.getValue(OLD)),
         v.inner.inboxes.filter { it.contactId == OLD }.map { Triple(it.inboxId, it.direction, it.cap) },
-        v.inner.meta.filterKeys { NEW !in it },
+        // The contact-gain mark (contract 6.3, GroupV2ContactGain) is a singleton that names no
+        // contact: a save writes it, and it is not part of the old pairing.
+        v.inner.meta.filterKeys { NEW !in it && it != GroupV2MetaKeys.CONTACTS_GAINED },
     )
 
     /**

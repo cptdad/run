@@ -1,0 +1,4 @@
+• Gruppesamtaler er bygget om og langt mere pålidelige: en besked sendes én gang og når alle medlemmer.
+• Når du tilslutter dig en gruppe, bliver du introduceret for de medlemmer, du ikke har mødt, og I bliver kontakter.
+• Appen spørger nu først, før et medlem fjernes.
+• Alle skal bruge denne version: ældre versioner beder dig om at opdatere.

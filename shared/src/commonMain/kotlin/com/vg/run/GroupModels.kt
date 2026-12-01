@@ -53,6 +53,10 @@ data class GroupMessage(
     // [ReceivedMessage.blobKey] of the blob this item came from (RÚN-05): lets the
     // buffers keep ONE copy of a text the relay delivered twice. RAM only, never shown.
     val blobKey: String = "",
+    // Relay groups (v2): the sender's stable member id within the group (the value
+    // GroupManager.relayGroupMembers reports as memberId) — avatar colour, and telling
+    // apart members with equal nicknames. Empty for old-style groups.
+    val senderKey: String = "",
 ) {
     // Swift-friendly kind tests (a Kotlin enum entry named PRIVATE does not export cleanly).
     val isPrivate: Boolean get() = kind == ReceivedItemKind.PRIVATE
@@ -124,4 +128,17 @@ data class GroupInvite(
     // silently eclipsed. [priorAdminAlias] labels the prior admin when resolvable.
     val adminMismatch: Boolean = false,
     val priorAdminAlias: String? = null,
-)
+    // True for a relay group (v2) invite: accepting needs a nickname
+    // ([GroupManager.acceptInvite] with one), the member list is not known before
+    // joining ([memberIds] is empty, [relayMemberCount] is the inviter's count) and
+    // [epoch] / [adminMemberId] / [myMemberId] carry no meaning.
+    val isRelayGroup: Boolean = false,
+    val relayMemberCount: Int = 0,
+) {
+    /**
+     * The card's identity for the screens (selection, "Later", row keys): two contacts can each have
+     * parked a relay invite for the same group id (review K-L1), so the group id alone is not unique
+     * (review b6d61a4). `<groupId>|<inviterContactId>`; neither id contains `|`.
+     */
+    val inviteKey: String get() = "$groupId|$inviterContactId"
+}

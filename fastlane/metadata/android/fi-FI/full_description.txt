@@ -14,7 +14,7 @@ Holvisi on levossa salattu AES-256:lla (SQLCipher), ja sen avain johdetaan Argon
 
 Jokaisella tasolla Rún lukitsee itsensä käyttämättömänä, pyyhkii kaiken liian monen väärän yrityksen jälkeen ja tuhoaa itsensä pitkän käyttämättömyyden jälkeen — tiukkuus riippuu valitsemastasi tasosta. Pyyhintä tuhoaa itse salausavaimet, joten mitään ei jää palautettavaksi.
 
-Ryhmäkeskustelut elävät vain jäsentensä puhelimissa — ei ryhmätiliä, ei jäsenluetteloa. Jokainen viesti lähetetään erikseen kullekin jäsenelle: välityspalvelin näkee yhden viestin menevän useaan postilaatikkoon, ei keitä he ovat eikä sanaakaan siitä.
+Ryhmäkeskustelut on salattu päästä päähän. Välityspalvelin näkee, että ryhmä on olemassa ja kuinka suuri se on, mutta ei koskaan, keitä siinä on, mikä sen nimi on, eikä sanaakaan siitä, mitä sanotaan.
 
 Ei analytiikkaa. Ei seurantaa. Ei mainoksia. Ei kaatumisraportteja. Ei pilvivarmuuskopioita. Oletuksena se on hiljainen — ei ilmoituksia — ja näet viestisi, kun avaat sovelluksen. Voit ottaa ilmoitukset käyttöön; jos otat, sisällötön herätesignaali kulkee Googlen push-palvelinten (FCM) kautta tai ilman Google-palveluita valitsemasi UnifiedPush-välittäjäsovelluksen kautta. Kumpikin oppii vain saapumisen ja ajankohdan — ei koskaan keneltä tai mitä siinä lukee — ja Rún kertoo tarkalleen tämän ennen käyttöönottoa.
 
@@ -27,7 +27,7 @@ Tärkeimmät ominaisuudet:
 - Kaikki liikenne Tor-verkon kautta — IP-osoitteesi ja sijaintisi pysyvät piilossa
 - Ei tiliä, puhelinnumeroa tai sähköpostia
 - Kontaktien vaihto QR-koodilla kasvokkain sekä taatut esittelyt
-- Ryhmäkeskustelut ilman ryhmätiliä tai jäsenluetteloa
+- Ryhmäkeskustelut, joita välityspalvelin ei voi lukea
 - Viestit vain muistissa — ei koskaan levylle tallennettuina
 - Salattu paikallinen holvi (SQLCipher, Argon2id, Android Keystore)
 - Kolme suojaustasoa: Perus, Turva, Maksimi

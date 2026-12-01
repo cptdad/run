@@ -15,6 +15,15 @@
     <string name="group_member_list_differs">⚠ jäsenluettelo poikkeaa</string>
     <string name="group_delivery_not_delivered">toimittamatta: %1$d</string>
     <string name="group_notice_not_delivered">Viestisi ei tavoittanut %1$d jäsenistä: ei vielä tavoitettavissa tästä puhelimesta, tai välityspalvelin hylkäsi heidän kopionsa. Rún ei säilytä kopiota myöhemmin lähetettäväksi.</string>
+    <string name="group_invite_introduction_note">Kun liityt, %1$s esittelee sinut niille jäsenille, jotka eivät vielä ole kontaktejasi.</string>
+    <string name="group_status_joining">Odotetaan, että ylläpitäjä lisää sinut.</string>
+    <string name="group_status_waiting_admin">Odotetaan ylläpitäjän puhelinta. Viestejä ei voi lähettää juuri nyt.</string>
+    <string name="group_status_removed">Et ole enää tässä ryhmässä.</string>
+    <string name="group_status_needs_invite">Tämä puhelin ei ole enää mukana ryhmässä. Pyydä ylläpitäjältä uusi kutsu.</string>
+    <plurals name="group_status_not_receiving">
+        <item quantity="one">%1$d jäsen ei vastaanota viestejä.</item>
+        <item quantity="other">%1$d jäsentä ei vastaanota viestejä.</item>
+    </plurals>
 
     <!-- Group info -->
     <string name="group_info_add_member">Lisää jäsen</string>
@@ -27,7 +36,11 @@
     <string name="group_info_make_admin_confirm_title">Tehdäänkö %1$s ylläpitäjäksi?</string>
     <string name="group_info_make_admin_confirm_body">Et ole enää ylläpitäjä. Vain ylläpitäjä voi lisätä ja poistaa jäseniä.</string>
     <string name="group_info_remove_from_group">Poista ryhmästä</string>
+    <string name="group_info_remove_confirm_title">Poistetaanko %1$s ryhmästä?</string>
+    <string name="group_info_remove_confirm_body">Hän ei enää saa tämän ryhmän viestejä. Jos haluat hänet takaisin, sinun on kutsuttava hänet uudelleen.</string>
+    <string name="group_info_remove_confirm_action">Poista</string>
     <string name="group_info_add_member_precondition">Hänen on täytynyt tehdä paritus kasvokkain jokaisen jäsenen kanssa. Menet siitä takuuseen.</string>
+    <string name="group_info_add_member_precondition_relay">Hänet esitellään muille jäsenille sinun kauttasi. Menet hänestä takuuseen.</string>
     <string name="group_info_add_member_empty">Ei sopivia kontakteja — kaikki, joiden kanssa olet tehnyt parituksen, ovat jo ryhmässä.</string>
     <string name="group_info_leave_confirm_title_android">Poistutaanko ryhmästä %1$s?</string>
     <string name="group_info_leave_confirm_title_ios">Poistu ryhmästä</string>
@@ -43,11 +56,13 @@
     <!-- iOS-only admin-handoff-failure dialog -->
     <string name="group_info_transfer_failed_title">Ylläpitäjyyttä ei voitu siirtää</string>
     <string name="group_info_transfer_failed_message">Mikään ei muuttunut — olet yhä ylläpitäjä, joten ryhmä pysyy hallittavissa. Yritä uudelleen.</string>
+    <string name="group_info_transfer_pending_title">Ylläpitäjyyden siirto on kesken</string>
+    <string name="group_info_transfer_pending_message">Ylläpitäjyyden siirto ei ole vielä mennyt läpi. Tarkista yhteytesi ja yritä uudelleen.</string>
 
     <!-- Create group -->
     <string name="create_group_title">Uusi ryhmä</string>
     <string name="create_group_name_placeholder">Ryhmän nimi</string>
-    <string name="create_group_precondition">Kaikkien ryhmän jäsenten on täytynyt tehdä paritus kasvokkain kaikkien muiden kanssa. Menet siitä takuuseen, kun luot ryhmän.</string>
+    <string name="create_group_precondition">Kaikki kutsumasi esitellään muille jäsenille sinun kauttasi. Menet heistä takuuseen.</string>
     <string name="create_group_failed">Ryhmän luonti epäonnistui. Tarkista yhteys ja yritä uudelleen.</string>
     <string name="create_group_creating">Luodaan…</string>
     <string name="create_group_select_members">Valitse jäsenet</string>

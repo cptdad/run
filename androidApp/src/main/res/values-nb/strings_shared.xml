@@ -20,7 +20,7 @@
     <string name="about_referrals_title">Betrodde introduksjoner</string>
     <string name="about_referrals_body">Det finnes ingen katalog over hvem som er på Rún. I stedet kan noen du allerede stoler på, introdusere deg for noen de stoler på – og du velger selv om du vil takke ja. Tillit går fra person til person, aldri gjennom en server.</string>
     <string name="about_groups_title">Gruppesamtaler</string>
-    <string name="about_groups_body">En gruppe finnes bare på telefonene til medlemmene – ingen gruppekonto, ingen medlemsliste, ingenting på relayet å beslaglegge. Hver melding sendes privat til hvert medlem, så relayet får aldri vite navnet på gruppen, hvem som er med, eller et eneste ord av det som sies. Det ser at én melding går til flere innbokser samtidig – nok til å vite at en gruppe finnes og hvor mange den nådde, aldri hvem.</string>
+    <string name="about_groups_body">Medlemslisten til en gruppe og hver melding krypteres på telefonene til medlemmene. Relayet kjenner gruppen bare som et tilfeldig nummer med én innboks per medlem, slik at det kan sende hver melding videre. Det kan se at gruppen finnes, hvor mange innbokser den har og når en melding sendes – aldri navnet på gruppen, hvem som er med, eller et eneste ord av det som sies. Du ser hvert medlem under navnet i dine egne kontakter; en du ikke har møtt ennå, vises under navnet administratoren bruker for personen, eller som et nummerert medlem. Grupper som ble laget før denne versjonen, fungerer som før: hver melding sendes privat til hvert medlem.</string>
     <string name="about_vanish_title">Meldinger forsvinner</string>
     <string name="about_vanish_body">Dette er «brenn ved lesing»: meldinger finnes bare i minnet, aldri på disk. Lukk appen eller forlat en samtale, og de er borte for godt.</string>
     <string name="about_quiet_title">Stille som standard</string>
@@ -89,6 +89,12 @@
     <string name="group_notice_left">%1$s forlot gruppen</string>
     <string name="group_notice_removed">%1$s ble fjernet fra gruppen</string>
     <string name="group_notice_member_fallback">Et medlem</string>
+    <string name="group_notice_send_not_delivered">En melding du sendte, ble ikke levert.</string>
+    <string name="group_member_unnamed">Medlem %1$d</string>
+    <string name="group_member_you">Deg</string>
+    <string name="group_notice_joined">%1$s ble med i gruppen.</string>
+    <string name="group_notice_new_admin">%1$s er nå administrator.</string>
+    <string name="group_notice_new_admin_you">Du er nå administrator.</string>
     <string name="menu_terms_contact">Vilkår og kontakt</string>
     <string name="terms_contact_report_line">Rapporter støtende innhold eller misbruk</string>
     <string name="terms_contact_enforcement">Rapporter følges opp innen 24 timer: støtende innhold fjernes, og brukere som misbruker tjenesten, utestenges.</string>

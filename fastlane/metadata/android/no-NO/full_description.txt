@@ -14,7 +14,7 @@ Hvelvet ditt er kryptert med AES-256 via SQLCipher, nøkkelen utledet med Argon2
 
 På alle nivåer låser Rún seg selv når appen står ubrukt, sletter alt etter for mange feilaktige opplåsingsforsøk, og sletter seg selv ved lang inaktivitet – strengheten bestemmes av nivået du velger. En sletting fjerner selve krypteringsnøklene, så ingenting kan gjenopprettes.
 
-Gruppesamtaler finnes bare på telefonene til medlemmene – ingen gruppekonto, ingen medlemsliste. Hver melding sendes privat til hvert medlem: relayet ser én melding nå flere innbokser, aldri hvem de er eller et ord av den.
+Gruppesamtaler er ende-til-ende-krypterte. Relayet kan se at en gruppe finnes og hvor stor den er, men aldri hvem som er med, hva den heter, eller et ord av det som sies.
 
 Ingen analyse. Ingen sporing. Ingen annonser. Ingen krasjrapportering. Ingen sikkerhetskopier i skyen. Som standard er appen stille – ingen varsler – og du ser meldingene dine når du åpner den. Du kan velge å slå på varsler; da går et innholdsløst vekkesignal gjennom Googles push-servere (FCM), eller – uten Google-tjenester – via en selvvalgt UnifiedPush-distributørapp. Begge får bare vite at noe kom inn og når, aldri hvem det er fra eller hva det sier, og Rún forteller deg dette før du slår det på.
 
@@ -27,7 +27,7 @@ Viktige funksjoner:
 - All trafikk over Tor – IP-adressen og posisjonen din forblir skjult
 - Ingen konto, ikke noe telefonnummer og ingen e-postadresse
 - Kontaktutveksling med QR ansikt til ansikt, og betrodde introduksjoner
-- Gruppesamtaler uten gruppekonto eller medlemsliste
+- Gruppesamtaler som relayet ikke kan lese
 - Meldinger holdes bare i minnet – lagres aldri på disk
 - Kryptert lokalt hvelv (SQLCipher, Argon2id, Android Keystore)
 - Tre beskyttelsesnivåer: God, Sikker, Maksimal

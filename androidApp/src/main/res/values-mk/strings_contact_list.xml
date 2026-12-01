@@ -29,6 +29,9 @@
     <string name="nudge_later">Подоцна</string>
     <string name="nudge_open_play_store">Отвори Google Play</string>
     <string name="nudge_open_app_store">Отвори App Store</string>
+    <string name="nudge_required_title">Потребно е ажурирање</string>
+    <string name="nudge_required_message">Оваа верзија на Rún повеќе не може да се користи. Инсталирајте ја новата верзија за да продолжите да разменувате пораки.</string>
+    <string name="nudge_required_message_no_store">Оваа верзија на Rún повеќе не може да се користи. Инсталирајте ја новата верзија од местото од каде што ја преземавте Rún за да продолжите да разменувате пораки.</string>
     <string name="referral_introduce_title">Претстави %1$s на…</string>
     <string name="referral_connecting">Се поврзува…</string>
     <string name="referral_introduce_button">Претстави</string>
@@ -39,6 +42,7 @@
     <string name="contact_list_referral_offer_row">Претставување: „%1$s“</string>
     <string name="referral_offer_title">Барање за поврзување</string>
     <string name="referral_offer_message">%1$s сака да ве претстави на „%2$s“. Одобрете за да ги додадете како контакт.</string>
+    <string name="referral_offer_message_group">%1$s го додаде „%2$s“ во групата „%3$s“ и сака да ве претстави еден на друг. Одобрете за да ги додадете како контакт.</string>
     <string name="referral_approve">Одобри</string>
     <string name="referral_relayed_title">Претставувањето е одобрено</string>
     <string name="referral_relayed_first">%1$s го одобри вашето претставување на %2$s. Податоците за поврзување се проследени. Штом и %2$s одобри, ќе можат да си пишуваат.</string>

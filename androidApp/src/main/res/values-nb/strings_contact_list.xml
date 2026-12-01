@@ -36,6 +36,9 @@
     <string name="nudge_later">Senere</string>
     <string name="nudge_open_play_store">Åpne Google Play</string>
     <string name="nudge_open_app_store">Åpne App Store</string>
+    <string name="nudge_required_title">Oppdatering kreves</string>
+    <string name="nudge_required_message">Denne versjonen av Rún kan ikke lenger brukes. Installer den nye versjonen for å fortsette å sende meldinger.</string>
+    <string name="nudge_required_message_no_store">Denne versjonen av Rún kan ikke lenger brukes. Installer den nye versjonen fra der du hentet Rún, for å fortsette å sende meldinger.</string>
 
     <!-- Introduksjoner -->
     <string name="referral_introduce_title">Introduser %1$s for…</string>
@@ -48,6 +51,7 @@
     <string name="contact_list_referral_offer_row">Introduksjon: «%1$s»</string>
     <string name="referral_offer_title">Kontaktforespørsel</string>
     <string name="referral_offer_message">%1$s vil introdusere deg for «%2$s». Godkjenn for å legge vedkommende til som kontakt.</string>
+    <string name="referral_offer_message_group">%1$s har lagt til «%2$s» i gruppen «%3$s» og vil introdusere dere for hverandre. Godkjenn for å legge vedkommende til som kontakt.</string>
     <string name="referral_approve">Godkjenn</string>
     <string name="referral_relayed_title">Introduksjon godkjent</string>
     <string name="referral_relayed_first">%1$s har godkjent at du introduserer vedkommende for %2$s. Tilkoblingsdetaljene er sendt videre. Når %2$s også godkjenner, kan de sende meldinger til hverandre.</string>
