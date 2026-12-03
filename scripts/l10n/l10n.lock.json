@@ -60,7 +60,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• Group admins see who is invited but has not joined yet, and can withdraw an invitation.\n• Unread dots on groups are more reliable.\n• Maximum turns down more easy-to-guess passphrases.\n• Fixed a rare crash at launch.",
+      "en": "• In groups made with version 2.0 or later, admins can renew the keys of members in their contacts, which limits what an earlier copy of such a member's phone can read. The admin's app also asks weekly. Members need this version.\n• Fixed an unread dot on groups with nothing new to read.\n• A group invitation arriving at the same moment as another no longer goes missing.\n• Rún can show a signed message from its makers, once per message.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },
@@ -1281,6 +1281,50 @@
       "en": "Your name in this group",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "group_key_cannot": {
+      "en": "Cannot be asked: not one of your contacts",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_key_conflict": {
+      "en": "Two different keys came from this member. Remove them and invite them again.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_key_renewed": {
+      "en": "Key renewed %1$s",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_key_waiting": {
+      "en": "Waiting for this member's app",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_keys_admin_note": {
+      "en": "Your own key as admin is not renewed by this. To renew it, hand the admin role to another member, who can then renew yours.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_keys_asked": {
+      "en": "Asked. A member's key is renewed the next time their app is open.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_keys_explain": {
+      "en": "Renewing asks each member's app for a new key. A copy of a member's phone made before that can no longer read new messages in this group.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_keys_failed": {
+      "en": "Could not ask right now. Try again.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_keys_nobody": {
+      "en": "No member can be asked: none of them is one of your contacts.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_keys_renew": {
+      "en": "Renew keys",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_keys_title": {
+      "en": "Keys",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "group_member_list_differs": {
       "en": "⚠ member list differs",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -2283,6 +2327,10 @@
     },
     "referral_relayed_title": {
       "en": "Introduction accepted",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "relay_notice_title": {
+      "en": "A message from Rún",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "report_abuse_email_body": {

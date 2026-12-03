@@ -260,3 +260,15 @@ actual fun x25519Ecdh(privateKey: ByteArray, peerPublicKey: ByteArray): ByteArra
         sharedData.secureWipeBytes()
     }
 }
+
+actual fun ed25519Verify(publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean {
+    if (publicKey.size != 32 || signature.size != 64) return false
+    // No bridge = no verification = false: an unverifiable notice is not shown. All three
+    // values are public, so nothing here needs wiping.
+    val bridge = X25519BridgeHolder.bridge ?: return false
+    return try {
+        bridge.ed25519Verify(publicKey.toNSData(), message.toNSData(), signature.toNSData())
+    } catch (_: Exception) {
+        false
+    }
+}

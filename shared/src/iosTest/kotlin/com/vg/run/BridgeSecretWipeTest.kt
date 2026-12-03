@@ -145,6 +145,8 @@ class BridgeSecretWipeTest {
             lastPrivate = privateKey
             return ecdhOut.toNSData().also { ecdhReturn = it }
         }
+
+        override fun ed25519Verify(publicKey: NSData, message: NSData, signature: NSData): Boolean = false
     }
 
     @Test

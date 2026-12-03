@@ -540,6 +540,53 @@ class GroupV2CryptoTest {
         assertEquals(GroupV2SealResult.BadInput, GroupV2Crypto.sealMessage(GV2_GID, g.chains[0], g.caches[0], 1, 7L, byteArrayOf(0xC0.toByte(), 0x80.toByte())))
     }
 
+    /** Contract revision 7: kind 6 carries exactly one 32-byte key; anything else is refused or dropped. */
+    @Test
+    fun message_kindSix_nextKey_roundTrips_andIsStrict() {
+        if (!gv2Up()) return
+        val g = group(2)
+        val next = ByteArray(32) { (it + 1).toByte() }
+        val blob = (GroupV2Crypto.sealMessage(GV2_GID, g.chains[0], g.caches[0], GroupV2Wire.KIND_NEXT_KEY, 0L, next) as GroupV2SealResult.Sealed).blob
+        val r = open(g, 1, blob) as GroupV2OpenResult.Message
+        assertEquals(GroupV2Wire.KIND_NEXT_KEY, r.kind)
+        assertTrue(next.contentEquals(r.payload))
+        assertEquals(GroupV2SealResult.BadInput, GroupV2Crypto.sealMessage(GV2_GID, g.chains[0], g.caches[0], 6, 0L, ByteArray(31)))
+        assertEquals(GroupV2SealResult.BadInput, GroupV2Crypto.sealMessage(GV2_GID, g.chains[0], g.caches[0], 6, 0L, ByteArray(0)))
+        assertEquals(GroupV2SealResult.BadInput, GroupV2Crypto.sealMessage(GV2_GID, g.chains[0], g.caches[0], 7, 0L, ByteArray(0)))
+    }
+
+    /** Hand-built (sealMessage refuses it): an authenticated blob of [kind] with [payload]. */
+    private fun craft(g: Group, kind: Int, payload: ByteArray): ByteArray {
+        val sk = g.chains[0].nextSend()!!
+        val plain = GroupV2Wire.encodeMessagePlain(kind, 0L, payload)!!
+        val aad = "RG2M".encodeToByteArray() + GV2_GID + byteArrayOf(1) + GroupV2Wire.u32(sk.version) + byteArrayOf(0) + GroupV2Wire.u32(sk.counter)
+        val ct = aesGcmEncrypt(padMessage(plain), sk.mk, aad)
+        val tk = g.caches[0].get(g.peers[1].pub)!!.tagKey
+        val tag = GroupV2Crypto.messageTag(tk, GV2_GID, sk.version, 0, sk.counter, ct)!!
+        return GroupV2Wire.encodeMessageBlob(GroupV2MessageBlob(sk.version, 0, sk.counter, listOf(GroupV2SlotTag(1, tag)), ct))!!
+    }
+
+    @Test
+    fun message_kindSeven_stillDropped_andAShortKindSix_isBadPlaintext() {
+        if (!gv2Up()) return
+        val g = group(2)
+        assertEquals(GroupV2DropReason.UNKNOWN_KIND, (open(g, 1, craft(g, 7, ByteArray(0))) as GroupV2OpenResult.Drop).reason)
+        assertEquals(GroupV2DropReason.BAD_PLAINTEXT, (open(g, 1, craft(g, 6, ByteArray(31))) as GroupV2OpenResult.Drop).reason)
+        assertEquals(GroupV2DropReason.BAD_PLAINTEXT, (open(g, 1, craft(g, 6, ByteArray(33))) as GroupV2OpenResult.Drop).reason)
+    }
+
+    /** Contract revision 7: with a resolver, a blob whose version lists a key this phone no longer holds is dropped (BAD_TAG). */
+    @Test
+    fun openMessage_resolver_picksTheOwnKeyOfTheBlobsVersion() {
+        if (!gv2Up()) return
+        val g = group(2)
+        val blob = send(g, 0, "x")
+        val none = GroupV2Crypto.openMessage(GV2_GID, blob, g.chains[1], { _: ByteArray -> null }, 0L)
+        assertEquals(GroupV2DropReason.BAD_TAG, (none as GroupV2OpenResult.Drop).reason)
+        val ok = GroupV2Crypto.openMessage(GV2_GID, blob, g.chains[1], { own: ByteArray -> if (own.contentEquals(g.peers[1].pub)) g.caches[1] else null }, 0L)
+        assertEquals("x", (ok as GroupV2OpenResult.Message).payload.decodeToString())
+    }
+
     @Test
     fun message_unknownKind_droppedAfterAuthentication_andCommitted() {
         if (!gv2Up()) return

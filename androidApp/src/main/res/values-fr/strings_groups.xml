@@ -32,6 +32,17 @@
     <string name="group_info_no_verified_pairing">Aucun appairage vérifié avec ce membre pour l\'instant</string>
     <string name="group_info_admin_badge">Admin</string>
     <string name="group_info_invited">Invitation en attente, pas encore dans le groupe</string>
+    <string name="group_keys_title">Clés</string>
+    <string name="group_keys_explain">Le renouvellement demande une nouvelle clé à l’application de chaque membre. Une copie du téléphone d’un membre faite avant ne pourra plus lire les nouveaux messages de ce groupe.</string>
+    <string name="group_keys_renew">Renouveler les clés</string>
+    <string name="group_keys_asked">Demande envoyée. La clé d’un membre est renouvelée la prochaine fois que son application est ouverte.</string>
+    <string name="group_keys_nobody">Aucun membre ne peut être sollicité : aucun d’eux ne fait partie de vos contacts.</string>
+    <string name="group_keys_failed">Impossible de faire la demande pour le moment. Réessayez.</string>
+    <string name="group_keys_admin_note">Votre propre clé d’admin n’est pas renouvelée ainsi. Pour la renouveler, confiez le rôle d’admin à un autre membre, qui pourra ensuite renouveler la vôtre.</string>
+    <string name="group_key_renewed">Clé renouvelée le %1$s</string>
+    <string name="group_key_waiting">En attente de l’application de ce membre</string>
+    <string name="group_key_cannot">Ne peut pas être sollicité : ne fait pas partie de vos contacts</string>
+    <string name="group_key_conflict">Deux clés différentes sont venues de ce membre. Retirez ce membre du groupe et invitez-le à nouveau.</string>
     <string name="group_info_withdraw_confirm_title">Retirer l’invitation de %1$s ?</string>
     <string name="group_info_withdraw_confirm_body">Cette personne ne pourra plus rejoindre le groupe avec cette invitation. Vous pourrez l’inviter à nouveau plus tard.</string>
     <string name="group_info_withdraw_confirm_action">Retirer</string>

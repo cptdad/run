@@ -1,5 +1,6 @@
 package com.vg.run
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Date
 import com.vg.run.ui.theme.avatarColor
 import com.vg.run.ui.theme.RunBlack
 import com.vg.run.ui.theme.RunError
@@ -120,6 +123,12 @@ fun GroupInfoScreen(
     // The relay group's member list has been read at least once (it is read off the main thread
     // and waits for the group's lock, which a relay call may hold for seconds).
     var relayLoaded by remember { mutableStateOf(false) }
+    // Relay group, admin only: per-member key renewal status (null for a non-admin) and the
+    // renew button's state. Screen state only: gone with the screen, never logged.
+    var keyStatus by remember { mutableStateOf<GroupV2KeyRenewalStatus?>(null) }
+    var renewing by remember { mutableStateOf(false) }
+    var renewResultRes by remember { mutableStateOf<Int?>(null) }
+    val context = LocalContext.current
     LaunchedEffect(refreshKey, relay) {
         if (!relay) return@LaunchedEffect
         val gm = viewModel.groupManager ?: return@LaunchedEffect
@@ -154,6 +163,11 @@ fun GroupInfoScreen(
             val invited = gm.relayGroupInvited(groupId).filter { it !in memberContacts }.mapNotNull { byId[it]?.toListItem() }
             allRecords.forEach { it.sharedSecret.secureWipe() }
             Triple(shown, projected, invited)
+        }
+        // Read with the member list, so it follows every refresh of it (a renewed key changes the
+        // member id: match against this list). Takes no group lock, no relay call; off main anyway.
+        keyStatus = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try { gm.relayGroupKeyRenewal(groupId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         }
         relayMembers = m
         relayEligible = e
@@ -377,6 +391,69 @@ fun GroupInfoScreen(
                     }
                 }
             }
+            val keys = keyStatus
+            if (relay && group.isAdmin && keys != null) {
+                item(key = "renew_keys") {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.group_keys_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = RunWhite,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.group_keys_explain),
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                            color = RunGrey,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        val canRenew = !renewing && !working
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(RunSurface)
+                                .alpha(if (canRenew) 1f else 0.4f)
+                                .clickable(enabled = canRenew) {
+                                    renewing = true
+                                    viewModel.runGroupOpInBackground(
+                                        op = { viewModel.groupManager?.renewRelayGroupMemberKeys(groupId) },
+                                    ) { r ->
+                                        renewing = false
+                                        renewResultRes = when (r) {
+                                            GroupV2OpResult.OK, GroupV2OpResult.PENDING -> R.string.group_keys_asked
+                                            GroupV2OpResult.NOT_FOUND -> R.string.group_keys_nobody
+                                            else -> R.string.group_keys_failed
+                                        }
+                                        refreshKey++
+                                    }
+                                }
+                                .padding(vertical = 14.dp)
+                                .testTag("group_renew_keys"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(stringResource(R.string.group_keys_renew), color = RunWhite, style = MaterialTheme.typography.titleMedium)
+                        }
+                        renewResultRes?.let { res ->
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(res),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = RunGrey,
+                                modifier = Modifier.testTag("group_renew_keys_result"),
+                            )
+                        }
+                        if (keys.adminKeyNotCovered) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(R.string.group_keys_admin_note),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = RunGrey,
+                            )
+                        }
+                    }
+                }
+            }
             items(shownMembers, key = { it.memberId }) { member ->
                 Row(
                     modifier = Modifier
@@ -431,6 +508,27 @@ fun GroupInfoScreen(
                                     maxLines = 1,
                                 )
                             }
+                        }
+                        val keyState = if (relay && group.isAdmin && !member.isSelf) {
+                            keys?.members?.firstOrNull { it.memberId == member.memberId }
+                        } else null
+                        val keyLine = when (keyState?.state) {
+                            GroupV2KeyRenewalState.RENEWED ->
+                                stringResource(R.string.group_key_renewed, DateFormat.getMediumDateFormat(context).format(Date(keyState.sinceMs)))
+                            GroupV2KeyRenewalState.WAITING -> stringResource(R.string.group_key_waiting)
+                            GroupV2KeyRenewalState.CANNOT -> stringResource(R.string.group_key_cannot)
+                            GroupV2KeyRenewalState.CONFLICT -> stringResource(R.string.group_key_conflict)
+                            else -> null
+                        }
+                        if (keyLine != null) {
+                            Text(
+                                text = keyLine,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = if (keyState?.state == GroupV2KeyRenewalState.CONFLICT) RunError else RunGrey,
+                                // One id per state (renewed / waiting / cannot / conflict): a device
+                                // test tells them apart without reading a translated text.
+                                modifier = Modifier.testTag("group_member_key_status_" + (keyState?.state?.name?.lowercase() ?: "none")),
+                            )
                         }
                         if (!member.resolved) {
                             Text(

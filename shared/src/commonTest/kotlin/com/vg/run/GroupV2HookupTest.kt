@@ -29,7 +29,9 @@ internal class RouterRelay(val leasing: LeasingRelay, val group: FakeGroupRelay)
     }
     override fun post(url: String, body: ByteArray, contentType: String, headers: Map<String, String>, timeoutSeconds: Int): HttpResult {
         val path = url.removePrefix(FakeGroupRelay.BASE).substringBefore("?")
-        if (path == "/peek") return HttpResult(404, "{\"error\":\"request rejected\"}", false) // no batch route: per-inbox peeks
+        // No batch route (per-inbox peeks) unless the group fake was told to serve it (RELAY_SPEC 3.6).
+        if (path == "/peek") return if (group.batchPeek) group.post(url, body, contentType, headers, timeoutSeconds)
+            else HttpResult(404, "{\"error\":\"request rejected\"}", false)
         if (path == "/ack") return if (ackIsGroup(body)) group.post(url, body, contentType, headers, timeoutSeconds) else leasing.post(url, body, contentType, headers, timeoutSeconds)
         return if (isGroupUrl(url)) group.post(url, body, contentType, headers, timeoutSeconds) else leasing.post(url, body, contentType, headers, timeoutSeconds)
     }

@@ -164,6 +164,26 @@ class IosAppController {
         markUpdateNudgeShown(v, advertised)
     }
 
+    /**
+     * Relay notice (the startup info window, [RelayNotice] in commonMain): Swift's seam. BLOCKING
+     * (one relay round trip over Tor) — call off the main thread. Uses this session's transport
+     * ([currentRelayHttpForTelemetry]), [RelayConfig.BASE_URL] read now, and the CURRENTLY OPEN
+     * [vault]. Null when there is nothing new to show or anything is wrong; never throws.
+     * Android sibling: RunViewModel.fetchRelayNoticeOnce.
+     */
+    fun fetchRelayNotice(language: String): RelayNotice.Notice? =
+        RelayNotice.fetchToShow(currentRelayHttpForTelemetry(), RelayConfig.BASE_URL, vault, language)
+
+    /**
+     * The user closed the notice window: never show it again. [openVault] is the vault that was
+     * open when the window was closed, read by the caller at that moment; this function never
+     * looks the vault up itself, because it runs later and a different one may be open by then.
+     * BLOCKING vault write, off the main thread; never throws.
+     */
+    fun markRelayNoticeShown(openVault: VaultDatabase?, notice: RelayNotice.Notice) {
+        RelayNotice.markShown(openVault, notice)
+    }
+
     // -----------------------------------------------------------------------
     // Tor-rung seams — shared decisions in commonMain; Swift owns the control
     // channel.

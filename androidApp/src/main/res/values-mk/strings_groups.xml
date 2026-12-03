@@ -28,6 +28,17 @@
     <string name="group_info_no_verified_pairing">Сè уште нема потврдено спарување со овој член</string>
     <string name="group_info_admin_badge">Администратор</string>
     <string name="group_info_invited">Поканата е на чекање, сè уште не е во групата</string>
+    <string name="group_keys_title">Клучеви</string>
+    <string name="group_keys_explain">Замената бара нов клуч од апликацијата на секој член. Копија од телефонот на член направена пред тоа повеќе не може да чита нови пораки во оваа група.</string>
+    <string name="group_keys_renew">Замени ги клучевите</string>
+    <string name="group_keys_asked">Побарано. Клучот на членот се заменува следниот пат кога апликацијата на членот ќе биде отворена.</string>
+    <string name="group_keys_nobody">Од ниеден член не може да се побара: никој од нив не е меѓу вашите контакти.</string>
+    <string name="group_keys_failed">Сега не можеше да се побара. Обидете се повторно.</string>
+    <string name="group_keys_admin_note">Ова не го заменува вашиот сопствен клуч како администратор. За да го замените, пренесете ја улогата администратор на друг член, кој потоа може да го замени вашиот.</string>
+    <string name="group_key_renewed">Клучот е заменет на %1$s</string>
+    <string name="group_key_waiting">Се чека апликацијата на овој член</string>
+    <string name="group_key_cannot">Не може да се побара: не е меѓу вашите контакти</string>
+    <string name="group_key_conflict">Од овој член пристигнаа два различни клуча. Отстранете го членот и поканете го повторно.</string>
     <string name="group_info_withdraw_confirm_title">Да се повлече поканата за %1$s?</string>
     <string name="group_info_withdraw_confirm_body">Со неа повеќе нема да може да се приклучи. Подоцна може повторно да испратите покана.</string>
     <string name="group_info_withdraw_confirm_action">Повлечи</string>

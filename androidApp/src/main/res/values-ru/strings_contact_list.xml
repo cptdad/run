@@ -27,6 +27,7 @@
     <string name="push_prompt_message">Хотите включить push-уведомления?</string>
     <string name="nudge_message">Доступна новая версия</string>
     <string name="nudge_later">Позже</string>
+    <string name="relay_notice_title">Сообщение от Rún</string>
     <string name="nudge_open_play_store">Открыть Google Play</string>
     <string name="nudge_open_app_store">Открыть App Store</string>
     <string name="nudge_required_title">Требуется обновление</string>

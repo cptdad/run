@@ -252,8 +252,9 @@ access line described in section 7, with the inbox id replaced by `***`.
   Current clients send no `ttl` on text messages, so those get 24 h, and send `ttl=604800` on every
   control message.
 - **Response:** `202 {"stored":true}`.
-- **Stored:** the blob bytes, a relay-generated blob id, and the blob's expiry. The blob expiry is
-  the earlier of `now + ttl` and the inbox's own expiry.
+- **Stored:** the blob bytes, a relay-generated blob id, the blob's expiry, and whether the append
+  carried `X-No-Push: 1` (one bit, used only for the `loud` count of a peek, 3.5 / 3.6). The blob
+  expiry is the earlier of `now + ttl` and the inbox's own expiry.
 - **Where:** memory only.
 - **How long:** until it is acknowledged (3.4), drained by a plain retrieve (3.3), expired (at most
   7 days), evicted by the fairness reclaim (below), or removed with its inbox.
@@ -335,8 +336,15 @@ access line described in section 7, with the inbox id replaced by `***`.
 ### 3.5 `GET /inbox/{id}/peek`: pending count
 
 - **Auth:** read capability.
-- **Response:** `200 {"pending":<n>}`, where `n` is the number of visible blobs: not expired and
-  not under a lease. Peek deletes nothing.
+- **Response:** `200 {"pending":<n>,"loud":<l>}`, where `n` is the number of visible blobs: not
+  expired and not under a lease, and `l` (added 2026-12-03, optional) is how many of those `n`
+  were appended without `X-No-Push: 1` (3.2, 3.23), so always `0 ≤ l ≤ n`. Both are plain JSON
+  integers (no fraction, no exponent, no leading zero), each key once: the relay-group client
+  (2.0.x) reads this answer with a strict parser that rejects the whole body otherwise. Clients
+  that do not know `loud` ignore it; clients that know it treat an absent, non-integer, negative
+  or larger-than-`n` value as "not known". Clients use it for the unread count of a relay-group
+  delivery inbox (contact tags, asks and next keys are the only posts sent with `X-No-Push`, and
+  are never shown: `docs/relay-groups-wire.md` 6.3). Peek deletes nothing.
 - **Side effects:** extends the inbox's lifetime (it never promotes it) and resets the push
   check-in counter.
 - **Stored / logged at INFO:** nothing / the access line only.
@@ -350,8 +358,10 @@ access line described in section 7, with the inbox id replaced by `***`.
 - **Per item:** the same check, charges and side effects as `GET /inbox/{id}/peek`, including the
   per-inbox read budget and the lockout counter.
 - **Response:** always `200 {"v":1,"results":[…]}`, with one result per item, in request order
-  (duplicates are answered separately): `{"id":"…","pending":<n>}` or `{"id":"…","status":<n>}`.
-  Exactly one of the two fields is present. `pending: 0` means the inbox is known to be empty.
+  (duplicates are answered separately): `{"id":"…","pending":<n>,"loud":<l>}` or
+  `{"id":"…","status":<n>}`. Exactly one of `pending` and `status` is present; `loud` (added
+  2026-12-03, optional) only next to `pending`, with the meaning and the rules of 3.5. `pending: 0`
+  means the inbox is known to be empty.
 - **Whole-request errors:** `400 {"error":"request rejected"}` or `413 {"error":"payload too large"}`,
   on the same terms as `POST /ack`.
 - **Stored / logged at INFO:** nothing / the access line only. Item counts go to the debug-level
@@ -931,6 +941,32 @@ capability was accepted) and changes nothing. Once the slot is freed the call wo
 **Not changed.** Reserved slots are still not counted against any pool (R-M3): up to 63 per group,
 about 128 bytes each in memory.
 
+### 3.28 `GET /notice`: the operator's signed notice (2026-12-03)
+
+The apps ask once per session whether the people who make Rún have something to tell every user,
+and show it once in a window.
+
+- **Request.** `GET /notice`. No header, parameter or body is read, and none is required. The
+  answer is the same for every caller.
+- **Answers.** `204` with no body when nothing is published. `200` with
+  `{"v":1,"doc":"<base64url>","sig":"<base64url>"}` when something is: `doc` is the signed document
+  and `sig` its 64-byte Ed25519 signature.
+- **The relay does not write the notice and cannot.** The document is signed with a key that is
+  never on the relay host, and the app shows nothing whose signature does not verify against the
+  public key compiled into it. The relay serves a file (at most 32 KiB, re-read every minute) and
+  checks only its shape: version 1, base64url, a 64-byte signature. Anything else is not served.
+  Whoever controls the relay can withhold a notice, or serve one that was really signed, has not
+  passed its end date and that the phone has not shown; it cannot create, change or repeat one.
+- **The signed document** is flat JSON with string values: `notice` (a number; an app shows a notice
+  only if this is higher than the last one it showed), `until` (Unix seconds after which apps
+  ignore it), and one text per language code (`en` required).
+- **Stored.** The file, on disk, until the operator removes it. Nothing about any caller.
+- **Logged.** The standard request line (`GET /notice -> 200` or `204`), and `Notice published:
+  <n> bytes` / `No notice published` when the file changes. Never the text.
+- **Limits.** None of its own: the answer is one string held in memory.
+- **What the relay learns from the call:** that some client started a session, which every other
+  call of a session start already tells it.
+
 ---
 
 ## 4. Inbox and group lifecycle
@@ -1124,7 +1160,9 @@ log line contains a token, an endpoint, a key or an inbox id.
   message format. It does not show the true message length;
 - the requested `ttl` and whether `X-No-Push: 1` was set. Current clients send `ttl` only on control
   messages, so the relay can tell control appends from text appends, and also which appends are
-  meant to wake the recipient;
+  meant to wake the recipient (it keeps that bit with each queued blob and reports the count of
+  waking blobs back to the inbox owner in a peek, 3.5; this tells it nothing it did not see at the
+  append);
 - which onion address the client used (from the `Host` header).
 
 **What it can link:**
@@ -1349,6 +1387,14 @@ a user asking for deletion has to give the approximate time and platform.
 
 ## 10. Versioning of this specification
 
+- **Spec version 1.5**, 2026-12-03: a peek answer (3.5, and each `pending` item of 3.6) gains the
+  optional `"loud"` count: the visible blobs appended without `X-No-Push: 1`. Additive; a client
+  that does not know it ignores it, and a relay without it is read exactly as before. The relay
+  build with this field is not yet deployed to production.
+- **Spec version 1.4**, 2026-12-03: adds `GET /notice` (section 3.28), the operator's signed
+  notice. The relay build with this route is not yet deployed to production; until it is, the
+  production relay answers `/notice` with the built-in `404`, which the apps treat as "nothing
+  published". No other change.
 - **Spec version 1.3**, 2026-11-28: adds relay groups (sections 3.16 to 3.26, the group parts of
   sections 4 to 9). Their byte-level contract, shared by the relay and the client, is the client
   repository's `docs/relay-groups-wire.md`. The relay build with the group endpoints is not yet

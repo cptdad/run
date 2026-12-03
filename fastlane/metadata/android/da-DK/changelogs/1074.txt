@@ -1,0 +1,4 @@
+• I grupper oprettet med version 2.0 eller nyere kan administratorer skifte nøgler for medlemmer blandt deres kontakter, hvilket begrænser, hvad en tidligere kopi af et sådant medlems telefon kan læse. Administratorens app spørger også hver uge. Medlemmerne skal have denne version.
+• En ulæst prik på grupper uden noget nyt at læse er rettet.
+• En gruppeinvitation, der kommer samtidig med en anden, forsvinder ikke længere.
+• Rún kan vise en signeret besked fra dem, der laver appen, én gang.

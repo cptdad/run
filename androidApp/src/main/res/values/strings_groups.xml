@@ -49,6 +49,17 @@
     <!-- Relay group, admin only: second line of the row of a contact who has been invited
          but is not a member yet -->
     <string name="group_info_invited">Invited, has not joined yet</string>
+    <string name="group_keys_title">Keys</string>
+    <string name="group_keys_explain">Renewing asks each member\'s app for a new key. A copy of a member\'s phone made before that can no longer read new messages in this group.</string>
+    <string name="group_keys_renew">Renew keys</string>
+    <string name="group_keys_asked">Asked. A member\'s key is renewed the next time their app is open.</string>
+    <string name="group_keys_nobody">No member can be asked: none of them is one of your contacts.</string>
+    <string name="group_keys_failed">Could not ask right now. Try again.</string>
+    <string name="group_keys_admin_note">Your own key as admin is not renewed by this. To renew it, hand the admin role to another member, who can then renew yours.</string>
+    <string name="group_key_renewed">Key renewed %1$s</string>
+    <string name="group_key_waiting">Waiting for this member\'s app</string>
+    <string name="group_key_cannot">Cannot be asked: not one of your contacts</string>
+    <string name="group_key_conflict">Two different keys came from this member. Remove them and invite them again.</string>
     <!-- Relay group, admin: confirmation shown when the admin taps an invited row;
          %1$s = the invited contact's name -->
     <string name="group_info_withdraw_confirm_title">Withdraw the invitation to %1$s?</string>

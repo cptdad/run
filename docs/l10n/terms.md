@@ -273,6 +273,35 @@ AddContactView.swift). Hard rules in every locale:
   plus rattaché au*, ru *больше не привязан к*), not as a literal "lost its place".
 - "Your name in this group" (label + hint) is byte-identical in both keys.
 
+### Group key renewal (2026-12-03)
+
+`group_keys_*` / `group_key_*` (admin-only section of the relay-group info
+screen). "Key" is the cryptographic key, the same noun as in
+`contact_list_pair_again_why`. "Renew" means *replace with a new key*: never
+"refresh", never "extend" (subscription sense). Where the locale's "renew" verb
+leans toward extending (sv/nb/da *förnya/fornye/forny*), toward "update/refresh"
+(ru *обновить*, so *cusboonaysii*), or is visually ambiguous (fi imperative
+*uusi* = "new"), the replace verb is used instead. Use the same verb in the
+button, the explanation, the status line and the admin note. "admin", "member",
+"contact", "invite", "remove", "try again" and the role hand-off reuse the
+words already on the group info screen. `%1$s` in `group_key_renewed` is a
+medium-style date.
+
+| locale | key | Renew keys (button) | Key renewed %1$s |
+| --- | --- | --- | --- |
+| sv | nyckel | Byt nycklar | Nyckel bytt %1$s |
+| de | Schlüssel | Schlüssel erneuern | Schlüssel erneuert am %1$s |
+| fr | clé | Renouveler les clés | Clé renouvelée le %1$s |
+| es | clave | Renovar claves | Clave renovada el %1$s |
+| nb | nøkkel | Bytt nøkler | Nøkkel byttet %1$s |
+| da | nøgle | Skift nøgler | Nøgle skiftet %1$s |
+| fi | avain | Vaihda avaimet | Avain vaihdettu %1$s |
+| ar | مفتاح | تجديد المفاتيح | تم تجديد المفتاح في %1$s |
+| fa | کلید | تعویض کلیدها | کلید در %1$s تعویض شد |
+| so | fure | Beddel furayaasha | Furaha waa la beddelay %1$s |
+| ru | ключ | Сменить ключи | Ключ сменён %1$s |
+| mk | клуч | Замени ги клучевите | Клучот е заменет на %1$s |
+
 ## sv — Swedish
 
 | concept | rendering |
@@ -2581,3 +2610,11 @@ See the shared rules in the `## en` section (`conversation_ratchet_refused_body`
 - Body copy ⇒ polite plural (*Избришете го контактот и спарете се повторно*), per the two-register split.
 - Lowercase *безбеден* does not collide with the tier *Безбедно* (neuter, capitalised, frozen). *канал*, not *врска* — *врска* is the relay connection.
 
+
+## relay_notice_title (2026-12-03) — "A message from Rún"
+
+Title of the start-up notice from the makers of the app. Title register, no full stop; `Rún` uninflected everywhere.
+
+- fi: **Viesti Rún-tiimiltä** — "from Rún" needs the ablative, which `Rún` cannot take; the hyphenated compound *Rún-tiimi* carries the case (same device as *Rún-sovellus*, *Rún-versio*) and matches the sender: the people who make the app.
+- so: *Fariin ka timid Rún* (locale spelling *fariin*); ar/fa/ru/mk use the plain preposition (*من* / *از* / *от* / *од*) before the Latin name.
+- sv/nb/da keep the indefinite article (*Ett meddelande / En melding / En besked*), de/fr/es likewise.

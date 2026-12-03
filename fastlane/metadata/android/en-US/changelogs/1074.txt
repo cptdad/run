@@ -1,0 +1,4 @@
+• In groups made with version 2.0 or later, admins can renew the keys of members in their contacts, which limits what an earlier copy of such a member's phone can read. The admin's app also asks weekly. Members need this version.
+• Fixed an unread dot on groups with nothing new to read.
+• A group invitation arriving at the same moment as another no longer goes missing.
+• Rún can show a signed message from its makers, once per message.

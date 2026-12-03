@@ -25975,6 +25975,919 @@
         }
       }
     },
+    "group_key_cannot": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن الطلب منه: ليس من جهات اتصالك"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kan ikke spørges: ikke blandt dine kontakter"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kann nicht angefragt werden: gehört nicht zu deinen Kontakten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot be asked: not one of your contacts"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se le puede pedir: no está entre tus contactos"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نمی‌توان درخواست کرد: از مخاطبان شما نیست"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ei voi pyytää: ei kontaktisi"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ne peut pas être sollicité : ne fait pas partie de vos contacts"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не може да се побара: не е меѓу вашите контакти"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kan ikke spørres: ikke blant kontaktene dine"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нельзя запросить: нет в ваших контактах"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lama weydiin karo: kama mid aha xiriiriyayaashaada"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kan inte tillfrågas: inte en av dina kontakter"
+          }
+        }
+      }
+    },
+    "group_key_conflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "وصل من هذا العضو مفتاحان مختلفان. أزِله من المجموعة ثم ادعُه من جديد."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der kom to forskellige nøgler fra dette medlem. Fjern personen, og invitér på ny."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Von diesem Mitglied kamen zwei verschiedene Schlüssel. Entferne die Person und lade sie erneut ein."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two different keys came from this member. Remove them and invite them again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Llegaron dos claves distintas de este miembro. Quita a este miembro del grupo y vuelve a invitarle."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "دو کلید متفاوت از این عضو رسید. او را حذف کنید و دوباره دعوتش کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tältä jäseneltä tuli kaksi eri avainta. Poista hänet ja kutsu hänet uudelleen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deux clés différentes sont venues de ce membre. Retirez ce membre du groupe et invitez-le à nouveau."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Од овој член пристигнаа два различни клуча. Отстранете го членот и поканете го повторно."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To ulike nøkler kom fra dette medlemmet. Fjern personen og inviter på nytt."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "От этого участника пришли два разных ключа. Удалите участника и пригласите снова."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laba fure oo kala duwan ayaa ka yimid xubintan. Ka saar oo mar kale casuun."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Två olika nycklar kom från den här medlemmen. Ta bort personen och bjud in igen."
+          }
+        }
+      }
+    },
+    "group_key_renewed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم تجديد المفتاح في %1$@"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nøgle skiftet %1$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schlüssel erneuert am %1$@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key renewed %1$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clave renovada el %1$@"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "کلید در %1$@ تعویض شد"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avain vaihdettu %1$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clé renouvelée le %1$@"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Клучот е заменет на %1$@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nøkkel byttet %1$@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ключ сменён %1$@"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Furaha waa la beddelay %1$@"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nyckel bytt %1$@"
+          }
+        }
+      }
+    },
+    "group_key_waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بانتظار تطبيق هذا العضو"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Venter på dette medlems app"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warte auf die App dieses Mitglieds"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for this member's app"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando a la app de este miembro"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در انتظار برنامهٔ این عضو"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odotetaan tämän jäsenen sovellusta"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En attente de l’application de ce membre"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Се чека апликацијата на овој член"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Venter på appen til dette medlemmet"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидание приложения этого участника"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waxaa la sugayaa app-ka xubintan"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Väntar på den här medlemmens app"
+          }
+        }
+      }
+    },
+    "group_keys_admin_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هذا لا يجدّد مفتاحك أنت بصفتك المشرف. لتجديده، انقل دور المشرف إلى عضو آخر، ليتمكن بعدها من تجديد مفتاحك."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Din egen nøgle som admin skiftes ikke af dette. For at skifte den skal du overdrage adminrollen til et andet medlem, som så kan skifte din."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein eigener Schlüssel als Admin wird dadurch nicht erneuert. Um ihn zu erneuern, übertrage die Admin-Rolle an ein anderes Mitglied, das dann deinen erneuern kann."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your own key as admin is not renewed by this. To renew it, hand the admin role to another member, who can then renew yours."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esto no renueva tu propia clave como administrador. Para renovarla, cede el cargo de administrador a otro miembro, que luego podrá renovar la tuya."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "این کار کلید خود شما را به‌عنوان مدیر تعویض نمی‌کند. برای تعویض آن، نقش مدیر را به عضو دیگری واگذار کنید تا او بتواند کلید شما را تعویض کند."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tämä ei vaihda omaa avaintasi ylläpitäjänä. Jos haluat vaihtaa sen, siirrä ylläpitäjän rooli toiselle jäsenelle, joka voi sitten vaihtaa sinun avaimesi."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre propre clé d’admin n’est pas renouvelée ainsi. Pour la renouveler, confiez le rôle d’admin à un autre membre, qui pourra ensuite renouveler la vôtre."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ова не го заменува вашиот сопствен клуч како администратор. За да го замените, пренесете ја улогата администратор на друг член, кој потоа може да го замени вашиот."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Din egen nøkkel som administrator byttes ikke av dette. For å bytte den, overfør administratorrollen til et annet medlem, som da kan bytte din."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Это не меняет ваш собственный ключ администратора. Чтобы сменить его, передайте роль администратора другому участнику, и тот сможет сменить ваш."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tani ma beddesho furahaaga adiga oo maamule ah. Si aad u beddesho, doorka maamulaha u wareeji xubin kale, oo markaas beddeli kara kaaga."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Din egen nyckel som admin byts inte av detta. Vill du byta den, lämna över adminrollen till en annan medlem, som sedan kan byta din."
+          }
+        }
+      }
+    },
+    "group_keys_asked": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم الطلب. يتجدّد مفتاح العضو في المرة التالية التي يكون فيها تطبيقه مفتوحًا."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forespørgsel sendt. Et medlems nøgle skiftes, næste gang medlemmets app er åben."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angefragt. Der Schlüssel eines Mitglieds wird erneuert, sobald die App des Mitglieds das nächste Mal geöffnet ist."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asked. A member's key is renewed the next time their app is open."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solicitado. La clave de un miembro se renueva la próxima vez que su app esté abierta."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "درخواست شد. کلید هر عضو دفعهٔ بعد که برنامه‌اش باز باشد تعویض می‌شود."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pyydetty. Jäsenen avain vaihtuu, kun jäsenen sovellus on seuraavan kerran auki."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demande envoyée. La clé d’un membre est renouvelée la prochaine fois que son application est ouverte."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Побарано. Клучот на членот се заменува следниот пат кога апликацијата на членот ќе биде отворена."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forespørsel sendt. Nøkkelen til et medlem byttes neste gang medlemmets app er åpen."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запрос отправлен. Ключ участника сменится, когда его приложение будет открыто в следующий раз."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waa la codsaday. Furaha xubinta waxaa la beddelaa marka xigta ee app-ka xubintu furan yahay."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Förfrågan skickad. En medlems nyckel byts nästa gång medlemmens app är öppen."
+          }
+        }
+      }
+    },
+    "group_keys_explain": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يطلب التجديد من تطبيق كل عضو مفتاحًا جديدًا. وبعدها لن تستطيع أي نسخة من هاتف عضو أُخذت قبل ذلك قراءة الرسائل الجديدة في هذه المجموعة."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At skifte nøgler beder hvert medlems app om en ny nøgle. En kopi af et medlems telefon lavet før da kan derefter ikke længere læse nye beskeder i denne gruppe."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Erneuern wird die App jedes Mitglieds um einen neuen Schlüssel gebeten. Eine Kopie des Telefons eines Mitglieds, die vorher angefertigt wurde, kann danach keine neuen Nachrichten in dieser Gruppe mehr lesen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renewing asks each member's app for a new key. A copy of a member's phone made before that can no longer read new messages in this group."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renovar las claves pide una clave nueva a la app de cada miembro. Una copia del teléfono de un miembro hecha antes ya no podrá leer los mensajes nuevos de este grupo."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعویض کلیدها از برنامهٔ هر عضو یک کلید تازه می‌خواهد. پس از آن، نسخه‌ای از گوشی یک عضو که پیش‌تر گرفته شده دیگر نمی‌تواند پیام‌های تازهٔ این گروه را بخواند."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vaihtaminen pyytää jokaisen jäsenen sovellukselta uuden avaimen. Jäsenen puhelimesta ennen sitä tehty kopio ei sen jälkeen voi enää lukea tämän ryhmän uusia viestejä."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le renouvellement demande une nouvelle clé à l’application de chaque membre. Une copie du téléphone d’un membre faite avant ne pourra plus lire les nouveaux messages de ce groupe."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Замената бара нов клуч од апликацијата на секој член. Копија од телефонот на член направена пред тоа повеќе не може да чита нови пораки во оваа група."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Å bytte nøkler ber hvert medlems app om en ny nøkkel. En kopi av et medlems telefon laget før dette kan da ikke lenger lese nye meldinger i denne gruppen."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "При смене ключей приложение каждого участника получает запрос на новый ключ. Копия телефона участника, сделанная до этого, больше не сможет читать новые сообщения в этой группе."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beddelidda waxay app-ka xubin kasta ka codsanaysaa fure cusub. Nuqul laga sameeyay taleefanka xubin ka hor intaas mar dambe ma akhrin karo fariimaha cusub ee kooxdan."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Att byta nycklar ber varje medlems app om en ny nyckel. En kopia av en medlems telefon som gjorts innan dess kan sedan inte längre läsa nya meddelanden i den här gruppen."
+          }
+        }
+      }
+    },
+    "group_keys_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر الطلب الآن. حاول مجددًا."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke spørge lige nu. Prøv igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anfrage gerade nicht möglich. Versuch es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not ask right now. Try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se ha podido pedir ahora. Inténtalo de nuevo."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فعلاً درخواست ممکن نشد. دوباره تلاش کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pyytäminen ei onnistunut juuri nyt. Yritä uudelleen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de faire la demande pour le moment. Réessayez."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сега не можеше да се побара. Обидете се повторно."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke spørre akkurat nå. Prøv igjen."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сейчас не удалось отправить запрос. Попробуйте снова."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hadda lama weydiin karin. Mar kale isku day."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det gick inte att fråga just nu. Försök igen."
+          }
+        }
+      }
+    },
+    "group_keys_nobody": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن الطلب من أي عضو: لا أحد منهم من جهات اتصالك."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intet medlem kan spørges: ingen af dem er blandt dine kontakter."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Mitglied kann angefragt werden: Keines davon gehört zu deinen Kontakten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No member can be asked: none of them is one of your contacts."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se puede pedir a ningún miembro: ninguno está entre tus contactos."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "از هیچ عضوی نمی‌توان درخواست کرد: هیچ‌کدام از مخاطبان شما نیستند."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keneltäkään jäseneltä ei voi pyytää: kukaan heistä ei ole kontaktisi."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun membre ne peut être sollicité : aucun d’eux ne fait partie de vos contacts."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Од ниеден член не може да се побара: никој од нив не е меѓу вашите контакти."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen medlemmer kan spørres: ingen av dem er blant kontaktene dine."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запросить нельзя ни у одного участника: никого из них нет в ваших контактах."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xubinna lama weydiin karo: midkoodna kama mid aha xiriiriyayaashaada."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen medlem kan tillfrågas: ingen av dem är en av dina kontakter."
+          }
+        }
+      }
+    },
+    "group_keys_renew": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تجديد المفاتيح"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skift nøgler"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schlüssel erneuern"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renew keys"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renovar claves"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعویض کلیدها"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vaihda avaimet"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renouveler les clés"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Замени ги клучевите"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bytt nøkler"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сменить ключи"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beddel furayaasha"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Byt nycklar"
+          }
+        }
+      }
+    },
+    "group_keys_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "المفاتيح"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nøgler"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schlüssel"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keys"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claves"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "کلیدها"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avaimet"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clés"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Клучеви"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nøkler"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ключи"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Furayaasha"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nycklar"
+          }
+        }
+      }
+    },
     "group_member_list_differs": {
       "extractionState": "manual",
       "localizations": {
@@ -46664,6 +47577,89 @@
           "stringUnit": {
             "state": "translated",
             "value": "Introduktionen godkänd"
+          }
+        }
+      }
+    },
+    "relay_notice_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رسالة من Rún"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En besked fra Rún"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine Nachricht von Rún"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A message from Rún"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un mensaje de Rún"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "پیامی از Rún"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viesti Rún-tiimiltä"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un message de Rún"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Порака од Rún"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En melding fra Rún"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сообщение от Rún"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fariin ka timid Rún"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ett meddelande från Rún"
           }
         }
       }

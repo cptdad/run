@@ -56,6 +56,11 @@ internal object GroupV2Wire {
     const val KIND_CONTACT_TAGS: Int = 4
     /** Contract 6.3: "send your contact tags", empty payload. Never shown, never unread. */
     const val KIND_ASK_TAGS: Int = 5
+    /**
+     * Contract revision 7 (section 8): "my next member key", payload = that key (32 bytes). Sent by
+     * a member under its CURRENT key before it answers the admin's `g2rk`. Never shown, never unread.
+     */
+    const val KIND_NEXT_KEY: Int = 6
 
     /** One contact tag (6.3): the first 8 bytes of the HMAC. */
     const val CONTACT_TAG_BYTES: Int = 8

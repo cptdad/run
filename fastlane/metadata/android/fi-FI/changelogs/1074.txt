@@ -1,0 +1,4 @@
+• Versiosta 2.0 alkaen luoduissa ryhmissä ylläpitäjä voi vaihtaa yhteystietoihinsa kuuluvien jäsenten avaimet, mikä rajoittaa sitä, mitä tällaisen jäsenen puhelimesta aiempi kopio voi lukea. Ylläpitäjän sovellus pyytää tätä viikoittain. Jäsenet tarvitsevat tämän version.
+• Korjattu ryhmien lukemattoman viestin piste, kun uutta luettavaa ei ollut.
+• Ryhmäkutsu, joka saapuu samaan aikaan toisen kanssa, ei enää katoa.
+• Rún voi näyttää tekijöidensä allekirjoittaman viestin, kunkin vain kerran.

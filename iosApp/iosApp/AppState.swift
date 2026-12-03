@@ -4,6 +4,7 @@ import UserNotifications
 import Combine
 import Darwin
 import Network
+import os.log
 @preconcurrency import shared
 
 // ---------------------------------------------------------------------------
@@ -490,6 +491,17 @@ final class AppState: ObservableObject {
         // Keychain is the idempotence sentinel even though it is set 4th (after
         // AesGcm/X25519/Argon2): registration is synchronous on main, so a
         // partially-registered state is never observable by a second caller.
+        #if DEBUG
+        // Debug builds only: the shared code's log lines go to the system log as public text, so
+        // a device test can read them (Platform.ios.kt, DebugSystemLogSink). Set first, so the
+        // lines of the registration below are caught too. A release build has no such sink.
+        if DebugSystemLogSink.shared.write == nil {
+            let sharedLog = OSLog(subsystem: "com.vg.run.debug", category: "shared")
+            DebugSystemLogSink.shared.write = { line in
+                os_log("%{public}@", log: sharedLog, type: .default, line as NSString)
+            }
+        }
+        #endif
         if KeychainBridgeHolder.shared.bridge != nil { return }
         AesGcmBridgeHolder.shared.bridge = SwiftAesGcm()
         X25519BridgeHolder.shared.bridge = SwiftX25519()
@@ -726,8 +738,8 @@ final class AppState: ObservableObject {
                 LogBuffer.shared.append(level: "W", tag: "Move", message: "quiescing the contact-facing session")
                 self.controlPollTask?.cancel()
                 self.controlPollTask = nil
-                self.unreadCounts = [:]
-                self.groupUnreadCounts = [:]
+                self.setContactDots([:], why: UnreadDotLog.shared.MOVE)
+                self.setGroupDots([:], why: UnreadDotLog.shared.MOVE)
             }
         }
         controller.onMoveResume = { [weak self] in
@@ -1583,6 +1595,12 @@ final class AppState: ObservableObject {
     // RunViewModel.updateRequired. A bare Bool — no relay-chosen text is held.
     @Published var updateRequired = false
 
+    // Relay notice (the startup info window, RelayNotice.kt in commonMain): fetched ONCE per
+    // session after the first relay answer (evaluateRelayNoticeOnce), held here until the contact
+    // list shows it as the LOWEST-priority startup dialog. RAM only; cleared (NOT marked shown) at
+    // lock/wipe. Android sibling: RunViewModel.relayNotice.
+    @Published private(set) var relayNotice: RelayNotice.Notice? = nil
+
     // Introducer-side "your intro got relayed" info modal: fed by
     // ReferralManager.onIntroRelayed (commonMain), fired whenever an
     // introducee's accept lands on this device (the introducer) and gets
@@ -1834,13 +1852,44 @@ final class AppState: ObservableObject {
     // unread badge count. Driven by a non-destructive /peek sweep on the
     // control-poll loop; cleared optimistically when a conversation opens
     // (markContactRead).
-    @Published var unreadCounts: [String: Int] = [:]
+    @Published private(set) var unreadCounts: [String: Int] = [:]
 
     // groupId → count of unread group messages — the GROUP row's unread dot.
     // Driven by KIND_ACTIVITY control notices (group texts share members' 1:1
     // inboxes, so the /peek sweep can't attribute them); cleared when the group
     // conversation opens (markGroupRead).
-    @Published var groupUnreadCounts: [String: Int] = [:]
+    @Published private(set) var groupUnreadCounts: [String: Int] = [:]
+
+    /// THE two writers of the unread dots (the maps above are `private(set)`, so the compiler
+    /// holds every other file to them): each dot that comes on or goes is one line in the log
+    /// (UnreadDotLog in commonMain: counts and the writer's fixed word, never an id).
+    /// Published only on CHANGE, as every caller did by hand before: an unconditional assign
+    /// fires @Published and recreates ContentView for nothing.
+    /// Android sibling: RunViewModel.setContactDots / setGroupDots.
+    /// `why` nil = a silent write: one of many that a later line sums up (the prime answers one
+    /// contact at a time, and a line each would count them for the log's reader), or the end of
+    /// a session. Nothing is built when no line can come of it.
+    func setContactDots(_ dots: [String: Int], why: String?, evenIfSame: Bool = false) {
+        let before = unreadCounts
+        if before != dots { unreadCounts = dots }
+        guard let why, before != dots || evenIfSame, UnreadDotLog.shared.wanted() else { return }
+        UnreadDotLog.shared.note(group: false, litBefore: AppState.litRows(before), litAfter: AppState.litRows(dots),
+                                 why: why, evenIfSame: evenIfSame)
+    }
+
+    func setGroupDots(_ dots: [String: Int], why: String?, evenIfSame: Bool = false) {
+        let before = groupUnreadCounts
+        if before != dots { groupUnreadCounts = dots }
+        guard let why, before != dots || evenIfSame, UnreadDotLog.shared.wanted() else { return }
+        UnreadDotLog.shared.note(group: true, litBefore: AppState.litRows(before), litAfter: AppState.litRows(dots),
+                                 why: why, evenIfSame: evenIfSame)
+    }
+
+    private static func litRows(_ counts: [String: Int]) -> Set<String> {
+        var rows = Set<String>()
+        for (id, n) in counts where n > 0 { rows.insert(id) }
+        return rows
+    }
 
     // contactId → true once IosAppController.forwardSecrecyStalled
     // reports the per-contact legacy-fallback counter (dr-legacyfb) has crossed the
@@ -2453,8 +2502,8 @@ final class AppState: ObservableObject {
     /// refreshers), so clearing is always the safe direction.
     /// Android sibling: RunViewModel.clearInMemoryIdentifierMaps().
     private func clearInMemoryIdentifierMaps() {
-        unreadCounts = [:]
-        groupUnreadCounts = [:]
+        setContactDots([:], why: nil)
+        setGroupDots([:], why: nil)
         relayLostContacts = []
         // An undismissed referral relay-info event carries a CONTACT ALIAS (the
         // introducer/introducee the modal names). It is re-derivable from the
@@ -2465,6 +2514,11 @@ final class AppState: ObservableObject {
         // is only the in-RAM mirror.
         showUpdateNudge = nil
         updateRequired = false
+        // The relay notice is dropped WITHOUT being marked shown: it shows again next session.
+        // The latch goes with it: an unlock in the same foreground scene starts no new Tor
+        // session, so nothing else would re-arm the fetch (review of 0c029ef).
+        relayNotice = nil
+        relayNoticeEvaluated = false
         // "Later" group-invite ids: a new session presents each pending invite once again.
         deferredGroupInviteIds = []
         deferredReferralOfferIds = []
@@ -3900,6 +3954,10 @@ final class AppState: ObservableObject {
     // verdict (shown or not-shown-today) has already been reached this session.
     private var updateNudgeEvaluated = false
 
+    // Relay notice: fetched at most once per session (re-armed with the other once-per-session
+    // latches in beginWarmTorSession).
+    private var relayNoticeEvaluated = false
+
     // In-app store-review nudge: same "at most once per AppState instance/
     // session" shape as updateNudgeEvaluated above, and evaluated at the SAME
     // tick (right after it) — see the ordering comment at that call site.
@@ -3908,6 +3966,8 @@ final class AppState: ObservableObject {
     /// the native review sheet for the rest of the session (see the gate in
     /// PushPromptOnboarding.kt). Reset with the session in lock()/wipe.
     private var reviewSheetRequestedThisSession = false
+    /// True once this session asked for the store's review sheet: the relay notice then waits for the next session.
+    var reviewRequestedThisSession: Bool { reviewSheetRequestedThisSession }
     /// First-open push prompt: "already offered this session" leg of the same
     /// gate — armed (false) by both unlock paths, flipped by the first relay
     /// answer. Android sibling: RunViewModel.pushPromptOfferedThisSession.
@@ -4124,6 +4184,7 @@ final class AppState: ObservableObject {
         sendConnectTelemetryOnce(relayAnswered: effective)
         maybeOfferPushPromptOnRelayContact(relayReachable: effective)
         publishRelayHandshake(mgr)
+        evaluateRelayNoticeOnce(mgr)
     }
 
     /// checkRelayReachability phase (selfHeal only).
@@ -4393,6 +4454,49 @@ final class AppState: ObservableObject {
                     }
                 }
             }
+        }
+    }
+
+    /// The app's current UI language as a bare code (per-app AppleLanguages override first, else the system's).
+    /// The language the app is SHOWN in (the bundle's resolved localization: with Italian then
+    /// Swedish preferred, the screen is Swedish, and so is the notice), as a bare code.
+    private func noticeLanguage() -> String {
+        let tag = Bundle.main.preferredLocalizations.first ?? "en"
+        var lang = String(tag.split(separator: "-").first ?? "en").lowercased()
+        if lang == "no" || lang == "nn" { lang = "nb" }
+        let shipped = ["en", "sv", "de", "fr", "es", "nb", "da", "fi", "ar", "fa", "so", "ru", "mk"]
+        return shipped.contains(lang) ? lang : "en"
+    }
+
+    /// Relay notice, at most once per session, on the relay's first real answer (a completed onion
+    /// round trip); called once per probe from checkRelayReachability. The fetch is blocking, so it
+    /// runs detached; the result is dropped if the session changed meanwhile. Never logs anything.
+    private func evaluateRelayNoticeOnce(_ mgr: MessageManager?) {
+        guard !relayNoticeEvaluated, isUnlocked, vault != nil, mgr?.hasCompletedRelayRoundTrip() == true else { return }
+        relayNoticeEvaluated = true
+        let controller = self.controller
+        let session = sessionGeneration
+        let language = noticeLanguage()
+        Task.detached(priority: .background) { [weak self] in
+            let notice = controller.fetchRelayNotice(language: language)
+            guard let notice else { return }
+            await MainActor.run {
+                guard let self, self.isUnlocked, self.sessionGeneration == session else { return }
+                self.relayNotice = notice
+            }
+        }
+    }
+
+    /// The user closed the notice window: clear it now, then record it as shown off the main thread.
+    func dismissRelayNotice() {
+        guard let notice = relayNotice else { return }
+        relayNotice = nil
+        let controller = self.controller
+        // The vault that SHOWED the notice, taken now: a task that runs after a lock, a wipe or a
+        // new set-up must not write into whatever vault is open then (review of 0c029ef).
+        let shownIn = controller.vault
+        Task.detached(priority: .background) {
+            controller.markRelayNoticeShown(openVault: shownIn, notice: notice)
         }
     }
 
@@ -4868,11 +4972,13 @@ final class AppState: ObservableObject {
                 // Function-type args box their Ints in the ObjC export, so n
                 // arrives as KotlinInt (NSNumber) — unbox, don't Int(n).
                 let count = Int(truncating: n)
+                var dots = self.unreadCounts
                 if count > 0 {
-                    self.unreadCounts[id] = count
+                    dots[id] = count
                 } else {
-                    self.unreadCounts.removeValue(forKey: id)
+                    dots.removeValue(forKey: id)
                 }
+                self.setContactDots(dots, why: nil)   // summed up by "prime done"
                 // C4b: the FIRST per-contact result releases the reveal — the
                 // visible list is already correct, and the peeks still in
                 // flight update their own rows in place (merge-only), exactly
@@ -4902,7 +5008,10 @@ final class AppState: ObservableObject {
             }
             hopToMain {
                 guard let self, self.isUnlocked else { return }
-                if self.groupUnreadCounts != groupUnread { self.groupUnreadCounts = groupUnread }
+                // Once per session the line is written also when no dot changed: a session
+                // with no other dot line then still says what the list showed.
+                self.setGroupDots(groupUnread, why: UnreadDotLog.shared.PRIME_DONE, evenIfSame: true)
+                self.setContactDots(self.unreadCounts, why: UnreadDotLog.shared.PRIME_DONE, evenIfSame: true)
             }
         })
     }
@@ -5003,7 +5112,7 @@ final class AppState: ObservableObject {
                             // task left, and must not put the dots back.
                             guard self.controlPollTask?.isCancelled == false,
                                   self.isPollSessionCurrent(pollSession) else { return }
-                            if self.groupUnreadCounts != peeked { self.groupUnreadCounts = peeked }
+                            self.setGroupDots(peeked, why: UnreadDotLog.shared.PEEK)
                         }
                     }
                     let contactSweep = gm.contactUnreadSweep(blockedContactIds: BlockStore.blocked())
@@ -5022,8 +5131,8 @@ final class AppState: ObservableObject {
                         // until the next sweep (about one cycle).
                         let shown = self.unreadCounts.mapValues { KotlinInt(int: Int32(clamping: $0)) }
                         let contactUnread = intMap(contactSweep.applyTo(current: shown))
-                        if self.unreadCounts != contactUnread { self.unreadCounts = contactUnread }
-                        if self.groupUnreadCounts != groupUnread { self.groupUnreadCounts = groupUnread }
+                        self.setContactDots(contactUnread, why: UnreadDotLog.shared.SWEEP)
+                        self.setGroupDots(groupUnread, why: UnreadDotLog.shared.SWEEP)
                     }
                 }
                 // Event-driven cadence (MessageManager.controlPollDelayMs): a fast
@@ -6325,6 +6434,7 @@ final class AppState: ObservableObject {
         relayAnsweredThisSession = false
         controller.resetEarlyNewnyms()
         updateNudgeEvaluated = false
+        relayNoticeEvaluated = false
         reviewPromptEvaluated = false
         sessionTierAllowsKeepAlive = false
         if relayConnectPhase == .stalled { relayConnectPhase = .connecting }

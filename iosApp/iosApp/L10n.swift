@@ -614,6 +614,28 @@ enum L10n {
     static var groupInfoYou: String { NSLocalizedString("group_info_you", value: "You", comment: "") }
     /// en: "By joining you are introduced, through %1$s, to the members you do not already have as contacts."
     static func groupInviteIntroductionNote(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_invite_introduction_note", value: "By joining you are introduced, through %1$@, to the members you do not already have as contacts.", comment: ""), p1) }
+    /// en: "Cannot be asked: not one of your contacts"
+    static var groupKeyCannot: String { NSLocalizedString("group_key_cannot", value: "Cannot be asked: not one of your contacts", comment: "") }
+    /// en: "Two different keys came from this member. Remove them and invite them again."
+    static var groupKeyConflict: String { NSLocalizedString("group_key_conflict", value: "Two different keys came from this member. Remove them and invite them again.", comment: "") }
+    /// en: "Key renewed %1$s"
+    static func groupKeyRenewed(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_key_renewed", value: "Key renewed %1$@", comment: ""), p1) }
+    /// en: "Waiting for this member's app"
+    static var groupKeyWaiting: String { NSLocalizedString("group_key_waiting", value: "Waiting for this member's app", comment: "") }
+    /// en: "Your own key as admin is not renewed by this. To renew it, hand the admin role to another member, who can then renew yours."
+    static var groupKeysAdminNote: String { NSLocalizedString("group_keys_admin_note", value: "Your own key as admin is not renewed by this. To renew it, hand the admin role to another member, who can then renew yours.", comment: "") }
+    /// en: "Asked. A member's key is renewed the next time their app is open."
+    static var groupKeysAsked: String { NSLocalizedString("group_keys_asked", value: "Asked. A member's key is renewed the next time their app is open.", comment: "") }
+    /// en: "Renewing asks each member's app for a new key. A copy of a member's phone made before that can no longer read new messages in this group."
+    static var groupKeysExplain: String { NSLocalizedString("group_keys_explain", value: "Renewing asks each member's app for a new key. A copy of a member's phone made before that can no longer read new messages in this group.", comment: "") }
+    /// en: "Could not ask right now. Try again."
+    static var groupKeysFailed: String { NSLocalizedString("group_keys_failed", value: "Could not ask right now. Try again.", comment: "") }
+    /// en: "No member can be asked: none of them is one of your contacts."
+    static var groupKeysNobody: String { NSLocalizedString("group_keys_nobody", value: "No member can be asked: none of them is one of your contacts.", comment: "") }
+    /// en: "Renew keys"
+    static var groupKeysRenew: String { NSLocalizedString("group_keys_renew", value: "Renew keys", comment: "") }
+    /// en: "Keys"
+    static var groupKeysTitle: String { NSLocalizedString("group_keys_title", value: "Keys", comment: "") }
     /// en: "⚠ member list differs"
     static var groupMemberListDiffers: String { NSLocalizedString("group_member_list_differs", value: "⚠ member list differs", comment: "") }
     /// en: "Member %1$d"
@@ -1108,6 +1130,8 @@ enum L10n {
     static func referralRelayedQueued(_ p1: String, _ p2: String) -> String { String.localizedStringWithFormat(NSLocalizedString("referral_relayed_queued", value: "%1$@ approved your introduction to %2$@. Rún could not reach the relay just now and will pass their details on automatically next time you open the app.", comment: ""), p1, p2) }
     /// en: "Introduction accepted"
     static var referralRelayedTitle: String { NSLocalizedString("referral_relayed_title", value: "Introduction accepted", comment: "") }
+    /// en: "A message from Rún"
+    static var relayNoticeTitle: String { NSLocalizedString("relay_notice_title", value: "A message from Rún", comment: "") }
     /// en: "I want to report a contact for objectionable content or abusive behaviour.\n\nContact (the name I gave them on my device): %1$s\n\nWhat happened (please describe in your own words):\n\n\n---\nRún reviews every report within 24 hours and acts on it — barring abusive\nsenders where technically possible and reporting illegal content to the\nappropriate authorities.\n\nThis email is stored by your mail app, outside Rún's encrypted storage, so\nplease include only what you are comfortable keeping there."
     static func reportAbuseEmailBody(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("report_abuse_email_body", value: "I want to report a contact for objectionable content or abusive behaviour.\n\nContact (the name I gave them on my device): %1$@\n\nWhat happened (please describe in your own words):\n\n\n---\nRún reviews every report within 24 hours and acts on it — barring abusive\nsenders where technically possible and reporting illegal content to the\nappropriate authorities.\n\nThis email is stored by your mail app, outside Rún's encrypted storage, so\nplease include only what you are comfortable keeping there.", comment: ""), p1) }
     /// en: "Rún abuse report"

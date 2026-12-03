@@ -257,6 +257,27 @@ internal object GroupV2Crypto {
         }
     }
 
+    /**
+     * Contract revision 7 (8.1), the `g2key` proof of possession:
+     * `HMAC-SHA256(pairKey(newKey, adminKey), "RG2P" ‖ groupId ‖ u8(slot) ‖ currentPub ‖ newPub)` (32 bytes).
+     * The member computes it with the NEW private key and the admin's public key; the admin with its
+     * own private key and [newPub] (the pair key is symmetric). Null on a malformed or degenerate input.
+     */
+    fun keyProof(
+        groupId: ByteArray, ownPrivate: ByteArray, ownPublic: ByteArray, peerPublic: ByteArray,
+        slot: Int, currentPub: ByteArray, newPub: ByteArray,
+    ): ByteArray? {
+        if (!W.isSlot(slot) || currentPub.size != W.PUB_BYTES || newPub.size != W.PUB_BYTES) return null
+        val k = pairKey(groupId, ownPrivate, ownPublic, peerPublic) ?: return null
+        return try {
+            hmacSha256(k, W.concat("RG2P".encodeToByteArray(), groupId, W.u8(slot), currentPub, newPub))
+        } catch (_: Exception) {
+            null
+        } finally {
+            k.secureWipe()
+        }
+    }
+
     /** `CK0 = HMAC(GS, "RG2C" ‖ u32(version) ‖ u8(slot))`. */
     fun chainStart(groupSecret: ByteArray, version: Int, slot: Int): ByteArray {
         require(groupSecret.size == W.KEY_BYTES && W.isVersion(version) && W.isSlot(slot)) { "bad chain input" }
@@ -621,7 +642,8 @@ internal object GroupV2Crypto {
      * Seals one message under the current version of [chains] (3.2). Advances the own send chain:
      * the caller MUST persist `chains.serialize()` before posting [GroupV2SealResult.Sealed.blob].
      * [kind] is 1 (text, UTF-8 payload), 2 (screenshot), 3 (leaving), 4 (contact tags, contract 6.3)
-     * or 5 (ask for tags) — 2, 3 and 5 take an empty payload, 4 a well-formed tag list.
+     * or 5 (ask for tags) — 2, 3 and 5 take an empty payload, 4 a well-formed tag list — or 6 (next
+     * member key, contract revision 7: a 32-byte payload).
      */
     fun sealMessage(
         groupId: ByteArray,
@@ -636,6 +658,7 @@ internal object GroupV2Crypto {
             W.KIND_TEXT -> if (!W.isValidUtf8(payload)) return GroupV2SealResult.BadInput
             W.KIND_SCREENSHOT, W.KIND_LEAVING, W.KIND_ASK_TAGS -> if (payload.isNotEmpty()) return GroupV2SealResult.BadInput
             W.KIND_CONTACT_TAGS -> if (W.decodeContactTags(payload) == null) return GroupV2SealResult.BadInput
+            W.KIND_NEXT_KEY -> if (payload.size != W.PUB_BYTES) return GroupV2SealResult.BadInput
             else -> return GroupV2SealResult.BadInput
         }
         if (chains.currentVersion == 0) return GroupV2SealResult.NoRoster
@@ -684,13 +707,26 @@ internal object GroupV2Crypto {
      * Opens one message blob (3.2 Receiving steps 1-3): strict parse, version classification,
      * sender membership, constant-time own-tag check BEFORE any chain state is touched, chain
      * advance committed only after a successful decrypt. Prunes expired keys first ([nowMs]).
-     * [pairKeys] must be the cache for the own member key of [chains].
+     * [pairKeys] must be the cache for the own member key of [chains] (one key in every held version).
      */
     fun openMessage(
         groupId: ByteArray,
         blob: ByteArray,
         chains: GroupV2ChainState,
         pairKeys: GroupV2PairKeyCache,
+        nowMs: Long,
+    ): GroupV2OpenResult = openMessage(groupId, blob, chains, { own: ByteArray -> if (pairKeys.isFor(own)) pairKeys else null }, nowMs)
+
+    /**
+     * [openMessage] where the own member key may differ between held versions (contract revision 7:
+     * a renewed key): [pairKeysFor] answers the cache for the own key the blob's version lists at the
+     * own slot, null when this phone no longer holds that key (the blob is then dropped, BAD_TAG).
+     */
+    fun openMessage(
+        groupId: ByteArray,
+        blob: ByteArray,
+        chains: GroupV2ChainState,
+        pairKeysFor: (ByteArray) -> GroupV2PairKeyCache?,
         nowMs: Long,
     ): GroupV2OpenResult {
         val pruned = chains.prune(nowMs)
@@ -707,6 +743,8 @@ internal object GroupV2Crypto {
         // The tag list must name exactly the other members of that version.
         val expectedSlots = chains.memberSlots(mb.version).filter { it != mb.senderSlot }
         if (mb.tags.map { it.slot } != expectedSlots) return drop(GroupV2DropReason.BAD_TAG)
+        val ownPub = chains.memberPub(mb.version, chains.ownSlot) ?: return drop(GroupV2DropReason.NOT_MEMBER)
+        val pairKeys = pairKeysFor(ownPub) ?: return drop(GroupV2DropReason.BAD_TAG)
         val keys = pairKeys.get(senderPub) ?: return drop(GroupV2DropReason.BAD_TAG)
         val verified = GroupV2VerifiedMessage.verify(groupId, mb, chains.ownSlot, senderPub, keys.tagKey)
             ?: return drop(GroupV2DropReason.BAD_TAG)
@@ -726,8 +764,9 @@ internal object GroupV2Crypto {
                     p.kind == W.KIND_TEXT && !W.isValidUtf8(p.payload) -> drop(GroupV2DropReason.BAD_PLAINTEXT, true)
                     p.kind == W.KIND_ASK_TAGS && p.payload.isNotEmpty() -> drop(GroupV2DropReason.BAD_PLAINTEXT, true)
                     p.kind == W.KIND_CONTACT_TAGS && W.decodeContactTags(p.payload) == null -> drop(GroupV2DropReason.BAD_PLAINTEXT, true)
+                    p.kind == W.KIND_NEXT_KEY && p.payload.size != W.PUB_BYTES -> drop(GroupV2DropReason.BAD_PLAINTEXT, true)
                     p.kind == W.KIND_TEXT || p.kind == W.KIND_SCREENSHOT || p.kind == W.KIND_LEAVING ||
-                        p.kind == W.KIND_CONTACT_TAGS || p.kind == W.KIND_ASK_TAGS ->
+                        p.kind == W.KIND_CONTACT_TAGS || p.kind == W.KIND_ASK_TAGS || p.kind == W.KIND_NEXT_KEY ->
                         GroupV2OpenResult.Message(mb.version, mb.senderSlot, mb.counter, p.kind, p.timestampMs, p.payload, true)
                     else -> drop(GroupV2DropReason.UNKNOWN_KIND, true)
                 }

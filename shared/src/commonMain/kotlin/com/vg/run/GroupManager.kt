@@ -5575,9 +5575,30 @@ class GroupManager private constructor(
     private fun relayInviteFor(groupId: String): GroupInvite? =
         pendingInviteLock.withLock { relayInvites.firstOrNull { it.groupId == groupId } }
 
-    /** Re-reads the parked relay-group invites into RAM. Vault I/O — never the main thread. */
+    /**
+     * Serialises [refreshRelayInvites] as a whole (read AND write). Taken first and only there;
+     * nothing is called under it that takes it again, and no caller holds [pendingInviteLock] or
+     * the v2 manager's invite lock when it calls the refresh, so the order is always this lock →
+     * those two.
+     */
+    private val relayInviteRefreshLock = SyncLock()
+
+    /**
+     * Re-reads the parked relay-group invites into RAM. Vault I/O — never the main thread.
+     *
+     * One refresh at a time (cross:multi3 step 17, 2026-12-03: two invitations ingested at once,
+     * one never shown). Callers run on different threads right after unlock (the unlock pass, the
+     * control ingest, the relay-group sweep, accept / decline). Unserialised, a refresh that read
+     * the store before an invite was parked could write its older list AFTER a later refresh had
+     * written the newer one, and the parked invite was gone from RAM (the platforms show only RAM)
+     * until some later refresh. Under one lock the refresh that finishes last also read last.
+     */
     internal fun refreshRelayInvites() {
         val m = v2 ?: return
+        relayInviteRefreshLock.withLock { refreshRelayInvitesLocked(m) }
+    }
+
+    private fun refreshRelayInvitesLocked(m: GroupV2Manager) {
         val fresh = try {
             m.pendingInvites().mapNotNull { i ->
                 val alias = try { rawVault.getContact(i.inviterContactId)?.alias } catch (_: Exception) { null } ?: return@mapNotNull null
@@ -5969,6 +5990,28 @@ class GroupManager private constructor(
     fun relayGroupStatus(groupId: String): GroupV2GroupStatus =
         v2?.groupStatus(groupId) ?: GroupV2GroupStatus(GroupV2StatusKind.UNKNOWN, 0, emptyList())
 
+    /**
+     * Admin of relay group [groupId]: ask every member linked to a contact for a new member key
+     * (contract revision 7, the "renew keys" button). Blocking (pairwise sends, maybe a roster
+     * commit). OK = all asked; PENDING = recorded, some sends left to the sweep; NOT_FOUND = nobody
+     * can be asked; NOT_ADMIN; RETRY_LATER (also: no transport). The admin's own key is not renewed.
+     */
+    fun renewRelayGroupMemberKeys(groupId: String): GroupV2OpResult {
+        val m = v2 ?: return GroupV2OpResult.NOT_FOUND
+        if (transport("relay group key renewal") == null) return GroupV2OpResult.RETRY_LATER
+        return try { m.renewMemberKeys(groupId) } catch (e: Exception) {
+            platformLogWarn(TAG, "relay group key renewal failed: ${e::class.simpleName}")
+            GroupV2OpResult.FAILED
+        }
+    }
+
+    /**
+     * Admin of relay group [groupId]: per member, renewed (when) / asked and waiting (since when) /
+     * cannot (no contact link) / conflict, plus "the admin's own key is not covered". Null for a
+     * phone that is not the admin. Never waits for the group's lock; no relay call.
+     */
+    fun relayGroupKeyRenewal(groupId: String): GroupV2KeyRenewalStatus? = v2?.keyRenewalStatus(groupId)
+
     /** What a group screen calls when it opens: state check, roster fetch, admin duties. Blocking (relay). */
     fun refreshRelayGroup(groupId: String): GroupV2GroupStatus {
         if (transport("relay group refresh") == null) return relayGroupStatus(groupId)
@@ -6014,6 +6057,14 @@ class GroupManager private constructor(
      * is counted, i.e. the banner errs toward showing) when [budgetMs] since the call began is
      * spent or the group's lock is held; an unchanged count in an unchanged in / out-of-the-group
      * state reuses what the last look at THAT inbox left (forgotten when a drain of the group commits).
+     *
+     * A relay that says how many of the queued blobs were posted with a wake (`"loud"`, RELAY_SPEC
+     * 3.5) settles the count without a lease: tags, asks and next keys are the only blobs posted
+     * with `X-No-Push`, and the only ones never shown. In the group the count is then the loud
+     * count (lowered by a remembered look, never raised) and no lease is taken inside the wake's
+     * short budget; the next foreground sweep takes the silent blobs off. Out of the group the
+     * look runs as before and the loud count may only lower what it leaves. No `"loud"` (an older
+     * relay): exactly the behaviour above.
      */
     fun peekRelayGroupInboxesPending(budgetMs: Long = RELAY_GROUP_WAKE_ABSORB_BUDGET_MS): Int? {
         val started = clockMs()
@@ -6024,20 +6075,31 @@ class GroupManager private constructor(
         if (inboxes.isEmpty()) return 0
         var total: Int? = null
         for (ib in inboxes) {
-            var n = try { mgr.peekInboxRef(ib.inboxId, ib.readCap) } catch (_: Exception) { null } ?: continue
+            val peeked = try { mgr.peekInboxRefCounts(ib.inboxId, ib.readCap) } catch (_: Exception) { null } ?: continue
+            var n = peeked.pending
+            val loud = peeked.loud?.takeIf { it in 0..n }
             val gid = ib.groupId
+            // A look that answered in THIS call: it saw the inbox after the peek, so the peek's loud
+            // count must not cap it again (a blob that came, or whose lease ran out, in between).
+            var looked = false
             if (n > 0 && gid != null && ib.role == GroupV2InboxRole.MEMBER && ib.absorbable) {
                 val known = rememberedLook(ib, n)
-                if (known != null) {
+                if (loud != null && ib.active) {
+                    n = if (known != null) minOf(known.showable, loud) else loud
+                } else if (known != null) {
                     n = known.showable
                 } else if (clockMs() - started < budgetMs) {
                     val left = try { m.absorbSilentNow(gid) } catch (_: Exception) { null }
                     if (left != null && left.inboxId == ib.inboxId) {
-                        n = left.showable
+                        n = if (loud != null) loudAfterLook(left, peeked.pending, loud) else left.showable
+                        looked = true
                         rememberLook(gid, left)
                     }
                 }
             }
+            // Never more than the blobs posted with a wake: the loud count bounds what may be shown
+            // (after a look, [loudAfterLook] already did, counting what came after the peek).
+            if (loud != null && !looked) n = minOf(n, loud)
             total = (total ?: 0) + n
         }
         return total
@@ -6069,9 +6131,22 @@ class GroupManager private constructor(
         val live = inboxes.mapNotNullTo(HashSet()) { it.groupId }
         if (inboxes.isEmpty()) { v2UnreadLock.withLock { v2Unread.clear() }; forgetLooksExcept(emptySet()); return }
         forgetLooksExcept(inboxes.mapTo(HashSet()) { it.inboxId })
-        val counts: Map<String, Int?> = when (val o = mgr.peekInboxesBatch(inboxes.map { MessageManager.PeekRef(it.inboxId, it.readCap) })) {
-            is MessageManager.BatchPeekOutcome.Counts -> o.byInboxId
-            else -> inboxes.associate { it.inboxId to (try { mgr.peekInboxRef(it.inboxId, it.readCap) } catch (_: Exception) { null }) }
+        val counts: Map<String, Int?>
+        // Delivery inbox id → how many of its pending blobs were posted WITH a wake (RELAY_SPEC
+        // 3.5 / 3.6 `"loud"`); no entry = not known (an older relay, a malformed value).
+        val louds: Map<String, Int>
+        when (val o = mgr.peekInboxesBatch(inboxes.map { MessageManager.PeekRef(it.inboxId, it.readCap) })) {
+            is MessageManager.BatchPeekOutcome.Counts -> { counts = o.byInboxId; louds = o.loudByInboxId }
+            else -> {
+                val c = HashMap<String, Int?>()
+                val l = HashMap<String, Int>()
+                for (ib in inboxes) {
+                    val pc = try { mgr.peekInboxRefCounts(ib.inboxId, ib.readCap) } catch (_: Exception) { null }
+                    c[ib.inboxId] = pc?.pending
+                    pc?.loud?.let { l[ib.inboxId] = it }
+                }
+                counts = c; louds = l
+            }
         }
         // Delivery inbox id → what it adds to its group's dot; no entry = not known this round.
         val counted = HashMap<String, Int>()
@@ -6079,6 +6154,7 @@ class GroupManager private constructor(
         for (ib in inboxes) {
             val gid = ib.groupId ?: continue
             var n = counts[ib.inboxId] ?: continue
+            val loud = louds[ib.inboxId]?.takeIf { it in 0..n }
             // Contract 6.3: contact tags and asks are never unread, but a peek counts them. A member
             // inbox whose count moved since the last look gets its tag / ask blobs taken off below
             // (shown messages are never touched).
@@ -6088,18 +6164,29 @@ class GroupManager private constructor(
                     n = heldUpByUnsettledLook(m, ib, n)
                 } else {
                     val known = rememberedLook(ib, n)
-                    if (known != null) n = known.showable
+                    // The look still runs whatever the loud count says: it is what takes tags, asks
+                    // and next keys off and applies them (names get linked that way).
+                    if (known == null && absorb) toLookAt.add(ib)
+                    if (loud != null) {
+                        // The relay said how many were posted with a wake: that is the dot, from the
+                        // first moment, without a lease (see [loudDot]).
+                        n = loudDot(m, ib, loud, known) ?: continue
+                    } else if (known != null) n = known.showable
                     else {
-                        if (absorb) toLookAt.add(ib)
                         // Not looked at yet. IN the group every queued blob is a message or a tag /
                         // ask: the plain peek is the dot until the look lowers it (a tag or ask
-                        // counted meanwhile is the cost). OUT of the group (removed, needs a new
+                        // counted meanwhile is the cost — only on a relay that sends no loud
+                        // count). OUT of the group (removed, needs a new
                         // invite) never the plain peek, which would bring back the dot of blobs this
                         // phone can never open and that opening the group cannot clear (dynamic
                         // device run 2026-11-30): unknown, the group keeps its last dot.
                         if (!ib.active) continue
                     }
                 }
+            } else if (loud != null) {
+                // Any other inbox (a heal inbox, a member inbox while joining / leaving): the plain
+                // peek as before, lowered to the blobs posted with a wake.
+                n = loud
             }
             counted[ib.inboxId] = n
         }
@@ -6112,9 +6199,15 @@ class GroupManager private constructor(
             val left = try { m.absorbSilentNow(gid) } catch (_: Exception) { null }
             if (left == null || left.inboxId != ib.inboxId) continue
             rememberLook(gid, left)
+            // With a loud count the look no longer makes the dot right; it may still lower it (a blob
+            // posted with a wake that can only be dropped), never raise it past the loud count plus
+            // what arrived after the peek (see [loudAfterLook]).
+            val shown = louds[ib.inboxId]?.let { loud ->
+                counts[ib.inboxId]?.let { pending -> loudAfterLook(left, pending, loud) }
+            } ?: left.showable
             // A look that took everything it was served (tags / asks) says nothing about blobs an
             // earlier, unsettled look still hides: the same floor as a peek of 0.
-            counted[ib.inboxId] = heldUpByUnsettledLook(m, ib, left.showable)
+            counted[ib.inboxId] = heldUpByUnsettledLook(m, ib, shown)
             // A corrected dot goes to the screen now, not when the round has returned: the next
             // group's look may stall for the transport's timeout, and a dot the peek lit for a
             // group that held only silent blobs would stay on screen that long.
@@ -6139,6 +6232,40 @@ class GroupManager private constructor(
     private fun heldUpByUnsettledLook(m: GroupV2Manager, ib: GroupV2Inbox, n: Int): Int {
         val gid = ib.groupId ?: return n
         return if (n <= 0 && ib.active && m.unsettledLookMayHide(gid, ib.inboxId)) 1 else n
+    }
+
+    /**
+     * The dot of a member delivery inbox with pending blobs whose loud count [loud] (posted WITHOUT
+     * `X-No-Push`, RELAY_SPEC 3.5 / 3.6) the relay gave. Contract 6.3 / 8.2: kinds 4, 5 and 6 are the
+     * only group posts sent with `X-No-Push` and the only kinds never shown, so the loud count is an
+     * upper bound on what this inbox may still show — a blob posted with a wake that can only be
+     * dropped (a forged tag, a replay, a kind this build does not know) is in it; a silent blob
+     * never is. A remembered look's [GroupV2Left.showable] is an upper bound too (it counts silent
+     * blobs queued behind a shown one, and everything behind a newer roster), so the smaller of the
+     * two is used. A blob under a lease is in NEITHER number (the relay hides it from a peek), so
+     * the unsettled-look floor applies to the result exactly as to a peek of 0.
+     *
+     * OUT of the group (removed, needs a new invite) the loud count includes blobs that need a
+     * roster this phone can never fetch: it may lower a dot, never bring one back. Without a
+     * remembered look, a loud count of 0 is a definite 0 (nothing showable can wait) and any other
+     * is unknown (null: the group keeps its last dot), exactly as without a loud count.
+     */
+    private fun loudDot(m: GroupV2Manager, ib: GroupV2Inbox, loud: Int, known: GroupV2Left?): Int? {
+        if (!ib.active) return if (known != null) minOf(known.showable, loud) else if (loud == 0) 0 else null
+        return heldUpByUnsettledLook(m, ib, if (known != null) minOf(known.showable, loud) else loud)
+    }
+
+    /**
+     * After a look answered on an inbox whose peek said [pending] blobs, [loud] of them posted with a
+     * wake: what may still be shown. The look's [GroupV2Left.showable] bounds it, and so does the loud
+     * count plus the blobs that came after the peek (the look was served `queued + taken`; a blob
+     * that arrived in between is counted as loud, the safe side). The look can lower the loud count
+     * (a loud blob that could only be dropped) but never raise it with silent blobs it left behind a
+     * shown message.
+     */
+    private fun loudAfterLook(left: GroupV2Left, pending: Int, loud: Int): Int {
+        val arrived = (left.queued + left.taken - pending).coerceAtLeast(0)
+        return minOf(left.showable, loud + arrived)
     }
 
     /**

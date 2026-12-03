@@ -1,0 +1,4 @@
+• Dans les groupes créés depuis la version 2.0, les admins peuvent renouveler les clés des membres de leurs contacts, ce qui limite ce qu’une ancienne copie du téléphone d’un tel membre peut lire. L’app de l’admin le demande chaque semaine. Les membres doivent avoir cette version.
+• Correction d’un point de non-lu sur les groupes sans rien de nouveau à lire.
+• Une invitation de groupe arrivée avec une autre ne se perd plus.
+• Rún peut afficher un message signé de ses créateurs, une seule fois.

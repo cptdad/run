@@ -35,6 +35,17 @@
     <string name="group_info_no_verified_pairing">Ingen bekræftet parring med dette medlem endnu</string>
     <string name="group_info_admin_badge">Admin</string>
     <string name="group_info_invited">Inviteret, er ikke kommet med endnu</string>
+    <string name="group_keys_title">Nøgler</string>
+    <string name="group_keys_explain">At skifte nøgler beder hvert medlems app om en ny nøgle. En kopi af et medlems telefon lavet før da kan derefter ikke længere læse nye beskeder i denne gruppe.</string>
+    <string name="group_keys_renew">Skift nøgler</string>
+    <string name="group_keys_asked">Forespørgsel sendt. Et medlems nøgle skiftes, næste gang medlemmets app er åben.</string>
+    <string name="group_keys_nobody">Intet medlem kan spørges: ingen af dem er blandt dine kontakter.</string>
+    <string name="group_keys_failed">Kunne ikke spørge lige nu. Prøv igen.</string>
+    <string name="group_keys_admin_note">Din egen nøgle som admin skiftes ikke af dette. For at skifte den skal du overdrage adminrollen til et andet medlem, som så kan skifte din.</string>
+    <string name="group_key_renewed">Nøgle skiftet %1$s</string>
+    <string name="group_key_waiting">Venter på dette medlems app</string>
+    <string name="group_key_cannot">Kan ikke spørges: ikke blandt dine kontakter</string>
+    <string name="group_key_conflict">Der kom to forskellige nøgler fra dette medlem. Fjern personen, og invitér på ny.</string>
     <string name="group_info_withdraw_confirm_title">Træk invitationen til %1$s tilbage?</string>
     <string name="group_info_withdraw_confirm_body">Personen kan ikke længere deltage via den. Du kan invitere på ny senere.</string>
     <string name="group_info_withdraw_confirm_action">Træk tilbage</string>

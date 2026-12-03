@@ -1019,6 +1019,10 @@ struct GroupInfoView: View {
     @State private var transferFailed = false
     // Relay group (v2): set by reload(); a failed hand-off then reads "not through yet".
     @State private var isRelay = false
+    /// Relay group, admin only: per-member key renewal status (nil for a non-admin). Screen
+    /// state only: gone with the sheet, never logged. Android sibling: GroupInfoScreen.kt keyStatus.
+    @State private var keyStatus: GroupV2KeyRenewalStatus? = nil
+    @State private var renewResult: String? = nil
 
     struct MemberDisplay: Identifiable {
         let id: String          // memberId
@@ -1197,6 +1201,82 @@ struct GroupInfoView: View {
             }
             .disabled(working)
             .accessibilityIdentifier("add_group_member_button")
+        }
+        if isRelay && isAdmin, let keys = keyStatus {
+            keysSection(keys)
+        }
+    }
+
+    /// Admin of a relay group: "Renew keys" with its explanation, result line and admin note.
+    @ViewBuilder
+    private func keysSection(_ keys: GroupV2KeyRenewalStatus) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.groupKeysTitle)
+                .font(.runeBody)
+                .foregroundColor(Color.runTextPrimary)
+            Text(L10n.groupKeysExplain)
+                .font(.runeCaption2)
+                .foregroundColor(Color.runTextSecondary)
+            Button {
+                renewKeys()
+            } label: {
+                Text(L10n.groupKeysRenew)
+                    .font(.runeHeadline)
+                    .foregroundColor(Color.runTextPrimary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(Color.runSurface)
+                    .cornerRadius(12)
+            }
+            .disabled(working)
+            .accessibilityIdentifier("group_renew_keys")
+            .padding(.top, 4)
+            if let result = renewResult {
+                Text(result)
+                    .font(.runeCaption2)
+                    .foregroundColor(Color.runTextSecondary)
+                    .accessibilityIdentifier("group_renew_keys_result")
+            }
+            if keys.adminKeyNotCovered {
+                Text(L10n.groupKeysAdminNote)
+                    .font(.runeCaption2)
+                    .foregroundColor(Color.runTextSecondary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func renewKeys() {
+        runOp {
+            let r = await appState.renewRelayGroupKeys(groupId: groupId)
+            switch r {
+            case .some(.ok), .some(.pending): renewResult = L10n.groupKeysAsked
+            case .some(.notFound): renewResult = L10n.groupKeysNobody
+            default: renewResult = L10n.groupKeysFailed
+            }
+        }
+    }
+
+    /// The admin's status line for a member row: nil for the own row, a non-admin, or no state.
+    /// `tag` is the state's word in the accessibility id (`group_member_key_status_<tag>`, the same
+    /// four words as on Android), so a device test tells the states apart without reading a text.
+    private func keyStatusLine(for member: MemberDisplay) -> (text: String, warning: Bool, tag: String)? {
+        guard isRelay, isAdmin, !member.isSelf, let keys = keyStatus,
+              let st = (keys.members as [GroupV2MemberKeyStatus]).first(where: { $0.memberId == member.id })
+        else { return nil }
+        switch st.state {
+        case .renewed:
+            let fmt = DateFormatter()
+            fmt.dateStyle = .medium
+            fmt.timeStyle = .none
+            let date = Date(timeIntervalSince1970: Double(st.sinceMs) / 1000.0)
+            return (L10n.groupKeyRenewed(fmt.string(from: date)), false, "renewed")
+        case .waiting: return (L10n.groupKeyWaiting, false, "waiting")
+        case .cannot: return (L10n.groupKeyCannot, false, "cannot")
+        case .conflict: return (L10n.groupKeyConflict, true, "conflict")
+        default: return nil
         }
     }
 
@@ -1380,6 +1460,12 @@ struct GroupInfoView: View {
                                 .lineLimit(1)
                                 .layoutPriority(1)
                         }
+                    }
+                    if let line = keyStatusLine(for: member) {
+                        Text(line.text)
+                            .font(.runeCaption2)
+                            .foregroundColor(line.warning ? Color.red : Color.runTextSecondary)
+                            .accessibilityIdentifier("group_member_key_status_" + line.tag)
                     }
                     if !member.resolved {
                         Text(L10n.groupInfoNoVerifiedPairing)
@@ -1592,6 +1678,9 @@ struct GroupInfoView: View {
                 return row
             }
             members = shown
+            // Read with the member list, so it follows every refresh of it (a renewed key
+            // changes the member id: matched against this list).
+            keyStatus = await appState.relayGroupKeyRenewal(groupId: gid)
             invited = invitedRows.filter { row in !shown.contains { $0.contactId == row.id } }
             relayLoaded = true
             if leaveAsked { leaveAsked = false; decideLeave() }

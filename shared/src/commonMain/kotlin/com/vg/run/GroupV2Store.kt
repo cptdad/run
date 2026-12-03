@@ -253,6 +253,38 @@ internal class GroupV2ContactLink(val pub: ByteArray, val contactId: String)
 internal class GroupV2Lost(val pub: ByteArray, val slot: Int)
 
 /**
+ * Contract revision 7: a member key pair of this phone — the pending next key ([announcedAt] = when
+ * the relay last took its kind-6 announcement, 0 = not yet) or a retired one ([announcedAt] unused).
+ */
+internal class GroupV2NextKey(val priv: ByteArray, val pub: ByteArray, var announcedAt: Long = 0L)
+
+/**
+ * Contract revision 7: member key [old] said its successor is [new] (a kind 6 it posted, or, on the
+ * admin, the key roster the admin sealed). [confirmed]: a roster put [new] at the slot [old] held, so
+ * [new] carries [old]'s link, tag flag, first-roster mark and introduction-offer alias.
+ */
+internal class GroupV2KeyLink(val old: ByteArray, val new: ByteArray, var confirmed: Boolean)
+
+/**
+ * Contract revision 7, admin: a key-renewal request to the member holding [pub], asked through
+ * contact [contactId]. [newPub]: the key that contact answered with; [doneAt]: when a roster with it
+ * was installed (0 = not yet; [pub] is then still the member's key); [conflict]: that contact
+ * answered with two different keys within the request's life — nothing more is committed for it.
+ */
+internal class GroupV2KeyReq(
+    val pub: ByteArray,
+    val contactId: String,
+    var askedAt: Long,
+    var lastSentAt: Long,
+    var newPub: ByteArray?,
+    var doneAt: Long,
+    var conflict: Boolean,
+) {
+    /** The member's key now: the new one once it is installed. */
+    val currentPub: ByteArray get() = if (doneAt != 0L) newPub ?: pub else pub
+}
+
+/**
  * The whole coupled state of one group (one `grp_v2s:` value). Mutable: the manager edits a
  * loaded copy and commits it with ONE [GroupV2Store.putGroup]; on a failed commit the manager
  * discards its copy and reloads.
@@ -328,12 +360,34 @@ internal class GroupV2State(
      * took in this group (it carries the current contacts). Format 5; format 4 reads false.
      */
     var tagsOwed: Boolean = false,
+    /**
+     * Contract revision 7, member: the next member key, made on the admin's first `g2rk` and kept
+     * until a roster names it at the own slot (then it becomes [ownPriv] / [ownPub] in the same commit
+     * as that roster). One per group, never replaced, never expired. Format 6.
+     */
+    var pending: GroupV2NextKey? = null,
+    /** Contract revision 7, member: when this phone last took a renewed key into use (0 = never). */
+    var promotedAt: Long = 0L,
+    /** Contract revision 7, member: own keys a renewal replaced, kept while a held version lists them (their blobs still open). */
+    var retired: MutableList<GroupV2NextKey> = ArrayList(),
+    /** Contract revision 7: announced key successions (kind 6, or the admin's own key roster); see [GroupV2KeyLink]. */
+    var keyLinks: MutableList<GroupV2KeyLink> = ArrayList(),
+    /** Contract revision 7, admin: one key-renewal request per member asked. */
+    var keyReqs: MutableList<GroupV2KeyReq> = ArrayList(),
+    /** Contract revision 7, admin: when the last automatic key rosters were installed (last 48 h, at most 8). */
+    var keyRosterAt: MutableList<Long> = ArrayList(),
 ) {
     val isAdmin: Boolean get() = adminCap != null || adminCapNew != null
+
+    /** True when a revision-7 field is in use (the record is then written as format 6). */
+    val usesKeyRenewal: Boolean get() =
+        pending != null || promotedAt != 0L || retired.isNotEmpty() || keyLinks.isNotEmpty() || keyReqs.isNotEmpty() || keyRosterAt.isNotEmpty()
 
     fun wipe() {
         ownPriv.secureWipe()
         chains.secureWipe()
+        pending?.priv?.secureWipe()
+        for (r in retired) r.priv.secureWipe()
     }
 
     companion object {
@@ -401,6 +455,16 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
          */
         const val STATE_FMT = 5
         private const val STATE_FMT_V4 = 4
+        /**
+         * Contract revision 7 (2026-12-03, member-key renewal): format 5 plus the renewal fields after
+         * `tagsOwed`. Written ONLY while one of them is in use ([GroupV2State.usesKeyRenewal]); every
+         * other record stays format 5, so an app without revision 7 still reads it. 4 and 5 still read.
+         */
+        const val STATE_FMT_V6 = 6
+        const val MAX_RETIRED = 4
+        const val MAX_KEY_LINKS = 64
+        const val MAX_KEY_REQS = 64
+        const val MAX_KEY_ROSTER_AT = 8
         const val MAX_DEPARTED = 64
         const val MAX_HEARD = 128
         const val MAX_FIRST_MEMBERS = 64
@@ -495,7 +559,8 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
 
         fun encodeState(s: GroupV2State): String {
             val w = W()
-            w.bytes(MAGIC_STATE); w.u8(STATE_FMT)
+            val v6 = s.usesKeyRenewal
+            w.bytes(MAGIC_STATE); w.u8(if (v6) STATE_FMT_V6 else STATE_FMT)
             w.str(s.groupId)
             w.u8(s.status.code)
             w.u8(s.ownSlot)
@@ -551,6 +616,25 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             w.pubs(s.introsDue, MAX_INTROS_DUE)
             w.u8(if (s.everJoined) 1 else 0)
             w.u8(if (s.tagsOwed) 1 else 0)
+            if (v6) {
+                val p = s.pending
+                if (p == null) w.u8(0) else { w.u8(1); w.bytes(p.priv); w.bytes(p.pub); w.u64(p.announcedAt.coerceAtLeast(0)) }
+                w.u64(s.promotedAt.coerceAtLeast(0))
+                val ret = s.retired.takeLast(MAX_RETIRED)
+                w.u8(ret.size); for (r in ret) { w.bytes(r.priv); w.bytes(r.pub) }
+                val kl = s.keyLinks.takeLast(MAX_KEY_LINKS)
+                w.u8(kl.size); for (l in kl) { w.bytes(l.old); w.bytes(l.new); w.u8(if (l.confirmed) 1 else 0) }
+                val kr = s.keyReqs.takeLast(MAX_KEY_REQS)
+                w.u8(kr.size)
+                for (q in kr) {
+                    w.bytes(q.pub); w.str(q.contactId); w.u64(q.askedAt.coerceAtLeast(0)); w.u64(q.lastSentAt.coerceAtLeast(0))
+                    val n = q.newPub
+                    if (n == null) w.u8(0) else { w.u8(1); w.bytes(n) }
+                    w.u64(q.doneAt.coerceAtLeast(0)); w.u8(if (q.conflict) 1 else 0)
+                }
+                val ka = s.keyRosterAt.takeLast(MAX_KEY_ROSTER_AT)
+                w.u8(ka.size); for (t in ka) w.u64(t.coerceAtLeast(0))
+            }
             w.blob(s.chains)
             val bytes = w.toByteArray()
             return try { encodeBase64(bytes) } finally { bytes.secureWipe() }
@@ -566,7 +650,7 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             if (!(r.bytes(4) ?: return null).contentEquals(MAGIC_STATE)) return null
             // Contract revision 5: formats 4 and 5. Older (nickname) formats are not read.
             val fmt = r.u8()
-            if (fmt != STATE_FMT && fmt != STATE_FMT_V4) return null
+            if (fmt != STATE_FMT && fmt != STATE_FMT_V4 && fmt != STATE_FMT_V6) return null
             val gid = r.str() ?: return null
             if (gid != expectedGroupId || !isGroupId(gid)) return null
             val status = GroupV2Status.of(r.u8()) ?: return null
@@ -713,6 +797,59 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             val everJoined = r.u8(); if (everJoined !in 0..1) return null
             val owed = if (fmt >= STATE_FMT) r.u8() else 0
             if (owed !in 0..1) return null
+            var pending: GroupV2NextKey? = null
+            var promotedAt = 0L
+            val retired = ArrayList<GroupV2NextKey>()
+            val keyLinks = ArrayList<GroupV2KeyLink>()
+            val keyReqs = ArrayList<GroupV2KeyReq>()
+            val keyRosterAt = ArrayList<Long>()
+            if (fmt == STATE_FMT_V6) {
+                pending = when (r.u8()) {
+                    0 -> null
+                    1 -> {
+                        val pp = r.bytes(32) ?: return null
+                        val pq = r.bytes(32) ?: return null
+                        val at = r.u64() ?: return null
+                        if (at < 0) return null
+                        GroupV2NextKey(pp, pq, at)
+                    }
+                    else -> return null
+                }
+                promotedAt = r.u64() ?: return null
+                if (promotedAt < 0) return null
+                val rn = r.u8(); if (rn < 0 || rn > MAX_RETIRED) return null
+                repeat(rn) {
+                    val pp = r.bytes(32) ?: return null
+                    val pq = r.bytes(32) ?: return null
+                    retired.add(GroupV2NextKey(pp, pq))
+                }
+                val ln = r.u8(); if (ln < 0 || ln > MAX_KEY_LINKS) return null
+                repeat(ln) {
+                    val o = r.bytes(32) ?: return null
+                    val n = r.bytes(32) ?: return null
+                    val c = r.u8(); if (c !in 0..1) return null
+                    keyLinks.add(GroupV2KeyLink(o, n, c == 1))
+                }
+                val qn = r.u8(); if (qn < 0 || qn > MAX_KEY_REQS) return null
+                repeat(qn) {
+                    val p = r.bytes(32) ?: return null
+                    val cid = r.str() ?: return null
+                    if (!isStorableId(cid)) return null
+                    val asked = r.u64() ?: return null
+                    val sent = r.u64() ?: return null
+                    val np = when (r.u8()) { 0 -> null; 1 -> r.bytes(32) ?: return null; else -> return null }
+                    val done = r.u64() ?: return null
+                    val cf = r.u8(); if (cf !in 0..1) return null
+                    if (asked < 0 || sent < 0 || done < 0 || (done != 0L && np == null)) return null
+                    keyReqs.add(GroupV2KeyReq(p, cid, asked, sent, np, done, cf == 1))
+                }
+                val an = r.u8(); if (an < 0 || an > MAX_KEY_ROSTER_AT) return null
+                repeat(an) {
+                    val t = r.u64() ?: return null
+                    if (t < 0) return null
+                    keyRosterAt.add(t)
+                }
+            }
             val chains = r.blob(MAX_CHAINS_BYTES) ?: return null
             if (r.remaining() != 0) return null
             // The chain state must parse and belong to this phone's slot (or be the empty slot-0
@@ -727,7 +864,7 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
                 members, handoffs, inviter, createdAt, lastRoster, jt, joinStage, invites, pr, posts, lost, links, heal,
                 nr, rb == 1, chains, announced, removals, undelivered, departed,
                 heard, first, tagsDueAt, askDue == 1, lastTagsAt, lastAskAt, introsDue, everJoined == 1,
-                owed == 1,
+                owed == 1, pending, promotedAt, retired, keyLinks, keyReqs, keyRosterAt,
             )
         }
 

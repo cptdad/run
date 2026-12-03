@@ -114,6 +114,13 @@ class X25519Keypair(val privateKey: ByteArray, val publicKey: ByteArray)
 expect fun x25519GenerateKeypair(): X25519Keypair
 
 /**
+ * Ed25519 signature check (RFC 8032): true iff [signature] (64 bytes) is [publicKey]'s (32 bytes)
+ * signature over [message]. VERIFY ONLY: nothing in the app signs. Never throws; any failure,
+ * a malformed key or signature included, is false. One caller: [RelayNotice].
+ */
+expect fun ed25519Verify(publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean
+
+/**
  * X25519 ECDH: the raw 32-byte shared point from our [privateKey] and the
  * peer's [peerPublicKey] (RFC 7748 scalar multiplication, no hashing). MUST be
  * passed through [hkdfSha256] before use as a key — never use it directly.

@@ -34,6 +34,7 @@
     <!-- Oppdateringspåminnelse i appen -->
     <string name="nudge_message">Ny versjon tilgjengelig</string>
     <string name="nudge_later">Senere</string>
+    <string name="relay_notice_title">En melding fra Rún</string>
     <string name="nudge_open_play_store">Åpne Google Play</string>
     <string name="nudge_open_app_store">Åpne App Store</string>
     <string name="nudge_required_title">Oppdatering kreves</string>

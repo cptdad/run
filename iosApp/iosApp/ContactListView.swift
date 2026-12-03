@@ -429,6 +429,41 @@ private struct ReportBugAlert: ViewModifier {
     }
 }
 
+/// Relay notice (the startup info window, RelayNotice.kt in commonMain): the LOWEST-priority
+/// startup dialog, shown by `relayNoticeVisible` below. The body is `Text(verbatim:)` only, so
+/// nothing in the signed text is parsed (no markdown, no localization lookup) or made tappable;
+/// only the button closes it (no scrim tap). The card's ScrollView scrolls a long text.
+/// Android sibling: ContactListScreen.kt (RuneDialog `relay_notice_dialog`).
+private struct RelayNoticeDialog: ViewModifier {
+    let notice: RelayNotice.Notice?
+    let visible: Bool
+    let onClose: () -> Void
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if visible, let notice {
+                RuneDialogOverlay(
+                    title: L10n.relayNoticeTitle,
+                    a11yId: "relay_notice_dialog",
+                    onScrimTap: nil,
+                    actions: [
+                        RuneDialogAction(L10n.commonOk, a11yId: "relay_notice_ok") { onClose() },
+                    ],
+                    accessory: AnyView(
+                        Text(verbatim: notice.text)
+                            .font(.rune(14, relativeTo: .body))
+                            .lineSpacing(6)
+                            .foregroundColor(.runeParchment)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("relay_notice_text")
+                    )
+                )
+            }
+        }
+    }
+}
+
 struct ContactListView: View {
     @EnvironmentObject private var appState: AppState
     // In-app update nudge's store button (StoreInstall.appStoreURL) — same
@@ -767,6 +802,12 @@ struct ContactListView: View {
         // content → connect chrome → contact dialogs → settings presentations →
         // consent prompts → the trailing debug dialog / blocked sheet / scenePhase.
         consentPrompts(settingsPresentations(contactDialogs(connectChrome(listContent))))
+        // Relay notice: the lowest-priority startup dialog (see relayNoticeVisible).
+        .modifier(RelayNoticeDialog(
+            notice: appState.relayNotice,
+            visible: relayNoticeVisible,
+            onClose: { appState.dismissRelayNotice() }
+        ))
         // Debug mode confirm — WITH a title: a title-less RuneDialog flattens
         // its button ids (see ReportBugAlert's container-id note above), and
         // this dialog needs both debug_mode_confirm and debug_mode_cancel
@@ -2302,6 +2343,23 @@ struct ContactListView: View {
     /// The update nudge never stacks on the push prompt (no dialog priority queue).
     private var updateNudgeVisible: Bool {
         appState.showUpdateNudge != nil && !appState.showPushPrompt && !appState.updateRequired
+    }
+
+    /// The relay notice is the LOWEST-priority startup dialog: it waits in AppState until the list is
+    /// revealed and nothing else is up or pending (forced update, push prompt, update nudge, review
+    /// request, referral offer / relay-info event, group invite, any user-opened dialog or sheet).
+    private var relayNoticeVisible: Bool {
+        guard let notice = appState.relayNotice, RelayNotice.shared.isCurrent(notice: notice) else { return false }
+        return appState.contactsReady && listRevealed && menuContact == nil && !appState.reviewRequestedThisSession
+            && !appState.updateRequired && !appState.showPushPrompt && appState.showUpdateNudge == nil
+            && !appState.requestReviewFlow
+            && pendingOffer == nil && pendingGroupInvite == nil && appState.referralRelayEvents.isEmpty
+            && !showDebugModeDialog && !showDeleteAlert && !showResetRelayConfirm && !showResetRelayResult
+            && !showIntroduceError && !showBlockConfirm && !showPostBlockReport && !showBlockGroupWarning
+            && !showReportConfirm && !showLeaveGroupAlert && !showReportBug && !showReportBugThanks
+            && !showSettingsSheet && !showAbout && !showAboutInfo && !showSupport && !showBlockedContacts
+            && !showPushSettings && !showProtectionLevel && !showExtProxySettings && !showLanguagePicker
+            && !showMoveToNewDevice && !showTermsContact && !showPairAgainGuide && !showEditMnemonic
     }
 
     /// A referral OFFER consent gate (and the debug-mode dialog) always win over

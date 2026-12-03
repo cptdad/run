@@ -1,0 +1,4 @@
+• I grupper laget med versjon 2.0 eller nyere kan administratorer bytte nøkler for medlemmer blant kontaktene sine, noe som begrenser hva en tidligere kopi av et slikt medlems telefon kan lese. Administratorens app ber også om det hver uke. Medlemmene trenger denne versjonen.
+• En ulest prikk på grupper uten noe nytt å lese er rettet.
+• En gruppeinvitasjon som kommer samtidig med en annen, forsvinner ikke lenger.
+• Rún kan vise en signert melding fra dem som lager appen, én gang per melding.

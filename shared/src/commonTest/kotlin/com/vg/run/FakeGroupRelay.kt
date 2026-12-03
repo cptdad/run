@@ -29,6 +29,7 @@ internal class FakeReq(val method: String, val path: String, val query: String, 
         when {
             p.isEmpty() -> "$method /"
             p[0] == "ack" -> "POST ack"
+            p[0] == "peek" -> "POST batch peek"
             p[0] == "inbox" && p.size == 2 && method == "GET" -> "GET lease"
             p[0] == "inbox" && p.size == 3 && p[2] == "peek" -> "GET peek"
             p[0] == "inbox" && method == "DELETE" -> "DELETE inbox"
@@ -50,7 +51,8 @@ internal class FakeGroupRelay : RelayHttp {
         val CAP_RE = Regex("^[A-Za-z0-9_-]{43}$")
     }
 
-    class Blob(var data: ByteArray, val id: String, var token: String? = null, var leaseUntil: Long = 0, val expiresAt: Long = Long.MAX_VALUE) {
+    /** [quiet]: posted with `X-No-Push: 1` (RELAY_SPEC 3.2; counted out of a peek's `"loud"`). */
+    class Blob(var data: ByteArray, val id: String, var token: String? = null, var leaseUntil: Long = 0, val expiresAt: Long = Long.MAX_VALUE, val quiet: Boolean = false) {
         fun visible(now: Long) = token == null || leaseUntil <= now
     }
     class Inbox(val id: String, var readCap: String) { val blobs = ArrayList<Blob>() }
@@ -91,6 +93,25 @@ internal class FakeGroupRelay : RelayHttp {
     var ackAnswer: (List<String>) -> String = { r -> "{\"v\":1,\"results\":[" + r.joinToString(",") + "]}" }
     /** Test seam: rewrites the lease token in a leased retrieve's answer (the relay keeps the real one, so the blobs stay leased). */
     var leaseAnswerToken: (String) -> String = { it }
+    /**
+     * RELAY_SPEC 3.5 / 3.6 `"loud"`: null = an older relay (no such field in a peek answer, the
+     * default, so every older test pins the behaviour without it). Otherwise it is given
+     * (pending, loud) and returns the raw JSON value text written after `"loud":` (a test can
+     * answer a malformed value), or null to leave the field out of that answer.
+     */
+    var peekLoud: ((pending: Int, loud: Int) -> String?)? = null
+    /** RELAY_SPEC 3.6: answer `POST /peek` (the batch route; [RouterRelay] forwards it here only when set). */
+    var batchPeek = false
+
+    /** The ordinary loud field of a current relay. */
+    fun loudOn() { peekLoud = { _, l -> l.toString() } }
+
+    private fun peekItem(box: Inbox): String {
+        val vis = box.blobs.filter { it.visible(clock()) }
+        val n = vis.size
+        val loud = peekLoud?.invoke(n, vis.count { !it.quiet })
+        return "\"pending\":$n" + (if (loud != null) ",\"loud\":$loud" else "")
+    }
     /** GET roster for these groups answers this (version, blob) instead of the stored one. */
     val serveRoster = HashMap<String, Pair<Int, ByteArray>>()
     /** GET roster for these groups fails at the transport. */
@@ -144,7 +165,7 @@ internal class FakeGroupRelay : RelayHttp {
 
     fun duplicateInbox(id: String) {
         val b = inboxes[id] ?: return
-        val dup = b.blobs.map { Blob(it.data.copyOf(), b64url(16).take(22)) }
+        val dup = b.blobs.map { Blob(it.data.copyOf(), b64url(16).take(22), quiet = it.quiet) }
         b.blobs.addAll(dup)
     }
 
@@ -230,6 +251,7 @@ internal class FakeGroupRelay : RelayHttp {
         val p = r.path.split('/').filter { it.isNotEmpty() }
         if (p.isNotEmpty() && p[0] == "inbox") return inbox(r, p)
         if (p.size == 1 && p[0] == "ack" && r.method == "POST") return ack(r)
+        if (p.size == 1 && p[0] == "peek" && r.method == "POST" && batchPeek) return batchPeekAnswer(r)
         if (p.isNotEmpty() && p[0] == "group") {
             if (groupsUnavailable) return json(503, "{\"error\":\"groups unavailable\"}")
             if (groupRoutesDown) return reject()
@@ -254,7 +276,7 @@ internal class FakeGroupRelay : RelayHttp {
                         vis.joinToString(",") { "\"" + it.id + "\"" } + "],\"token\":\"" + leaseAnswerToken(tok) + "\"}")
                 }
             }
-            p.size == 3 && p[2] == "peek" && r.method == "GET" -> json(200, "{\"pending\":${box.blobs.count { it.visible(clock()) }}}")
+            p.size == 3 && p[2] == "peek" && r.method == "GET" -> json(200, "{${peekItem(box)}}")
             p.size == 2 && r.method == "DELETE" -> { inboxes.remove(box.id); onInboxDeleted(box.id); dropEmptyGroups(); HttpResult(204, "", true) }
             // Ordinary read-capability rotation (RELAY_SPEC): the old capability stops at once.
             p.size == 3 && p[2] == "read-capability" && r.method == "PUT" -> {
@@ -263,6 +285,20 @@ internal class FakeGroupRelay : RelayHttp {
             }
             else -> reject()
         }
+    }
+
+    /** RELAY_SPEC 3.6: one result per item in request order; an inbox this fake does not hold (or a wrong cap) is `status: 404`. */
+    private fun batchPeekAnswer(r: FakeReq): HttpResult {
+        val item = Regex("\\{\"id\":\"([^\"]+)\",\"rc\":\"([^\"]+)\"\\}")
+        val results = item.findAll(r.body.decodeToString()).map { m ->
+            val (id, rc) = m.destructured
+            val box = inboxes[id]
+            if (box == null || box.readCap != rc) "{\"id\":\"$id\",\"status\":404}" else {
+                box.blobs.removeAll { it.expiresAt <= clock() }
+                "{\"id\":\"$id\",${peekItem(box)}}"
+            }
+        }.toList()
+        return json(200, "{\"v\":1,\"results\":[" + results.joinToString(",") + "]}")
     }
 
     private fun ack(r: FakeReq): HttpResult {
@@ -499,7 +535,7 @@ internal class FakeGroupRelay : RelayHttp {
                     val box = inboxes[s.inboxId]
                     if (box == null) { skipped++; return@forEachIndexed }
                     if (box.blobs.size >= inboxMaxBlobs) { skipped++; return@forEachIndexed }
-                    box.blobs.add(Blob(r.body.copyOf(), b64url(16).take(22), expiresAt = clock() + lifetime))
+                    box.blobs.add(Blob(r.body.copyOf(), b64url(16).take(22), expiresAt = clock() + lifetime, quiet = h["x-no-push"] == "1"))
                     delivered++
                 }
                 postsApplied++

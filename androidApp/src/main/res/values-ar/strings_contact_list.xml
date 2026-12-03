@@ -39,6 +39,7 @@
     <!-- In-app update nudge -->
     <string name="nudge_message">يتوفر إصدار جديد</string>
     <string name="nudge_later">لاحقًا</string>
+    <string name="relay_notice_title">رسالة من Rún</string>
     <string name="nudge_open_play_store">فتح Google Play</string>
     <string name="nudge_open_app_store">فتح App Store</string>
     <string name="nudge_required_title">يلزم التحديث</string>

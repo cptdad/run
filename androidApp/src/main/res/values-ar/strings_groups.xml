@@ -46,6 +46,17 @@
     <string name="group_info_no_verified_pairing">لا يوجد اقتران موثَّق مع هذا العضو بعد</string>
     <string name="group_info_admin_badge">مشرف</string>
     <string name="group_info_invited">دعوة معلّقة، بانتظار الانضمام</string>
+    <string name="group_keys_title">المفاتيح</string>
+    <string name="group_keys_explain">يطلب التجديد من تطبيق كل عضو مفتاحًا جديدًا. وبعدها لن تستطيع أي نسخة من هاتف عضو أُخذت قبل ذلك قراءة الرسائل الجديدة في هذه المجموعة.</string>
+    <string name="group_keys_renew">تجديد المفاتيح</string>
+    <string name="group_keys_asked">تم الطلب. يتجدّد مفتاح العضو في المرة التالية التي يكون فيها تطبيقه مفتوحًا.</string>
+    <string name="group_keys_nobody">لا يمكن الطلب من أي عضو: لا أحد منهم من جهات اتصالك.</string>
+    <string name="group_keys_failed">تعذّر الطلب الآن. حاول مجددًا.</string>
+    <string name="group_keys_admin_note">هذا لا يجدّد مفتاحك أنت بصفتك المشرف. لتجديده، انقل دور المشرف إلى عضو آخر، ليتمكن بعدها من تجديد مفتاحك.</string>
+    <string name="group_key_renewed">تم تجديد المفتاح في %1$s</string>
+    <string name="group_key_waiting">بانتظار تطبيق هذا العضو</string>
+    <string name="group_key_cannot">لا يمكن الطلب منه: ليس من جهات اتصالك</string>
+    <string name="group_key_conflict">وصل من هذا العضو مفتاحان مختلفان. أزِله من المجموعة ثم ادعُه من جديد.</string>
     <string name="group_info_withdraw_confirm_title">سحب الدعوة الموجّهة إلى %1$s؟</string>
     <string name="group_info_withdraw_confirm_body">لن يتمكن من الانضمام بها بعد الآن. يمكنك دعوته من جديد لاحقًا.</string>
     <string name="group_info_withdraw_confirm_action">سحب الدعوة</string>

@@ -155,9 +155,12 @@ data class GroupV2Inbox(
  *    this phone is out of the group (removed, needs a new invite) and blobs wait that need a roster
  *    it can no longer fetch: they are never shown, so they are never unread;
  *  * [active] — the group's status was ACTIVE when this was counted;
- *  * [inboxId] — the delivery inbox this was counted on (a re-accepted group has a new one).
+ *  * [inboxId] — the delivery inbox this was counted on (a re-accepted group has a new one);
+ *  * [taken] — how many served blobs this look acknowledged (tags / asks / next keys and blobs that
+ *    can only be dropped), so `queued + taken` is what the relay served it. Lets the unread dot tell
+ *    a blob that arrived after the peek from one the peek already counted (GroupManager's loud rule).
  */
-class GroupV2Left(val queued: Int, val showable: Int, val active: Boolean, val inboxId: String? = null)
+class GroupV2Left(val queued: Int, val showable: Int, val active: Boolean, val inboxId: String? = null, val taken: Int = 0)
 
 /**
  * One member as the screens show it (contract 6.2), drawn when asked for:
@@ -185,6 +188,25 @@ data class GroupV2GroupStatus(
     /** Admin only: names (drawn like [GroupV2MemberInfo.name]) of members dropped because the relay lost their slot; they need a new invite. */
     val needNewInvite: List<String>,
 )
+
+/**
+ * Contract revision 7, admin view of one member's key renewal:
+ *  * NONE — never asked (or the last request lapsed unanswered);
+ *  * WAITING — asked, the new key is not in a roster yet ([GroupV2MemberKeyStatus.sinceMs] = when asked);
+ *  * RENEWED — a roster carries the member's new key ([GroupV2MemberKeyStatus.sinceMs] = when installed);
+ *  * CANNOT — no contact of this phone is linked to the member: there is nobody to ask;
+ *  * CONFLICT — the member's contact answered with two different keys (a copy of that phone answers
+ *    too): nothing more is committed for it; the way out is remove and invite again.
+ */
+enum class GroupV2KeyRenewalState { NONE, WAITING, RENEWED, CANNOT, CONFLICT }
+
+data class GroupV2MemberKeyStatus(val slot: Int, val memberId: String, val state: GroupV2KeyRenewalState, val sinceMs: Long)
+
+/**
+ * Admin only ([GroupV2Manager.keyRenewalStatus]): one entry per other member. [adminKeyNotCovered] is
+ * always true: the admin's own member key is not renewed by this (contract section 8, known limits).
+ */
+data class GroupV2KeyRenewalStatus(val members: List<GroupV2MemberKeyStatus>, val adminKeyNotCovered: Boolean = true)
 
 /** A screen drain: [result] is shown first, then [commit] persists and acknowledges; [abandon] releases. */
 class GroupV2PendingDrain internal constructor(
@@ -242,6 +264,22 @@ internal class GroupV2Manager(
         const val KIND_INVITE = "g2inv"
         const val KIND_JOIN = "g2join"
         const val KIND_DECLINE = "g2dec"
+        /** Contract revision 7: admin → member, "renew your member key" (`{"v":"1"}`). */
+        const val KIND_RENEW_KEY = "g2rk"
+        /** Contract revision 7: member → admin, the next member key (`{"v":"1","slot":"n","pk":"…"}`). */
+        const val KIND_NEW_KEY = "g2key"
+        /** Contract revision 7: an unanswered key-renewal request lapses after this. */
+        const val KEY_REQ_LIFE_MS = 7L * 24 * 60 * 60 * 1000
+        /** Contract revision 7: a member makes no new pending key within this of taking one into use. */
+        const val KEY_PROMOTION_REST_MS = 24L * 60 * 60 * 1000
+        /** Contract revision 7: the kind-6 announcement of the same pending key goes again at most this often. */
+        const val KEY_ANNOUNCE_REPEAT_MS = 60L * 60 * 1000
+        /** Contract revision 7: the sweep commits at most one key roster per this, and [KEY_ROSTERS_PER_WINDOW] per [KEY_ROSTER_WINDOW_MS]. */
+        const val KEY_ROSTER_GAP_MS = 60L * 60 * 1000
+        const val KEY_ROSTER_WINDOW_MS = 48L * 60 * 60 * 1000
+        const val KEY_ROSTERS_PER_WINDOW = 8
+        /** Unconfirmed successions kept per old key (a copy of a phone may announce a second one). */
+        private const val MAX_LINKS_PER_OLD = 2
         private const val TRANSPORT_ATTEMPTS = 3
         private const val SEND_ROUNDS = 3
         private const val RECONCILE_ROUNDS = 6
@@ -337,9 +375,21 @@ internal class GroupV2Manager(
     /** A conversation event before its name is drawn (contract 6.2: at hand-out time, never stored). */
     private class RawEvent(val kind: GroupV2EventKind, val pub: ByteArray?, val slot: Int, val link: String?, val ts: Long, val self: Boolean = false)
 
+    /**
+     * Contract revision 7, RAM: a same-slot key replacement ([old] → [new]) whose kind-6 announcement
+     * has not been read. Its MEMBER_GONE / MEMBER_JOINED wait until a completed drain did not bring the
+     * announcement ([ripe]: it was already held when that drain began), and are dropped if one did.
+     */
+    private class HeldSwap(val old: ByteArray, val new: ByteArray, val oldSlot: Int, val newSlot: Int, val oldLink: String?, val ts: Long) {
+        var ripe = false
+    }
+
     private class Ctx(var st: GroupV2State, var chains: GroupV2ChainState, val gidBytes: ByteArray) {
         private var pairs: GroupV2PairKeyCache? = null
+        /** Pair-key caches of retired own keys (contract revision 7), by own public key. */
+        private val oldPairs = HashMap<String, GroupV2PairKeyCache>()
         val events = ArrayList<RawEvent>()
+        val heldSwaps = ArrayList<HeldSwap>()
         /** Set when this copy was discarded (failed commit, scrub): it must never be written again. */
         var dead = false
         var lastGoneSlot = -1
@@ -367,7 +417,24 @@ internal class GroupV2Manager(
             return GroupV2PairKeyCache(gidBytes, st.ownPriv, st.ownPub).also { pairs = it }
         }
 
-        fun dropPairs() { pairs?.wipe(); pairs = null }
+        /** The cache for own key [own]: the current one, or a retired one still held (null = not held). */
+        fun pairCacheFor(own: ByteArray): GroupV2PairKeyCache? {
+            if (own.contentEquals(st.ownPub)) return pairCache()
+            val id = encodeBase64Url(own)
+            oldPairs[id]?.let { return it }
+            val r = st.retired.firstOrNull { it.pub.contentEquals(own) } ?: return null
+            return GroupV2PairKeyCache(gidBytes, r.priv, r.pub).also { oldPairs[id] = it }
+        }
+
+        /** What [GroupV2Crypto.openMessage] takes: the own key of a blob's version picks the cache. */
+        val keysFor: (ByteArray) -> GroupV2PairKeyCache? = { pairCacheFor(it) }
+
+        fun dropPairs() {
+            pairs?.wipe(); pairs = null
+            val all = oldPairs.values.toList()
+            oldPairs.clear()
+            for (c in all) c.wipe()
+        }
 
         fun wipe() { dead = true; dropPairs(); chains.wipe(); st.wipe() }
     }
@@ -606,6 +673,11 @@ internal class GroupV2Manager(
         val links: List<GroupV2ContactLink>,
         /** Admin: the contacts invited and in no roster yet, oldest invite first ([invitedContacts]). */
         val invited: List<String>,
+        /** Contract revision 7: confirmed key successions (old → new), for the offer-alias lineage. */
+        val lineage: List<GroupV2KeyLink> = emptyList(),
+        /** Contract revision 7, admin: the key-renewal requests (copies). */
+        val keyReqs: List<GroupV2KeyReq> = emptyList(),
+        val isAdmin: Boolean = false,
     )
 
     /** Under [mapLock]. [viewGen] moves on every change, so a slow read never publishes over a newer view. */
@@ -631,7 +703,15 @@ internal class GroupV2Manager(
         links = st.contacts.map { GroupV2ContactLink(it.pub.copyOf(), it.contactId) },
         invited = if (!st.isAdmin) emptyList()
             else st.invites.filter { it.stage <= GroupV2InviteRec.STAGE_REPORTED }.sortedBy { it.createdAt }.map { it.contactId },
+        lineage = confirmedLinks(st),
+        keyReqs = if (!st.isAdmin) emptyList() else st.keyReqs.map {
+            GroupV2KeyReq(it.pub.copyOf(), it.contactId, it.askedAt, it.lastSentAt, it.newPub?.copyOf(), it.doneAt, it.conflict)
+        },
+        isAdmin = st.isAdmin,
     )
+
+    private fun confirmedLinks(st: GroupV2State): List<GroupV2KeyLink> =
+        st.keyLinks.filter { it.confirmed }.map { GroupV2KeyLink(it.old.copyOf(), it.new.copyOf(), true) }
 
     // ---------------------------------------------------------------- names (6.2)
 
@@ -645,6 +725,29 @@ internal class GroupV2Manager(
         introductions?.offerAlias(gid, pub)?.let { sanitizeGroupV2Display(it) }?.takeIf { it.isNotBlank() }
     } catch (_: Exception) { null }
 
+    /**
+     * Contract revision 7: [offerAliasOf] for [pub], else for the keys it succeeded (confirmed
+     * successions, newest first, at most 8 steps back): an offer names the key the
+     * member had when the admin introduced it.
+     */
+    private fun offerAliasWithLineage(gid: String, pub: ByteArray, lineage: List<GroupV2KeyLink>): String? {
+        offerAliasOf(gid, pub)?.let { return it }
+        var cur = pub
+        for (step in 0 until 8) {
+            val prev = lineage.lastOrNull { it.new.contentEquals(cur) }?.old ?: return null
+            offerAliasOf(gid, prev)?.let { return it }
+            cur = prev
+        }
+        return null
+    }
+
+    /** Contract revision 7: the newest key that confirmed successions lead to from [pub] ([pub] itself when none). */
+    private fun latestKey(pub: ByteArray, lineage: List<GroupV2KeyLink>): ByteArray {
+        var cur = pub
+        for (step in 0 until 8) cur = lineage.lastOrNull { it.old.contentEquals(cur) }?.new ?: return cur
+        return cur
+    }
+
     /** "Member N", N = slot + 1 ([MEMBER_UNNAMED_KEY]). */
     private fun unnamed(slot: Int): String = platformString(MEMBER_UNNAMED_KEY, slot.coerceAtLeast(0) + 1)
 
@@ -655,9 +758,9 @@ internal class GroupV2Manager(
      * Contract 6.2, drawn now: the linked contact's current name (while it exists), else the alias
      * of a group introduction offer for [pub], else "Member N".
      */
-    private fun drawName(gid: String, pub: ByteArray?, slot: Int, link: String?): Drawn {
+    private fun drawName(gid: String, pub: ByteArray?, slot: Int, link: String?, lineage: List<GroupV2KeyLink> = emptyList()): Drawn {
         val alias = existingAlias(link)?.let { sanitizeGroupV2Display(it) }?.takeIf { it.isNotBlank() }
-        val offer = if (pub != null) offerAliasOf(gid, pub) else null
+        val offer = if (pub != null) offerAliasWithLineage(gid, pub, lineage) else null
         return Drawn(alias ?: offer ?: unnamed(slot), if (alias != null) link else null, offer)
     }
 
@@ -751,11 +854,11 @@ internal class GroupV2Manager(
     }
 
     /** Draws the names of [raw] events now (contract 6.2). */
-    private fun handOut(gid: String, raw: List<RawEvent>): List<GroupV2Event> = raw.map { e ->
+    private fun handOut(gid: String, raw: List<RawEvent>, lineage: List<GroupV2KeyLink> = emptyList()): List<GroupV2Event> = raw.map { e ->
         if (e.kind == GroupV2EventKind.SEND_NOT_DELIVERED || e.pub == null) GroupV2Event(gid, e.kind, "", null, e.ts)
         else if (e.self) GroupV2Event(gid, e.kind, platformString(MEMBER_SELF_KEY), null, e.ts, groupV2MemberId(e.pub), isSelf = true)
         else {
-            val d = drawName(gid, e.pub, e.slot, e.link)
+            val d = drawName(gid, e.pub, e.slot, e.link, lineage)
             GroupV2Event(gid, e.kind, d.name, d.contactId, e.ts, groupV2MemberId(e.pub))
         }
     }
@@ -764,7 +867,57 @@ internal class GroupV2Manager(
     private fun pruneDeparted(ctx: Ctx): Boolean {
         val st = ctx.st
         val a = st.departed.removeAll { d -> st.members.any { it.pub.contentEquals(d.pub) } || !ctx.chains.holdsPub(d.pub) }
-        return pruneMemberState(st) || a
+        val b = pruneKeyState(ctx)
+        return pruneMemberState(st) || a || b
+    }
+
+    /**
+     * Contract revision 7: a retired own key is erased once no held version lists it (its blobs are
+     * all past the kept window); an unconfirmed succession goes with its old key; a confirmed one
+     * once neither key can be named; a request once its member is gone (admin), all of them on a
+     * phone that is not the admin. True when it changed.
+     */
+    private fun pruneKeyState(ctx: Ctx): Boolean {
+        val st = ctx.st
+        var changed = false
+        val gone = st.retired.filter { !ctx.chains.holdsPub(it.pub) }
+        if (gone.isNotEmpty()) {
+            // The caches hold the private key by reference: dropped before it is wiped.
+            ctx.dropPairs()
+            st.retired.removeAll { r -> gone.any { it === r } }
+            for (r in gone) r.priv.secureWipe()
+            changed = true
+        }
+        fun named(p: ByteArray) = st.members.any { it.pub.contentEquals(p) } || st.departed.any { it.pub.contentEquals(p) } ||
+            st.lost.any { it.pub.contentEquals(p) }
+        if (st.keyLinks.removeAll { l ->
+                if (l.confirmed) !named(l.new) && !named(l.old)
+                else !named(l.old) && !ctx.chains.holdsPub(l.old)
+            }) changed = true
+        if (!st.isAdmin) {
+            if (st.keyReqs.isNotEmpty() || st.keyRosterAt.isNotEmpty()) { st.keyReqs.clear(); st.keyRosterAt.clear(); changed = true }
+        } else {
+            val t = now()
+            // A time ahead of the clock (it was set back) is brought back to now.
+            for (q in st.keyReqs) {
+                if (q.askedAt > t) { q.askedAt = t; changed = true }
+                if (q.lastSentAt > t) { q.lastSentAt = t; changed = true }
+            }
+            // Only an UNANSWERED request lapses: a received, usable key stays until a roster carries it
+            // (or its member is gone, removed, or a hand-off cleared the requests).
+            if (st.keyReqs.removeAll { q ->
+                    st.members.none { it.pub.contentEquals(q.currentPub) } ||
+                        (q.doneAt == 0L && !q.conflict && q.newPub == null && t - q.askedAt >= KEY_REQ_LIFE_MS)
+                }) changed = true
+            if (st.keyRosterAt.removeAll { t - it >= KEY_ROSTER_WINDOW_MS || it > t + KEY_ROSTER_WINDOW_MS }) changed = true
+        }
+        return changed
+    }
+
+    /** Contract revision 7: [a] and [b] are keys of one member (confirmed successions lead both to the same key). */
+    private fun sameLineage(st: GroupV2State, a: ByteArray, b: ByteArray): Boolean {
+        if (st.keyLinks.none { it.confirmed }) return false
+        return latestKey(a, st.keyLinks.filter { it.confirmed }).contentEquals(latestKey(b, st.keyLinks.filter { it.confirmed }))
     }
 
     /**
@@ -793,7 +946,8 @@ internal class GroupV2Manager(
         if (pub.contentEquals(st.ownPub) || !GroupV2Store.isStorableId(contactId)) return false
         val existing = st.contacts.firstOrNull { it.pub.contentEquals(pub) }
         if (existing != null && existing.contactId == contactId) return false
-        st.contacts.removeAll { it.contactId == contactId }
+        // Contract revision 7: a renewed member's old and new keys are one person; neither link is dropped for the other.
+        st.contacts.removeAll { it.contactId == contactId && !sameLineage(st, it.pub, pub) }
         st.contacts.removeAll { it.pub.contentEquals(pub) }
         if (st.contacts.size >= GroupV2Store.MAX_CONTACT_LINKS) pruneMemberState(st)
         if (st.contacts.size >= GroupV2Store.MAX_CONTACT_LINKS) return false
@@ -1134,7 +1288,7 @@ internal class GroupV2Manager(
 
     /** Routes one received pairwise control. True when [kind] is a v2 kind (handled or dropped); false = not ours. */
     fun onControl(contactId: String, groupId: String, kind: String, bodyJson: String): Boolean {
-        if (kind != KIND_INVITE && kind != KIND_JOIN && kind != KIND_DECLINE) return false
+        if (kind != KIND_INVITE && kind != KIND_JOIN && kind != KIND_DECLINE && kind != KIND_RENEW_KEY && kind != KIND_NEW_KEY) return false
         if (!GroupV2Store.isGroupId(groupId) || !GroupV2Store.isStorableId(contactId)) return true
         val m = GroupV2Json.parseObject(bodyJson, MAX_CONTROL_BODY) ?: return true
         if (m.values.any { it !is String }) return true
@@ -1147,6 +1301,8 @@ internal class GroupV2Manager(
                 KIND_INVITE -> onInvite(contactId, groupId, f)
                 KIND_JOIN -> onJoin(contactId, groupId, f)
                 KIND_DECLINE -> onDecline(contactId, groupId, f)
+                KIND_RENEW_KEY -> onRenewKey(contactId, groupId)
+                KIND_NEW_KEY -> onNewKey(contactId, groupId, f)
             }
         }
         return true
@@ -1236,6 +1392,8 @@ internal class GroupV2Manager(
             if (inv.stage != GroupV2InviteRec.STAGE_REPORTED) {
                 if (st.members.any { it.pub.contentEquals(pk) } || st.ownPub.contentEquals(pk)) return@withGroup
                 if (st.invites.any { it !== inv && it.pub?.contentEquals(pk) == true }) return@withGroup
+                // Contract revision 7: nor a member's received next key, nor a key a held version lists.
+                if (st.keyReqs.any { it.newPub?.contentEquals(pk) == true } || ctx.chains.holdsPub(pk)) return@withGroup
                 if (GroupV2Crypto.derivePairKeys(ctx.gidBytes, st.ownPriv, st.ownPub, pk)?.also { it.wipe() } == null) return@withGroup
                 inv.pub = pk; inv.stage = GroupV2InviteRec.STAGE_REPORTED
                 if (!commit(ctx, ep)) return@withGroup
@@ -1257,6 +1415,334 @@ internal class GroupV2Manager(
             if (!commit(ctx, ep)) return@withGroup
             processInvites(ctx, ep)
         }
+    }
+
+    // ================================================================ member-key renewal (contract revision 7)
+
+    /**
+     * Member: the admin asks for a new member key (`g2rk`). Taken only from the contact linked to the
+     * pinned admin key, in an ACTIVE group this phone does not administer. Order (section 8): the
+     * pending key is committed, then its kind-6 announcement is posted under the CURRENT key, and only
+     * once the relay took that post does the `g2key` go to the admin. The pending key is never
+     * replaced or expired; a repeat request gets the same key again. Within
+     * [KEY_PROMOTION_REST_MS] of taking a renewed key into use no new one is made (no answer).
+     */
+    private fun onRenewKey(contactId: String, groupId: String) {
+        withGroup(groupId, Unit) { ctx, ep ->
+            val st = ctx.st
+            if (st.status != GroupV2Status.ACTIVE || st.version == 0 || st.isAdmin || st.adminSlot == st.ownSlot) return@withGroup
+            if (contactFor(st, st.adminPin) != contactId) return@withGroup
+            answerRenewLocked(ctx, ep, contactId)
+        }
+    }
+
+    private fun answerRenewLocked(ctx: Ctx, ep: Long, adminContact: String) {
+        if (ctx.st.pending == null) {
+            val t = now()
+            // A promotion time ahead of the clock (the clock was set back) rests 24 hours from NOW at
+            // most: it is brought back to now, durably, so it can never hold renewal off for good.
+            if (ctx.st.promotedAt > t) { ctx.st.promotedAt = t; commit(ctx, ep) }
+            val last = ctx.st.promotedAt
+            if (last != 0L && t - last < KEY_PROMOTION_REST_MS) { onDiag("key renewal resting"); return }
+            val kp = x25519GenerateKeypair()
+            ctx.st.pending = GroupV2NextKey(kp.privateKey, kp.publicKey)
+            if (!commit(ctx, ep)) return
+            checkpoint("rekey.pending")
+        }
+        val p = ctx.st.pending ?: return
+        val t = now()
+        if (p.announcedAt == 0L || t < p.announcedAt || t - p.announcedAt >= KEY_ANNOUNCE_REPEAT_MS) {
+            if (!postSilentLocked(ctx, ep, GroupV2Wire.KIND_NEXT_KEY, p.pub.copyOf())) { onDiag("key announcement not posted"); return }
+            if (ctx.dead) return
+            // A 409 inside the post may have advanced to a roster that already names the key.
+            val q = ctx.st.pending ?: return
+            q.announcedAt = t
+            if (!commit(ctx, ep)) return
+            checkpoint("rekey.announced")
+        }
+        val q = ctx.st.pending ?: return
+        if (q.announcedAt == 0L) return
+        val st = ctx.st
+        // Proof of possession (8.1): only the holder of the new private key can make it, so no other
+        // member can claim this key (read from the kind 6) for its own slot first.
+        val proof = GroupV2Crypto.keyProof(ctx.gidBytes, q.priv, q.pub, st.adminPin, st.ownSlot, st.ownPub, q.pub) ?: return
+        val body = "{\"v\":\"1\",\"slot\":\"${st.ownSlot}\",\"pk\":\"${encodeBase64Url(q.pub)}\",\"pop\":\"${encodeBase64Url(proof)}\"}"
+        val sent = try { host.sendControl(adminContact, ctx.st.groupId, KIND_NEW_KEY, body) } catch (_: Exception) { false }
+        checkpoint("rekey.answered")
+        onDiag(if (sent) "key answer sent" else "key answer not sent")
+    }
+
+    /**
+     * Admin: a member's answer (`g2key`). Taken only from the contact the request was made to, for
+     * the member key the named slot holds (or, once installed, its new key), within the request's
+     * life. A second, different key for the same request marks a conflict and nothing more is
+     * committed for that member (a copy of that phone answered too). An unusable key is ignored.
+     */
+    private fun onNewKey(contactId: String, groupId: String, f: Map<String, String>) {
+        val slot = decSlot(f["slot"]); if (slot < 0) return
+        val pk = f["pk"]?.let { GroupV2Wire.decodeBase64UrlStrict(it, GroupV2Wire.PUB_BYTES) } ?: return
+        val pop = f["pop"]?.let { GroupV2Wire.decodeBase64UrlStrict(it, 32) } ?: return
+        withGroup(groupId, Unit) { ctx, ep ->
+            val st = ctx.st
+            if (!st.isAdmin || st.status != GroupV2Status.ACTIVE) return@withGroup
+            val m = st.members.firstOrNull { it.slot == slot } ?: return@withGroup
+            if (m.pub.contentEquals(st.ownPub)) return@withGroup
+            val q = st.keyReqs.firstOrNull { it.contactId == contactId && it.currentPub.contentEquals(m.pub) } ?: return@withGroup
+            if (pk.contentEquals(st.ownPub) || pk.contentEquals(q.pub)) return@withGroup
+            // Proof of possession FIRST (8.1): an answer without a valid one is no answer — no
+            // conflict, no reserved key, nothing recorded. Bound to the key the request was made for.
+            val want = GroupV2Crypto.keyProof(ctx.gidBytes, st.ownPriv, st.ownPub, pk, slot, q.pub, pk) ?: return@withGroup
+            val proven = constantTimeEquals(want, pop)
+            want.secureWipe()
+            if (!proven) { onDiag("key answer without proof"); return@withGroup }
+            val t = now()
+            if (q.conflict || (t >= q.askedAt && t - q.askedAt >= KEY_REQ_LIFE_MS)) return@withGroup
+            val known = q.newPub
+            if (known != null) {
+                if (known.contentEquals(pk)) return@withGroup
+                q.conflict = true
+                commit(ctx, ep)
+                onDiag("key answer conflict")
+                return@withGroup
+            }
+            if (contactFor(st, m.pub) != contactId || !keyUsable(ctx, pk, q)) { onDiag("key answer refused"); return@withGroup }
+            q.newPub = pk.copyOf()
+            if (!commit(ctx, ep)) return@withGroup
+            checkpoint("rekey.received")
+        }
+    }
+
+    /** Admin: [pk] may become a member key now — distinct from every key this group record or a held version names. */
+    private fun keyUsable(ctx: Ctx, pk: ByteArray, q: GroupV2KeyReq): Boolean {
+        val st = ctx.st
+        if (pk.size != GroupV2Wire.PUB_BYTES || pk.contentEquals(st.ownPub)) return false
+        if (st.members.any { it.pub.contentEquals(pk) } || st.departed.any { it.pub.contentEquals(pk) } || st.lost.any { it.pub.contentEquals(pk) }) return false
+        if (st.invites.any { it.pub?.contentEquals(pk) == true } || st.removals.any { it.contentEquals(pk) }) return false
+        if (st.keyReqs.any { it !== q && (it.pub.contentEquals(pk) || it.newPub?.contentEquals(pk) == true) }) return false
+        if (ctx.chains.holdsPub(pk)) return false
+        return GroupV2Crypto.derivePairKeys(ctx.gidBytes, st.ownPriv, st.ownPub, pk)?.also { it.wipe() } != null
+    }
+
+    /**
+     * Admin: renew the member keys of [groupId] (the button). Every other member whose key is linked
+     * to an existing contact is asked (`g2rk`) now; a member with a conflict is not asked again. Keys
+     * already received go into a roster at once (no hourly limit on this path).
+     *  * OK — every member that can be asked was asked;
+     *  * PENDING — the requests are recorded, some could not be sent yet (the sweep sends them);
+     *  * NOT_FOUND — no member can be asked (none is linked to a contact; see [keyRenewalStatus]);
+     *  * NOT_ADMIN — this phone does not administer an active group with that id.
+     */
+    fun renewMemberKeys(groupId: String): GroupV2OpResult = withGroup(groupId, GroupV2OpResult.NOT_FOUND) { ctx, ep ->
+        val st = ctx.st
+        if (!st.isAdmin || st.status != GroupV2Status.ACTIVE) return@withGroup GroupV2OpResult.NOT_ADMIN
+        settleLocked(ctx, ep)
+        if (ctx.dead || !ctx.st.isAdmin || ctx.st.status != GroupV2Status.ACTIVE) return@withGroup GroupV2OpResult.RETRY_LATER
+        val asked = askKeysLocked(ctx, ep, everyone = true) ?: return@withGroup GroupV2OpResult.RETRY_LATER
+        if (ctx.st.keyReqs.any { it.newPub != null && it.doneAt == 0L && !it.conflict }) adminRefreshLocked(ctx, ep, keyNow = true)
+        when {
+            asked.first == 0 -> GroupV2OpResult.NOT_FOUND
+            asked.third < asked.second -> GroupV2OpResult.PENDING
+            else -> GroupV2OpResult.OK
+        }
+    }
+
+    /**
+     * Admin: key-request duties, for every askable member (linked to an existing contact, not being
+     * removed, no conflict). An open request (not yet carried out) is kept: [everyone] (the button)
+     * sends it again now, the sweep on the S-H2 back-off, and only while unanswered. Otherwise a new
+     * request is made — by the button always, by the sweep when the member's last request or renewal
+     * is at least [RENEW_MS] old (a member never asked: measured from the record's creation). Stateless:
+     * nothing but the stored requests decides, so an interrupted sweep asks at the next one.
+     * Returns (askable members, requests to send, sent now); null = not recorded.
+     */
+    private fun askKeysLocked(ctx: Ctx, ep: Long, everyone: Boolean): Triple<Int, Int, Int>? {
+        val st = ctx.st
+        val gid = st.groupId
+        val t = now()
+        var changed = pruneKeyState(ctx)
+        val toSend = ArrayList<GroupV2KeyReq>()
+        var askable = 0
+        for (m in rosterMembers(st)) {
+            if (m.pub.contentEquals(st.ownPub)) continue
+            val link = contactFor(st, m.pub)?.takeIf { existingAlias(it) != null } ?: continue
+            val q = st.keyReqs.firstOrNull { it.currentPub.contentEquals(m.pub) }
+            if (q != null && q.conflict) continue
+            askable++
+            if (q != null && q.doneAt == 0L && q.contactId == link) {
+                if (q.newPub == null && (everyone || repeatDue(q.askedAt, q.lastSentAt))) toSend.add(q)
+                continue
+            }
+            if (!everyone) {
+                val since = if (q != null) maxOf(q.askedAt, q.doneAt) else st.createdAt
+                if (t < since || t - since < RENEW_MS) continue
+            }
+            if (q != null) st.keyReqs.remove(q)
+            if (st.keyReqs.size >= GroupV2Store.MAX_KEY_REQS) continue
+            val n = GroupV2KeyReq(m.pub.copyOf(), link, t, 0L, null, 0L, false)
+            st.keyReqs.add(n)
+            toSend.add(n)
+            changed = true
+        }
+        if (changed) {
+            if (!commit(ctx, ep)) return null
+            checkpoint("rekey.asked")
+        }
+        var sent = 0
+        for (q in toSend) {
+            if (ctx.dead || !alive(ep)) break
+            val ok = try { host.sendControl(q.contactId, gid, KIND_RENEW_KEY, "{\"v\":\"1\"}") } catch (_: Exception) { false }
+            if (ok) { q.lastSentAt = now(); sent++ }
+        }
+        if (sent > 0 && !ctx.dead) commit(ctx, ep)
+        if (toSend.isNotEmpty()) onDiag(if (sent == toSend.size) "key requests sent" else "key requests not all sent")
+        return Triple(askable, toSend.size, sent)
+    }
+
+    /** Admin: may the sweep commit an automatic key roster now (one per hour, eight per 48 hours)? */
+    private fun keyRosterAllowed(st: GroupV2State): Boolean {
+        val t = now()
+        val recent = st.keyRosterAt.filter { t - it in 0 until KEY_ROSTER_WINDOW_MS }
+        if (recent.size >= KEY_ROSTERS_PER_WINDOW) return false
+        val last = st.keyRosterAt.maxOrNull() ?: return true
+        return t < last || t - last >= KEY_ROSTER_GAP_MS
+    }
+
+    /**
+     * Admin: puts every received, usable, uncontested next key into [keep] at its member's slot
+     * (removal wins: a member being removed is not in [keep]), and records each succession ahead of
+     * the seal (it goes into the same written-ahead commit as the roster). A request whose key is no
+     * longer usable is dropped. True when [keep] changed.
+     */
+    private fun applyKeySubs(ctx: Ctx, keep: MutableList<GroupV2Member>, immediate: Boolean): Boolean {
+        val st = ctx.st
+        if (!immediate && !keyRosterAllowed(st)) return false
+        var any = false
+        for (q in st.keyReqs.toList()) {
+            val np = q.newPub ?: continue
+            if (q.doneAt != 0L || q.conflict) continue
+            val i = keep.indexOfFirst { it.pub.contentEquals(q.pub) }
+            if (i < 0 || keep[i].slot == st.ownSlot) continue
+            if (contactFor(st, q.pub) != q.contactId || !keyUsable(ctx, np, q) || keep.any { it.pub.contentEquals(np) }) {
+                st.keyReqs.remove(q)
+                onDiag("key answer dropped")
+                continue
+            }
+            keep[i] = GroupV2Member(keep[i].slot, np.copyOf())
+            if (st.keyLinks.none { it.old.contentEquals(q.pub) && it.new.contentEquals(np) }) {
+                if (st.keyLinks.size >= GroupV2Store.MAX_KEY_LINKS) st.keyLinks.removeAt(0)
+                st.keyLinks.add(GroupV2KeyLink(q.pub.copyOf(), np.copyOf(), false))
+            }
+            any = true
+        }
+        return any
+    }
+
+    /**
+     * Contract revision 7: member key [old] announced [new] (kind 6, authenticated under [old]). When
+     * this phone already holds a roster that DIRECTLY replaced [old] by [new] at [slot]
+     * ([directSuccession]), this is the second of the two and the succession takes effect now.
+     * True when the record changed.
+     */
+    private fun recordKeyLink(ctx: Ctx, old: ByteArray, new: ByteArray, slot: Int): Boolean {
+        val st = ctx.st
+        var changed = false
+        var link = st.keyLinks.firstOrNull { it.old.contentEquals(old) && it.new.contentEquals(new) }
+        if (link == null) {
+            val same = st.keyLinks.filter { !it.confirmed && it.old.contentEquals(old) }
+            if (same.size >= MAX_LINKS_PER_OLD) st.keyLinks.remove(same.first())
+            if (st.keyLinks.size >= GroupV2Store.MAX_KEY_LINKS) {
+                val drop = st.keyLinks.firstOrNull { !it.confirmed } ?: st.keyLinks.first()
+                st.keyLinks.remove(drop)
+            }
+            link = GroupV2KeyLink(old.copyOf(), new.copyOf(), false)
+            st.keyLinks.add(link)
+            changed = true
+        }
+        if (!link.confirmed && directSuccession(ctx.chains, old, new, slot)) {
+            confirmSwap(ctx, link, now())
+            ctx.heldSwaps.removeAll { it.old.contentEquals(old) && it.new.contentEquals(new) }
+            onDiag("key succession confirmed")
+            changed = true
+        }
+        return changed
+    }
+
+    /**
+     * Contract revision 7 (8.6): this phone holds a roster version n + 1 with [new] at [slot] and the
+     * version n right before it with [old] at [slot]. Both must still be held.
+     */
+    private fun directSuccession(chains: GroupV2ChainState, old: ByteArray, new: ByteArray, slot: Int): Boolean =
+        chains.heldVersions().any { v ->
+            v > 1 && chains.memberPub(v, slot)?.contentEquals(new) == true && chains.memberPub(v - 1, slot)?.contentEquals(old) == true
+        }
+
+    /**
+     * Contract revision 7: [link] took effect — [link.new] carries what [link.old] had: the contact
+     * link (the old key keeps its own for its queued messages), the tag flag, the first-roster mark,
+     * an owed introduction, the offer-alias lineage ([GroupV2KeyLink.confirmed]). On the admin, the
+     * request it answered is done. True when a request was done by it.
+     */
+    private fun confirmSwap(ctx: Ctx, link: GroupV2KeyLink, t: Long): Boolean {
+        val st = ctx.st
+        val x = link.old
+        val y = link.new
+        link.confirmed = true
+        st.keyLinks.removeAll { it !== link && !it.confirmed && it.old.contentEquals(x) }
+        contactFor(st, x)?.let { c ->
+            if (contactFor(st, y) == null && st.contacts.size < GroupV2Store.MAX_CONTACT_LINKS) st.contacts.add(GroupV2ContactLink(y.copyOf(), c))
+        }
+        if (st.heard.any { it.contentEquals(x) } && st.heard.none { it.contentEquals(y) } && st.heard.size < GroupV2Store.MAX_HEARD) st.heard.add(y.copyOf())
+        if (st.firstMembers.any { it.contentEquals(x) } && st.firstMembers.none { it.contentEquals(y) } && st.firstMembers.size < GroupV2Store.MAX_FIRST_MEMBERS) {
+            st.firstMembers.add(y.copyOf())
+        }
+        if (st.introsDue.any { it.contentEquals(x) } && st.introsDue.none { it.contentEquals(y) } && st.introsDue.size < GroupV2Store.MAX_INTROS_DUE) {
+            st.introsDue.add(y.copyOf())
+        }
+        val q = st.keyReqs.firstOrNull { it.doneAt == 0L && it.pub.contentEquals(x) && it.newPub?.contentEquals(y) == true } ?: return false
+        q.doneAt = t
+        return true
+    }
+
+    /**
+     * Admin, for the group screen: the key-renewal state of every other member (contract revision 7).
+     * Null for a phone that is not the admin (a member sees nothing of it). Never waits for the
+     * group's lock (read from the published view).
+     */
+    fun keyRenewalStatus(groupId: String): GroupV2KeyRenewalStatus? {
+        val v = viewOf(groupId) ?: return null
+        if (!v.isAdmin || v.status != GroupV2Status.ACTIVE) return null
+        val t = now()
+        val out = v.members.filter { !it.isSelf }.map { m ->
+            val id = groupV2MemberId(m.pub)
+            val q = v.keyReqs.firstOrNull { it.currentPub.contentEquals(m.pub) }
+            when {
+                q != null && q.conflict -> GroupV2MemberKeyStatus(m.slot, id, GroupV2KeyRenewalState.CONFLICT, q.askedAt)
+                existingAlias(m.link) == null -> GroupV2MemberKeyStatus(m.slot, id, GroupV2KeyRenewalState.CANNOT, 0L)
+                q == null -> GroupV2MemberKeyStatus(m.slot, id, GroupV2KeyRenewalState.NONE, 0L)
+                q.doneAt != 0L -> GroupV2MemberKeyStatus(m.slot, id, GroupV2KeyRenewalState.RENEWED, q.doneAt)
+                q.newPub == null && t - q.askedAt >= KEY_REQ_LIFE_MS -> GroupV2MemberKeyStatus(m.slot, id, GroupV2KeyRenewalState.NONE, 0L)
+                else -> GroupV2MemberKeyStatus(m.slot, id, GroupV2KeyRenewalState.WAITING, q.askedAt)
+            }
+        }
+        return GroupV2KeyRenewalStatus(out, adminKeyNotCovered = true)
+    }
+
+    /**
+     * Releases the held notices of same-slot replacements whose announcement a completed drain did
+     * not bring ([HeldSwap.ripe]) as MEMBER_GONE + MEMBER_JOINED, drawn now.
+     */
+    private fun releaseHeldSwaps(ctx: Ctx): List<GroupV2Event> {
+        val st = ctx.st
+        val ripe = ctx.heldSwaps.filter { it.ripe }
+        if (ripe.isEmpty()) return emptyList()
+        ctx.heldSwaps.removeAll { h -> ripe.any { it === h } }
+        val raw = ArrayList<RawEvent>()
+        for (h in ripe) {
+            raw.add(RawEvent(GroupV2EventKind.MEMBER_GONE, h.old.copyOf(), h.oldSlot, h.oldLink, h.ts))
+            raw.add(RawEvent(GroupV2EventKind.MEMBER_JOINED, h.new.copyOf(), h.newSlot, contactFor(st, h.new), h.ts))
+        }
+        onDiag("held member notices released")
+        return handOut(st.groupId, raw, st.keyLinks.filter { it.confirmed })
     }
 
     // ================================================================ invitee: consent, accept, decline
@@ -1605,7 +2091,11 @@ internal class GroupV2Manager(
      * chain state is started for it under the same member key. [ownCommit]: a roster this phone
      * committed as admin — a member it makes active for the first time is owed its introductions (6.4).
      */
-    private fun applyAccepted(ctx: Ctx, acc: GroupV2AcceptedRoster, ownSlot: Int, alsoInto: GroupV2ChainState?, ownCommit: Boolean = false): Boolean {
+    private fun applyAccepted(
+        ctx: Ctx, acc: GroupV2AcceptedRoster, ownSlot: Int, alsoInto: GroupV2ChainState?, ownCommit: Boolean = false,
+        /** Contract revision 7: this roster took this phone's pending key into use; this was the own key before. */
+        promotedFrom: ByteArray? = null,
+    ): Boolean {
         val st = ctx.st
         val t = now()
         if (ctx.chains.ownSlot != ownSlot) {
@@ -1618,6 +2108,7 @@ internal class GroupV2Manager(
         }
         if (alsoInto != null && alsoInto.ownSlot == ownSlot) acc.installInto(alsoInto, t)
         val before = st.members
+        val prevVersion = st.version
         val adminBefore = st.adminPin.copyOf()
         st.version = acc.version
         st.members = acc.members.map { GroupV2Member(it.slot, it.pub.copyOf()) }
@@ -1652,11 +2143,49 @@ internal class GroupV2Manager(
             st.adminCapKept = null
             st.invites.clear()
             st.removals.clear()
+            // Contract revision 7: a hand-off clears the key requests (the successor asks anew).
+            st.keyReqs.clear()
+            st.keyRosterAt.clear()
         }
         // S-M3: an intent is done once an installed roster no longer lists the member.
         st.removals.removeAll { r -> st.members.none { it.pub.contentEquals(r) } }
+        // Contract revision 7: same-slot key replacements of OTHER members. Announced ones (a kind 6
+        // read, or the admin's own key roster) carry the member over: no notices, no introductions.
+        // Unannounced ones on a member's phone hold their notices until a completed drain shows
+        // whether the announcement is still queued ([HeldSwap]).
+        // Only a DIRECT replacement is one (8.6): this roster's version follows the held one by one
+        // (or the admin sealed it itself). A slot emptied in one version and filled in a later one
+        // is a leave and a join.
+        val direct = ownCommit || acc.version == prevVersion + 1
+        val swaps = if (before.isEmpty() || !direct) emptyList() else before.mapNotNull { b ->
+            if (b.pub.contentEquals(st.ownPub) || (promotedFrom != null && b.pub.contentEquals(promotedFrom))) return@mapNotNull null
+            if (st.members.any { it.pub.contentEquals(b.pub) }) return@mapNotNull null
+            val m = st.members.firstOrNull { it.slot == b.slot } ?: return@mapNotNull null
+            if (m.pub.contentEquals(st.ownPub) || before.any { it.pub.contentEquals(m.pub) }) return@mapNotNull null
+            b to m
+        }
+        val carried = ArrayList<GroupV2Member>()
+        val held = ArrayList<GroupV2Member>()
+        var keyRoster = false
+        for ((b, m) in swaps) {
+            val link = st.keyLinks.firstOrNull { it.old.contentEquals(b.pub) && it.new.contentEquals(m.pub) }
+            if (link != null) {
+                if (confirmSwap(ctx, link, t)) keyRoster = true
+                carried.add(b); carried.add(m)
+            } else if (!ownCommit) {
+                ctx.heldSwaps.add(HeldSwap(b.pub.copyOf(), m.pub.copyOf(), b.slot, m.slot, contactFor(st, b.pub), t))
+                held.add(b); held.add(m)
+            }
+        }
+        if (ownCommit && keyRoster) {
+            st.keyRosterAt.add(t)
+            while (st.keyRosterAt.size > GroupV2Store.MAX_KEY_ROSTER_AT) st.keyRosterAt.removeAt(0)
+        }
+        fun swapped(p: ByteArray) = carried.any { it.pub.contentEquals(p) } || held.any { it.pub.contentEquals(p) }
         // Invites that are now members become contact links (the admin ↔ invitee link, 6.2).
-        val added = st.members.filter { m -> !m.pub.contentEquals(st.ownPub) && before.none { b -> b.pub.contentEquals(m.pub) } }
+        val added = st.members.filter { m ->
+            !m.pub.contentEquals(st.ownPub) && before.none { b -> b.pub.contentEquals(m.pub) } && carried.none { it.pub.contentEquals(m.pub) }
+        }
         val it = st.invites.iterator()
         while (it.hasNext()) {
             val inv = it.next()
@@ -1679,14 +2208,17 @@ internal class GroupV2Manager(
         // A member this roster dropped is kept (key, slot; its link stays) while a kept version still
         // lists it, so its queued messages and notices are named as before after the advance.
         for (b in before) if (st.members.none { m -> m.pub.contentEquals(b.pub) } && st.departed.none { it.pub.contentEquals(b.pub) }) {
+            // The own key a promotion replaced is not a departed member (it is kept as a retired key).
+            if (promotedFrom != null && b.pub.contentEquals(promotedFrom)) continue
             if (st.departed.size >= GroupV2Store.MAX_DEPARTED) st.departed.removeAt(0)
             st.departed.add(GroupV2Lost(b.pub.copyOf(), b.slot))
         }
         // Events for the conversation (RAM only; names drawn when handed out). Pushed before the
         // prune so a departed member's link is captured.
         if (before.isNotEmpty()) {
-            for (m in added) pushEvent(ctx, GroupV2EventKind.MEMBER_JOINED, m.pub, m.slot, t)
-            for (b in before) if (st.members.none { m -> m.pub.contentEquals(b.pub) }) pushEvent(ctx, GroupV2EventKind.MEMBER_GONE, b.pub, b.slot, t)
+            for (m in added) if (!swapped(m.pub)) pushEvent(ctx, GroupV2EventKind.MEMBER_JOINED, m.pub, m.slot, t)
+            for (b in before) if (st.members.none { m -> m.pub.contentEquals(b.pub) } && !swapped(b.pub) &&
+                !(promotedFrom != null && b.pub.contentEquals(promotedFrom))) pushEvent(ctx, GroupV2EventKind.MEMBER_GONE, b.pub, b.slot, t)
             if (!adminBefore.contentEquals(st.adminPin)) {
                 st.members.firstOrNull { it.pub.contentEquals(st.adminPin) }?.let { a ->
                     pushEvent(ctx, GroupV2EventKind.ADMIN_CHANGED, a.pub, a.slot, t)
@@ -1708,12 +2240,58 @@ internal class GroupV2Manager(
     /** Accepts ONE roster blob against the held state and commits it with one putMeta. */
     private fun acceptStep(ctx: Ctx, ep: Long, blob: ByteArray, alsoInto: GroupV2ChainState?): Step {
         val st = ctx.st
-        val res = GroupV2Crypto.acceptRoster(ctx.gidBytes, blob, st.ownPriv, st.ownPub, st.ownSlot, st.adminPin, st.version)
+        var res = GroupV2Crypto.acceptRoster(ctx.gidBytes, blob, st.ownPriv, st.ownPub, st.ownSlot, st.adminPin, st.version)
+        // Contract revision 7: a roster that names this phone's pending key at its slot is opened with
+        // that key — only after the current key failed on exactly that (no wrap it opens, or another
+        // key at the own slot). A roster naming a retired or a foreign key stays rejected.
+        val p = st.pending
+        var promoted = false
+        if (res is GroupV2RosterResult.Rejected && p != null &&
+            (res.reason == GroupV2RosterReject.WRAP_OPEN_FAILED || res.reason == GroupV2RosterReject.OWN_MEMBER_MISSING)) {
+            val r2 = GroupV2Crypto.acceptRoster(ctx.gidBytes, blob, p.priv, p.pub, st.ownSlot, st.adminPin, st.version)
+            if (r2 is GroupV2RosterResult.Accepted) { res = r2; promoted = true }
+        }
         if (res !is GroupV2RosterResult.Accepted) { onDiag("step rejected ${(res as GroupV2RosterResult.Rejected).reason}"); return Step.REJECTED }
         val acc = res.roster
-        val ok = try { applyAccepted(ctx, acc, st.ownSlot, alsoInto) } finally { acc.wipe() }
-        if (!ok) { onDiag("step install refused held=${st.version} chains=${ctx.chains.currentVersion} v=${acc.version}"); return Step.FAILED }
+        // The swap is made BEFORE the install (so the own key is not seen as a member who left and
+        // one who joined) and committed WITH it: one putMeta, no state in between.
+        val oldPriv = st.ownPriv
+        val oldPub = st.ownPub
+        val oldPromotedAt = st.promotedAt
+        val oldTagsOwed = st.tagsOwed
+        var retiredEntry: GroupV2NextKey? = null
+        if (promoted && p != null) {
+            retiredEntry = GroupV2NextKey(oldPriv, oldPub)
+            st.ownPriv = p.priv
+            st.ownPub = p.pub
+            st.pending = null
+            st.retired.add(retiredEntry)
+            st.promotedAt = now()
+            // Contract 6.3: the new key's tags are owed (spaced like a contact gain), not posted at once.
+            st.tagsOwed = true
+            ctx.dropPairs()
+        }
+        val ok = try { applyAccepted(ctx, acc, st.ownSlot, alsoInto, promotedFrom = if (promoted) oldPub else null) } finally { acc.wipe() }
+        if (!ok) {
+            if (promoted && p != null) {
+                // Nothing was installed: put the keys back as they were (RAM only, nothing was written).
+                st.retired.removeAll { it === retiredEntry }
+                st.ownPriv = oldPriv
+                st.ownPub = oldPub
+                st.pending = p
+                st.promotedAt = oldPromotedAt
+                st.tagsOwed = oldTagsOwed
+                ctx.dropPairs()
+            }
+            onDiag("step install refused held=${st.version} chains=${ctx.chains.currentVersion} v=${acc.version}")
+            return Step.FAILED
+        }
+        if (promoted) {
+            // Bounded: the oldest retired key goes first (its blobs then drop as BAD_TAG).
+            while (st.retired.size > GroupV2Store.MAX_RETIRED) { ctx.dropPairs(); st.retired.removeAt(0).priv.secureWipe() }
+        }
         if (!commit(ctx, ep)) { onDiag("step commit failed"); return Step.FAILED }
+        if (promoted) { onDiag("member key renewed"); checkpoint("rekey.promoted") }
         checkpoint("fetch.installed")
         syncRows(ctx.st)
         return Step.ACCEPTED
@@ -2077,6 +2655,12 @@ internal class GroupV2Manager(
             if (c.st.isAdmin) adminRefreshLocked(c, ep) else memberRefreshLocked(c, ep)
         }
         mapLock.withLock { cache[groupId] }?.let { live ->
+            // Contract revision 7: a retired own key is erased once its versions passed the kept
+            // window, without waiting for the next unlock (pruneDeparted → pruneKeyState).
+            if (!live.dead && live.st.retired.isNotEmpty()) {
+                val pruned = live.chains.prune(now())
+                if (pruneDeparted(live) || pruned) commit(live, ep)
+            }
             tagDutiesLocked(live, ep)
         }
         statusOf(mapLock.withLock { cache[groupId] }?.st)
@@ -2157,7 +2741,11 @@ internal class GroupV2Manager(
         if (changed) commit(ctx, ep)
     }
 
-    private fun adminRefreshLocked(ctx: Ctx, ep: Long) {
+    /**
+     * [keyNow]: the key-renewal button — received next keys go into a roster now, without the
+     * automatic path's hourly / 48-hour limit (contract revision 7).
+     */
+    private fun adminRefreshLocked(ctx: Ctx, ep: Long, keyNow: Boolean = false) {
         for (round in 0 until RECONCILE_ROUNDS) {
             if (!alive(ep)) return
             val st = ctx.st
@@ -2225,7 +2813,10 @@ internal class GroupV2Manager(
             val adds = st.invites.filter { it.stage == GroupV2InviteRec.STAGE_REPORTED && it.slot in present && keep.none { k -> k.slot == it.slot } }
             for (a in adds) keep.add(GroupV2Member(a.slot, a.pub!!.copyOf()))
             val renewal = st.version > 0 && now() - st.lastRosterAt >= RENEW_MS
-            val need = st.version == 0 || dropped || adds.isNotEmpty() || behind || rs.stale || renewal
+            // Contract revision 7: received next keys replace their members' keys (never a member
+            // being removed, never the admin's own).
+            val keyed = applyKeySubs(ctx, keep, immediate = keyNow)
+            val need = st.version == 0 || dropped || adds.isNotEmpty() || behind || rs.stale || renewal || keyed
             if (need) {
                 // A roster that carries out a removal intent is not deferred, like removeMember itself (5.2).
                 when (commitRoster(ctx, ep, keep, st.ownSlot, null, st.handoffs, GroupV2PendingRoster.PURPOSE_CHANGE, st.ownSlot, rs.version + 1, mayDefer = !removing)) {
@@ -2246,6 +2837,9 @@ internal class GroupV2Manager(
             processInvites(ctx, ep)
             val nr = ctx.st.members.count { it.slot != ctx.st.ownSlot && it.slot !in rs.active }
             if (nr != ctx.st.notReceiving || ctx.st.relayBehind) { ctx.st.notReceiving = nr; ctx.st.relayBehind = false; commit(ctx, ep) }
+            // Contract revision 7: key requests (stateless: new ones for members whose key is a week
+            // old, the back-off re-sends, the lapses).
+            if (!ctx.dead && alive(ep) && ctx.st.isAdmin && ctx.st.status == GroupV2Status.ACTIVE) askKeysLocked(ctx, ep, everyone = false)
             return
         }
     }
@@ -2629,6 +3223,8 @@ internal class GroupV2Manager(
                     markWithdrawn(st, inv)
                 }
                 if (st.contacts.removeAll { it.contactId == contactId }) changed = true
+                // Contract revision 7: a key request made through that contact goes with it.
+                if (st.keyReqs.removeAll { it.contactId == contactId }) changed = true
                 if (st.inviterContactId == contactId) { st.inviterContactId = null; changed = true }
                 if (changed) { commit(ctx, ep); syncRows(st); processInvites(ctx, ep) }
             }
@@ -2830,13 +3426,17 @@ internal class GroupV2Manager(
         // finding D01: only roster reads made after this lease may judge its blobs.
         ctx.relayCurrentSeen = -1
         checkpoint("drain.leased")
-        val events = ArrayList<GroupV2Event>(handOut(st.groupId, ctx.events))
+        val events = ArrayList<GroupV2Event>(handOut(st.groupId, ctx.events, st.keyLinks.filter { it.confirmed }))
         ctx.events.clear()
+        // Contract revision 7: a replacement held before this drain began is released at its end if
+        // the drain completed without bringing the announcement.
+        for (h in ctx.heldSwaps) h.ripe = true
         // S-M4: the durable "not delivered" count; cleared by this drain's commit only (shown).
         val undelivered = st.undelivered
         repeat(undelivered) { events.add(GroupV2Event(st.groupId, GroupV2EventKind.SEND_NOT_DELIVERED, "", null, now())) }
         if (lb.blobs.isEmpty()) {
             val g = st.groupId
+            events.addAll(releaseHeldSwaps(ctx))
             return if (events.isEmpty()) null else GroupV2PendingDrain(
                 GroupV2DrainResult(emptyList(), events, false),
                 { if (undelivered > 0) clearUndelivered(g, undelivered) else true }, {},
@@ -2856,7 +3456,7 @@ internal class GroupV2Manager(
                 // released, never "dropped" (a blob dropped here would be consumed unseen at commit).
                 if (!alive(ep) || ctx.dead) { stopped = true; brokeOff = true; break }
                 val blob = lb.blobs[i]
-                var res = GroupV2Crypto.openMessage(ctx.gidBytes, blob, copy, ctx.pairCache(), now())
+                var res = GroupV2Crypto.openMessage(ctx.gidBytes, blob, copy, ctx.keysFor, now())
                 if (res is GroupV2OpenResult.NeedRoster && advances < MAX_ADVANCE_STEPS && ctx.st.status == GroupV2Status.ACTIVE &&
                     !aheadOfRelay(ctx, res.version)) {
                     // 5.2 Receiving step 1: advance (one version at a time) up to THIS blob's version only.
@@ -2864,7 +3464,7 @@ internal class GroupV2Manager(
                     val f = advance(ctx, ep, res.version, copy, guardQueued = false)
                     if (ctx.dead) { stopped = true; brokeOff = true; break }
                     val want = res.version
-                    res = GroupV2Crypto.openMessage(ctx.gidBytes, blob, copy, ctx.pairCache(), now())
+                    res = GroupV2Crypto.openMessage(ctx.gidBytes, blob, copy, ctx.keysFor, now())
                     onDiag("drain needed=$want held=${ctx.st.version} copy=${copy.currentVersion} live=${ctx.chains.currentVersion} adv=$f after=${res::class.simpleName}")
                 }
                 when (res) {
@@ -2888,7 +3488,7 @@ internal class GroupV2Manager(
                         // message after it is named by the link it makes). Idempotent: the drain's
                         // commit applies it again in the same commit as the chain advance; an
                         // abandoned drain leaves only authenticated, correct links in RAM.
-                        if (res.kind == GroupV2Wire.KIND_CONTACT_TAGS || res.kind == GroupV2Wire.KIND_ASK_TAGS) applySilentLocked(ctx, res, copy)
+                        if (isSilentKind(res.kind)) applySilentLocked(ctx, res, copy)
                         toItem(ctx, copy, res, lb.ids?.getOrNull(i) ?: "", messages, events)
                         res.payload.secureWipe()
                     }
@@ -2901,6 +3501,7 @@ internal class GroupV2Manager(
         val gid = st.groupId
         // Read once this drain is committed: only blobs this identity cannot open are left.
         ctx.unreadableLeft = if (!brokeOff && processed.size + skipped == lb.blobs.size) skipped else -1
+        if (!stopped && !brokeOff && processed.size == lb.blobs.size && !ctx.dead) events.addAll(releaseHeldSwaps(ctx))
         onDiag("drain processed=${processed.size} msgs=${messages.size} stopped=$stopped")
         val result = GroupV2DrainResult(messages, events, stopped)
         val leased = lb.token != null
@@ -2924,11 +3525,11 @@ internal class GroupV2Manager(
     private fun toItem(ctx: Ctx, chains: GroupV2ChainState, m: GroupV2OpenResult.Message, blobId: String, out: MutableList<GroupMessage>, events: MutableList<GroupV2Event>) {
         // Contract 6.3: contact tags and asks are never shown and never counted (their effect is
         // applied when the drain is committed, see [applySilentLocked]).
-        if (m.kind == GroupV2Wire.KIND_CONTACT_TAGS || m.kind == GroupV2Wire.KIND_ASK_TAGS) return
+        if (isSilentKind(m.kind)) return
         val st = ctx.st
         val pub = chains.memberPub(m.version, m.senderSlot)
         // Contract 6.2: the name is drawn now (contact → offer alias → "Member N"), never stored.
-        val drawn = drawName(st.groupId, pub, m.senderSlot, pub?.let { contactFor(st, it) })
+        val drawn = drawName(st.groupId, pub, m.senderSlot, pub?.let { contactFor(st, it) }, st.keyLinks.filter { it.confirmed })
         val nick = drawn.name
         val contact = drawn.contactId
         val key = pub?.let { groupV2MemberId(it) } ?: ""
@@ -2978,7 +3579,7 @@ internal class GroupV2Manager(
             changed = true
         }
         for (i in processed) {
-            val r = GroupV2Crypto.openMessage(ctx.gidBytes, lb.blobs[i], ctx.chains, ctx.pairCache(), now())
+            val r = GroupV2Crypto.openMessage(ctx.gidBytes, lb.blobs[i], ctx.chains, ctx.keysFor, now())
             if (r.stateChanged) changed = true
             if (r is GroupV2OpenResult.Message) {
                 // Contract 6.3: tags and asks take effect in the same commit as the chain advance.
@@ -3061,6 +3662,10 @@ internal class GroupV2Manager(
         }
         return false
     }
+
+    /** Contract 6.3 / revision 7: kinds that are never shown and never unread (tags, ask, next key). */
+    private fun isSilentKind(kind: Int): Boolean =
+        kind == GroupV2Wire.KIND_CONTACT_TAGS || kind == GroupV2Wire.KIND_ASK_TAGS || kind == GroupV2Wire.KIND_NEXT_KEY
 
     /** Test seam: posts a crafted kind-4 / kind-5 message as this phone (a member forging another's tags). */
     internal fun postSilentForTest(groupId: String, kind: Int, payload: ByteArray): Boolean =
@@ -3162,6 +3767,13 @@ internal class GroupV2Manager(
         val pub = chains.memberPub(m.version, m.senderSlot) ?: return false
         if (pub.contentEquals(st.ownPub)) return false
         return when (m.kind) {
+            // Contract revision 7: [pub] says its next key is the payload (recorded; takes effect
+            // with the roster that puts it at [pub]'s slot, whichever of the two comes second).
+            GroupV2Wire.KIND_NEXT_KEY -> {
+                val next = m.payload
+                if (next.size != GroupV2Wire.PUB_BYTES || next.contentEquals(pub) || next.contentEquals(st.ownPub)) false
+                else recordKeyLink(ctx, pub, next, m.senderSlot)
+            }
             GroupV2Wire.KIND_ASK_TAGS -> {
                 val due = maxOf(now(), st.lastTagsAt + TAGS_ANSWER_MIN_MS)
                 if (st.tagsDueAt == 0L || st.tagsDueAt > due) { st.tagsDueAt = due; true } else false
@@ -3379,10 +3991,16 @@ internal class GroupV2Manager(
         // parse): nothing can be released, and nothing says the relay holds no lease on them. The
         // note stays; a later look that settles, or a screen drain, drops it.
         if (token == null || ids == null) {
-            if (token != null) settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look)
+            if (token != null) settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look, earlier)
             return GroupV2Left(lb.blobs.size, lb.blobs.size, active, inbox)
         }
-        val copy = GroupV2ChainState.deserialize(ctx.chains.serialize()) ?: run { settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look); return null }
+        // [earlier] goes back on every settlement below unless this look left a message it OPENED
+        // as one that is shown ([held]) queued: only such a blob makes a peek count something on its
+        // own, the loud count included (review of 7cb6f088). A queued tag / ask / next key (kept
+        // behind a newer roster), or a blob nobody looked at, says nothing about a message an
+        // earlier, unsettled lease may still hide; keeping that deadline only keeps a dot of 1
+        // against a peek of 0 until it passes.
+        val copy = GroupV2ChainState.deserialize(ctx.chains.serialize()) ?: run { settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look, earlier); return null }
         val take = ArrayList<Int>()
         val held = HashSet<Int>()
         // Out of the group: blobs that need a roster this identity can no longer fetch (never shown).
@@ -3392,14 +4010,14 @@ internal class GroupV2Manager(
                 val blob = lb.blobs[i]
                 val sender = GroupV2Wire.decodeMessageBlob(blob)?.senderSlot
                 if (sender != null && sender in held) continue
-                when (val res = GroupV2Crypto.openMessage(ctx.gidBytes, blob, copy, ctx.pairCache(), now())) {
+                when (val res = GroupV2Crypto.openMessage(ctx.gidBytes, blob, copy, ctx.keysFor, now())) {
                     // A member fetches the roster in its next drain: everything from here on waits
                     // for that. Out of the group there is no such drain; the rest is still looked at
                     // (the same rule as the screen drain, see drainLocked).
                     is GroupV2OpenResult.NeedRoster -> if (active) break else unopenable++
                     is GroupV2OpenResult.Drop -> take.add(i)
                     is GroupV2OpenResult.Message -> {
-                        if (res.kind == GroupV2Wire.KIND_CONTACT_TAGS || res.kind == GroupV2Wire.KIND_ASK_TAGS) take.add(i)
+                        if (isSilentKind(res.kind)) take.add(i)
                         else held.add(res.senderSlot)
                         res.payload.secureWipe()
                     }
@@ -3409,22 +4027,22 @@ internal class GroupV2Manager(
             copy.wipe()
         }
         if (take.isEmpty()) {
-            settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look)
+            settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look, if (held.isEmpty()) earlier else 0L)
             noteUnreadableLeft(ctx, active, lb.blobs.size, unopenable)
             return GroupV2Left(lb.blobs.size, lb.blobs.size - unopenable, active, inbox)
         }
         var changed = false
         for (i in take) {
-            val r = GroupV2Crypto.openMessage(ctx.gidBytes, lb.blobs[i], ctx.chains, ctx.pairCache(), now())
+            val r = GroupV2Crypto.openMessage(ctx.gidBytes, lb.blobs[i], ctx.chains, ctx.keysFor, now())
             if (r.stateChanged) changed = true
             if (r is GroupV2OpenResult.Message) { if (applySilentLocked(ctx, r)) changed = true; r.payload.secureWipe() }
         }
-        if (changed && !commit(ctx, ep)) { settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look); return null }
+        if (changed && !commit(ctx, ep)) { settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look, earlier); return null }
         if (!alive(ep)) return null
         val queued = lb.blobs.size - take.size
-        settleAbsorbLease(ctx, ep, inbox, rc, token, take.map { ids[it] }, look, if (queued == 0) earlier else 0L)
+        settleAbsorbLease(ctx, ep, inbox, rc, token, take.map { ids[it] }, look, if (queued == 0 || held.isEmpty()) earlier else 0L)
         noteUnreadableLeft(ctx, active, queued, unopenable)
-        return GroupV2Left(queued, queued - unopenable, active, inbox)
+        return GroupV2Left(queued, queued - unopenable, active, inbox, taken = take.size)
     }
 
     /**
@@ -3561,11 +4179,15 @@ internal class GroupV2Manager(
         // admin from before a hand-off is dropped (review 2026-11-30, finding 1).
         if (v.adminLink != introducerContactId) return@guard GroupOfferDecision.DROP
         if (memberPub.contentEquals(v.ownPub)) return@guard GroupOfferDecision.DROP
-        val link = v.links.firstOrNull { it.pub.contentEquals(memberPub) }?.contactId
+        // Contract revision 7: an offer names the key the member had when it was introduced; a
+        // confirmed renewal since then leads to the key it has now.
+        val key = latestKey(memberPub, v.lineage)
+        if (key.contentEquals(v.ownPub)) return@guard GroupOfferDecision.DROP
+        val link = v.links.firstOrNull { it.pub.contentEquals(key) }?.contactId
         if (existingAlias(link) != null) return@guard GroupOfferDecision.DROP
-        if (v.members.none { it.pub.contentEquals(memberPub) }) return@guard GroupOfferDecision.HOLD
-        if (v.heard.none { it.contentEquals(memberPub) }) return@guard GroupOfferDecision.HOLD
-        if (v.firstMembers.any { it.contentEquals(memberPub) }) GroupOfferDecision.AUTO_ACCEPT else GroupOfferDecision.SHOW
+        if (v.members.none { it.pub.contentEquals(key) }) return@guard GroupOfferDecision.HOLD
+        if (v.heard.none { it.contentEquals(key) }) return@guard GroupOfferDecision.HOLD
+        if (v.firstMembers.any { it.contentEquals(key) }) GroupOfferDecision.AUTO_ACCEPT else GroupOfferDecision.SHOW
     }
 
     /** The group's name as this phone shows it (for the introduction dialog); null when unknown. */
@@ -3591,7 +4213,7 @@ internal class GroupV2Manager(
         return v.members.map { m ->
             if (m.isSelf) GroupV2MemberInfo(m.slot, platformString(MEMBER_SELF_KEY), groupV2MemberId(m.pub), m.isAdmin, true, null, null)
             else {
-                val d = drawName(groupId, m.pub, m.slot, m.link)
+                val d = drawName(groupId, m.pub, m.slot, m.link, v.lineage)
                 GroupV2MemberInfo(m.slot, d.name, groupV2MemberId(m.pub), m.isAdmin, false, d.contactId, d.offerAlias)
             }
         }

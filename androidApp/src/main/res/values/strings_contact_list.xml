@@ -47,6 +47,8 @@
     <!-- In-app update nudge -->
     <string name="nudge_message">New version available</string>
     <string name="nudge_later">Later</string>
+    <!-- Relay notice: the startup info window (RelayNotice.kt); its body is the signed text from the relay, never a resource -->
+    <string name="relay_notice_title">A message from Rún</string>
     <string name="nudge_open_play_store">Open Google Play</string>
     <string name="nudge_open_app_store">Open App Store</string>
     <string name="nudge_required_title">Update required</string>

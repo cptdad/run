@@ -34,6 +34,14 @@ final class SwiftX25519: NSObject, X25519Bridge {
         return rawPriv + priv.publicKey.rawRepresentation
     }
 
+    /// Ed25519 signature check for the signed relay notice (RelayNotice in commonMain). Verify
+    /// only: the app holds no signing key. All three values are public.
+    func ed25519Verify(publicKey: Data, message: Data, signature: Data) -> Bool {
+        guard publicKey.count == 32, signature.count == 64,
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey) else { return false }
+        return key.isValidSignature(signature, for: message)
+    }
+
     func ecdh(privateKey: Data, peerPublicKey: Data) -> Data? {
         do {
             let priv = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: privateKey)

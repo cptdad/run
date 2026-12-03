@@ -1,0 +1,4 @@
+• En los grupos creados con la versión 2.0 o posterior, los admins pueden renovar las claves de los miembros de sus contactos, lo que limita lo que puede leer una copia anterior del teléfono de ese miembro. La app del admin lo pide cada semana. Los miembros necesitan esta versión.
+• Corregido un punto de no leído en los grupos sin nada nuevo que leer.
+• Una invitación a un grupo que llega a la vez que otra ya no se pierde.
+• Rún puede mostrar un mensaje firmado de sus creadores, una sola vez.

@@ -39,6 +39,7 @@
     <!-- In-app update nudge -->
     <string name="nudge_message">نسخهٔ جدیدی موجود است</string>
     <string name="nudge_later">بعداً</string>
+    <string name="relay_notice_title">پیامی از Rún</string>
     <string name="nudge_open_play_store">باز کردن Google Play</string>
     <string name="nudge_open_app_store">باز کردن App Store</string>
     <string name="nudge_required_title">به‌روزرسانی لازم است</string>

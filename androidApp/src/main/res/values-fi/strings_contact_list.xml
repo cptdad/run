@@ -34,6 +34,7 @@
     <!-- In-app update nudge -->
     <string name="nudge_message">Uusi versio saatavilla</string>
     <string name="nudge_later">Myöhemmin</string>
+    <string name="relay_notice_title">Viesti Rún-tiimiltä</string>
     <string name="nudge_open_play_store">Avaa Google Play</string>
     <string name="nudge_open_app_store">Avaa App Store</string>
     <string name="nudge_required_title">Päivitys vaaditaan</string>

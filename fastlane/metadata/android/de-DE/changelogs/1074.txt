@@ -1,0 +1,4 @@
+• In Gruppen ab Version 2.0 können Admins die Schlüssel von Mitgliedern aus ihren Kontakten erneuern. Das begrenzt, was eine ältere Kopie des Telefons eines Mitglieds lesen kann. Die App des Admins fragt auch wöchentlich. Mitglieder brauchen diese Version.
+• Ein Punkt für Ungelesenes bei Gruppen ohne neue Nachricht ist behoben.
+• Eine Gruppeneinladung, die zeitgleich mit einer anderen kommt, geht nicht mehr verloren.
+• Rún kann eine signierte Nachricht seiner Macher zeigen, jeweils einmal.

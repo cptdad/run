@@ -16,14 +16,35 @@ import platform.posix.memset
 // Kotlin/Native doesn't have a built-in DEBUG flag, so this is manual.
 private val IS_DEBUG: Boolean = Platform.isDebugBinary
 
+/**
+ * DEBUG BINARIES ONLY. Where a debug binary's log lines go besides [LogBuffer]: the Swift side
+ * sets [write] (inside `#if DEBUG`, in `AppState.registerBridges`) to a function that hands the
+ * line to the device's system log as PUBLIC text, where `idevicesyslog` and Console read it
+ * during a device test, as logcat does on Android. Not a bridge the app needs: unset (a release
+ * binary never sets it, and never reaches it: every call is behind [IS_DEBUG]) the line goes
+ * to standard output, as it always did.
+ *
+ * Why Swift: `println` from an app the test runner started goes nowhere (a device run on
+ * 2026-12-03 could not say what the app had done with a message it fetched), and `NSLog` from
+ * here reaches the system log with its text shown as `<private>`.
+ */
+object DebugSystemLogSink {
+    var write: ((String) -> Unit)? = null
+}
+
+private fun debugSystemLog(line: String) {
+    val w = DebugSystemLogSink.write
+    if (w != null) w(line) else println(line)
+}
+
 actual fun platformLog(tag: String, message: String) {
     LogBuffer.append("D", tag, message)
-    if (IS_DEBUG) println("D/$tag: $message")
+    if (IS_DEBUG) debugSystemLog("D/$tag: $message")
 }
 
 actual fun platformLogWarn(tag: String, message: String) {
     LogBuffer.append("W", tag, message)
-    if (IS_DEBUG) println("W/$tag: $message")
+    if (IS_DEBUG) debugSystemLog("W/$tag: $message")
 }
 
 actual fun platformLogError(tag: String, message: String, throwable: Throwable?) {
@@ -32,7 +53,7 @@ actual fun platformLogError(tag: String, message: String, throwable: Throwable?)
     // Debug-mode upload (Android twin: Platform.android.kt).
     val msg = "$message${throwable?.let { " — ${it::class.simpleName}" } ?: ""}"
     LogBuffer.append("E", tag, msg)
-    if (IS_DEBUG) println("E/$tag: $msg")
+    if (IS_DEBUG) debugSystemLog("E/$tag: $msg")
 }
 
 // Both of these mint an NSData admissible under the

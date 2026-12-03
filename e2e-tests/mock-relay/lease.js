@@ -1,7 +1,9 @@
 // Retrieve-lease + ack semantics for the mock relay (server.js). Mirrors the relay's "Retrieve-ack" contract (docs/RELAY_SPEC.md):
 //   GET /inbox/{id}?lease=1  -> {blobs, ids, token}; nothing deleted, blobs LEASED
 //   POST /ack                -> delete the acked ids, RELEASE the rest of that token
-// A queue entry is { data: Buffer, id, leaseUntil (ms epoch, 0 = visible), token }.
+// A queue entry is { data: Buffer, id, leaseUntil (ms epoch, 0 = visible), token, quiet }.
+// `quiet`: the blob was appended with `X-No-Push: 1` (RELAY_SPEC 3.2); a peek's optional
+// `"loud"` (RELAY_SPEC 3.5) counts the visible blobs that are NOT quiet.
 const crypto = require('crypto');
 
 const b64url = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -15,12 +17,12 @@ const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const INBOX_ID_RE = /^[A-Za-z0-9_-]{32}$/;
 const MAX_ITEMS = 64, MAX_IDS = 256;
 
-const makeBlob = (data) => ({ data, id: newBlobId(), leaseUntil: 0, token: null });
-// Accepts a persisted entry: legacy base64 string, or {d,id,leaseUntil,token}.
+const makeBlob = (data, quiet = false) => ({ data, id: newBlobId(), leaseUntil: 0, token: null, quiet: !!quiet });
+// Accepts a persisted entry: legacy base64 string, or {d,id,leaseUntil,token,q}.
 const loadBlob = (e) => (typeof e === 'string'
   ? makeBlob(Buffer.from(e, 'base64'))
-  : { data: Buffer.from(e.d, 'base64'), id: e.id || newBlobId(), leaseUntil: e.leaseUntil || 0, token: e.token || null });
-const dumpBlob = (b) => ({ d: b.data.toString('base64'), id: b.id, leaseUntil: b.leaseUntil, token: b.token });
+  : { data: Buffer.from(e.d, 'base64'), id: e.id || newBlobId(), leaseUntil: e.leaseUntil || 0, token: e.token || null, quiet: !!e.q });
+const dumpBlob = (b) => ({ d: b.data.toString('base64'), id: b.id, leaseUntil: b.leaseUntil, token: b.token, q: !!b.quiet });
 
 // Expired leases become visible again (same id).
 function expire(box, now) {
@@ -28,6 +30,14 @@ function expire(box, now) {
 }
 const visible = (box, now = Date.now()) => { expire(box, now); return box.blobs.filter((b) => !b.leaseUntil); };
 const visibleCount = (box, now = Date.now()) => visible(box, now).length;
+// RELAY_SPEC 3.5 / 3.6 `"loud"`: visible blobs appended WITHOUT `X-No-Push: 1` (0 <= loud <= pending).
+const loudCount = (box, now = Date.now()) => visible(box, now).filter((b) => !b.quiet).length;
+// One snapshot for a peek answer: both numbers from the SAME visible set, so a lease that runs out
+// between two separate looks can never make loud > pending.
+const peekCounts = (box, now = Date.now()) => {
+  const vis = visible(box, now);
+  return { pending: vis.length, loud: vis.filter((b) => !b.quiet).length };
+};
 
 // Plain drain: delete + return the visible blobs (leased ones stay).
 function drain(box, now = Date.now()) {
@@ -74,4 +84,4 @@ function ack(rawBody, lookup, timingSafeEq, now = Date.now()) {
   return { code: 200, body: { v: 1, results }, mutated };
 }
 
-module.exports = { makeBlob, loadBlob, dumpBlob, visible, visibleCount, drain, lease, ack };
+module.exports = { makeBlob, loadBlob, dumpBlob, visible, visibleCount, loudCount, peekCounts, drain, lease, ack };

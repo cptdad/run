@@ -174,3 +174,14 @@ actual fun x25519GenerateKeypair(): X25519Keypair {
 
 actual fun x25519Ecdh(privateKey: ByteArray, peerPublicKey: ByteArray): ByteArray =
     com.google.crypto.tink.subtle.X25519.computeSharedSecret(privateKey, peerPublicKey)
+
+actual fun ed25519Verify(publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean {
+    if (publicKey.size != 32 || signature.size != 64) return false
+    return try {
+        // Tink's pure-Java verifier (RFC 8032): throws GeneralSecurityException on a bad signature.
+        com.google.crypto.tink.subtle.Ed25519Verify(publicKey).verify(signature, message)
+        true
+    } catch (_: Exception) {
+        false
+    }
+}

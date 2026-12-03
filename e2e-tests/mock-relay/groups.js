@@ -305,7 +305,7 @@ function createGroups(deps) {
         if (!box) { skipped++; return; }          // lost in this very instant; settled before the next call
         const bytes = box.blobs.reduce((sum, x) => sum + x.data.length, 0);
         if (box.blobs.length >= MAX_INBOX_BLOBS || bytes + body.length > MAX_INBOX_BYTES) { skipped++; return; }
-        box.blobs.push(L.makeBlob(body));
+        box.blobs.push(L.makeBlob(body, h['x-no-push'] === '1'));
         delivered++;
         if (box.push && h['x-no-push'] !== '1') pushCounts.set(s.inboxId, (pushCounts.get(s.inboxId) || 0) + 1);
       });

@@ -3622,11 +3622,34 @@ class MessageManager(
     }
 
     /**
+     * What one peek of an inbox answered: [pending] (the plain count, exactly what
+     * [peekInboxRef] returns) and [loud], how many of those blobs were posted WITHOUT
+     * `X-No-Push: 1` (RELAY_SPEC 3.5 / 3.6), or null when not known — an older relay
+     * sends no such field, and an absent, non-number, negative or larger-than-[pending]
+     * value is "not known" too, never an error. Counts only, no identifier.
+     */
+    internal class PeekCounts(val pending: Int, val loud: Int?)
+
+    /**
+     * [peekInboxRef] plus the loud count: the same request, the same gates, the same
+     * absence of side effects. Null exactly when [peekInboxRef] answers null. Used for
+     * the relay-group delivery inboxes, whose dot is the loud count when the relay
+     * says it ([GroupManager] `refreshRelayGroupUnread`).
+     */
+    internal fun peekInboxRefCounts(inboxId: String, readCap: String): PeekCounts? {
+        if (moveFrozen("unread prime peek")) return null
+        val o = peekOnce(inboxId, readCap)
+        val p = o.pending ?: return null
+        return PeekCounts(p, o.loud)
+    }
+
+    /**
      * One `/peek` outcome. [live] is true iff the relay answered 2xx WITH a body —
      * the proof-of-life that justifies the lease re-stamp; [pending] is the
-     * parsed count, null when the body carried no readable `pending` field.
+     * parsed count, null when the body carried no readable `pending` field;
+     * [loud] see [PeekCounts.loud] (null whenever [pending] is).
      */
-    private class PeekOutcome(val live: Boolean, val pending: Int?)
+    private class PeekOutcome(val live: Boolean, val pending: Int?, val loud: Int? = null)
 
     /**
      * The single request shape behind [peekInbox] and [peekInboxRef]. Validates the
@@ -3659,7 +3682,23 @@ class MessageManager(
         // it is never read as "empty", never re-stamps the lease, and can never
         // be an OutOfMemoryError that escapes the poll path's Exception catches.
         val fields = parseRelayJsonOrNull(result.body) ?: return PeekOutcome(false, null)
-        return PeekOutcome(true, fields["pending"]?.text?.toIntOrNull())
+        val pending = fields["pending"]?.text?.toIntOrNull()
+        return PeekOutcome(true, pending, loudCount(fields, pending))
+    }
+
+    /**
+     * The optional `"loud"` field of a peek answer (RELAY_SPEC 3.5 / 3.6): a JSON number
+     * L with 0 ≤ L ≤ [pending]. Anything else — absent (an older relay), a string, a
+     * fraction, negative, above [pending], or no usable [pending] — is null = not known.
+     * A malicious relay gains nothing new from it: it could already withhold the blobs.
+     */
+    private fun loudCount(fields: Map<String, JsonScalar>, pending: Int?): Int? {
+        if (pending == null || pending < 0) return null
+        // A JSON integer only (`0` or `[1-9][0-9]*`): toIntOrNull alone takes `+0`, `00`, `01`, `-0`.
+        val t = fields["loud"]?.takeIf { !it.isString }?.text ?: return null
+        if (t.isEmpty() || t.length > 9 || t.any { it !in '0'..'9' } || (t.length > 1 && t[0] == '0')) return null
+        val l = t.toIntOrNull() ?: return null
+        return l.takeIf { it in 0..pending }
     }
 
     // -----------------------------------------------------------------------
@@ -3724,8 +3763,17 @@ class MessageManager(
          * [peekInboxRef] / [peekControlPending] means. An inbox MISSING from the map
          * is equally unknown: a caller must treat `null` and absent identically
          * (`byInboxId[id] ?: <unknown>`), and must never treat either as zero.
+         *
+         * [loudByInboxId] holds, ONLY for an inbox whose count is in [byInboxId] and
+         * whose item carried a valid `"loud"` (RELAY_SPEC 3.6: a number 0 ≤ L ≤ pending),
+         * how many of its pending blobs were posted without `X-No-Push: 1`. An inbox
+         * missing from it is "not known" (an older relay, or a malformed value) and
+         * its count above keeps its full meaning; no caller may read absence as 0.
          */
-        class Counts(val byInboxId: Map<String, Int?>) : BatchPeekOutcome()
+        class Counts(
+            val byInboxId: Map<String, Int?>,
+            val loudByInboxId: Map<String, Int> = emptyMap(),
+        ) : BatchPeekOutcome()
     }
 
     /**
@@ -3812,13 +3860,14 @@ class MessageManager(
         }
         if (items.isEmpty()) return BatchPeekOutcome.Counts(emptyMap())
         val out = mutableMapOf<String, Int?>()
+        val loud = mutableMapOf<String, Int>()
         for (chunk in items.chunked(BATCH_PEEK_MAX_ITEMS)) {
             when (val outcome = peekBatchOnce(chunk)) {
-                is BatchPeekOutcome.Counts -> out.putAll(outcome.byInboxId)
+                is BatchPeekOutcome.Counts -> { out.putAll(outcome.byInboxId); loud.putAll(outcome.loudByInboxId) }
                 else -> return outcome
             }
         }
-        return BatchPeekOutcome.Counts(out)
+        return BatchPeekOutcome.Counts(out, loud)
     }
 
     /** ONE `POST /peek` for at most [BATCH_PEEK_MAX_ITEMS] refs. See [peekInboxesBatch]. */
@@ -3875,6 +3924,7 @@ class MessageManager(
         val objects = parseObjectArrayField(result.body, "results", items.size)
             ?: return BatchPeekOutcome.Failed
         val counts = mutableMapOf<String, Int?>()
+        val louds = mutableMapOf<String, Int>()
         for ((index, element) in objects.withIndex()) {
             if (index >= items.size) break            // the element cap already refused it
             val ref = items[index]
@@ -3900,6 +3950,9 @@ class MessageManager(
                 else -> fields["pending"]?.takeIf { !it.isString }?.text?.toIntOrNull()?.takeIf { it >= 0 }
             }
             counts[ref.inboxId] = pending
+            // Optional (RELAY_SPEC 3.6): only next to a count this method accepted, and only
+            // when valid; anything else leaves the inbox out of [louds] = not known.
+            loudCount(fields, pending)?.let { louds[ref.inboxId] = it }
             if (pending != null && ref.controlContactId != null) {
                 // Exactly [peekControlRef]'s side effect, for exactly its refs.
                 noteRelayHealthy(ref.controlContactId, Chan.CTL)
@@ -3909,7 +3962,7 @@ class MessageManager(
         // A 2xx from the relay over `.onion` IS a completed round trip — the same
         // evidence [peekControlRef] and the health probe latch on.
         markRelayRoundTripCompleted()
-        return BatchPeekOutcome.Counts(counts)
+        return BatchPeekOutcome.Counts(counts, louds)
     }
 
     /**
@@ -9269,16 +9322,19 @@ class MessageManager(
             // Relay groups (v2): sealed like the membership kinds, and stricter — see
             // [GROUP_V2_CONTROL_KINDS].
             GroupV2Manager.KIND_INVITE, GroupV2Manager.KIND_JOIN, GroupV2Manager.KIND_DECLINE,
+            GroupV2Manager.KIND_RENEW_KEY, GroupV2Manager.KIND_NEW_KEY,
         )
 
         /**
-         * The relay-group (v2) control kinds (`g2inv` / `g2join` / `g2dec`). A subset of
+         * The relay-group (v2) control kinds (`g2inv` / `g2join` / `g2dec`, and since contract
+         * revision 7 the key-renewal pair `g2rk` / `g2key`, both sent without push). A subset of
          * [RATCHET_SEALED_GROUP_CONTROL_KINDS] with one extra rule each way: never SENT
          * on the static envelope (no sealed channel or no sending chain ⇒ the send fails), and
          * a static-envelope copy is DROPPED on receive whatever the watermark says.
          */
         internal val GROUP_V2_CONTROL_KINDS: Set<String> = setOf(
             GroupV2Manager.KIND_INVITE, GroupV2Manager.KIND_JOIN, GroupV2Manager.KIND_DECLINE,
+            GroupV2Manager.KIND_RENEW_KEY, GroupV2Manager.KIND_NEW_KEY,
         )
 
         /**

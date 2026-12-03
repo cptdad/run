@@ -17,7 +17,8 @@
 //   GET    /inbox/{id}?lease=1                    → 200 {"blobs","ids","token"}; deletes nothing, LEASES
 //            the blobs for MOCK_RELAY_LEASE_MS (default 60000) — see lease.js
 //   POST   /ack  {"v":1,"items":[{id,rc,token,delete:[ids]}]} → per-item {deleted,released}|{status:404}
-//   GET    /inbox/{id}/peek  + X-Read-Capability  → 200 {"pending":N}            (non-destructive)
+//   GET    /inbox/{id}/peek  + X-Read-Capability  → 200 {"pending":N,"loud":L}   (non-destructive; L = blobs
+//            appended without X-No-Push: 1, RELAY_SPEC 3.5)
 //   DELETE /inbox/{id}       + X-Read-Capability  → 200            (owner-only)
 //   PUT    /inbox/{id}/(read|write)-capability    → 200            (owner-only)
 //            auth X-Read-Capability (writers can NOT rotate),
@@ -171,6 +172,15 @@ function createMockRelay() {
 
     // --- Health ---
     if (path === '/' && method === 'GET') { res.writeHead(200); return res.end('mock relay up'); }
+    // The operator's signed notice (RelayNotice in the app, Notice.kt on the relay): nothing is
+    // published on the mock unless MOCK_RELAY_NOTICE holds the file's JSON, so no suite meets
+    // the info window by accident.
+    if (path === '/notice' && method === 'GET') {
+      const notice = process.env.MOCK_RELAY_NOTICE;
+      if (!notice) { res.writeHead(204); return res.end(); }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(notice);
+    }
 
     // --- Mint (two-phase PoW handshake) ---
     if (path === '/inbox' && method === 'POST') {
@@ -207,7 +217,8 @@ function createMockRelay() {
 
       if (method === 'GET' && suffix === '/peek') {
         if (h['x-read-capability'] !== inbox.readCap) return reject(res);
-        return json(res, 200, { pending: L.visibleCount(inbox) });   // leased blobs are invisible
+        // Leased blobs are invisible; `loud` = the visible ones appended without X-No-Push (RELAY_SPEC 3.5).
+        return json(res, 200, L.peekCounts(inbox));
       }
       if (method === 'GET' && suffix === '') {
         if (h['x-read-capability'] !== inbox.readCap) return reject(res);
@@ -218,7 +229,7 @@ function createMockRelay() {
       }
       if (method === 'POST' && suffix === '') {
         if (h['x-write-capability'] !== inbox.writeCap) return reject(res);
-        inbox.blobs.push(L.makeBlob(await readBody(req)));
+        inbox.blobs.push(L.makeBlob(await readBody(req), h['x-no-push'] === '1'));
         // Phase-3 push: fires (records intent, never calls real APNs) iff a
         // token is registered AND the sender didn't opt out. No token => no
         // push — same back-compat guarantee as the real relay.

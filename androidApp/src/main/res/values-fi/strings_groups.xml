@@ -32,6 +32,17 @@
     <string name="group_info_no_verified_pairing">Ei vielä vahvistettua paritusta tämän jäsenen kanssa</string>
     <string name="group_info_admin_badge">Ylläpitäjä</string>
     <string name="group_info_invited">Kutsuttu, ei ole vielä liittynyt</string>
+    <string name="group_keys_title">Avaimet</string>
+    <string name="group_keys_explain">Vaihtaminen pyytää jokaisen jäsenen sovellukselta uuden avaimen. Jäsenen puhelimesta ennen sitä tehty kopio ei sen jälkeen voi enää lukea tämän ryhmän uusia viestejä.</string>
+    <string name="group_keys_renew">Vaihda avaimet</string>
+    <string name="group_keys_asked">Pyydetty. Jäsenen avain vaihtuu, kun jäsenen sovellus on seuraavan kerran auki.</string>
+    <string name="group_keys_nobody">Keneltäkään jäseneltä ei voi pyytää: kukaan heistä ei ole kontaktisi.</string>
+    <string name="group_keys_failed">Pyytäminen ei onnistunut juuri nyt. Yritä uudelleen.</string>
+    <string name="group_keys_admin_note">Tämä ei vaihda omaa avaintasi ylläpitäjänä. Jos haluat vaihtaa sen, siirrä ylläpitäjän rooli toiselle jäsenelle, joka voi sitten vaihtaa sinun avaimesi.</string>
+    <string name="group_key_renewed">Avain vaihdettu %1$s</string>
+    <string name="group_key_waiting">Odotetaan tämän jäsenen sovellusta</string>
+    <string name="group_key_cannot">Ei voi pyytää: ei kontaktisi</string>
+    <string name="group_key_conflict">Tältä jäseneltä tuli kaksi eri avainta. Poista hänet ja kutsu hänet uudelleen.</string>
     <string name="group_info_withdraw_confirm_title">Perutaanko kutsu henkilölle %1$s?</string>
     <string name="group_info_withdraw_confirm_body">Hän ei voi enää liittyä sillä. Voit kutsua hänet myöhemmin uudelleen.</string>
     <string name="group_info_withdraw_confirm_action">Peru kutsu</string>

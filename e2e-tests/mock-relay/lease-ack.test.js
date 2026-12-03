@@ -93,6 +93,24 @@ const ack = (items, raw) => req('POST', '/ack', { body: raw !== undefined ? raw 
     ok((await ack([])).code === 400, 'empty items -> 400');
     ok((await ack(Array(65).fill({ id: box.inboxId, rc: box.readCapability, token: '', delete: [] }))).code === 413, '65 items -> 413');
     ok((await ack([{ id: box.inboxId, rc: box.readCapability, token: '', delete: Array(257).fill('A'.repeat(22)) }])).code === 413, '257 ids -> 413');
+
+    // RELAY_SPEC 3.5 "loud": the visible blobs posted WITHOUT X-No-Push, from the same snapshot as pending.
+    const lb = await mint();
+    const peekBoth = async () => (await req('GET', `/inbox/${lb.inboxId}/peek`, { headers: { 'x-read-capability': lb.readCapability } })).json;
+    const putQuiet = (s) => req('POST', `/inbox/${lb.inboxId}`, { headers: { 'x-write-capability': lb.writeCapability, 'x-no-push': '1' }, body: s });
+    await req('POST', `/inbox/${lb.inboxId}`, { headers: { 'x-write-capability': lb.writeCapability }, body: 'loud1' });
+    await putQuiet('q1'); await putQuiet('q2');
+    let pb = await peekBoth();
+    ok(pb.pending === 3 && pb.loud === 1 && Number.isInteger(pb.loud), 'peek: pending 3, loud 1 (an integer)');
+    await get(lb, '?lease=1');
+    pb = await peekBoth();
+    ok(pb.pending === 0 && pb.loud === 0, 'leased: pending 0, loud 0');
+    await putQuiet('q3');
+    pb = await peekBoth();
+    ok(pb.pending === 1 && pb.loud === 0, 'a quiet blob during the lease: pending 1, loud 0');
+    await sleep(850);
+    pb = await peekBoth();
+    ok(pb.pending === 4 && pb.loud === 1 && pb.loud <= pb.pending, 'lease expired: pending 4, loud 1');
   } finally {
     server.close();
   }

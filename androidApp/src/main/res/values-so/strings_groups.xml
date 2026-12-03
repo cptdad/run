@@ -28,6 +28,17 @@
     <string name="group_info_no_verified_pairing">Weli ma jirto lammaanaan la xaqiijiyay oo aad la leedahay xubintan</string>
     <string name="group_info_admin_badge">Maamule</string>
     <string name="group_info_invited">Waa la casuumay, weli kuma biirin</string>
+    <string name="group_keys_title">Furayaasha</string>
+    <string name="group_keys_explain">Beddelidda waxay app-ka xubin kasta ka codsanaysaa fure cusub. Nuqul laga sameeyay taleefanka xubin ka hor intaas mar dambe ma akhrin karo fariimaha cusub ee kooxdan.</string>
+    <string name="group_keys_renew">Beddel furayaasha</string>
+    <string name="group_keys_asked">Waa la codsaday. Furaha xubinta waxaa la beddelaa marka xigta ee app-ka xubintu furan yahay.</string>
+    <string name="group_keys_nobody">Xubinna lama weydiin karo: midkoodna kama mid aha xiriiriyayaashaada.</string>
+    <string name="group_keys_failed">Hadda lama weydiin karin. Mar kale isku day.</string>
+    <string name="group_keys_admin_note">Tani ma beddesho furahaaga adiga oo maamule ah. Si aad u beddesho, doorka maamulaha u wareeji xubin kale, oo markaas beddeli kara kaaga.</string>
+    <string name="group_key_renewed">Furaha waa la beddelay %1$s</string>
+    <string name="group_key_waiting">Waxaa la sugayaa app-ka xubintan</string>
+    <string name="group_key_cannot">Lama weydiin karo: kama mid aha xiriiriyayaashaada</string>
+    <string name="group_key_conflict">Laba fure oo kala duwan ayaa ka yimid xubintan. Ka saar oo mar kale casuun.</string>
     <string name="group_info_withdraw_confirm_title">Ka noqo casuumaadda %1$s?</string>
     <string name="group_info_withdraw_confirm_body">Mar dambe kuma biiri karo iyada. Waad casuumi kartaa mar kale hadhow.</string>
     <string name="group_info_withdraw_confirm_action">Ka noqo</string>

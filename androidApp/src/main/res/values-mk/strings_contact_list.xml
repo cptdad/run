@@ -27,6 +27,7 @@
     <string name="push_prompt_message">Дали сакате да овозможите push-известувања?</string>
     <string name="nudge_message">Достапна е нова верзија</string>
     <string name="nudge_later">Подоцна</string>
+    <string name="relay_notice_title">Порака од Rún</string>
     <string name="nudge_open_play_store">Отвори Google Play</string>
     <string name="nudge_open_app_store">Отвори App Store</string>
     <string name="nudge_required_title">Потребно е ажурирање</string>

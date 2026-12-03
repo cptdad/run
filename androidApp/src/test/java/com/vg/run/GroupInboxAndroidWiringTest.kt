@@ -141,11 +141,39 @@ class GroupInboxAndroidWiringTest {
             // Since 2026-11-18 it is MERGED through the shared ContactUnreadSweep.applyTo
             // (an unknown peek keeps the shown dot) — still no arithmetic here.
             viewModel.contains("val contactSweep = it.contactUnreadSweep(") &&
-                viewModel.contains("_unreadCounts.update { shown -> contactSweep.applyTo(shown) }"),
+                viewModel.contains("setContactDots(UnreadDotLog.SWEEP) { shown -> contactSweep.applyTo(shown) }"),
         )
         assertTrue(
             "the connect-time prime must publish per-contact counts from GroupManager.primeUnreadCounts's callback",
             viewModel.contains("gm.primeUnreadCounts(blockedContactIds = emptySet())"),
+        )
+    }
+
+    /**
+     * The dot log (UnreadDotLog, 2026-12-03) is only as complete as its choke point: each map
+     * is written in exactly one place, the setter that also writes the log line. A new direct
+     * `_groupUnreadCounts.value = …` would be a dot the log never mentions. (On iOS the
+     * compiler holds this: the two maps are `private(set)` in AppState.)
+     */
+    @Test
+    fun everyWriteOfTheDotMapsGoesThroughTheLoggingSetter() {
+        for (map in listOf("_unreadCounts", "_groupUnreadCounts")) {
+            val writes = Regex(Regex.escape(map) + """\.(value\s*=(?!=)|update\b|updateAndGet\b|getAndUpdate\b|compareAndSet\b|emit\b|tryEmit\b)""")
+                .findAll(viewModel).map { it.value }.toList()
+            assertTrue("$map is never written directly, found: $writes", writes.isEmpty())
+        }
+        assertTrue(
+            "each map is handed to the one writer, which changes it and logs under one lock",
+            viewModel.contains("setDots(_unreadCounts, group = false, why, evenIfSame, change)") &&
+                viewModel.contains("setDots(_groupUnreadCounts, group = true, why, evenIfSame, change)") &&
+                viewModel.contains("val after = dots.updateAndGet { shown -> before = shown; change(shown) }") &&
+                viewModel.contains("UnreadDotLog.note(group, UnreadDotLog.lit(before), UnreadDotLog.lit(after), why, evenIfSame)"),
+        )
+        assertTrue(
+            "the per-contact prime answers and the end of a session write no line",
+            viewModel.contains("setContactDots(why = null) { m -> if (n > 0) m + (id to n) else m - id }") &&
+                viewModel.contains("setContactDots(why = null) { emptyMap() }") &&
+                viewModel.contains("setGroupDots(why = null) { emptyMap() }"),
         )
     }
 

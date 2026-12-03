@@ -39,6 +39,7 @@
     <!-- In-app update nudge -->
     <string name="nudge_message">Neue Version verfügbar</string>
     <string name="nudge_later">Später</string>
+    <string name="relay_notice_title">Eine Nachricht von Rún</string>
     <string name="nudge_open_play_store">Google Play öffnen</string>
     <string name="nudge_open_app_store">App Store öffnen</string>
     <string name="nudge_required_title">Aktualisierung erforderlich</string>

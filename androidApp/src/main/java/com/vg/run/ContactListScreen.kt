@@ -141,6 +141,8 @@ fun ContactListScreen(
     // FORCED update modal (higher relay MAJOR): outranks every other dialog on this
     // screen — the gates below read it, and its dialog is composed last.
     val updateRequired by viewModel.updateRequired.collectAsState()
+    // Relay notice (startup info window): the LOWEST-priority dialog, see its block below.
+    val relayNotice by viewModel.relayNotice.collectAsState()
     // In-app store-review nudge (ReviewPromptPolicy.kt, commonMain) — a
     // one-shot per-session signal, not a dialog; see the LaunchedEffect below.
     val requestReviewFlow by viewModel.requestReviewFlow.collectAsState()
@@ -1608,6 +1610,48 @@ fun ContactListScreen(
                     dialog = null
                     viewModel.saveContactMnemonicInBackground(c.contactId, "") { viewModel.refreshContactList() }
                 },
+            )
+        }
+
+        // Relay notice: lowest priority of the startup dialogs. Waits in the ViewModel until the list
+        // is revealed (contactsReady) and nothing else is up or pending: no forced update, push
+        // prompt, update nudge, user-opened overlay, introduction offer / relay-info event, group
+        // invite or review launch. Plain Text only (nothing parsed, nothing tappable); only the
+        // button closes it (null onDismissRequest swallows back + outside tap).
+        // Review of 0c029ef: the end date is asked again here (a notice can wait behind another
+        // dialog long after it was fetched); the settings menu and the reset-result dialog are
+        // user-opened surfaces that `dialog` does not cover; and a session that asked for the
+        // store's review sheet shows no notice at all (that sheet has no "closed" signal).
+        val noticeToShow = relayNotice?.takeIf { RelayNotice.isCurrent(it) }
+        if (noticeToShow != null && contactsReady && !updateRequired && !showPushPrompt &&
+            showUpdateNudge == null && dialog == null && !requestReviewFlow &&
+            !viewModel.reviewRequestedThisSession && resetRelayResult == null && !settingsMenuExpanded &&
+            referralOffer == null && referralRelayEvents.isEmpty() && groupInvite == null &&
+            introduceError == null && !showReportBugThanks &&
+            pendingConsent.invites.ifEmpty { listOfNotNull(pendingConsent.invite) }.all { it.inviteKey in deferredInviteIds } &&
+            pendingConsent.offers.ifEmpty { listOfNotNull(pendingConsent.offer) }.all { it.introId in deferredOfferIds }
+        ) {
+            RuneDialog(
+                onDismissRequest = null,
+                testTag = "relay_notice_dialog",
+                title = stringResource(R.string.relay_notice_title),
+                content = {
+                    Text(
+                        text = noticeToShow.text,
+                        color = RuneParchment,
+                        fontSize = 14.sp,
+                        lineHeight = 22.sp,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth().testTag("relay_notice_text"),
+                    )
+                },
+                actions = listOf(
+                    RuneDialogAction(
+                        label = stringResource(R.string.common_ok),
+                        testTag = "relay_notice_ok",
+                        onClick = { viewModel.dismissRelayNotice() },
+                    ),
+                ),
             )
         }
 

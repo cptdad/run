@@ -32,6 +32,17 @@
     <string name="group_info_no_verified_pairing">Пока нет подтверждённого сопряжения с этим участником</string>
     <string name="group_info_admin_badge">Администратор</string>
     <string name="group_info_invited">Приглашение в ожидании, ещё не в группе</string>
+    <string name="group_keys_title">Ключи</string>
+    <string name="group_keys_explain">При смене ключей приложение каждого участника получает запрос на новый ключ. Копия телефона участника, сделанная до этого, больше не сможет читать новые сообщения в этой группе.</string>
+    <string name="group_keys_renew">Сменить ключи</string>
+    <string name="group_keys_asked">Запрос отправлен. Ключ участника сменится, когда его приложение будет открыто в следующий раз.</string>
+    <string name="group_keys_nobody">Запросить нельзя ни у одного участника: никого из них нет в ваших контактах.</string>
+    <string name="group_keys_failed">Сейчас не удалось отправить запрос. Попробуйте снова.</string>
+    <string name="group_keys_admin_note">Это не меняет ваш собственный ключ администратора. Чтобы сменить его, передайте роль администратора другому участнику, и тот сможет сменить ваш.</string>
+    <string name="group_key_renewed">Ключ сменён %1$s</string>
+    <string name="group_key_waiting">Ожидание приложения этого участника</string>
+    <string name="group_key_cannot">Нельзя запросить: нет в ваших контактах</string>
+    <string name="group_key_conflict">От этого участника пришли два разных ключа. Удалите участника и пригласите снова.</string>
     <string name="group_info_withdraw_confirm_title">Отозвать приглашение для %1$s?</string>
     <string name="group_info_withdraw_confirm_body">По нему больше нельзя будет присоединиться. Позже вы сможете пригласить снова.</string>
     <string name="group_info_withdraw_confirm_action">Отозвать</string>

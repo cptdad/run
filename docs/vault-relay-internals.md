@@ -1755,7 +1755,7 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   | `grp_v2nick` | No longer written (revision 5 has no nicknames); a value left by a pre-release build is ignored |
   | `grp_v2tg` | "A contact was gained" (contract 6.3), a fresh random value per gain: the sweep turns it into a per-group owed tag re-send (`tagsOwed`, record format 5; format 4 still reads as not owed) and deletes it only when every group took it (a record that cannot be read just now has not) and only if it still holds the value it read (a gain written meanwhile stays) |
   | `grp_v2lf:<groupId>:<inboxId>` | Until when a lease this phone took on that delivery inbox of a group it is OUT of may still hide blobs at the relay (decimal ms, review 7baa237): a re-accept does not delete the inbox before. Written when the lease is taken, put back / dropped when it is settled, dropped at unlock once passed, purged with the group |
-  | `grp_v2ul:<groupId>:<inboxId>` | Until when a lease that an unread look (`absorbSilent`) took on that delivery inbox of a group this phone is IN may still hide blobs from a peek (decimal ms, 2026-12-01). Written BEFORE the leased retrieve (its answer and the release often come after a lock has closed the vault and dropped the transport). One note per inbox, not per look (review of 36a882e, 2026-12-02): a look that begins while an earlier look's note still runs remembers that deadline. Deleted when the relay answered the settlement of a look that left a blob queued (the peek then shows a count by itself); a settled look that left nothing queued (it took only tags / asks, or was served nothing) puts the earlier deadline back while it runs and deletes the note otherwise. Kept when an attempt's answer was lost before a later attempt answered, and when blobs came without a usable token. Deleted when a screen drain of the group runs, at unlock once passed, purged with the group. Decides a dot only: while it runs, a peek of 0 on that inbox, and a look that left nothing showable, keep the group's dot |
+  | `grp_v2ul:<groupId>:<inboxId>` | Until when a lease that an unread look (`absorbSilent`) took on that delivery inbox of a group this phone is IN may still hide blobs from a peek (decimal ms, 2026-12-01). Written BEFORE the leased retrieve (its answer and the release often come after a lock has closed the vault and dropped the transport). One note per inbox, not per look (review of 36a882e, 2026-12-02): a look that begins while an earlier look's note still runs remembers that deadline. Deleted when the relay answered the settlement of a look that left queued a message it opened as one that is shown (the peek, and its loud count, then show it by themselves); any other settled look (it took only tags / asks, was served nothing, or left only blobs it could not open yet, such as a quiet blob behind a newer roster, review of 7cb6f088) puts the earlier deadline back while it runs and deletes the note otherwise; so does a settlement after a failed commit, a failed chain copy or a fetch without blob ids. Kept when an attempt's answer was lost before a later attempt answered, and when blobs came without a usable token. Deleted when a screen drain of the group runs, at unlock once passed, purged with the group. Decides a dot only: while it runs, a peek of 0 on that inbox, and a look that left nothing showable, keep the group's dot |
   | `grp_v2tw` | End of the random 10–60 min gap between two spaced tag posts (contact-gain re-sends and answers to asks, decimal ms), written before the post; deleted once spent with nothing owed. Names no group or contact |
   | `mig_g2rot`, `mig_g2rot_done`, `mig_g2rc:<inboxId>` | Post-move read-capability rotation of the delivery inboxes (below) |
 
@@ -1915,7 +1915,7 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   (contract 5.4).
 - **Push, peek and background work.** Delivery inboxes are added to `allInboundInboxes` / `allPushableInboxes`
   (`groupV2InboundInboxes`, read straight from the vault), so they get push registration and the wipe-time and
-  move-time deregistration. Posts carry no `X-No-Push`, so every post wakes every recipient with push on. A delivery
+  move-time deregistration. Posts carry no `X-No-Push` (except kinds 4, 5 and 6: contact tags, asks, next keys), so every shown post wakes every recipient with push on. A delivery
   inbox carries only its group's messages, so the unread dot is its peek count: one batch peek of all delivery inboxes
   per unread sweep (single peeks as fallback). The iOS push wake peeks them (`peekRelayGroupInboxesPending`) and,
   within the wake's remaining budget and only when the group's lock is free (`absorbSilentNow`, one lease attempt),
@@ -1926,6 +1926,29 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   the accepted cost until a look succeeds or the group is opened; a phone OUT of the group still gets no dot for an
   inbox it has not looked at, never the raw peek count. The connect-time prime takes no lease at all — both platforms
   publish the group dots only when the prime has returned — so the first sweep of the session does the absorb.
+  **The loud count (2026-12-03, production 2.0.4: a group lit at launch by a friend's tag post alone).** A peek
+  answer may carry `"loud"` next to `"pending"` (RELAY_SPEC 3.5 / 3.6): the visible blobs posted WITHOUT
+  `X-No-Push`. Kinds 4, 5 and 6 are the only group posts sent with `X-No-Push` (`postSilentLocked`) and exactly the
+  kinds `isSilentKind` never shows; kinds 1, 2, 3 and the pending-post re-sends go without it. `MessageManager`
+  parses it (`BatchPeekOutcome.Counts.loudByInboxId`, `peekInboxRefCounts`; `byInboxId` / `peekInboxRef` keep their
+  meaning): only a JSON integer token (`0` or `[1-9][0-9]*`) with 0 ≤ L ≤ pending counts, anything else (an older
+  relay, a string, a fraction, an exponent, a sign, a leading zero, a negative or too large value, a `status` item) is "not known". With L known for a member inbox IN the group
+  (`GroupManager.loudDot`), the dot is `min(L, remembered look's showable)` from the first moment, at the prime too,
+  no lease; the unsettled-look floor (`heldUpByUnsettledLook`) applies to that result, because a leased blob is in
+  neither number. The look still runs on the same trigger as before (it takes tags / asks / next keys off and
+  applies them: names get linked that way) and its answer can only lower the dot: `loudAfterLook` = `min(showable,
+  L + arrivals)`, arrivals = `queued + taken − pending` (`GroupV2Left.taken`), so a message that came between the
+  peek and the lease still counts, and an ask queued behind a shown message (which the look leaves and counted) no
+  longer does. OUT of the group L only lowers: with no remembered look, L = 0 is 0 and any other L leaves the last
+  dot, so blobs that need a roster this phone can never fetch bring no dot back. A heal inbox or a member inbox
+  while joining / leaving takes L instead of the plain peek. The iOS push wake counts L (or `min(L, remembered
+  look)`) in the group and takes no lease inside the wake's budget; out of the group it looks as before, and a look that answered in the wake counts
+  `loudAfterLook` (L from before the look never caps it again: a message whose lease ran out, or that arrived, after
+  the peek still counts; review of 7cb6f088). No `"loud"`: every rule above this paragraph, unchanged (`GroupV2UnreadDotSessionTest` still pins it).
+  Residuals: a member that posts a text WITH `X-No-Push` gets no dot for it (a modified client only; the text is
+  shown when the group is opened); a quiet blob that leaves the inbox while a loud one arrives inside one look can
+  hide that arrival until the next sweep; the relay could already lie about the dot by withholding or forging
+  blobs. Tests: `GroupV2LoudPeekTest`, `PeekLoudParserTest`.
   Production report 2026-12-01: a lock clears every dot, so "keeps its last dot" meant no dot, and a prime cut inside
   the absorb published nothing and left a lease that hid the message from the next session's peek for the relay's
   lease time — a definite 0, and nothing on the phone remembered the lease (the manager and its lease ledger are per
@@ -3061,6 +3084,108 @@ holds these rules (`UpdateCheck.kt`, `UpdateNudge.kt`, the `MessageManager` tran
   the version (`showUpdateNudge`) is scrubbed in `clearInMemoryIdentifierMaps()` / `AppState.lock()`.
   Suppressing the header (keeping users on an old build) is a known limitation with no regression — the
   copy must never promise the app will always announce updates.
+
+### Relay groups: a member's key can be renewed (wire contract section 8, 2026-12-03)
+
+Owner decision 2026-12-03: a simple renewal now, ahead of the long forward-secrecy plan. The admin asks a
+member for a new member key over the 1:1 ratchet (`g2rk`), the member answers with one (`g2key`), and the
+admin's next roster lists the new key at the member's slot. The relay and the roster and message formats are
+unchanged. Code: `GroupV2Manager` (`renewMemberKeys`, `keyRenewalStatus`, `onRenewKey`, `onNewKey`,
+`acceptStep`), tests `GroupV2KeyRenewalTest`.
+
+- **What the record holds now.** `grp_v2s:<gid>` may hold more member private keys than the current one: a
+  **pending** next key (one per group, made on the admin's request, never replaced and never expired) and up
+  to 4 **retired** own keys, kept only while a held roster version still lists them (at most 48 h, erased at
+  the next sweep or unlock after that). They sit in the same single record as the current key, so deleting
+  the record (leave, wipe) crypto-erases them together. No new meta key: the shared purge lists are unchanged.
+- **Taking the new key into use is ONE commit with the roster's install.** The pending key is tried only
+  after the current key failed with `WRAP_OPEN_FAILED` or `OWN_MEMBER_MISSING`. A roster that names any other
+  key at the own slot is today's "needs a new invite", unchanged. Never replace a pending key: the admin may
+  already hold it, and a member whose roster names a key it has thrown away has lost its place.
+- **A blob's own tag is checked with the own key of the blob's VERSION** (current for new versions, a retired
+  one for kept versions). That is why the retired key must outlive the promotion by the kept-version window.
+- **Store format 6 is written only while a renewal field is in use**; formats 4 and 5 read unchanged, and a
+  group that was never renewed stays format 5 (readable by a phone without this revision).
+- **`g2rk` / `g2key` are ratchet-only and push-less** (in both `RATCHET_SEALED_GROUP_CONTROL_KINDS` and
+  `GROUP_V2_CONTROL_KINDS`: never sent on the static envelope, a static copy is dropped). Message kind 6
+  ("my next key") is silent like kinds 4 and 5: never shown, never unread.
+- **The answer proves possession.** `g2key` carries `pop`, an HMAC under the pair key between the NEW key and
+  the admin key, bound to group, slot, current key and new key. The admin drops an answer without a valid
+  proof before it records anything (no conflict mark, no reserved key). Without it another member could read
+  a victim's next key from its announcement, send it in as its own first, and block the victim's renewal for
+  good (the pending key is never replaced).
+- **Names follow the key, on the member's own proof.** The member posts kind 6 under its OLD key before it
+  answers the admin, so every other phone can authenticate "old → new". A phone carries the contact link,
+  the heard flag, the first-roster mark and the introduction alias to the new key only when it holds both
+  that announcement and a DIRECT replacement: consecutive roster versions n and n+1 with the old key, then
+  the new key, at the same slot (in either order of reading; if the two versions are no longer both held,
+  nothing is carried). Without the announcement the change is shown as a leave and a join: a slot can also
+  be reused by another person in one roster, and nothing but the member's own announcement tells the two
+  apart. Never carry a name over on the slot number alone, and never across two rosters: a member that
+  announced someone else's key and was then removed must not hand its name to whoever is seated there next.
+- **What a security claim may say.** Renewal shuts out a vault copy taken BEFORE the request, from the key
+  roster on, and bounds what recorded traffic plus that member's phone opens to the time since its last
+  renewal (plus the 48 h a retired key is kept). It does NOT cover: the ADMIN's own key (a copy of the
+  admin's phone can derive every member's wrap key, new keys included, and reads everything the admin
+  writes; the remedy today is to hand the admin role over and let the new admin renew the old one's key); a
+  copy taken after the member answered; the member capability and the delivery inbox's read capability,
+  which stay with a copy (it can make the member leave, post blobs every phone drops, and lease and
+  acknowledge the phone's queued blobs, which is lost delivery, not reading). A copy that answers the
+  request first takes the slot and the real phone needs a new invite; when both answer, the admin sees a
+  conflict and nothing is committed for that member.
+- **Cadence.** The button asks and commits at once. The admin's sweep asks, statelessly, every askable member
+  (a linked contact, not being removed, no conflict) whose last request or renewal is a week old; it does not
+  depend on the 7-day roster renewal having just run. A received key never lapses before it is rostered. The
+  sweep commits at most one key roster per hour and 8 per 48 h, so a phone that was away does not meet more
+  than the 32 kept versions. Times found ahead of the clock (a request, a promotion) are brought back to now,
+  so a clock that was once wrong cannot block a member's renewal for good.
+
+### The info window: one SIGNED notice from the relay, shown once (2026-12-03)
+
+The app can show one text from the people who make Rún, in a window, at the start of a session. Code:
+`RelayNotice.kt` (commonMain: fetch, verify, language, the shown-once mark), `ed25519Verify`
+(`PlatformCrypto`: Tink on Android, CryptoKit `Curve25519.Signing` through the X25519 bridge on iOS), the relay's
+`Notice.kt`, and the signing tool `scripts/notice/publish-notice.mjs`. Tests: `RelayNoticeTest` (its sample is signed
+by the real tool) and the relay's `NoticeTest`.
+
+- **Wire.** `GET <relay>/notice` answers `204` (nothing published) or
+  `{"v":1,"doc":"<base64url>","sig":"<base64url, 64 bytes>"}`. `sig` is the Ed25519 signature over the decoded `doc`
+  bytes, which are flat JSON with string values: `{"notice":"7","until":"<unix seconds>","en":"…","sv":"…"}`. A text
+  key is two or three lower-case letters, which neither control field is, so a language code can never select a
+  field that is not a text. The request carries nothing about the phone (no language, no version, no last-seen
+  number): every app gets the same bytes and picks its language itself, English when it has no text of its own.
+- **The relay is NOT trusted with the text.** A window the app opens is believed by its reader, so a relay that could
+  write into it could tell every user to install something or to type a passphrase somewhere. The app shows only
+  what verifies against a public key compiled into it, and not one byte of the document is parsed before the
+  signature verifies. The private key lives with the signing tool (`~/.run-signing/notice-ed25519.pem`) and is never
+  on a relay host; the relay serves a file (`notice.json` next to the client-versions file, re-read every minute).
+  **What a hostile relay can still do:** withhold a notice, or serve one that was really signed and has not run out
+  to a vault that has not shown it or a newer one. It cannot write, alter or repeat one.
+- **Two keys, never both.** A release build trusts `PROD_KEY` only, a debug build `DEV_KEY` only
+  (`RelayNotice.trustedKeys`, on `isDebugBuild`). The dev key's private half is derived from a public string, so
+  tests and the dev relay can sign; that is exactly why no release build may trust it, and why a notice signed for
+  testing can never reach a store app. Replacing the production key orphans every installed app's window until it
+  updates: the tool refuses to overwrite a key.
+- **Shown once.** The vault keeps the highest notice number it has shown (`_meta` `notice_seen`, written when the
+  user closes the window, never lowered). A notice is offered only if its number is higher and `until` has not
+  passed. A window that was up when the session ended was not closed: it is offered again next session. The mark
+  dies with the vault, so a wiped or new install sees the current notice once.
+- **When.** Once per unlocked session, after the session's first relay answer, off the main thread. The window is
+  the lowest-priority startup dialog: never during a forced update, it waits while any other dialog, menu or sheet
+  is up, and a session that asked for the store's review sheet shows none (it comes back next session). The
+  once-per-session latch is cleared with the session's other state, so an unlock that reuses the process asks again.
+- **The text is plain.** Shown verbatim (Android a plain `Text`, iOS `Text(verbatim:)`): nothing is parsed, no link
+  is made tappable. At most 1,200 characters; line breaks are the only control characters accepted, and characters
+  that reorder or hide text (direction marks, overrides and isolates, the zero-width space, the byte-order mark)
+  refuse the whole notice. The zero-width joiner and non-joiner are accepted: Persian and Arabic spelling needs
+  them. The signing tool applies the same rule and names the file and the character, so a text the app would
+  refuse is never signed. The end date is checked when the notice is fetched AND when the window is about to
+  open: a notice can wait behind another dialog long after the fetch.
+- **Logs.** Fixed phrases only (`notice: none published`, `notice: refused`, `notice: shown before`,
+  `notice: one to show`): never the number, never a word of the text.
+- **e2e.** Nothing is published on the dev relay or the mock relay in normal runs (the mock answers 204 unless
+  `MOCK_RELAY_NOTICE` is set). A notice left on the dev relay would open the window on every freshly installed
+  test phone and stall any suite that does not expect it: publish for a check, then withdraw.
 
 ### iOS bounded Tor keep-alive after backgrounding (2026-10-23)
 

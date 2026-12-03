@@ -220,7 +220,7 @@ extension AppState {
             }
             await MainActor.run {
                 guard let self, self.isUnlocked else { return }
-                if self.groupUnreadCounts != counts { self.groupUnreadCounts = counts }
+                self.setGroupDots(counts, why: UnreadDotLog.shared.SHOWN_ELSEWHERE)
             }
         }
     }
@@ -312,6 +312,24 @@ extension AppState {
         }.value
     }
 
+    /// Admin: asks every member's app for a new key (blocking: pairwise sends, maybe a roster
+    /// commit → off main). Nil when there is no GroupManager.
+    func renewRelayGroupKeys(groupId: String) async -> GroupV2OpResult? {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            gm?.renewRelayGroupMemberKeys(groupId: groupId)
+        }.value
+    }
+
+    /// Admin: per-member key renewal status; nil unless this phone is the admin of the relay group.
+    /// No group lock, no relay call; off main like its neighbours.
+    func relayGroupKeyRenewal(groupId: String) async -> GroupV2KeyRenewalStatus? {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            gm?.relayGroupKeyRenewal(groupId: groupId)
+        }.value
+    }
+
     /// Of [contactIds], those the admin can invite to relay group [groupId] now.
     func relayGroupAddCandidates(groupId: String, contactIds: [String]) async -> Set<String> {
         let gm = controller.groupManager
@@ -360,14 +378,18 @@ extension AppState {
     /// would clear it anyway — this just removes the poll-cycle lag.
     @MainActor
     func markContactRead(_ contactId: String) {
-        unreadCounts.removeValue(forKey: contactId)
+        var dots = unreadCounts
+        dots.removeValue(forKey: contactId)
+        setContactDots(dots, why: UnreadDotLog.shared.OPENED)
     }
 
     /// Clears a group's unread dot the instant its conversation opens. pollGroup
     /// also clears it shared-side; this removes the poll-cycle lag in the UI.
     @MainActor
     func markGroupRead(_ groupId: String) {
-        groupUnreadCounts.removeValue(forKey: groupId)
+        var dots = groupUnreadCounts
+        dots.removeValue(forKey: groupId)
+        setGroupDots(dots, why: UnreadDotLog.shared.OPENED)
         controller.groupManager?.markGroupRead(groupId: groupId)
     }
 

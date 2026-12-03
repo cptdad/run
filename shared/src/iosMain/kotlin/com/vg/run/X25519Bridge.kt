@@ -16,6 +16,9 @@ interface X25519Bridge {
     fun generateKeypair(): NSData
     /** Raw 32-byte X25519 shared point (RFC 7748, no hashing); null on failure. */
     fun ecdh(privateKey: NSData, peerPublicKey: NSData): NSData?
+    /** Ed25519 (the signing sibling on the same curve, CryptoKit `Curve25519.Signing`): true iff
+     *  [signature] is [publicKey]'s signature over [message]. Verify only; false on any failure. */
+    fun ed25519Verify(publicKey: NSData, message: NSData, signature: NSData): Boolean
 }
 
 object X25519BridgeHolder {

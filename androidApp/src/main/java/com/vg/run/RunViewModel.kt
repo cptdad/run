@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -510,6 +511,52 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         _showUpdateNudge.value = null
     }
 
+    // Relay notice (the startup info window, RelayNotice.kt commonMain): fetched ONCE per session
+    // after the first relay answer ([startRelayCheck]), held here until the contact list shows it
+    // as the lowest-priority startup dialog. RAM only; cleared (NOT marked shown) at lock/wipe.
+    // iOS sibling: AppState.relayNotice.
+    private val _relayNotice = MutableStateFlow<RelayNotice.Notice?>(null)
+    val relayNotice: StateFlow<RelayNotice.Notice?> = _relayNotice.asStateFlow()
+    private var relayNoticeEvaluated = false
+    private var relayNoticeJob: Job? by sessionJobs.slot()
+
+    /** The user closed the notice window: clear it now, then record it as shown on IO with the open vault. */
+    fun dismissRelayNotice() {
+        val notice = _relayNotice.value ?: return
+        _relayNotice.value = null
+        val openVault = vault
+        viewModelScope.launch(Dispatchers.IO) { RelayNotice.markShown(openVault, notice) }
+    }
+
+    /**
+     * The language the app is SHOWN in, as a bare code: the per-app choice, else the first of the
+     * system's languages that the app ships (the one Android resolves the strings to: with
+     * Italian then Swedish the screen is Swedish, and so is the notice), else English.
+     */
+    private fun noticeLanguage(): String {
+        fun shipped(tag: String): String? {
+            val lang = tag.substringBefore('-').lowercase().let { if (it == "no" || it == "nn") "nb" else it }
+            return lang.takeIf { it in AppLocale.SUPPORTED }
+        }
+        AppLocale.current(getApplication<Application>())?.let { return shipped(it) ?: "en" }
+        val system = android.os.LocaleList.getDefault()
+        for (i in 0 until system.size()) shipped(system.get(i).toLanguageTag())?.let { return it }
+        return "en"
+    }
+
+    private fun fetchRelayNoticeOnce() {
+        if (relayNoticeEvaluated) return
+        val http = currentRelayHttp() ?: return
+        val openVault = vault ?: return
+        relayNoticeEvaluated = true
+        val epoch = TransportFailedSends.shared.sessionEpoch
+        val language = noticeLanguage()
+        relayNoticeJob = viewModelScope.launch(Dispatchers.IO) {
+            val notice = RelayNotice.fetchToShow(http, RelayConfig.BASE_URL, openVault, language)
+            if (notice != null && sessionStillCurrent(epoch)) _relayNotice.value = notice
+        }
+    }
+
     // FORCED update modal (owner decision 2026-11-28): true when the relay
     // advertises a higher MAJOR than this build (classifyUpdate, UpdateCheck.kt).
     // No throttle, no vault write, no dismiss action; ContactListScreen shows it
@@ -584,6 +631,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     private var pushPromptOfferedThisSession = false
     /** Set with [_requestReviewFlow]; the push prompt yields to the native review sheet (see the gate). */
     private var reviewSheetRequestedThisSession = false
+
+    /** True once this session asked the store for its review sheet: the relay notice then waits for the next session. */
+    val reviewRequestedThisSession: Boolean get() = reviewSheetRequestedThisSession
 
     /**
      * Raises the one-shot first-open push prompt the first time [isRelayReachable]
@@ -1410,6 +1460,37 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     private val _groupUnreadCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val groupUnreadCounts: StateFlow<Map<String, Int>> = _groupUnreadCounts.asStateFlow()
 
+    /**
+     * THE two writers of the unread dots: every change of [_unreadCounts] / [_groupUnreadCounts]
+     * goes through one of them, so each dot that comes on or goes is one line in the log
+     * ([UnreadDotLog]: counts and the writer's fixed word, never an id). iOS sibling:
+     * AppState.setContactDots / setGroupDots.
+     */
+    private fun setContactDots(why: String?, evenIfSame: Boolean = false, change: (Map<String, Int>) -> Map<String, Int>) =
+        setDots(_unreadCounts, group = false, why, evenIfSame, change)
+
+    private fun setGroupDots(why: String?, evenIfSame: Boolean = false, change: (Map<String, Int>) -> Map<String, Int>) =
+        setDots(_groupUnreadCounts, group = true, why, evenIfSame, change)
+
+    /**
+     * The change and its log line under one lock, so the lines stand in the order the changes
+     * were made (a sweep on the I/O pool and a chat opened on Main write the same map; review
+     * of 8e2cd67). [why] null = a silent write: one of many that a later line sums up, or the
+     * end of a session ([UnreadDotLog]). Nothing is built when no line can come of it.
+     */
+    private fun setDots(
+        dots: MutableStateFlow<Map<String, Int>>, group: Boolean, why: String?, evenIfSame: Boolean,
+        change: (Map<String, Int>) -> Map<String, Int>,
+    ) {
+        synchronized(dotLogLock) {
+            var before: Map<String, Int> = emptyMap()
+            val after = dots.updateAndGet { shown -> before = shown; change(shown) }
+            if (why == null || (before == after && !evenIfSame) || !UnreadDotLog.wanted()) return
+            UnreadDotLog.note(group, UnreadDotLog.lit(before), UnreadDotLog.lit(after), why, evenIfSame)
+        }
+    }
+    private val dotLogLock = Any()
+
     // contactId → true once MessageManager.forwardSecrecyStalled
     // reports the per-contact legacy-fallback counter (dr-legacyfb) has crossed
     // RATCHET_FALLBACK_STALL_THRESHOLD — the responder's ratchet still has no sending
@@ -1481,9 +1562,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     /** Clears [groupId]'s unread dot immediately when its conversation opens
      *  (pollGroup also clears it shared-side; this removes the poll-cycle lag). */
     fun markGroupRead(groupId: String) {
-        if (groupId in _groupUnreadCounts.value) {
-            _groupUnreadCounts.value = _groupUnreadCounts.value - groupId
-        }
+        setGroupDots(UnreadDotLog.OPENED) { it - groupId }
         groupManager?.markGroupRead(groupId)
     }
 
@@ -1499,7 +1578,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         val gm = groupManager ?: return
         viewModelScope.launch(Dispatchers.IO) {
             val counts = try { gm.groupUnreadCounts() } catch (_: Exception) { return@launch }
-            if (_groupUnreadCounts.value != counts) _groupUnreadCounts.value = counts
+            setGroupDots(UnreadDotLog.SHOWN_ELSEWHERE) { counts }
         }
     }
 
@@ -1510,9 +1589,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * badge vanish the instant the user taps in, not a poll cycle later.
      */
     fun markContactRead(contactId: String) {
-        if (contactId in _unreadCounts.value) {
-            _unreadCounts.value = _unreadCounts.value - contactId
-        }
+        setContactDots(UnreadDotLog.OPENED) { it - contactId }
     }
 
     // -----------------------------------------------------------------------
@@ -3677,7 +3754,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                         val relayGroups = it
                         relayGroups.onRelayGroupUnreadPeeked = {
                             val peekedGroupCounts = relayGroups.groupUnreadCounts()
-                            if (sessionStillCurrent(pollEpoch)) _groupUnreadCounts.value = peekedGroupCounts
+                            if (sessionStillCurrent(pollEpoch)) setGroupDots(UnreadDotLog.PEEK) { peekedGroupCounts }
                         }
                         val contactSweep = it.contactUnreadSweep(onSweepFinished = { c -> peekComplete = c })
                         val sweptGroupCounts = it.groupUnreadCounts()
@@ -3690,8 +3767,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                             // conversation was opened still republishes that dot until
                             // the next sweep (about one cycle). iOS sibling:
                             // AppState.startControlPoll.
-                            _unreadCounts.update { shown -> contactSweep.applyTo(shown) }
-                            _groupUnreadCounts.value = sweptGroupCounts
+                            setContactDots(UnreadDotLog.SWEEP) { shown -> contactSweep.applyTo(shown) }
+                            setGroupDots(UnreadDotLog.SWEEP) { sweptGroupCounts }
                         }
                         // Every text + group inbox answered its peek and the control
                         // pass ran: anything the relay pushed a wake for before this
@@ -3803,7 +3880,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 groupManager?.let { gm ->
                     gm.primeUnreadCounts(blockedContactIds = emptySet()) { id, n ->
                         if (!sessionStillCurrent(primeEpoch)) return@primeUnreadCounts
-                        _unreadCounts.update { m -> if (n > 0) m + (id to n) else m - id }
+                        // Silent: one line per contact would count the contacts for the reader
+                        // of the log. "prime done" below sums them up.
+                        setContactDots(why = null) { m -> if (n > 0) m + (id to n) else m - id }
                         // The FIRST per-contact result releases the reveal —
                         // the visible list is already correct, and the peeks still
                         // in flight update their own rows in place (merge-only),
@@ -3821,7 +3900,12 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                     // control loop's first cycle (3–7 s), so the GROUP dot lights in
                     // the same beat the contact dot is (correctly) withheld.
                     val primedGroupCounts = gm.groupUnreadCounts()
-                    if (sessionStillCurrent(primeEpoch)) _groupUnreadCounts.value = primedGroupCounts
+                    // Once per session the line is written also when no dot changed: a session
+                    // with no other dot line then still says what the list showed.
+                    if (sessionStillCurrent(primeEpoch)) {
+                        setGroupDots(UnreadDotLog.PRIME_DONE, evenIfSame = true) { primedGroupCounts }
+                        setContactDots(UnreadDotLog.PRIME_DONE, evenIfSame = true) { it }
+                    }
                     // The same control pre-drain may have parked an invite or offer
                     // without bumping [vaultEvents]: surface it now, not at the tick.
                     if (sessionStillCurrent(primeEpoch)) refreshPendingConsent()
@@ -4156,6 +4240,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+                // Relay notice: once per session, after the relay has really answered, on its own
+                // IO job (a 30 s round trip must not hold this loop).
+                if (effective && handshook) fetchRelayNoticeOnce()
                 // Cadence decided in commonMain (MessageManager.relayHealthDelayMs)
                 // so both platforms schedule identically: the jittered 8-12 s
                 // heartbeat once this transport has completed an onion round-trip
@@ -4879,10 +4966,17 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         _pendingConsent.value = PendingConsent(null, null)
         _deferredGroupInviteIds.value = emptySet()
         _deferredReferralOfferIds.value = emptySet()
-        _unreadCounts.value = emptyMap()
-        _groupUnreadCounts.value = emptyMap()
+        // Silent: every session begins with no dot, and after an emergency wipe the log that
+        // was just emptied must not be told what the list held.
+        setContactDots(why = null) { emptyMap() }
+        setGroupDots(why = null) { emptyMap() }
         _relayLostContacts.value = emptySet()
         _showUpdateNudge.value = null
+        // The relay notice is dropped WITHOUT being marked shown: it shows again next session.
+        // The latch goes with it, so an unlock that reuses this ViewModel (the in-foreground
+        // re-auth lock) asks again instead of losing the window until the next process.
+        _relayNotice.value = null
+        relayNoticeEvaluated = false
         // Contact aliases are identifying material too — drop any undismissed
         // relay-info modal the same way (same reasoning as above).
         _referralRelayEvents.value = emptyList()

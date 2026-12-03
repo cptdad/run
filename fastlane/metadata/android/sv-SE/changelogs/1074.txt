@@ -1,0 +1,4 @@
+• I grupper skapade med version 2.0 eller senare kan admins byta nycklar för medlemmar bland sina kontakter, vilket begränsar vad en tidigare kopia av en sådan medlems telefon kan läsa. Admins app ber också om det varje vecka. Medlemmarna behöver den här versionen.
+• En oläst prick på grupper utan något nytt att läsa är åtgärdad.
+• En gruppinbjudan som kommer samtidigt som en annan försvinner inte längre.
+• Rún kan visa ett signerat meddelande från dem som gör appen, en gång per meddelande.
