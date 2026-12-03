@@ -60,7 +60,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• Rebuilt groups: one send reaches every member.\n• Joining a group introduces you to its members.\n• Removing a member asks first; leaving is instant.\n• Forged messages can no longer stall a group.\n• Slightly see-through bubbles; hold one to see its time.\n• Tapping a notification while in the app no longer locks it.\n• Everyone needs this version; old ones ask to update.",
+      "en": "• Group admins see who is invited but has not joined yet, and can withdraw an invitation.\n• Unread dots on groups are more reliable.\n• Maximum turns down more easy-to-guess passphrases.\n• Fixed a rare crash at launch.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },
@@ -1165,6 +1165,10 @@
       "en": "Choose new admin",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "group_info_invited": {
+      "en": "Invited, has not joined yet",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "group_info_leave_confirm_action": {
       "en": "Leave",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -1251,6 +1255,18 @@
     },
     "group_info_transfer_pending_title": {
       "en": "Admin change not finished",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_info_withdraw_confirm_action": {
+      "en": "Withdraw",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_info_withdraw_confirm_body": {
+      "en": "They can no longer join with it. You can invite them again later.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_info_withdraw_confirm_title": {
+      "en": "Withdraw the invitation to %1$s?",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_info_you": {

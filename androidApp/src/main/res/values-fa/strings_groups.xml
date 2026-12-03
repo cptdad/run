@@ -35,6 +35,10 @@
     <string name="group_info_not_reachable">هنوز در دسترس نیست</string>
     <string name="group_info_no_verified_pairing">هنوز جفت‌سازی تأییدشده‌ای با این عضو وجود ندارد</string>
     <string name="group_info_admin_badge">مدیر</string>
+    <string name="group_info_invited">دعوت شده، هنوز نپیوسته است</string>
+    <string name="group_info_withdraw_confirm_title">دعوت %1$s پس گرفته شود؟</string>
+    <string name="group_info_withdraw_confirm_body">دیگر نمی‌تواند با آن به گروه بپیوندد. بعداً می‌توانید دوباره دعوتش کنید.</string>
+    <string name="group_info_withdraw_confirm_action">پس گرفتن</string>
     <string name="group_info_leave_group">ترک گروه</string>
     <string name="group_info_make_admin">مدیر کردن</string>
     <string name="group_info_make_admin_confirm_title">%1$s مدیر شود؟</string>

@@ -150,6 +150,12 @@ private struct GroupInviteAlert: ViewModifier {
                     ],
                     accessory: inv.isRelayGroup ? AnyView(introductionNote(inviterAlias: inv.inviterAlias)) : nil
                 )
+                // One identity per INVITATION. The action row keys its buttons by position so a
+                // redraw of this prompt keeps them (and a VoiceOver focus on them). Later on one
+                // invitation can put the next one up in the same pass: without this, that would
+                // be the same overlay and the same buttons, and the focus would stay on Later
+                // with nothing announcing the new group and inviter.
+                .id(inv.id)
             }
         }
     }
@@ -217,6 +223,9 @@ private struct ReferralOfferAlert: ViewModifier {
                         },
                     ]
                 )
+                // One identity per OFFER (see the invite overlay above): Later on one offer
+                // can put the next one up in the same pass.
+                .id(o.id)
             }
         }
     }
@@ -654,7 +663,7 @@ struct ContactListView: View {
     private static var belowStoneSpacer: CGFloat {
         let screen = UIScreen.main.bounds.size
         let foot = CGFloat(RunestoneGeometry.shared.stoneBottomY(
-            viewportW: Float(screen.width), viewportH: Float(screen.height), fillWidth: false))
+            viewportW: Float(screen.width), viewportH: Float(screen.height)))
         let safeTop = UIApplication.shared.connectedScenes
             .compactMap { ($0 as? UIWindowScene)?.keyWindow?.safeAreaInsets.top }.first ?? 0
         return max(0, foot - safeTop - 44 - CGFloat(RunestoneGeometry.shared.belowStoneGap()))
@@ -667,7 +676,7 @@ struct ContactListView: View {
     private static func belowRingSpacer(buttonShown: Bool) -> CGFloat {
         let screen = UIScreen.main.bounds.size
         let captionTop = CGFloat(RunestoneGeometry.shared.captionTopY(
-            viewportW: Float(screen.width), viewportH: Float(screen.height), fillWidth: false))
+            viewportW: Float(screen.width), viewportH: Float(screen.height)))
         let safeTop = UIApplication.shared.connectedScenes
             .compactMap { ($0 as? UIWindowScene)?.keyWindow?.safeAreaInsets.top }.first ?? 0
         let yRel = belowStoneSpacer + (buttonShown ? 14 + 44 : 0)

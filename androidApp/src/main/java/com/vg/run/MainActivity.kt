@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -407,6 +408,12 @@ class MainActivity : ComponentActivity() {
             )
         }
         enableEdgeToEdge()
+        // No Autofill anywhere in this window. Compose publishes every password-type
+        // text field (the vault passphrase, the recovery code, the MAXIMUM composers)
+        // to the system Autofill service as a saveable password, which would let a
+        // password manager keep the vault credential outside the vault and outside
+        // every wipe. Dialogs are separate windows: DialogInteraction.kt covers those.
+        window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
 
         // Order is load-bearing: the cover check runs before ANY vault-state read,
         // the test hooks before the inactivity check, and both before the
@@ -871,7 +878,12 @@ private fun RunNavHost(
     NavHost(
         navController = navController,
         startDestination = startDestination,
-        modifier = Modifier.semantics { testTagsAsResourceId = BuildConfig.DEBUG }
+        // noAutofillMenuItem: no text field in the Activity window offers "Autofill" in
+        // its long-press menu (DialogInteraction.kt). On the host's own modifier, never
+        // on a wrapping Box (see the countdown overlay's note above).
+        modifier = Modifier
+            .noAutofillMenuItem()
+            .semantics { testTagsAsResourceId = BuildConfig.DEBUG }
     ) {
         entryRoutes(navController, viewModel, activity)
         sessionRoutes(navController, viewModel, activity)
@@ -1459,6 +1471,9 @@ private fun LockCountdownOverlay(secondsLeft: Int?, isReauth: Boolean, onStay: (
             dismissOnBackPress = !isReauth,
         ),
     ) {
+        // Own window: opt it out of Autofill like every other separate window,
+        // without the idle-clock reset keepUnlockedOnInteraction() would add.
+        ExcludeWindowFromAutofill()
         Box(
             modifier = Modifier
                 .fillMaxSize()

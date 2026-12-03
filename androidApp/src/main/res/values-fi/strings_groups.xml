@@ -31,6 +31,10 @@
     <string name="group_info_not_reachable">Ei vielä tavoitettavissa</string>
     <string name="group_info_no_verified_pairing">Ei vielä vahvistettua paritusta tämän jäsenen kanssa</string>
     <string name="group_info_admin_badge">Ylläpitäjä</string>
+    <string name="group_info_invited">Kutsuttu, ei ole vielä liittynyt</string>
+    <string name="group_info_withdraw_confirm_title">Perutaanko kutsu henkilölle %1$s?</string>
+    <string name="group_info_withdraw_confirm_body">Hän ei voi enää liittyä sillä. Voit kutsua hänet myöhemmin uudelleen.</string>
+    <string name="group_info_withdraw_confirm_action">Peru kutsu</string>
     <string name="group_info_leave_group">Poistu ryhmästä</string>
     <string name="group_info_make_admin">Tee ylläpitäjäksi</string>
     <string name="group_info_make_admin_confirm_title">Tehdäänkö %1$s ylläpitäjäksi?</string>

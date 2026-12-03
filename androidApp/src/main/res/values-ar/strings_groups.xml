@@ -45,6 +45,10 @@
     <string name="group_info_not_reachable">لا يمكن الوصول إليه بعد</string>
     <string name="group_info_no_verified_pairing">لا يوجد اقتران موثَّق مع هذا العضو بعد</string>
     <string name="group_info_admin_badge">مشرف</string>
+    <string name="group_info_invited">دعوة معلّقة، بانتظار الانضمام</string>
+    <string name="group_info_withdraw_confirm_title">سحب الدعوة الموجّهة إلى %1$s؟</string>
+    <string name="group_info_withdraw_confirm_body">لن يتمكن من الانضمام بها بعد الآن. يمكنك دعوته من جديد لاحقًا.</string>
+    <string name="group_info_withdraw_confirm_action">سحب الدعوة</string>
     <string name="group_info_leave_group">مغادرة المجموعة</string>
     <string name="group_info_make_admin">تعيين كمشرف</string>
     <string name="group_info_make_admin_confirm_title">تعيين %1$s كمشرف؟</string>

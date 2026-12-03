@@ -166,6 +166,10 @@ object CredentialPolicy {
      * same-class runs at half credit, and repeated characters discounted so
      * "aaaaaaaaaaaaaaaa" cannot buy its way past the floor on length alone.
      * Character classes are Unicode-aware: "ä" is a letter, not a symbol.
+     * A token that is a phrase joined by symbols ("correct-horse-battery-staple")
+     * is scored as its spaced form, and two sequences woven together
+     * ("a1b2c3d4e5f6g7") as the two sequences they are. A credential typed
+     * again scores as one copy of it.
      *
      * This is a heuristic LOWER-BOUND-ish estimate for gating and the meter,
      * not a cracker-grade model; it deliberately under-credits ambiguous
@@ -183,7 +187,16 @@ object CredentialPolicy {
         // famous phrase. min() keeps it monotone-decreasing — nothing that failed before
         // starts passing, and a famous OPENER extended with genuinely random words is not
         // matched (only the prefix direction), so real added entropy still counts.
-        return if (isFamousPhrase(trimmed)) minOf(raw, FAMOUS_PHRASE_CAP) else raw
+        val bits = if (isFamousPhrase(trimmed)) minOf(raw, FAMOUS_PHRASE_CAP) else raw
+        // A credential typed again is worth one copy of it (2026-12-02 review). The models
+        // above all read the doubled string as a whole, and the join can hide from them
+        // what the single copy shows: an odd-length weave swaps its letter and digit
+        // positions at the join, and two words fuse into one new "word" where the copies
+        // meet. So a refused credential could be repeated into an accepted one. When the
+        // input is an exact tiling of a shorter unit, score that unit as the credential
+        // it is, with every model above, and never credit more than that.
+        val period = repetitionPeriod(trimmed) ?: return bits
+        return minOf(bits, estimateBits(trimmed.substring(0, period)))
     }
 
     private fun estimateBitsRaw(trimmed: String): Double {
@@ -195,7 +208,7 @@ object CredentialPolicy {
         // "2024") is dictionary/pattern-guessable far below its charset×length
         // product. Neither may clear the MAXIMUM floor on length alone.
         if (words.size < 2) {
-            val single = charModelBits(trimmed, discountSameClassRuns = true)
+            val single = charBits(trimmed, discountSameClassRuns = true)
             // CamelCase / PascalCase ("ToBeOrNotToBe", "CorrectHorseBatteryStaple") is a
             // spaceless phrase whose capitals at each word boundary are CLASS CHANGES that
             // defeat the same-class-run discount — so the char model over-credits it (exactly
@@ -211,7 +224,11 @@ object CredentialPolicy {
             // ("aB3!xY9$kQ7%") also has lower→upper boundaries but is NOT a word phrase, and
             // its genuine char-model entropy must not be re-scored as a handful of "words".
             val caseSegments = if (trimmed.all { it.isLetter() }) splitCaseBoundaries(trimmed) else emptyList()
-            return if (caseSegments.size >= 2) minOf(single, wordModelBits(caseSegments)) else single
+            val cased = if (caseSegments.size >= 2) minOf(single, wordModelBits(caseSegments)) else single
+            // A phrase joined by a symbol instead of a space ("correct-horse-battery-staple",
+            // "1-2-3-4-5-6-7") is the same phrase: see [separatorJoinedBits].
+            val joined = separatorJoinedBits(trimmed)
+            return if (joined != null) minOf(cased, joined) else cased
         }
         // A space-separated SEQUENCE ("1 2 3 4 5 6", "a b c d e f",
         // "abc def ghi jkl mno pqr") would otherwise route to the word model and dodge
@@ -228,8 +245,166 @@ object CredentialPolicy {
         // do — still bind on this path.
         return minOf(
             wordModelBits(words),
-            charModelBits(trimmed.replace(whitespace, ""), discountSameClassRuns = false),
+            charBits(trimmed.replace(whitespace, ""), discountSameClassRuns = false),
         )
+    }
+
+    /**
+     * The character model, or its interleaved reading when that is lower.
+     *
+     * A token that tiles a shorter unit is also capped at this same score for the unit
+     * alone. [charModelBits] already collapses such a token to one unit, but credits
+     * that unit as plain characters; a unit that is a weave of odd length
+     * ("a1b2c3d4e5f6g7h") stops being a weave once repeated, because the second copy
+     * starts on the other parity, so the doubled token scored 77 bits where one copy
+     * scores 16 (2026-12-02 review). The unit is found the way [charModelBits] finds
+     * it: an exact tiling on every path, a near tiling (the copy with a small edit) on
+     * the single-token path only.
+     */
+    private fun charBits(token: String, discountSameClassRuns: Boolean): Double {
+        val plain = charModelBits(token, discountSameClassRuns)
+        val interleaved = interleavedBits(token)
+        val bits = if (interleaved != null) minOf(plain, interleaved) else plain
+        val period = repetitionPeriod(token)
+            ?: (if (discountSameClassRuns) approxRepetitionPeriod(token) else null)
+            ?: return bits
+        return minOf(bits, charBits(token.substring(0, period), discountSameClassRuns))
+    }
+
+    /**
+     * Two sequences woven together, one character each in turn ("a1b2c3d4e5f6g7",
+     * "1-2-3-4-5-6-7"). Every neighbour pair changes character class, so the run and
+     * predictable-step discounts in [charModelBits] never see "abcdefg" or "1234567",
+     * and the alphabet is credited as the union of both classes although the position
+     * already fixes the class. When the even and the odd positions are each ONE class
+     * (and not the same one), score the two halves on their own and add them: a
+     * sequence in either half collapses, and a random half keeps exactly its own
+     * alphabet × length. Null when the token is not such a weave. Only ever a min()
+     * input, so it cannot raise a score.
+     */
+    private fun interleavedBits(token: String): Double? {
+        if (token.length < MIN_INTERLEAVED_LENGTH) return null
+        val evens = StringBuilder()
+        val odds = StringBuilder()
+        for (i in token.indices) (if (i % 2 == 0) evens else odds).append(token[i])
+        val evenClass = charClass(evens[0])
+        val oddClass = charClass(odds[0])
+        if (evenClass == oddClass) return null
+        if (evens.any { charClass(it) != evenClass } || odds.any { charClass(it) != oddClass }) return null
+        return charModelBits(evens.toString(), discountSameClassRuns = false) +
+            charModelBits(odds.toString(), discountSameClassRuns = false)
+    }
+
+    /** Below this a weave is too short to matter (three pairs). */
+    private const val MIN_INTERLEAVED_LENGTH = 6
+
+    /**
+     * A single token that is really a phrase with a symbol where the space would be
+     * ("the-and-for-you-but-not", "correct.horse.battery.staple", "1-2-3-4-5-6-7").
+     * Without this the token never reaches the word model: the character model adds
+     * the symbol set to the alphabet and pays full credit at every class change, so
+     * the hyphenated phrase out-scored its own spaced form by 25–45 bits and cleared
+     * the MAXIMUM floor (2026-12-01 review).
+     *
+     * The token is split on runs of non-alphanumeric characters. If that gives two or
+     * more segments and every segment is word-shaped ([isWordShaped]), it is scored
+     * exactly as the spaced phrase is — min(word model, character model of the joined
+     * segments) — plus the separators' own entropy.
+     *
+     * What the separators are worth (2026-12-02 review). Each run of separator
+     * characters is first reduced to the unit it repeats: "-" for "---", "-=" for
+     * "-=-=". The choice of that unit is what carries entropy, and it is counted once
+     * however often and however wide it appears: "--" here and "---" there is still
+     * the one hyphen, where counting every distinct run at its full length paid 25
+     * bits for it. A unit costs its character-model value — one symbol for a single
+     * character, and a long block of different symbols keeps what the character model
+     * gives it, so a generated credential with one such block between two letters is
+     * not scored as the two letters alone. One single symbol used throughout costs
+     * nothing: it stands in for the space. Width is one more choice for the whole
+     * token, log2(repeats in the widest run): a person picks a width, and a different
+     * width at every gap is a pattern, not a fresh choice per gap.
+     *
+     * Null when the token is not such a phrase; a token with a segment that mixes
+     * case or digits freely ("aB3!xY9$kQ7%") is not, and keeps its character-model
+     * score. Only ever a min() input.
+     */
+    private fun separatorJoinedBits(token: String): Double? {
+        val segments = ArrayList<String>()
+        val units = LinkedHashSet<String>()   // every separator run, reduced to the unit it repeats
+        var widest = 1                        // most repeats of its unit in any one run
+        val segment = StringBuilder()
+        val separator = StringBuilder()
+        fun endSeparator() {
+            val run = separator.toString()
+            separator.setLength(0)
+            val unit = run.substring(0, repetitionPeriod(run) ?: run.length)
+            units.add(unit)
+            widest = maxOf(widest, run.length / unit.length)
+        }
+        for (c in token) {
+            if (c.isLetterOrDigit() || isCombiningMark(c)) {
+                if (separator.isNotEmpty()) endSeparator()
+                segment.append(c)
+            } else {
+                if (segment.isNotEmpty()) { segments.add(segment.toString()); segment.setLength(0) }
+                separator.append(c)
+            }
+        }
+        if (segment.isNotEmpty()) segments.add(segment.toString())
+        if (separator.isNotEmpty()) endSeparator()
+        if (units.isEmpty() || segments.size < 2 || !segments.all { isWordShaped(it) }) return null
+        val unitBits = if (units.size == 1 && isOneCodePoint(units.first())) 0.0
+            else units.sumOf { separatorUnitBits(it) }
+        return unitBits + log2(widest.toDouble()) + minOf(
+            wordModelBits(segments),
+            charBits(segments.joinToString(""), discountSameClassRuns = false),
+        )
+    }
+
+    /** One symbol as a person counts it: a single char, or one surrogate pair (an emoji). */
+    private fun isOneCodePoint(s: String): Boolean =
+        s.length == 1 || (s.length == 2 && s[0].isHighSurrogate() && s[1].isLowSurrogate())
+
+    /**
+     * What one separator unit is worth. A run along the shifted number row ("!@#$%^&*") is
+     * a keyboard walk, not that many chosen symbols: the character model has no symbol
+     * rows, so it paid 22.7 bits for it and the same walk at every gap of a famous phrase
+     * cleared the floor. A walk is its start, direction and layout (a handful of bits)
+     * plus its length.
+     */
+    private fun separatorUnitBits(unit: String): Double {
+        if (unit.length >= 3) {
+            val reversed = unit.reversed()
+            if (SYMBOL_ROWS.any { it.contains(unit) || it.contains(reversed) }) {
+                return minOf(SYMBOL_WALK_BITS + log2(unit.length.toDouble()), charModelBits(unit, discountSameClassRuns = true))
+            }
+        }
+        return charModelBits(unit, discountSameClassRuns = true)
+    }
+
+    // The shifted number row of the layouts the app's locales ship (same set as KEYBOARD_ROWS).
+    private val SYMBOL_ROWS = listOf(
+        "!@#$%^&*()_+",          // US
+        "!\"£$%^&*()_+",         // UK
+        "!\"#¤%&/()=?",          // Nordic (sv / nb / da / fi)
+        "!\"§$%&/()=?",          // German
+        "!\"·$%&/()=?",          // Spanish
+        "!\"№;%:?*()_+",         // Russian / Macedonian
+    )
+    private const val SYMBOL_WALK_BITS = 6.0
+
+    /**
+     * A segment a person would call a word or a number: letters in ONE casing pattern
+     * (lower, UPPER, Capitalized, or a script without case), optionally followed by
+     * digits ("staple1"), or digits alone. A capital after a lowercase letter ("aB",
+     * "xY9") or a digit before or between letters ("9nopfa", "a1b") is the look of a
+     * generated token, which must keep its character-model credit.
+     */
+    private fun isWordShaped(segment: String): Boolean {
+        val body = segment.trimEnd { it.isDigit() }
+        if (body.isEmpty()) return true
+        if (!body.all { it.isLetter() || isCombiningMark(it) }) return false
+        return body.none { it.isLowerCase() } || body.drop(1).none { it.isUpperCase() }
     }
 
     /** True when [passphrase] clears the enforced high-risk-mode floor. */
@@ -438,6 +613,15 @@ object CredentialPolicy {
      *  random words is NOT matched, so "anthem line + 3 random words" keeps its entropy. */
     private fun isFamousPhrase(trimmed: String): Boolean {
         val canon = canonicalFold(trimmed)
+        if (isFamousCanon(canon)) return true
+        // A famous line typed two or three times is still that line (2026-12-02 review).
+        // The canonical form has no spaces or punctuation left between the copies, so it
+        // is an exact tiling of the line whatever was typed between them.
+        val period = repetitionPeriod(canon) ?: return false
+        return isFamousCanon(canon.substring(0, period))
+    }
+
+    private fun isFamousCanon(canon: String): Boolean {
         if (canon.length < FAMOUS_MIN_CANON_LEN) return false
         if (canon in FAMOUS_PHRASES) return true
         for (p in FAMOUS_PHRASES) if (p.length > canon.length && p.startsWith(canon)) return true

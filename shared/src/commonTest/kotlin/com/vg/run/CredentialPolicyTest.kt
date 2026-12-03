@@ -884,4 +884,160 @@ class CredentialPolicyTest {
             0.001,
         )
     }
+
+    // -- Separator-joined phrases and woven sequences (2026-12-01 review) ---------
+
+    @Test
+    fun separatorJoinedPhrases_scoreAsTheirSpacedForm() {
+        // A symbol where the space would be must not buy 25-45 bits: before the fix
+        // every one of these cleared the floor while its spaced twin was refused.
+        for (weak in listOf(
+            "1-2-3-4-5-6-7", "1.2.3.4.5.6.7", "1,2,3,4,5,6,7", "1/2/3/4/5/6/7",
+            "0-1-2-3-4-5-6-7-8-9", "a-b-c-d-e-f-g", "q-w-e-r-t-y-u",
+            "the-and-for-you-but-not", "correct-horse-battery-staple",
+            "Correct_Horse_Battery_Staple", "to-be-or-not-to-be", "ich-liebe-dich-mein-schatz",
+        )) {
+            assertFalse(CredentialPolicy.meetsFloor(weak), weak)
+        }
+        assertEquals(
+            CredentialPolicy.estimateBits("correct horse battery staple"),
+            CredentialPolicy.estimateBits("correct-horse-battery-staple"),
+            0.001,
+        )
+        // The one-keystroke variations: a digit on the last word, a different last
+        // symbol, two separators in turn.
+        assertFalse(CredentialPolicy.meetsFloor("correct-horse-battery-staple1"))
+        assertFalse(CredentialPolicy.meetsFloor("correct-horse-battery-staple!"))
+        assertFalse(CredentialPolicy.meetsFloor("the-and.for-you.but-not"))
+        assertFalse(CredentialPolicy.meetsFloor("firstname.lastname@gmail.com"))
+    }
+
+    @Test
+    fun separatorJoinedPhrases_keepRealEntropy() {
+        // Six uncommon words are worth the same with hyphens as with spaces.
+        assertTrue(CredentialPolicy.meetsFloor("correct-horse-battery-staple-orbit-lantern"))
+        assertEquals(
+            CredentialPolicy.estimateBits("correct horse battery staple orbit lantern"),
+            CredentialPolicy.estimateBits("correct-horse-battery-staple-orbit-lantern"),
+            0.001,
+        )
+        // GUARD: tokens whose segments are not word-shaped keep the character model.
+        assertTrue(CredentialPolicy.meetsFloor("aB3!xY9\$kQ7%"))
+        assertTrue(CredentialPolicy.meetsFloor("G7#kd92!mQz@x4Lp"))
+        assertTrue(CredentialPolicy.meetsFloor("Tr0ub4dor&3-zebra-Quilt9"))
+    }
+
+    @Test
+    fun wovenSequences_collapse_randomWeavesKeepTheirOwnAlphabets() {
+        // Two sequences woven one character each: no neighbour pair is predictable,
+        // so only the de-interleaved halves show "abcdefg" and "1234567".
+        assertFalse(CredentialPolicy.meetsFloor("a1b2c3d4e5f6g7"))
+        assertFalse(CredentialPolicy.meetsFloor("a1 b2 c3 d4 e5 f6 g7"))
+        assertFalse(CredentialPolicy.meetsFloor("a1-b2-c3-d4-e5-f6-g7"))
+        assertTrue(CredentialPolicy.estimateBits("a1b2c3d4e5f6g7") < 45.0)
+        // A random weave is credited letters x log2(26) + digits x log2(10): 14
+        // characters are 56 bits (refused), 18 are 72 (accepted).
+        assertFalse(CredentialPolicy.meetsFloor("k7q2z9x4m1p8w3"))
+        assertTrue(CredentialPolicy.meetsFloor("k7q2z9x4m1p8w3r5t6"))
+    }
+
+    // -- What a separator is worth, and a credential typed again (2026-12-02 review) --
+
+    @Test
+    fun separatorWidth_isOneSmallChoice_notASymbolPerCharacter() {
+        // Only the hyphen widths differ from the refused "correct-horse-battery-staple".
+        // One symbol was chosen, yet "--" and "---" were paid as five symbols: 25 bits,
+        // and the phrase cleared the floor.
+        for (weak in listOf(
+            "correct--horse---battery--staple", "correct-horse--battery---staple",
+            "correct__horse_battery___staple", "correct----horse-battery--staple---",
+            "--correct-horse-battery-staple--", "correct-horse-battery-staple!!!!!!!!!!!!",
+            "correct----horse....battery____staple", "correct-=horse-=-=battery-=-=-=staple",
+            "the--and---for----you-----but------not", "1-2--3---4----5-----6------7",
+            "jag--älskar---dig--min---älskling",
+        )) {
+            assertFalse(CredentialPolicy.meetsFloor(weak), weak)
+        }
+        // Width is one choice for the whole token, log2(widest run), however it varies.
+        val base = CredentialPolicy.estimateBits("correct-horse-battery-staple")
+        assertEquals(base + 1.0, CredentialPolicy.estimateBits("correct--horse--battery--staple"), 0.001)
+        assertEquals(
+            base + kotlin.math.log2(3.0),
+            CredentialPolicy.estimateBits("correct--horse---battery--staple"),
+            0.001,
+        )
+        // GUARD: six uncommon words still carry the phrase whatever the hyphen widths.
+        assertTrue(CredentialPolicy.meetsFloor("zebra--quilt---orbit-lantern----magnet-pillow"))
+    }
+
+    @Test
+    fun symbolBlock_betweenWordShapedSegments_keepsItsEntropy() {
+        // One long block of different symbols is not a delimiter. Counted as one it was
+        // dropped, and this generated credential scored as the two letters "xz" (9.4 bits).
+        assertTrue(CredentialPolicy.meetsFloor("x@+_.{^|_[=!|;`*[#~(&.<}*/>&?*!_)z"))
+        // GUARD: a block that repeats one symbol, or one short unit, is still a delimiter,
+        // and a short symbol tail on a phrase is a few symbols, not a pass.
+        assertFalse(CredentialPolicy.meetsFloor("x--------------------------------z"))
+        assertFalse(CredentialPolicy.meetsFloor("x-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=z"))
+        assertFalse(CredentialPolicy.meetsFloor("correct-horse-battery-staple!?"))
+    }
+
+    @Test
+    fun keyboardWalkOrEmojiAsSeparator_addsAlmostNothing() {
+        // The shifted number row at every gap is one keyboard walk, not eight chosen
+        // symbols: it was paid 22.7 bits and lifted the famous phrase over the floor.
+        for (weak in listOf(
+            "correct!@#\$%^&*horse!@#\$%^&*battery!@#\$%^&*staple",
+            "correct*&^%\$#@!horse*&^%\$#@!battery*&^%\$#@!staple",
+            "correct!\"#¤%&/horse!\"#¤%&/battery!\"#¤%&/staple",
+            "correct!\"§\$%&/horse!\"§\$%&/battery!\"§\$%&/staple",
+        )) {
+            assertFalse(CredentialPolicy.meetsFloor(weak), weak)
+        }
+        // One emoji is one symbol, although it is two UTF-16 units: as the only separator
+        // it is worth what a space is worth.
+        val spaced = "correct horse battery staple lamp"
+        assertFalse(CredentialPolicy.meetsFloor(spaced))
+        assertFalse(CredentialPolicy.meetsFloor(spaced.replace(" ", "\uD83D\uDE42")))
+        // GUARD: symbols that are no walk keep their credit (same line as the block test).
+        assertTrue(CredentialPolicy.meetsFloor("x@+_.{^|_[=!|;`*[#~(&.<}*/>&?*!_)z"))
+    }
+
+    @Test
+    fun repeatedCredential_isWorthOneCopy() {
+        // "a1b2c3d4e5f6g7h" is refused. Typed twice, its odd length puts the letters of
+        // the second copy on the digit positions, so the weave was no longer seen and the
+        // repeat was credited as 15 plain characters: 77.5 bits, accepted.
+        val weave = "a1b2c3d4e5f6g7h"
+        val one = CredentialPolicy.estimateBits(weave)
+        assertFalse(CredentialPolicy.meetsFloor(weave))
+        for (again in listOf(weave + weave, weave + weave + weave, weave + weave + "a1b")) {
+            assertEquals(one, CredentialPolicy.estimateBits(again), 0.001, again)
+        }
+        for (weak in listOf(
+            // The second copy with a small edit, or one more character after it.
+            weave + "a1b2c3d4e5f6g7i", weave + weave + "X",
+            // The same weave behind separators or spaces.
+            "a1-b2-c3-d4-e5-f6-g7-h-a1-b2-c3-d4-e5-f6-g7-h",
+            "a1-b2-c3-d4-e5-f6-g7-h.a1-b2-c3-d4-e5-f6-g7-h",
+            "a1 b2 c3 d4 e5 f6 g7 h a1 b2 c3 d4 e5 f6 g7 h",
+            // Five words are refused; joined to their copy they made a sixth, "lampcorrect".
+            "correct-horse-battery-staple-lampcorrect-horse-battery-staple-lamp",
+            "correct horse battery staple lampcorrect horse battery staple lamp",
+            // A famous line typed twice is still that line, with or without the space.
+            "the quick brown fox jumps over the lazy dog the quick brown fox jumps over the lazy dog",
+            "the quick brown fox jumps over the lazy dogthe quick brown fox jumps over the lazy dog",
+            "En boca cerrada no entran moscas. En boca cerrada no entran moscas.",
+        )) {
+            assertFalse(CredentialPolicy.meetsFloor(weak), weak)
+        }
+        // GUARD: a credential that passes once passes twice, at the score of one copy.
+        assertEquals(
+            CredentialPolicy.estimateBits("aB3!xY9\$kQ7%"),
+            CredentialPolicy.estimateBits("aB3!xY9\$kQ7%aB3!xY9\$kQ7%"),
+            0.001,
+        )
+        assertTrue(CredentialPolicy.meetsFloor("k7q2z9x4m1p8w3r5t6k7q2z9x4m1p8w3r5t6"))
+        assertTrue(CredentialPolicy.meetsFloor("correct horse battery staple lamp river correct horse battery staple lamp river"))
+    }
 }

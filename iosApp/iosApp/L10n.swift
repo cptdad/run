@@ -556,6 +556,8 @@ enum L10n {
     static var groupInfoChooseAdminSubtitleIos: String { NSLocalizedString("group_info_choose_admin_subtitle_ios", value: "Choose who becomes the new admin. They'll be able to add and remove members after you leave.", comment: "") }
     /// en: "Choose new admin"
     static var groupInfoChooseAdminTitle: String { NSLocalizedString("group_info_choose_admin_title", value: "Choose new admin", comment: "") }
+    /// en: "Invited, has not joined yet"
+    static var groupInfoInvited: String { NSLocalizedString("group_info_invited", value: "Invited, has not joined yet", comment: "") }
     /// en: "Leave"
     static var groupInfoLeaveConfirmAction: String { NSLocalizedString("group_info_leave_confirm_action", value: "Leave", comment: "") }
     /// en: "You are the admin. Transfer the role first, or nobody will be able to change the member list."
@@ -602,6 +604,12 @@ enum L10n {
     static var groupInfoTransferPendingMessage: String { NSLocalizedString("group_info_transfer_pending_message", value: "The hand-off hasn't gone through yet. Check your connection and try again.", comment: "") }
     /// en: "Admin change not finished"
     static var groupInfoTransferPendingTitle: String { NSLocalizedString("group_info_transfer_pending_title", value: "Admin change not finished", comment: "") }
+    /// en: "Withdraw"
+    static var groupInfoWithdrawConfirmAction: String { NSLocalizedString("group_info_withdraw_confirm_action", value: "Withdraw", comment: "") }
+    /// en: "They can no longer join with it. You can invite them again later."
+    static var groupInfoWithdrawConfirmBody: String { NSLocalizedString("group_info_withdraw_confirm_body", value: "They can no longer join with it. You can invite them again later.", comment: "") }
+    /// en: "Withdraw the invitation to %1$s?"
+    static func groupInfoWithdrawConfirmTitle(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_info_withdraw_confirm_title", value: "Withdraw the invitation to %1$@?", comment: ""), p1) }
     /// en: "You"
     static var groupInfoYou: String { NSLocalizedString("group_info_you", value: "You", comment: "") }
     /// en: "By joining you are introduced, through %1$s, to the members you do not already have as contacts."

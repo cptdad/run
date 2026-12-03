@@ -1,0 +1,4 @@
+• Ryhmän ylläpitäjä näkee, kuka on kutsuttu mutta ei ole vielä liittynyt, ja voi perua kutsun.
+• Ryhmien lukemattomien viestien pisteet ovat luotettavampia.
+• Maksimi hylkää useampia helposti arvattavia salalauseita.
+• Harvinainen kaatuminen käynnistyksessä on korjattu.

@@ -263,10 +263,17 @@ fun PassphraseInputField(
     // directive): no Paste INTO the field, and — because a secret sitting on the
     // clipboard is a seize-and-extract target — no Copy / Cut / Select-all OUT of it.
     // Two gates cover the human paste paths:
-    //   1) a no-op TextToolbar ([NoClipboardTextToolbar]) removes the long-press /
-    //      selection menu entirely (its Paste, Copy, Cut, Select-all) — the touch path;
+    //   1) the long-press / selection menu is removed entirely (its Paste, Copy, Cut,
+    //      Select-all, Autofill) — the touch path. Two mechanisms, because Compose has
+    //      two menu implementations: [noTextMenu] empties the current one (which does
+    //      not ask LocalTextToolbar at all: with the toolbar alone the field offered
+    //      Paste and Autofill again, seen 2026-12-02), and the no-op TextToolbar
+    //      ([NoClipboardTextToolbar]) covers the older one;
     //   2) onPreviewKeyEvent eats a hardware Ctrl/⌘-V before the IME can act on it.
     // KeyboardType.Password already suppresses the IME clipboard / suggestion strip.
+    // Autofill would be a third way in (and a way for a password manager to keep the
+    // passphrase): it is off for every window of the app, see MainActivity.onCreate
+    // and DialogInteraction.kt (AutofillOptOutSourceTest).
     // The programmatic path the device e2e suites use (Appium setValue) goes through
     // NEITHER gate, so this change does not touch them.
     CompositionLocalProvider(LocalTextToolbar provides NoClipboardTextToolbar) {
@@ -299,6 +306,7 @@ fun PassphraseInputField(
             ),
             modifier = Modifier
                 .fillMaxWidth()
+                .noTextMenu()
                 // Consume a hardware-keyboard paste shortcut (Ctrl-V / ⌘-V) before the
                 // IME sees it. A plain "v" has no Ctrl/Meta held, so typing is unaffected.
                 .onPreviewKeyEvent { e ->

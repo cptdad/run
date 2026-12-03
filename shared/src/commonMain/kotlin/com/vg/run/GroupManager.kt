@@ -617,6 +617,17 @@ class GroupManager private constructor(
     // ReferralManager free of a timer of its own. GroupManager stays agnostic.
     var onControlSweep: (() -> Unit)? = null
 
+    // Fired from inside [contactUnreadSweep], on the sweep's thread, when the relay-group
+    // dots have been set from the peek and the in-group looks (a lease and its release per
+    // group, each of which can hang for the transport's timeout) are about to start. Both
+    // platforms read [groupUnreadCounts] only when the sweep has returned, so without this
+    // the peek's dot reaches no screen before the looks are done, and never in a session
+    // that ends inside one (review of 36a882e, 2026-12-02). Set by the platform control
+    // loop to "publish [groupUnreadCounts] now, if this session is still the open one".
+    // Not fired when no look is needed: the sweep then returns at once.
+    @Volatile
+    var onRelayGroupUnreadPeeked: (() -> Unit)? = null
+
     // The block set (iOS Block feature — Android ships none, so the
     // default empty set is correct there). The control channel must honor Block
     // exactly as the text peek already does (peekUnreadCounts): a blocked contact's
@@ -5112,8 +5123,10 @@ class GroupManager private constructor(
                 primeUnreadCountsPerInbox(mgr, blockedContactIds, startedAtMs, maxConcurrency, onContactUnread)
             }
             // Relay groups (v2): their dots come from one peek of the delivery inboxes,
-            // after the contact dots (which are what the user waits for at connect).
-            if (v2 != null) withContext(ioDispatcher) { refreshRelayGroupUnread(mgr) }
+            // after the contact dots (which are what the user waits for at connect). The
+            // peek only, no lease: both platforms publish the group dots when this
+            // function has returned, so nothing slower than the peek may stand in between.
+            if (v2 != null) withContext(ioDispatcher) { refreshRelayGroupUnread(mgr, absorb = false) }
         } finally {
             primeLock.withLock { primeInFlight = false }
         }
@@ -5861,6 +5874,14 @@ class GroupManager private constructor(
         if (!isRelayGroup(groupId)) emptyList() else try { v2?.openInvites(groupId) } catch (_: Exception) { null } ?: emptyList()
 
     /**
+     * Admin: the contacts invited to relay group [groupId] who are not members yet, oldest invite
+     * first: what the member list shows as "invited". Vault read, no relay call; empty when none,
+     * not admin, or unreadable.
+     */
+    fun relayGroupInvited(groupId: String): List<String> =
+        if (!isRelayGroup(groupId)) emptyList() else try { v2?.invitedContacts(groupId) } catch (_: Exception) { null } ?: emptyList()
+
+    /**
      * Admin: withdraws the invite of [contactId] to relay group [groupId] (its reserved slot is
      * freed at the relay). True when it is withdrawn or written ahead for the next sweep to finish.
      * Blocking (relay) — background dispatcher only.
@@ -6026,9 +6047,22 @@ class GroupManager private constructor(
      * One peek round over the delivery inboxes; an inbox that does not answer keeps its group's last
      * dot. Never waits for a relay group's lock (review 2026-11-30, finding 5): the contact dots of
      * the same sweep are returned only after this, and an operation can hold a group's lock across
-     * minutes of relay calls. A group whose absorb step cannot run now is UNKNOWN for this round.
+     * minutes of relay calls.
+     *
+     * The dots are set from the peek FIRST, and only then does the absorb step run (a lease and its
+     * release: two more round trips, each of which can hang for the transport's timeout). The absorb
+     * may only correct a dot: a session that ends inside it, a busy group or a lost answer leaves
+     * what the peek said (production report 2026-12-01: a lock clears every dot, the next session's
+     * round was cut inside the absorb before anything was set, and the group showed no dot although
+     * a message waited). With [absorb] false (the connect-time prime, whose result the platforms
+     * publish only when the whole prime has returned) no lease is taken at all; the first sweep of
+     * the session does it.
+     *
+     * Between the two the platforms are told ([onRelayGroupUnreadPeeked]), and a look that answers
+     * writes its own group's dot only ([correctRelayGroupUnread]): the round's peek is never written
+     * a second time, so a group read while another one is looked at stays read (review of 36a882e).
      */
-    private fun refreshRelayGroupUnread(mgr: MessageManager) {
+    private fun refreshRelayGroupUnread(mgr: MessageManager, absorb: Boolean = true) {
         val m = v2 ?: return
         val inboxes = try { m.deliveryInboxes() } catch (_: Exception) { return }
             .filter { it.groupId != null && it.role != GroupV2InboxRole.CREATING }
@@ -6039,36 +6073,108 @@ class GroupManager private constructor(
             is MessageManager.BatchPeekOutcome.Counts -> o.byInboxId
             else -> inboxes.associate { it.inboxId to (try { mgr.peekInboxRef(it.inboxId, it.readCap) } catch (_: Exception) { null }) }
         }
+        // Delivery inbox id → what it adds to its group's dot; no entry = not known this round.
+        val counted = HashMap<String, Int>()
+        val toLookAt = ArrayList<GroupV2Inbox>()
+        for (ib in inboxes) {
+            val gid = ib.groupId ?: continue
+            var n = counts[ib.inboxId] ?: continue
+            // Contract 6.3: contact tags and asks are never unread, but a peek counts them. A member
+            // inbox whose count moved since the last look gets its tag / ask blobs taken off below
+            // (shown messages are never touched).
+            if (ib.role == GroupV2InboxRole.MEMBER && ib.absorbable) {
+                if (n <= 0) {
+                    forgetLook(ib.inboxId)
+                    n = heldUpByUnsettledLook(m, ib, n)
+                } else {
+                    val known = rememberedLook(ib, n)
+                    if (known != null) n = known.showable
+                    else {
+                        if (absorb) toLookAt.add(ib)
+                        // Not looked at yet. IN the group every queued blob is a message or a tag /
+                        // ask: the plain peek is the dot until the look lowers it (a tag or ask
+                        // counted meanwhile is the cost). OUT of the group (removed, needs a new
+                        // invite) never the plain peek, which would bring back the dot of blobs this
+                        // phone can never open and that opening the group cannot clear (dynamic
+                        // device run 2026-11-30): unknown, the group keeps its last dot.
+                        if (!ib.active) continue
+                    }
+                }
+            }
+            counted[ib.inboxId] = n
+        }
+        val unknown = setRelayGroupUnread(live, inboxes, counted)
+        if (toLookAt.isEmpty()) return
+        publishRelayGroupUnread()
+        for (ib in toLookAt) {
+            val gid = ib.groupId ?: continue
+            // Busy or no answer: what was set above stands.
+            val left = try { m.absorbSilentNow(gid) } catch (_: Exception) { null }
+            if (left == null || left.inboxId != ib.inboxId) continue
+            rememberLook(gid, left)
+            // A look that took everything it was served (tags / asks) says nothing about blobs an
+            // earlier, unsettled look still hides: the same floor as a peek of 0.
+            counted[ib.inboxId] = heldUpByUnsettledLook(m, ib, left.showable)
+            // A corrected dot goes to the screen now, not when the round has returned: the next
+            // group's look may stall for the transport's timeout, and a dot the peek lit for a
+            // group that held only silent blobs would stay on screen that long.
+            if (correctRelayGroupUnread(gid, inboxes, counted, setFromPeek = gid !in unknown)) publishRelayGroupUnread()
+        }
+    }
+
+    /** Tells the platform that the relay-group dots changed inside a round ([onRelayGroupUnreadPeeked]). */
+    private fun publishRelayGroupUnread() {
+        try { onRelayGroupUnreadPeeked?.invoke() } catch (e: Exception) {
+            platformLogWarn(TAG, "relay group dots not published: ${e::class.simpleName}")
+        }
+    }
+
+    /**
+     * A look whose lease was never seen settled (a session that ended inside it, a lost release) may
+     * be why the relay shows nothing on [ib]: its blobs are hidden from a peek, and from a later
+     * look, for the relay's lease time. In the group that is "something may wait", not "nothing
+     * waits": a count [n] of 0 becomes 1, until the relay shows the blobs again (the next look that
+     * sees them settles it) or the group is opened.
+     */
+    private fun heldUpByUnsettledLook(m: GroupV2Manager, ib: GroupV2Inbox, n: Int): Int {
+        val gid = ib.groupId ?: return n
+        return if (n <= 0 && ib.active && m.unsettledLookMayHide(gid, ib.inboxId)) 1 else n
+    }
+
+    /**
+     * Writes the relay-group dots of one round's peek: a group with an inbox missing from [counted]
+     * keeps its last dot. Returns those groups (not known this round).
+     */
+    private fun setRelayGroupUnread(live: Set<String>, inboxes: List<GroupV2Inbox>, counted: Map<String, Int>): Set<String> {
         val per = HashMap<String, Int>()
         val unknown = HashSet<String>()
         for (ib in inboxes) {
             val gid = ib.groupId ?: continue
-            var n = counts[ib.inboxId]
-            if (n == null) { unknown.add(gid); continue }
-            // Contract 6.3: contact tags and asks are never unread, but a peek counts them. A member
-            // inbox whose count moved since the last look gets its tag / ask blobs taken off (shown
-            // messages are never touched). The dot is what may still be SHOWN: a phone that is out of
-            // the group (removed) does not count blobs it can never open, or the row would keep a dot
-            // that opening the group cannot clear (dynamic device run 2026-11-30).
-            if (ib.role == GroupV2InboxRole.MEMBER && ib.absorbable) {
-                if (n <= 0) forgetLook(ib.inboxId)
-                else {
-                    val known = rememberedLook(ib, n)
-                    if (known != null) n = known.showable
-                    else {
-                        val left = try { m.absorbSilentNow(gid) } catch (_: Exception) { null }
-                        if (left != null && left.inboxId == ib.inboxId) { n = left.showable; rememberLook(gid, left) }
-                        // Busy (or no answer): never the raw count, which would bring back the dot of
-                        // blobs an out-of-group phone can never open — the group keeps its last dot.
-                        else { unknown.add(gid); continue }
-                    }
-                }
-            }
-            per[gid] = (per[gid] ?: 0) + n
+            val n = counted[ib.inboxId]
+            if (n == null) unknown.add(gid) else per[gid] = (per[gid] ?: 0) + n
         }
         v2UnreadLock.withLock {
             v2Unread.keys.retainAll(live)
             for (gid in live) if (gid !in unknown) v2Unread[gid] = per[gid] ?: 0
+        }
+        return unknown
+    }
+
+    /**
+     * A look at an inbox of [groupId] answered: that group's dot, and no other, is written from
+     * [counted]. With [setFromPeek] (this round's peek had set the dot) a group that has no entry
+     * any more was read, left or scrubbed while the looks ran, and stays as it is; the next round's
+     * peek speaks for it. Nothing is written while another inbox of the group is still unknown.
+     */
+    private fun correctRelayGroupUnread(groupId: String, inboxes: List<GroupV2Inbox>, counted: Map<String, Int>, setFromPeek: Boolean): Boolean {
+        var sum = 0
+        for (ib in inboxes) if (ib.groupId == groupId) sum += counted[ib.inboxId] ?: return false
+        return v2UnreadLock.withLock {
+            if (!setFromPeek || groupId in v2Unread) {
+                val changed = v2Unread[groupId] != sum
+                v2Unread[groupId] = sum
+                changed
+            } else false
         }
     }
 

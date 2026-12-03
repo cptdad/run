@@ -72,7 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.vg.run.ui.theme.AvatarColors
+import com.vg.run.ui.theme.avatarColor
 import com.vg.run.ui.theme.RunBlack
 import com.vg.run.ui.theme.RunBubbleReceived
 import com.vg.run.ui.theme.RunBubbleSent
@@ -85,7 +85,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import kotlin.math.absoluteValue
 import com.vg.run.ui.theme.MetamorphousFamily
 import com.vg.run.ui.theme.RunError
 import android.text.format.DateFormat
@@ -569,14 +568,16 @@ fun GroupConversationScreen(
         Image(
             painter = painterResource(id = RunestoneArt.dim(artLevel)),
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
-            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
         )
         Image(
             painter = painterResource(id = RunestoneArt.brightAndLit(artLevel)),
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
-            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).alpha(groupLitAlpha)
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize().alpha(groupLitAlpha)
         )
         Box(modifier = Modifier.fillMaxSize().background(RunBlack.copy(alpha = 0.55f)))
 
@@ -1118,9 +1119,7 @@ private fun GroupMessageBubble(
                         // Sender attribution from the pairwise channel —
                         // unforgeable by other members.
                         // Relay group: the sender's member id; old group: the contact id.
-                        val senderColor = AvatarColors[
-                            message.senderKey.ifEmpty { message.senderContactId }.hashCode().absoluteValue % AvatarColors.size
-                        ]
+                        val senderColor = avatarColor(message.senderKey.ifEmpty { message.senderContactId })
                         Text(
                             text = message.senderAlias,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),

@@ -261,6 +261,21 @@ internal class GroupV2Manager(
          * with a full window is the residual (docs/vault-relay-internals.md).
          */
         const val LEASE_EVICT_GUARD_MS = 70_000L
+        /**
+         * How long the note of an unread look that was never seen settled ([noteLookBegun]) keeps a
+         * dot on a group whose peek answers 0. Not the relay's longest lease: the note decides a
+         * dot and nothing else, and with [LEASE_UNKNOWN_MS] one look cut by a closing app left a dot
+         * for 61 minutes on a group that held contact tags only (already acknowledged, so the relay
+         * never shows them again): a dot that opens an empty group. Dynamic device run 2026-12-02:
+         * three phones of five on one day, each closed a few seconds after joining a group.
+         *
+         * The note is written BEFORE the request, and the relay starts its lease when it serves it,
+         * which over Tor can be the transport's whole timeout later. So: that timeout (60 s on both
+         * platforms), the relay's DEFAULT lease (60 s) and a margin. The residual is a relay
+         * configured above 60 s: there a message a cut look still hides has no dot from this
+         * window's end until that lease lapses and the plain peek counts it again.
+         */
+        const val LOOK_NOTE_MS = 130_000L
         const val RENEW_MS = 7L * 24 * 60 * 60 * 1000
         const val RESERVATION_MS = 7L * 24 * 60 * 60 * 1000
         /** A pending post older than this is not re-posted at resume (the user has long moved on). */
@@ -427,9 +442,92 @@ internal class GroupV2Manager(
         return now() < until
     }
 
-    /** At unlock: durable lease fences whose time has passed are dropped. */
+    /**
+     * An unread look is about to lease [inbox] of [groupId], a group this phone is IN. Written to the
+     * vault BEFORE the request ([GroupV2MetaKeys.UNSETTLED_LOOK_PREFIX]): the relay starts the lease
+     * when it serves the retrieve, and on Android the answer and the release often come after a
+     * lock has closed the vault and dropped the transport (phone log 2026-12-01). Null = not
+     * written (the vault refused, or the session [ep] has ended): the caller then takes no lease.
+     * Fenced like [commit]: nothing is written once the session was scrubbed.
+     *
+     * The note is per inbox, not per look. Returned: until when an EARLIER look's note on this inbox
+     * still ran (0 = none). That look's lease was never seen settled and may hide blobs this look
+     * will not be served, so the settlement of this look hands the value back ([noteLookSettled]).
+     */
+    private fun noteLookBegun(groupId: String, inbox: String, ep: Long): Long? {
+        val key = GroupV2MetaKeys.unsettledLookKey(groupId, inbox)
+        fence.withLock {
+            if (ep != epoch) return null
+            return try {
+                val t = now()
+                val earlier = vault.getMeta(key)?.toLongOrNull()?.takeIf { it > t } ?: 0L
+                vault.putMeta(key, (t + LOOK_NOTE_MS).toString())
+                earlier
+            } catch (e: Exception) {
+                platformLogWarn(TAG, "unread look not noted: ${e::class.simpleName}")
+                null
+            }
+        }
+    }
+
+    /**
+     * A further attempt of the same look's leased retrieve is about to go out: its lease may begin a
+     * whole transport timeout from now, so the note's time starts again ([LOOK_NOTE_MS] covers ONE
+     * request). Never shortens a note. False = not renewed (the session has ended, or the vault
+     * refused): the caller then sends no further attempt, as [noteLookBegun] does for the first.
+     */
+    private fun noteLookRetried(groupId: String, inbox: String, ep: Long): Boolean {
+        val key = GroupV2MetaKeys.unsettledLookKey(groupId, inbox)
+        fence.withLock {
+            if (ep != epoch) return false
+            return try {
+                val until = now() + LOOK_NOTE_MS
+                if ((vault.getMeta(key)?.toLongOrNull() ?: 0L) < until) vault.putMeta(key, until.toString())
+                true
+            } catch (e: Exception) {
+                platformLogWarn(TAG, "unread look not noted again: ${e::class.simpleName}")
+                false
+            }
+        }
+    }
+
+    /**
+     * The look's lease is settled (the relay said so), it leased nothing, or the user is looking at
+     * the group. In a session that has ended nothing is written: the note stays and runs out, or the
+     * next look that settles drops it.
+     *
+     * [earlier] (from [noteLookBegun]) is passed by a look that left nothing queued: it proved
+     * nothing about an earlier look's lease, whose blobs it was not served, so that look's deadline
+     * is put back while it runs. A look that left a blob queued passes 0: the peek shows a count
+     * again and says so itself. So does a screen drain.
+     */
+    private fun noteLookSettled(groupId: String, inbox: String, ep: Long, earlier: Long = 0L) {
+        val key = GroupV2MetaKeys.unsettledLookKey(groupId, inbox)
+        fence.withLock {
+            if (ep != epoch) return
+            try {
+                if (earlier > now()) vault.putMeta(key, earlier.toString())
+                else if (vault.getMeta(key) != null) vault.deleteMeta(key)
+            } catch (_: Exception) { }
+        }
+    }
+
+    /**
+     * May a lease an unread look took on [inboxId] of [groupId] — in this session or in one that
+     * ended before it was settled — still hide blobs from a peek? A read that fails answers false
+     * (this decides a dot, nothing else).
+     */
+    fun unsettledLookMayHide(groupId: String, inboxId: String): Boolean {
+        val until = try { vault.getMeta(GroupV2MetaKeys.unsettledLookKey(groupId, inboxId)) } catch (_: Exception) { return false }
+            ?.toLongOrNull() ?: return false
+        return now() < until
+    }
+
+    /** At unlock: durable lease fences and unsettled-look notes whose time has passed are dropped. */
     private fun pruneLeaseFences() {
-        val keys = try { vault.metaKeys().filter { it.startsWith(GroupV2MetaKeys.LEASE_FENCE_PREFIX) } } catch (_: Exception) { return }
+        val keys = try {
+            vault.metaKeys().filter { it.startsWith(GroupV2MetaKeys.LEASE_FENCE_PREFIX) || it.startsWith(GroupV2MetaKeys.UNSETTLED_LOOK_PREFIX) }
+        } catch (_: Exception) { return }
         val t = now()
         for (k in keys) {
             val until = try { vault.getMeta(k) } catch (_: Exception) { continue }?.toLongOrNull()
@@ -506,6 +604,8 @@ internal class GroupV2Manager(
         val heard: List<ByteArray>,
         /** Every link of the record (members, departed, lost). */
         val links: List<GroupV2ContactLink>,
+        /** Admin: the contacts invited and in no roster yet, oldest invite first ([invitedContacts]). */
+        val invited: List<String>,
     )
 
     /** Under [mapLock]. [viewGen] moves on every change, so a slow read never publishes over a newer view. */
@@ -529,6 +629,8 @@ internal class GroupV2Manager(
         firstMembers = st.firstMembers.map { it.copyOf() },
         heard = st.heard.map { it.copyOf() },
         links = st.contacts.map { GroupV2ContactLink(it.pub.copyOf(), it.contactId) },
+        invited = if (!st.isAdmin) emptyList()
+            else st.invites.filter { it.stage <= GroupV2InviteRec.STAGE_REPORTED }.sortedBy { it.createdAt }.map { it.contactId },
     )
 
     // ---------------------------------------------------------------- names (6.2)
@@ -2706,6 +2808,10 @@ internal class GroupV2Manager(
         if (st.status == GroupV2Status.LEAVING || st.status == GroupV2Status.DISSOLVING) return null
         val inbox = st.inboxId ?: return null
         val rc = st.readCap ?: return null
+        // The screen is looking at the group now: a dot held up by an unsettled unread look has
+        // done its work. Blobs that lease still hides come with a later poll of this screen, or
+        // raise the dot again through the plain peek once the relay shows them.
+        noteLookSettled(st.groupId, inbox, ep)
         if (st.status == GroupV2Status.ACTIVE) settleLocked(ctx, ep)
         var leaseLost = false
         val lb = when (val r = retrying { api.lease(inbox, rc).also { if (it is RelayGroupResult.Transport) leaseLost = true } }) {
@@ -2904,7 +3010,7 @@ internal class GroupV2Manager(
      * context says so ([Ctx.leaseUnknownUntil]) BEFORE the call and takes it back only on an answer —
      * an accept that then peeks the old inbox waits instead of deleting blobs it never saw.
      */
-    private fun settleAbsorbLease(ctx: Ctx, inbox: String, rc: String, token: String, del: List<String>): Boolean {
+    private fun settleAbsorbLease(ctx: Ctx, ep: Long, inbox: String, rc: String, token: String, del: List<String>, look: String?, earlier: Long = 0L): Boolean {
         val before = ctx.leaseUnknownUntil
         val until = now() + LEASE_UNKNOWN_MS
         ctx.leaseUnknownUntil = maxOf(before, until)
@@ -2915,6 +3021,9 @@ internal class GroupV2Manager(
         if (ok) {
             ctx.leaseUnknownUntil = before
             noteLeaseSettled(inbox, token)
+            // [look]: the group whose durable unsettled-look note this lease was taken under;
+            // [earlier]: see [noteLookSettled].
+            if (look != null) noteLookSettled(look, inbox, ep, earlier)
         }
         return ok
     }
@@ -3227,12 +3336,38 @@ internal class GroupV2Manager(
         val active = st.status == GroupV2Status.ACTIVE
         val inbox = st.inboxId ?: return null
         val rc = st.readCap ?: return null
-        val lb = when (val r = if (oneAttempt) api.lease(inbox, rc) else retrying { api.lease(inbox, rc) }) {
+        // In the group: the look is noted durably BEFORE its lease, so a session that ends before the
+        // settlement does not leave the next one reading the relay's "0 pending" as "nothing waits"
+        // (see [noteLookBegun]). Kept on every exit below that did not see the lease settled.
+        val noted = if (active) st.groupId else null
+        // An earlier look's note that still ran on this inbox (0 = none); handed back by a settlement
+        // of this look that leaves nothing queued (see [noteLookSettled]).
+        val earlier = if (noted != null) noteLookBegun(noted, inbox, ep) ?: return null else 0L
+        // As in [drainLocked]: an attempt whose answer was lost may have leased blobs at the relay, and
+        // the attempt after it is then served without them (an empty inbox, or only what came since).
+        var answerLost = false
+        var tries = 0
+        val r = if (oneAttempt) api.lease(inbox, rc) else retrying {
+            // Each further attempt is a request of its own, up to a transport timeout after the one
+            // before it: the note's time starts again with it (review of 6398d5e).
+            // A note that cannot be renewed (the session ended, the vault refused) covers no further
+            // lease: the retry is not sent, and the look ends as the attempt before it did.
+            if (tries++ > 0 && noted != null && !noteLookRetried(noted, inbox, ep)) RelayGroupResult.Transport
+            else api.lease(inbox, rc).also { if (it is RelayGroupResult.Transport) answerLost = true }
+        }
+        // The group whose note a settlement below may take back: none after a lost answer (the
+        // answer that did arrive says nothing about the lease of the one that did not).
+        val look = if (answerLost) null else noted
+        val lb = when (r) {
             is RelayGroupResult.Ok -> r.value
             RelayGroupResult.Transport -> { ctx.leaseUnknownUntil = now() + LEASE_UNKNOWN_MS; return null }
-            else -> return null
+            // The relay answered and leased nothing.
+            else -> { if (look != null) noteLookSettled(look, inbox, ep, earlier); return null }
         }
-        if (lb.blobs.isEmpty()) return GroupV2Left(0, 0, active, inbox)
+        if (lb.blobs.isEmpty()) {
+            if (look != null) noteLookSettled(look, inbox, ep, earlier)
+            return GroupV2Left(0, 0, active, inbox)
+        }
         val token = lb.token
         val ids = lb.ids
         // Noted at once (durably when out of the group): a lock between here and the settlement
@@ -3240,11 +3375,14 @@ internal class GroupV2Manager(
         if (token != null) noteLeaseOut(inbox, token, fenceGroup = if (!active) st.groupId else null)
         // Only a leased fetch with blob ids can take some blobs and leave the rest. (A relay without
         // leases deletes at fetch; group relays always lease — nothing is taken then, see below.)
+        // Blobs without a usable token (a relay that deleted at fetch, or a token that does not
+        // parse): nothing can be released, and nothing says the relay holds no lease on them. The
+        // note stays; a later look that settles, or a screen drain, drops it.
         if (token == null || ids == null) {
-            if (token != null) settleAbsorbLease(ctx, inbox, rc, token, emptyList())
+            if (token != null) settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look)
             return GroupV2Left(lb.blobs.size, lb.blobs.size, active, inbox)
         }
-        val copy = GroupV2ChainState.deserialize(ctx.chains.serialize()) ?: run { settleAbsorbLease(ctx, inbox, rc, token, emptyList()); return null }
+        val copy = GroupV2ChainState.deserialize(ctx.chains.serialize()) ?: run { settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look); return null }
         val take = ArrayList<Int>()
         val held = HashSet<Int>()
         // Out of the group: blobs that need a roster this identity can no longer fetch (never shown).
@@ -3271,7 +3409,7 @@ internal class GroupV2Manager(
             copy.wipe()
         }
         if (take.isEmpty()) {
-            settleAbsorbLease(ctx, inbox, rc, token, emptyList())
+            settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look)
             noteUnreadableLeft(ctx, active, lb.blobs.size, unopenable)
             return GroupV2Left(lb.blobs.size, lb.blobs.size - unopenable, active, inbox)
         }
@@ -3281,10 +3419,10 @@ internal class GroupV2Manager(
             if (r.stateChanged) changed = true
             if (r is GroupV2OpenResult.Message) { if (applySilentLocked(ctx, r)) changed = true; r.payload.secureWipe() }
         }
-        if (changed && !commit(ctx, ep)) { settleAbsorbLease(ctx, inbox, rc, token, emptyList()); return null }
+        if (changed && !commit(ctx, ep)) { settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look); return null }
         if (!alive(ep)) return null
-        settleAbsorbLease(ctx, inbox, rc, token, take.map { ids[it] })
         val queued = lb.blobs.size - take.size
+        settleAbsorbLease(ctx, ep, inbox, rc, token, take.map { ids[it] }, look, if (queued == 0) earlier else 0L)
         noteUnreadableLeft(ctx, active, queued, unopenable)
         return GroupV2Left(queued, queued - unopenable, active, inbox)
     }
@@ -3502,6 +3640,17 @@ internal class GroupV2Manager(
         val s = (store.readGroup(groupId) as? GroupV2Read.Present)?.state ?: return@guard emptyList()
         try { s.invites.filter { it.stage < GroupV2InviteRec.STAGE_REPORTED }.map { it.contactId } } finally { s.wipe() }
     }
+
+    /**
+     * Admin: the contacts invited to [groupId] who are in no roster yet, oldest invite first, for
+     * the member list on the group's screen. Unlike [openInvites] it keeps an invite whose join has
+     * arrived until the roster that carries the member is out, so the row does not disappear and
+     * come back as a member; an invite being withdrawn is left out. An invite that could not be
+     * sent yet (no relay, no channel to the contact) is listed too: the admin has invited, and the
+     * sweep keeps trying. Read from the published view like [memberNames] (the screen asks every
+     * two seconds): never a group lock, and no decode of the group record.
+     */
+    fun invitedContacts(groupId: String): List<String> = viewOf(groupId)?.invited ?: emptyList()
 
     /** Every delivery inbox this phone owns (push registration, batch peek, wipe, device move). */
     fun deliveryInboxes(): List<GroupV2Inbox> = guard(emptyList()) {

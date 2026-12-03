@@ -3667,6 +3667,18 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     groupManager?.let {
                         var peekComplete = false
+                        // The sweep sets the relay-group dots from its peek and only then
+                        // looks at each group (a lease and its release over Tor, which
+                        // can stall for the transport's timeout). It calls this in
+                        // between, on this thread, so the dot of a message that arrived
+                        // after the prime is on screen before the looks start and not
+                        // only when the sweep has returned. Same session gate as below.
+                        // iOS sibling: AppState.startControlPoll.
+                        val relayGroups = it
+                        relayGroups.onRelayGroupUnreadPeeked = {
+                            val peekedGroupCounts = relayGroups.groupUnreadCounts()
+                            if (sessionStillCurrent(pollEpoch)) _groupUnreadCounts.value = peekedGroupCounts
+                        }
                         val contactSweep = it.contactUnreadSweep(onSweepFinished = { c -> peekComplete = c })
                         val sweptGroupCounts = it.groupUnreadCounts()
                         if (sessionStillCurrent(pollEpoch)) {

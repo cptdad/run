@@ -31,6 +31,10 @@
     <string name="group_info_not_reachable">Pas encore joignable</string>
     <string name="group_info_no_verified_pairing">Aucun appairage vérifié avec ce membre pour l\'instant</string>
     <string name="group_info_admin_badge">Admin</string>
+    <string name="group_info_invited">Invitation en attente, pas encore dans le groupe</string>
+    <string name="group_info_withdraw_confirm_title">Retirer l’invitation de %1$s ?</string>
+    <string name="group_info_withdraw_confirm_body">Cette personne ne pourra plus rejoindre le groupe avec cette invitation. Vous pourrez l’inviter à nouveau plus tard.</string>
+    <string name="group_info_withdraw_confirm_action">Retirer</string>
     <string name="group_info_leave_group">Quitter le groupe</string>
     <string name="group_info_make_admin">Nommer admin</string>
     <string name="group_info_make_admin_confirm_title">Nommer %1$s admin ?</string>

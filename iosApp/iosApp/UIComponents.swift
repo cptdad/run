@@ -571,7 +571,14 @@ struct RuneActionRow: View {
 
     private var sideBySideRow: some View {
         HStack(spacing: 0) {
-            ForEach(Array(actions.enumerated()), id: \.element.id) { idx, a in
+            // Identity by POSITION, not by RuneDialogAction.id: every call site builds its
+            // actions inside `body`, so each AppState publish made new UUIDs and SwiftUI
+            // tore the buttons down and built new ones. To assistive technology that is a
+            // different button every time (a VoiceOver focus on it is lost), and a UI test
+            // that found "Later" could no longer tap it (2026-12-02, five taps in a row
+            // failed with "No matches found for Identity Binding"). A dialog's actions keep
+            // their order while it is up, so the position names the button.
+            ForEach(Array(actions.enumerated()), id: \.offset) { idx, a in
                 if idx > 0 {
                     Rectangle().fill(Color.runeHairline).frame(width: hairlineWidth)
                 }
@@ -583,7 +590,7 @@ struct RuneActionRow: View {
 
     private var stackedColumn: some View {
         VStack(spacing: 0) {
-            ForEach(Array(actions.enumerated()), id: \.element.id) { idx, a in
+            ForEach(Array(actions.enumerated()), id: \.offset) { idx, a in   // by position, see sideBySideRow
                 if idx > 0 {
                     Rectangle().fill(Color.runeHairline).frame(height: hairlineWidth)
                 }

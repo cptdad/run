@@ -34,6 +34,10 @@
     <string name="group_info_not_reachable">Aún no accesible</string>
     <string name="group_info_no_verified_pairing">Todavía no hay un emparejamiento verificado con este miembro</string>
     <string name="group_info_admin_badge">Admin</string>
+    <string name="group_info_invited">Invitación pendiente, aún no se ha unido</string>
+    <string name="group_info_withdraw_confirm_title">¿Retirar la invitación a %1$s?</string>
+    <string name="group_info_withdraw_confirm_body">Ya no podrá unirse con ella. Podrás invitarle de nuevo más adelante.</string>
+    <string name="group_info_withdraw_confirm_action">Retirar</string>
     <string name="group_info_leave_group">Salir del grupo</string>
     <string name="group_info_make_admin">Hacer administrador</string>
     <string name="group_info_make_admin_confirm_title">¿Hacer administrador a %1$s?</string>

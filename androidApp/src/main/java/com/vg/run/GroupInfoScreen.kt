@@ -44,7 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.vg.run.ui.theme.AvatarColors
+import com.vg.run.ui.theme.avatarColor
 import com.vg.run.ui.theme.RunBlack
 import com.vg.run.ui.theme.RunError
 import com.vg.run.ui.theme.RuneDanger
@@ -52,7 +52,6 @@ import com.vg.run.ui.theme.RunGrey
 import com.vg.run.ui.theme.RunSurface
 import com.vg.run.ui.theme.RunSurfaceAlt
 import com.vg.run.ui.theme.RunWhite
-import kotlin.math.absoluteValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 
 // ---------------------------------------------------------------------------
@@ -116,13 +115,15 @@ fun GroupInfoScreen(
     val relay = remember(refreshKey) { viewModel.groupManager?.isRelayGroup(groupId) == true }
     var relayMembers by remember { mutableStateOf<List<MemberDisplay>>(emptyList()) }
     var relayEligible by remember { mutableStateOf<List<ContactListItem>>(emptyList()) }
+    // Relay group, admin only: contacts invited but not members yet, shown under the members.
+    var relayInvited by remember { mutableStateOf<List<ContactListItem>>(emptyList()) }
     // The relay group's member list has been read at least once (it is read off the main thread
     // and waits for the group's lock, which a relay call may hold for seconds).
     var relayLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(refreshKey, relay) {
         if (!relay) return@LaunchedEffect
         val gm = viewModel.groupManager ?: return@LaunchedEffect
-        val (m, e) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val (m, e, inv) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val infos = gm.relayGroupMembers(groupId)
             val shown = infos.map { info ->
                 val contact = info.contactId?.let { vault.getContact(it) }
@@ -145,11 +146,18 @@ fun GroupInfoScreen(
             val allRecords = vault.getAllContacts()
             val records = allRecords.filter { gm.canAddToRelayGroup(groupId, it.contactId) }
             val projected = records.map { it.toListItem() }
+            // Invited, not yet members (oldest invite first). A contact deleted since is not
+            // listed: its invite is withdrawn with it.
+            val byId = allRecords.associateBy { it.contactId }
+            // Never in both sections: a contact who joined between the two reads is a member.
+            val memberContacts = shown.mapNotNull { it.contactId }.toSet()
+            val invited = gm.relayGroupInvited(groupId).filter { it !in memberContacts }.mapNotNull { byId[it]?.toListItem() }
             allRecords.forEach { it.sharedSecret.secureWipe() }
-            shown to projected
+            Triple(shown, projected, invited)
         }
         relayMembers = m
         relayEligible = e
+        relayInvited = inv
         relayLoaded = true
     }
     val members = remember(refreshKey) {
@@ -225,6 +233,8 @@ fun GroupInfoScreen(
     var makeAdminTarget by remember { mutableStateOf<MemberDisplay?>(null) }
     // Remove-from-group confirmation target (iOS sibling: GroupViews.swift removeTarget).
     var removeTarget by remember { mutableStateOf<MemberDisplay?>(null) }
+    // Withdraw-invite confirmation target: an invited row the admin tapped.
+    var withdrawTarget by remember { mutableStateOf<ContactListItem?>(null) }
     var showChooseAdmin by remember { mutableStateOf(false) }
     LaunchedEffect(relayLoaded, leaveAsked) {
         if (!relayLoaded || !leaveAsked) return@LaunchedEffect
@@ -389,7 +399,7 @@ fun GroupInfoScreen(
                             .clip(CircleShape)
                             .background(
                                 if (member.resolved)
-                                    AvatarColors[seed.hashCode().absoluteValue % AvatarColors.size]
+                                    avatarColor(seed)
                                 else RunSurfaceAlt
                             ),
                         contentAlignment = Alignment.Center
@@ -455,6 +465,51 @@ fun GroupInfoScreen(
                                 text = stringResource(R.string.group_info_admin_badge),
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                 color = RunWhite,
+                            )
+                        }
+                    }
+                }
+            }
+            // Relay group, admin only: invited contacts who are not members yet. Dimmed: they
+            // are not in the group, and nothing sent to it reaches them. A tap offers to
+            // withdraw the invitation.
+            if (relay && group.isAdmin) {
+                items(relayInvited, key = { "invited_" + it.contactId }) { invited ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !working) { withdrawTarget = invited }
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                            .testTag("group_invited_row_${invited.contactId}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(RunSurfaceAlt),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = (invited.alias.firstOrNull()?.uppercaseChar() ?: '?').toString(),
+                                color = RunGrey,
+                                fontSize = 16.sp
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = invited.alias,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = RunGrey,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(R.string.group_info_invited),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = RunGrey,
+                                modifier = Modifier.testTag("group_invited_label_${invited.contactId}"),
                             )
                         }
                     }
@@ -668,6 +723,37 @@ fun GroupInfoScreen(
                         val id = target.memberId
                         removeTarget = null
                         runMembershipOp { viewModel.groupManager?.removeMember(groupId, id) }
+                    },
+                ),
+            ))
+        }
+    }
+
+    // ----- Withdraw-invite confirmation (nothing is sent until confirmed) -----
+    withdrawTarget?.let { target ->
+        RuneScrimOverlay(
+            onDismiss = { withdrawTarget = null },
+            testTag = "group_withdraw_invite_alert",
+        ) {
+            RuneCardBody {
+                RuneDialogTitle(stringResource(
+                    R.string.group_info_withdraw_confirm_title,
+                    String(Character.toChars(0x2068)) + target.alias + String(Character.toChars(0x2069))))
+                RuneDialogMessage(stringResource(R.string.group_info_withdraw_confirm_body))
+            }
+            // Destructive LAST (safety rule, RuneDialog.kt).
+            RuneActionRow(listOf(
+                runeSecondary(stringResource(R.string.common_cancel), testTag = "group_withdraw_invite_cancel") {
+                    withdrawTarget = null
+                },
+                RuneDialogAction(
+                    label = stringResource(R.string.group_info_withdraw_confirm_action),
+                    color = RuneDanger,
+                    testTag = "group_withdraw_invite_confirm",
+                    onClick = {
+                        val cid = target.contactId
+                        withdrawTarget = null
+                        runMembershipOp { viewModel.groupManager?.withdrawRelayGroupInvite(groupId, cid) }
                     },
                 ),
             ))

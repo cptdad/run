@@ -4984,6 +4984,28 @@ final class AppState: ObservableObject {
                     // Pass the blocked-contact set so the background sweep
                     // does not poll blocked inboxes (block now stops the network
                     // fetch, not just the row display).
+                    // The sweep sets the relay-group dots from its peek and only then
+                    // looks at each group (a lease and its release over Tor, which can
+                    // stall for the transport's timeout). It calls this in between, on
+                    // the sweep's thread, so the dot of a message that arrived after the
+                    // prime is on screen before the looks start and not only when the
+                    // sweep has returned. Same session gate as below. Weak: the closure
+                    // is stored in the manager it reads. Android sibling:
+                    // RunViewModel.startControlPoll.
+                    gm.onRelayGroupUnreadPeeked = { [weak gm] in
+                        // Called inside this task, on its thread: its cancellation is visible here.
+                        guard let gm, !Task.isCancelled else { return }
+                        let peeked = intMap(gm.groupUnreadCounts())
+                        hopToMain {
+                            // On the main queue there is no task, so Task.isCancelled says
+                            // nothing: a poll cancelled since the hop (the move quiesce cancels
+                            // it and clears the dots without ending the session) has no live
+                            // task left, and must not put the dots back.
+                            guard self.controlPollTask?.isCancelled == false,
+                                  self.isPollSessionCurrent(pollSession) else { return }
+                            if self.groupUnreadCounts != peeked { self.groupUnreadCounts = peeked }
+                        }
+                    }
                     let contactSweep = gm.contactUnreadSweep(blockedContactIds: BlockStore.blocked())
                     let groupUnread = intMap(gm.groupUnreadCounts())
                     await MainActor.run {

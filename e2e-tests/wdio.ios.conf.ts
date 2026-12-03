@@ -43,6 +43,13 @@ const wdaCaps = prebuiltWda
     : {
         'appium:useNewWDA': true,
         'appium:updatedWDABundleId': wdaBundle || 'com.vg.WebDriverAgentRunner',
+        // The host-side WDA port MUST be set here too. Without it Appium falls back to
+        // 8100, which is device-pool lane 0's forward to a PHYSICAL iPhone: a simulator
+        // run started beside a device suite then finds "a WDA" already answering on 8100
+        // and drives that phone instead of the simulator (2026-12-02: it wiped the phone's
+        // test vault mid-suite and failed its own first specs on the phone's screens).
+        // Default 8160 = clear of every pool lane (8100-8132); WDIO_IOS_WDA_PORT overrides.
+        'appium:wdaLocalPort': Number(process.env.WDIO_IOS_WDA_PORT) || 8160,
     }
 
 export const config: Options.Testrunner = {
@@ -84,6 +91,9 @@ export const config: Options.Testrunner = {
             'appium:fullReset': false,
             'appium:newCommandTimeout': 240,
             ...wdaCaps,
+            // Same reason as wdaLocalPort above: the driver's default 9100 is lane 0's
+            // screen-stream port. 9160 is clear of every pool lane (9100-9132).
+            'appium:mjpegServerPort': Number(process.env.WDIO_IOS_MJPEG_PORT) || 9160,
             'appium:xcodeOrgId': process.env.WDIO_IOS_TEAM_ID || 'YOUR_TEAM_ID',
             'appium:xcodeSigningId': 'Apple Development',
             'appium:showXcodeLog': true,

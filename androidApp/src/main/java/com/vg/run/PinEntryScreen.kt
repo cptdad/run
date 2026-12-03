@@ -340,10 +340,10 @@ fun PinEntryScreen(
         Image(
             painter = painterResource(id = RunestoneArt.dim(viewModel.vaultSelector.displayProtectionLevel())),
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
+                .fillMaxSize()
         )
 
         // Credential UI overlaid on top.

@@ -1755,6 +1755,7 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   | `grp_v2nick` | No longer written (revision 5 has no nicknames); a value left by a pre-release build is ignored |
   | `grp_v2tg` | "A contact was gained" (contract 6.3), a fresh random value per gain: the sweep turns it into a per-group owed tag re-send (`tagsOwed`, record format 5; format 4 still reads as not owed) and deletes it only when every group took it (a record that cannot be read just now has not) and only if it still holds the value it read (a gain written meanwhile stays) |
   | `grp_v2lf:<groupId>:<inboxId>` | Until when a lease this phone took on that delivery inbox of a group it is OUT of may still hide blobs at the relay (decimal ms, review 7baa237): a re-accept does not delete the inbox before. Written when the lease is taken, put back / dropped when it is settled, dropped at unlock once passed, purged with the group |
+  | `grp_v2ul:<groupId>:<inboxId>` | Until when a lease that an unread look (`absorbSilent`) took on that delivery inbox of a group this phone is IN may still hide blobs from a peek (decimal ms, 2026-12-01). Written BEFORE the leased retrieve (its answer and the release often come after a lock has closed the vault and dropped the transport). One note per inbox, not per look (review of 36a882e, 2026-12-02): a look that begins while an earlier look's note still runs remembers that deadline. Deleted when the relay answered the settlement of a look that left a blob queued (the peek then shows a count by itself); a settled look that left nothing queued (it took only tags / asks, or was served nothing) puts the earlier deadline back while it runs and deletes the note otherwise. Kept when an attempt's answer was lost before a later attempt answered, and when blobs came without a usable token. Deleted when a screen drain of the group runs, at unlock once passed, purged with the group. Decides a dot only: while it runs, a peek of 0 on that inbox, and a look that left nothing showable, keep the group's dot |
   | `grp_v2tw` | End of the random 10–60 min gap between two spaced tag posts (contact-gain re-sends and answers to asks, decimal ms), written before the post; deleted once spent with nothing owed. Names no group or contact |
   | `mig_g2rot`, `mig_g2rot_done`, `mig_g2rc:<inboxId>` | Post-move read-capability rotation of the delivery inboxes (below) |
 
@@ -1919,8 +1920,43 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   per unread sweep (single peeks as fallback). The iOS push wake peeks them (`peekRelayGroupInboxesPending`) and,
   within the wake's remaining budget and only when the group's lock is free (`absorbSilentNow`, one lease attempt),
   takes contact tags / asks off a member inbox before counting (the unread step uses the same non-waiting
-  `absorbSilentNow`: it never waits for a group's lock, and a group it cannot look at now is UNKNOWN for that round and
-  keeps its last dot, never the raw peek count); a blob that would be shown is released at once and counted, never
+  `absorbSilentNow` and never waits for a group's lock. Since 2026-12-01 it sets the dots from the peek FIRST and lets
+  the absorb only correct them: a member IN the group whose inbox could not be looked at — busy group, no answer, a
+  session that ended inside the lease or its release — shows the plain peek count, and a tag / ask counted that way is
+  the accepted cost until a look succeeds or the group is opened; a phone OUT of the group still gets no dot for an
+  inbox it has not looked at, never the raw peek count. The connect-time prime takes no lease at all — both platforms
+  publish the group dots only when the prime has returned — so the first sweep of the session does the absorb.
+  Production report 2026-12-01: a lock clears every dot, so "keeps its last dot" meant no dot, and a prime cut inside
+  the absorb published nothing and left a lease that hid the message from the next session's peek for the relay's
+  lease time — a definite 0, and nothing on the phone remembered the lease (the manager and its lease ledger are per
+  session, the `grp_v2lf` fence is written only out of the group). So a look in the group is now noted in the vault
+  BEFORE its lease (`grp_v2ul:<groupId>:<inboxId>`, a request's timeout plus the relay's DEFAULT lease plus margin,
+  `LOOK_NOTE_MS` = 130 s; until 2026-12-02 the longest lease plus a minute): while that note runs, a peek of 0
+  keeps the dot in every following session, until a later look settles (the relay shows the blobs again) or a screen
+  drain of the group runs (opening the group clears the dot; the hidden blobs come with a later poll or raise the dot
+  again through the plain peek). Costs: a dot for a tag / ask the prime counted or a cut look hid, until the next look
+  or until the group is opened; up to 130 s when the relay did get a cut look's acknowledgement of tags only (a later
+  look that again takes only tags does not end that sooner). That last cost was 61 min while the note ran for the
+  longest lease, and the dynamic device run of 2026-12-02 met it on three phones of five in one day (the app closed a
+  few seconds after a join, inside a look that held contact tags only): a dot that opened an empty group. The note
+  decides a dot and nothing else, so it now runs for the default lease (60 s) plus the 60 s a request may be under
+  way before the relay serves it and starts that lease (the note is written before the request; review of 93e7c55)
+  plus 10 s. Residual: on a relay configured above 60 s (`RETRIEVE_LEASE_SECONDS`), a message that a
+  cut look still hides has no dot from the note's end until that lease lapses and the plain peek counts it again.
+  Review of 36a882e (2026-12-02), five rules on top: (1) the note belongs to the inbox, not to one look: a later look
+  that settles its own lease but leaves nothing queued — a tag / ask arrived while the cut look's lease still hid the
+  message — puts the earlier deadline back instead of deleting the note, and the sweep gives such a look the same
+  floor of 1 as a peek of 0; a look that leaves a blob queued still deletes it. (2) On the retrying look
+  (`absorbSilent`, the one an accept uses) an attempt whose answer was lost keeps the note whatever a later attempt
+  answers: the relay may have leased for the lost one, and the next is then served an empty inbox. (3) Blobs served
+  without a usable token (`RelayGroupApi.lease` reports a token that does not parse as none) keep the note: they
+  cannot be released, and nothing says the relay holds no lease. (4) Both platforms read the dots only when the sweep
+  has returned, so the sweep now tells them when the peek's dots are set and before the first look
+  (`GroupManager.onRelayGroupUnreadPeeked`; `RunViewModel.startControlPoll` and `AppState.startControlPoll` publish
+  `groupUnreadCounts()` there under their session gate). (5) A look that answers writes its own group's dot only
+  (`correctRelayGroupUnread`); the round's peek is not written a second time, so a group the user read while another
+  group was being looked at does not get its dot back from the old peek. Pinned in
+  `GroupV2UnreadDotSessionTest`); a blob that would be shown is released at once and counted, never
   acknowledged. Every lease this phone holds on a delivery inbox — an absorb's, or a screen drain's while it is open and
   after an abandon whose release went unanswered — is tracked per inbox and token until the relay confirms it settled
   (or the lease lapses): a re-accept that peeks the old inbox answers `DRAIN_FIRST` instead of deleting blobs it never

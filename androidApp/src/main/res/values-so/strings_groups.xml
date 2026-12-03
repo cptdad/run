@@ -27,6 +27,10 @@
     <string name="group_info_not_reachable">Weli lama gaari karo</string>
     <string name="group_info_no_verified_pairing">Weli ma jirto lammaanaan la xaqiijiyay oo aad la leedahay xubintan</string>
     <string name="group_info_admin_badge">Maamule</string>
+    <string name="group_info_invited">Waa la casuumay, weli kuma biirin</string>
+    <string name="group_info_withdraw_confirm_title">Ka noqo casuumaadda %1$s?</string>
+    <string name="group_info_withdraw_confirm_body">Mar dambe kuma biiri karo iyada. Waad casuumi kartaa mar kale hadhow.</string>
+    <string name="group_info_withdraw_confirm_action">Ka noqo</string>
     <string name="group_info_leave_group">Ka bax kooxda</string>
     <string name="group_info_make_admin">Ka dhig maamule</string>
     <string name="group_info_make_admin_confirm_title">Ka dhig %1$s maamule?</string>

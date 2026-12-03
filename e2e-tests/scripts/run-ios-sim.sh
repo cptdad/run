@@ -124,7 +124,18 @@ xcodebuild build -project ../iosApp/iosApp.xcodeproj -scheme Run -configuration 
 # installs the freshly built bundle (the iOS analog of `adb install -r`).
 xcrun simctl uninstall "$UDID" com.vg.run >/dev/null 2>&1 || true
 
-echo "Running specs [${WDIO_SPEC:-all}] on $UDID (log: $LOG)..."
+# Host ports of THIS run, clear of every device-pool lane (Appium 4723-4726, WDA 8100-8132,
+# screen stream 9100-9132), so the simulator suite can run beside device suites. Set here,
+# by target, and not left to the conf's defaults: on 2026-12-02 a simulator session took
+# port 8100, found the WDA of a PHYSICAL iPhone answering there and drove that phone
+# (--test-wipe-on-launch included). A prebuilt WDA is a device build and never applies to
+# a simulator, so an inherited WDIO_IOS_PREBUILT_WDA is dropped. Explicit values still win.
+unset WDIO_IOS_PREBUILT_WDA
+export WDIO_APPIUM_PORT="${WDIO_APPIUM_PORT:-4728}"
+export WDIO_IOS_WDA_PORT="${WDIO_IOS_WDA_PORT:-8160}"
+export WDIO_IOS_MJPEG_PORT="${WDIO_IOS_MJPEG_PORT:-9160}"
+
+echo "Running specs [${WDIO_SPEC:-all}] on $UDID (log: $LOG; appium $WDIO_APPIUM_PORT, wda $WDIO_IOS_WDA_PORT)..."
 WDIO_IOS_UDID="$UDID" \
 WDIO_IOS_DEVICE="${DEV_NAME:-iPhone}" \
 WDIO_IOS_VERSION="${OS_VER:-}" \

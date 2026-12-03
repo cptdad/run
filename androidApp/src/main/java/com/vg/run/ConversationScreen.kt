@@ -613,29 +613,29 @@ fun ConversationScreen(
         Image(
             painter = painterResource(id = RunestoneArt.dim(artLevel)),
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
+                .fillMaxSize()
         )
         // Bright runestone — fades out when relay is reachable.
         Image(
             painter = painterResource(id = RunestoneArt.bright(artLevel)),
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
+                .fillMaxSize()
                 .alpha(animatedTorProgress * (1f - litAlpha))
         )
         // Lit runestone (red glow) — fades in when relay is reachable.
         Image(
             painter = painterResource(id = RunestoneArt.brightAndLit(artLevel)),
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
+                .fillMaxSize()
                 .alpha(animatedTorProgress * litAlpha)
         )
 

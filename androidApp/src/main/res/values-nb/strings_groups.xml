@@ -31,6 +31,10 @@
     <string name="group_info_not_reachable">Kan ikke nås ennå</string>
     <string name="group_info_no_verified_pairing">Ingen bekreftet parkobling med dette medlemmet ennå</string>
     <string name="group_info_admin_badge">Admin</string>
+    <string name="group_info_invited">Invitert, har ikke blitt med ennå</string>
+    <string name="group_info_withdraw_confirm_title">Trekke tilbake invitasjonen til %1$s?</string>
+    <string name="group_info_withdraw_confirm_body">Personen kan ikke lenger bli med via den. Du kan invitere på nytt senere.</string>
+    <string name="group_info_withdraw_confirm_action">Trekk tilbake</string>
     <string name="group_info_leave_group">Forlat gruppen</string>
     <string name="group_info_make_admin">Gjør til admin</string>
     <string name="group_info_make_admin_confirm_title">Gjøre %1$s til admin?</string>

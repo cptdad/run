@@ -304,6 +304,14 @@ extension AppState {
         }.value
     }
 
+    /// Admin: the contacts invited to relay group [groupId] who are not members yet (vault read → off main).
+    func relayGroupInvited(groupId: String) async -> [String] {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            (gm?.relayGroupInvited(groupId: groupId) ?? []) as [String]
+        }.value
+    }
+
     /// Of [contactIds], those the admin can invite to relay group [groupId] now.
     func relayGroupAddCandidates(groupId: String, contactIds: [String]) async -> Set<String> {
         let gm = controller.groupManager
@@ -382,6 +390,14 @@ extension AppState {
         let gm = controller.groupManager
         return await Task.detached(priority: .userInitiated) {
             gm?.addMember(groupId: groupId, contactId: contactId) ?? false
+        }.value
+    }
+
+    /// Admin: withdraws the invitation of [contactId] to relay group [groupId]. Blocks on the relay → off main.
+    func withdrawGroupInvite(groupId: String, contactId: String) async -> Bool {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            gm?.withdrawRelayGroupInvite(groupId: groupId, contactId: contactId) ?? false
         }.value
     }
 

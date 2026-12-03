@@ -46,6 +46,14 @@
     <string name="group_info_not_reachable">Not yet reachable</string>
     <string name="group_info_no_verified_pairing">No verified pairing with this member yet</string>
     <string name="group_info_admin_badge">Admin</string>
+    <!-- Relay group, admin only: second line of the row of a contact who has been invited
+         but is not a member yet -->
+    <string name="group_info_invited">Invited, has not joined yet</string>
+    <!-- Relay group, admin: confirmation shown when the admin taps an invited row;
+         %1$s = the invited contact's name -->
+    <string name="group_info_withdraw_confirm_title">Withdraw the invitation to %1$s?</string>
+    <string name="group_info_withdraw_confirm_body">They can no longer join with it. You can invite them again later.</string>
+    <string name="group_info_withdraw_confirm_action">Withdraw</string>
     <string name="group_info_leave_group">Leave group</string>
     <string name="group_info_make_admin">Make admin</string>
     <string name="group_info_make_admin_confirm_title">Make %1$s admin?</string>

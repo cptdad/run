@@ -992,6 +992,8 @@ struct GroupInfoView: View {
     @State private var isAdmin = false
     @State private var members: [MemberDisplay] = []
     @State private var eligibleToAdd: [Candidate] = []
+    /// Relay group, admin only: contacts invited but not members yet, shown under the members.
+    @State private var invited: [Candidate] = []
     // What reload() last showed — compared by watchRoster() (see there).
     @State private var rosterStamp: String? = nil
     @State private var working = false
@@ -1009,6 +1011,9 @@ struct GroupInfoView: View {
     // Remove-from-group confirmation. Android sibling: GroupInfoScreen.kt removeTarget.
     @State private var removeTarget: MemberDisplay? = nil
     @State private var showRemoveConfirm = false
+    // Withdraw-invite confirmation: an invited row the admin tapped.
+    @State private var withdrawTarget: Candidate? = nil
+    @State private var showWithdrawConfirm = false
     // Surfaced when the admin-handoff write fails
     // so we do NOT leave into a permanently unmanageable (no-admin) group.
     @State private var transferFailed = false
@@ -1126,6 +1131,16 @@ struct GroupInfoView: View {
                                 if let m = removeTarget { remove(m) }
                             },
                         ])
+            .runeDialog(isPresented: $showWithdrawConfirm,
+                        title: L10n.groupInfoWithdrawConfirmTitle(bidiIsolate(withdrawTarget?.alias ?? "")),
+                        message: L10n.groupInfoWithdrawConfirmBody,
+                        a11yId: "group_withdraw_invite_alert",
+                        actions: [
+                            .secondary(L10n.commonCancel, a11yId: "group_withdraw_invite_cancel") { },
+                            RuneDialogAction(L10n.groupInfoWithdrawConfirmAction, color: .runeDanger, a11yId: "group_withdraw_invite_confirm") {
+                                if let c = withdrawTarget { withdrawInvite(c) }
+                            },
+                        ])
             .runeDialog(isPresented: $transferFailed,
                         title: isRelay ? L10n.groupInfoTransferPendingTitle : L10n.groupInfoTransferFailedTitle,
                         message: isRelay ? L10n.groupInfoTransferPendingMessage : L10n.groupInfoTransferFailedMessage,
@@ -1147,6 +1162,11 @@ struct GroupInfoView: View {
                 adminActions
                 ForEach(members) { member in
                     memberRow(member)
+                }
+                if isRelay && isAdmin {
+                    ForEach(invited) { contact in
+                        invitedRow(contact)
+                    }
                 }
             }
         }
@@ -1293,6 +1313,42 @@ struct GroupInfoView: View {
             }
         }
         .coveredDarkSheet()
+    }
+
+    /// Relay group, admin only: a contact who has been invited but is not a member yet. Dimmed:
+    /// they are not in the group, and nothing sent to it reaches them. A tap offers to withdraw
+    /// the invitation.
+    private func invitedRow(_ contact: Candidate) -> some View {
+        Button {
+            if !working { withdrawTarget = contact; showWithdrawConfirm = true }
+        } label: {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(Color.runSurface)
+                    .frame(width: 40, height: 40)
+                Text(contact.alias.prefix(1).uppercased())
+                    .font(.runeHeadline)
+                    .foregroundColor(Color.runTextSecondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(contact.alias)
+                    .font(.runeBody)
+                    .foregroundColor(Color.runTextSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(L10n.groupInfoInvited)
+                    .font(.runeCaption2)
+                    .foregroundColor(Color.runTextSecondary)
+                    .accessibilityIdentifier("group_invited_label_\(contact.id)")
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("group_invited_row_\(contact.id)")
     }
 
     @ViewBuilder
@@ -1525,7 +1581,18 @@ struct GroupInfoView: View {
                 if a.isAdmin != b.isAdmin { return a.isAdmin }
                 return a.alias < b.alias
             }
+            // Invited, not yet members (oldest invite first), read before anything is shown and
+            // published with the members: a contact who has just joined is never in both
+            // sections. A contact deleted since is not listed (its invite is withdrawn with it).
+            let invitedIds = await appState.relayGroupInvited(groupId: gid)
+            let invitedRows: [Candidate] = invitedIds.compactMap { id in
+                guard let c = vault.getContact(contactId: id) else { return nil }
+                let row = Candidate(id: c.contactId, alias: c.alias)
+                c.sharedSecret.secureWipe()
+                return row
+            }
             members = shown
+            invited = invitedRows.filter { row in !shown.contains { $0.contactId == row.id } }
             relayLoaded = true
             if leaveAsked { leaveAsked = false; decideLeave() }
             let allContacts = vault.getAllContacts()
@@ -1548,6 +1615,10 @@ struct GroupInfoView: View {
 
     private func add(_ candidate: Candidate) {
         runOp { _ = await appState.addGroupMember(groupId: groupId, contactId: candidate.id) }
+    }
+
+    private func withdrawInvite(_ contact: Candidate) {
+        runOp { _ = await appState.withdrawGroupInvite(groupId: groupId, contactId: contact.id) }
     }
 
     private func remove(_ member: MemberDisplay) {

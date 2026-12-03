@@ -1,0 +1,4 @@
+• Group admins see who is invited but has not joined yet, and can withdraw an invitation.
+• Unread dots on groups are more reliable.
+• Maximum turns down more easy-to-guess passphrases.
+• Fixed a rare crash at launch.

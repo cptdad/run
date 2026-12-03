@@ -34,6 +34,10 @@
     <string name="group_info_not_reachable">Kan ikke nås endnu</string>
     <string name="group_info_no_verified_pairing">Ingen bekræftet parring med dette medlem endnu</string>
     <string name="group_info_admin_badge">Admin</string>
+    <string name="group_info_invited">Inviteret, er ikke kommet med endnu</string>
+    <string name="group_info_withdraw_confirm_title">Træk invitationen til %1$s tilbage?</string>
+    <string name="group_info_withdraw_confirm_body">Personen kan ikke længere deltage via den. Du kan invitere på ny senere.</string>
+    <string name="group_info_withdraw_confirm_action">Træk tilbage</string>
     <string name="group_info_leave_group">Forlad gruppen</string>
     <string name="group_info_make_admin">Gør til admin</string>
     <string name="group_info_make_admin_confirm_title">Gør %1$s til admin?</string>

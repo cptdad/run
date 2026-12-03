@@ -1,0 +1,4 @@
+• Los admins de un grupo ven quién está invitado pero aún no se ha unido, y pueden retirar una invitación.
+• Los puntos de no leído en los grupos son más fiables.
+• Máximo rechaza más frases de contraseña fáciles de adivinar.
+• Corregido un cierre inesperado poco frecuente al iniciar.

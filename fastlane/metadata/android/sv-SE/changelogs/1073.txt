@@ -1,0 +1,4 @@
+• Gruppadmins ser vem som är inbjuden men inte har gått med än, och kan dra tillbaka en inbjudan.
+• De olästa prickarna på grupper är mer pålitliga.
+• Maximal avvisar fler lösenfraser som är lätta att gissa.
+• En sällsynt krasch vid start är åtgärdad.

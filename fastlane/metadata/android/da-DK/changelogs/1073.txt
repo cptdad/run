@@ -1,0 +1,4 @@
+• Gruppeadministratorer kan se, hvem der er inviteret, men ikke er kommet med endnu, og kan trække en invitation tilbage.
+• De ulæste prikker på grupper er mere pålidelige.
+• Maksimal afviser flere adgangssætninger, der er lette at gætte.
+• Et sjældent nedbrud ved opstart er rettet.

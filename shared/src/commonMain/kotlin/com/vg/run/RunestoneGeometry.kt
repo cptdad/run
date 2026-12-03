@@ -10,9 +10,9 @@ package com.vg.run
  * stone's foot ends at [STONE_BOTTOM_FRACTION] of the canvas height and the
  * blue forcefield's base (the widest/lowest tier, the ring's bottom edge)
  * at [RING_BOTTOM_FRACTION]. The connect caption sits well BELOW the ring,
- * never over it — [captionTopY]. Android draws
- * the art width-filled from the top; iOS aspect-fills the screen
- * (vertically centred). [stoneBottomY] / [ringBottomY] handle both.
+ * never over it — [captionTopY]. Both platforms aspect-fill the screen with
+ * the art, centred (it always covers the whole screen): the overflow is cut
+ * evenly at the sides on a tall screen and evenly top and bottom on a wide one.
  */
 object RunestoneGeometry {
     const val ART_WIDTH = 624f
@@ -44,27 +44,28 @@ object RunestoneGeometry {
 
     /**
      * Y (same unit as the inputs, from the top of the drawn area) of the stone's
-     * foot when the art is drawn [fillWidth]-style (Android: width-filled, top
-     * aligned) or aspect-filled into [viewportW] × [viewportH] (iOS: centred).
+     * foot when the art is aspect-filled, centred, into [viewportW] × [viewportH]
+     * (both platforms).
      */
-    fun stoneBottomY(viewportW: Float, viewportH: Float, fillWidth: Boolean): Float =
-        canvasY(STONE_BOTTOM_FRACTION, viewportW, viewportH, fillWidth)
+    fun stoneBottomY(viewportW: Float, viewportH: Float): Float =
+        canvasY(STONE_BOTTOM_FRACTION, viewportW, viewportH)
 
     /** Y of the ring's (forcefield's) bottom edge, same conventions as [stoneBottomY]. */
-    fun ringBottomY(viewportW: Float, viewportH: Float, fillWidth: Boolean): Float =
-        canvasY(RING_BOTTOM_FRACTION, viewportW, viewportH, fillWidth)
+    fun ringBottomY(viewportW: Float, viewportH: Float): Float =
+        canvasY(RING_BOTTOM_FRACTION, viewportW, viewportH)
 
     /**
      * Y where the first line of the connect caption ("Connecting to Tor…",
      * the stall hints, the Reconnect button) starts: [BELOW_RING_GAP] under
      * the ring's bottom edge, so the text never overlaps the blue ring.
      */
-    fun captionTopY(viewportW: Float, viewportH: Float, fillWidth: Boolean): Float =
-        ringBottomY(viewportW, viewportH, fillWidth) + BELOW_RING_GAP
+    fun captionTopY(viewportW: Float, viewportH: Float): Float =
+        ringBottomY(viewportW, viewportH) + BELOW_RING_GAP
 
-    private fun canvasY(fraction: Float, viewportW: Float, viewportH: Float, fillWidth: Boolean): Float {
+    private fun canvasY(fraction: Float, viewportW: Float, viewportH: Float): Float {
         val byWidth = viewportW * ART_HEIGHT / ART_WIDTH
-        if (fillWidth) return byWidth * fraction
+        // Aspect-fill: the art is as tall as the screen, or taller when the
+        // screen is wider than the art's own shape.
         val drawnH = maxOf(viewportH, byWidth)
         val offset = (drawnH - viewportH) / 2f
         return drawnH * fraction - offset

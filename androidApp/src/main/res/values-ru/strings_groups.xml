@@ -31,6 +31,10 @@
     <string name="group_info_not_reachable">Пока недоступен</string>
     <string name="group_info_no_verified_pairing">Пока нет подтверждённого сопряжения с этим участником</string>
     <string name="group_info_admin_badge">Администратор</string>
+    <string name="group_info_invited">Приглашение в ожидании, ещё не в группе</string>
+    <string name="group_info_withdraw_confirm_title">Отозвать приглашение для %1$s?</string>
+    <string name="group_info_withdraw_confirm_body">По нему больше нельзя будет присоединиться. Позже вы сможете пригласить снова.</string>
+    <string name="group_info_withdraw_confirm_action">Отозвать</string>
     <string name="group_info_leave_group">Покинуть группу</string>
     <string name="group_info_make_admin">Назначить администратором</string>
     <string name="group_info_make_admin_confirm_title">Назначить %1$s администратором?</string>

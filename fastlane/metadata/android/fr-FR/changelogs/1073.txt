@@ -1,0 +1,4 @@
+• Les admins d’un groupe voient qui est invité mais n’a pas encore rejoint, et peuvent retirer une invitation.
+• Les points de non-lu sur les groupes sont plus fiables.
+• Maximum refuse davantage de phrases secrètes faciles à deviner.
+• Correction d’un plantage rare au démarrage.

@@ -27,6 +27,10 @@
     <string name="group_info_not_reachable">Сè уште недостапно</string>
     <string name="group_info_no_verified_pairing">Сè уште нема потврдено спарување со овој член</string>
     <string name="group_info_admin_badge">Администратор</string>
+    <string name="group_info_invited">Поканата е на чекање, сè уште не е во групата</string>
+    <string name="group_info_withdraw_confirm_title">Да се повлече поканата за %1$s?</string>
+    <string name="group_info_withdraw_confirm_body">Со неа повеќе нема да може да се приклучи. Подоцна може повторно да испратите покана.</string>
+    <string name="group_info_withdraw_confirm_action">Повлечи</string>
     <string name="group_info_leave_group">Напушти група</string>
     <string name="group_info_make_admin">Направи администратор</string>
     <string name="group_info_make_admin_confirm_title">Направи %1$s администратор?</string>

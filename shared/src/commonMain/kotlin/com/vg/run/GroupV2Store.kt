@@ -93,6 +93,18 @@ internal object GroupV2MetaKeys {
      * dropped when it is settled, dropped at unlock once passed and with the group.
      */
     const val LEASE_FENCE_PREFIX = "grp_v2lf:"
+    /**
+     * `grp_v2ul:<groupId>:<inboxId>` = decimal ms: an unread look (GroupV2Manager.absorbSilent) took a
+     * lease on that delivery inbox of a group this phone is IN and has not seen it settled; until
+     * then the relay may hide blobs from a peek, so a peek of 0 is not "nothing waits" (production
+     * report 2026-12-01). Written BEFORE the leased retrieve (its answer can arrive after a lock has
+     * closed the vault). One note per inbox, not per look: a settled look that left a blob queued
+     * deletes it, one that left nothing queued puts back the deadline of an earlier look still
+     * running (else deletes it); an attempt whose answer was lost, and blobs served without a usable
+     * token, keep it (review of 36a882e, 2026-12-02). Deleted when a screen drain of the group
+     * runs, at unlock once passed and with the group. Decides a dot only.
+     */
+    const val UNSETTLED_LOOK_PREFIX = "grp_v2ul:"
 
     fun stateKey(groupId: String) = STATE_PREFIX + groupId
     fun inviteKey(groupId: String, contactId: String) = "$INVITE_PREFIX$groupId:$contactId"
@@ -100,6 +112,7 @@ internal object GroupV2MetaKeys {
     fun abandonKey(opId: String) = ABANDON_PREFIX + opId
     fun leaveKey(groupId: String) = LEAVE_PREFIX + groupId
     fun leaseFenceKey(groupId: String, inboxId: String) = "$LEASE_FENCE_PREFIX$groupId:$inboxId"
+    fun unsettledLookKey(groupId: String, inboxId: String) = "$UNSETTLED_LOOK_PREFIX$groupId:$inboxId"
 }
 
 /**
@@ -109,7 +122,8 @@ internal object GroupV2MetaKeys {
  */
 internal fun isGroupV2ResidueForGroup(key: String, groupId: String): Boolean =
     groupId.isNotEmpty() && (key == GroupV2MetaKeys.stateKey(groupId) || key.startsWith(GroupV2MetaKeys.INVITE_PREFIX + groupId + ":") ||
-        key.startsWith(GroupV2MetaKeys.LEASE_FENCE_PREFIX + groupId + ":"))
+        key.startsWith(GroupV2MetaKeys.LEASE_FENCE_PREFIX + groupId + ":") ||
+        key.startsWith(GroupV2MetaKeys.UNSETTLED_LOOK_PREFIX + groupId + ":"))
 
 /**
  * Purge classifier for `VaultDatabase.deleteContact(contactId)`: the invites that contact sent.
@@ -125,7 +139,8 @@ internal fun isGroupV2MetaKey(key: String): Boolean =
     key.startsWith(GroupV2MetaKeys.STATE_PREFIX) || key.startsWith(GroupV2MetaKeys.INVITE_PREFIX) ||
         key.startsWith(GroupV2MetaKeys.CREATE_PREFIX) || key.startsWith(GroupV2MetaKeys.ABANDON_PREFIX) ||
         key.startsWith(GroupV2MetaKeys.LEAVE_PREFIX) ||
-        key == GroupV2MetaKeys.CONTACTS_GAINED || key == GroupV2MetaKeys.TAG_GAP_UNTIL || key.startsWith(GroupV2MetaKeys.LEASE_FENCE_PREFIX)
+        key == GroupV2MetaKeys.CONTACTS_GAINED || key == GroupV2MetaKeys.TAG_GAP_UNTIL || key.startsWith(GroupV2MetaKeys.LEASE_FENCE_PREFIX) ||
+        key.startsWith(GroupV2MetaKeys.UNSETTLED_LOOK_PREFIX)
 
 /**
  * Contract 6.3: this phone gained a contact (a QR pairing committed, an introduction finalized).

@@ -89,6 +89,8 @@ internal class FakeGroupRelay : RelayHttp {
     var faults: (FakeReq) -> FakeFault? = { null }
     /** Test seam: rewrites the per-item results of a `POST /ack` answer (the HTTP status stays 200). */
     var ackAnswer: (List<String>) -> String = { r -> "{\"v\":1,\"results\":[" + r.joinToString(",") + "]}" }
+    /** Test seam: rewrites the lease token in a leased retrieve's answer (the relay keeps the real one, so the blobs stay leased). */
+    var leaseAnswerToken: (String) -> String = { it }
     /** GET roster for these groups answers this (version, blob) instead of the stored one. */
     val serveRoster = HashMap<String, Pair<Int, ByteArray>>()
     /** GET roster for these groups fails at the transport. */
@@ -249,7 +251,7 @@ internal class FakeGroupRelay : RelayHttp {
                     val tok = b64url(16).take(22)
                     for (b in vis) { b.token = tok; b.leaseUntil = clock() + leaseMs }
                     json(200, "{\"blobs\":[" + vis.joinToString(",") { "\"" + encodeBase64(it.data) + "\"" } + "],\"ids\":[" +
-                        vis.joinToString(",") { "\"" + it.id + "\"" } + "],\"token\":\"" + tok + "\"}")
+                        vis.joinToString(",") { "\"" + it.id + "\"" } + "],\"token\":\"" + leaseAnswerToken(tok) + "\"}")
                 }
             }
             p.size == 3 && p[2] == "peek" && r.method == "GET" -> json(200, "{\"pending\":${box.blobs.count { it.visible(clock()) }}}")

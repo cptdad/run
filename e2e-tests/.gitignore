@@ -27,3 +27,5 @@ prod-tester-update/
 # Screenshot checks (helpers/visual/VisualCheck.ts): per-run pictures with the checked
 # elements outlined. The approved references are committed, under visual-reference/.
 screenshots/visual/
+screenshots/diag/
+.prod-tester-passcode-hold

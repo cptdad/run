@@ -361,6 +361,11 @@ export const Ids = {
     groupMemberInfoRow: (memberId: string) => `group_member_info_row_${memberId}`,
     /** "Admin" badge on a member row. Append the memberId. */
     groupAdminBadge: (memberId: string) => `group_admin_badge_${memberId}`,
+    /** Relay group, admin only: the row of a contact who is invited but not a member yet. Append the contactId. */
+    groupInvitedRow: (contactId: string) => `group_invited_row_${contactId}`,
+    /** Confirm / cancel buttons of the "Withdraw the invitation to <name>?" dialog (a tap on an invited row). */
+    groupWithdrawInviteConfirm: 'group_withdraw_invite_confirm',
+    groupWithdrawInviteCancel: 'group_withdraw_invite_cancel',
     /** "Add member" row — present ONLY when this device is the group admin. */
     addGroupMemberButton: 'add_group_member_button',
     /** A contact row in the add-member picker. Append the contactId. */

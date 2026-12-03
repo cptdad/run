@@ -43,7 +43,9 @@ internal class RouterRelay(val leasing: LeasingRelay, val group: FakeGroupRelay)
 
 internal class HookWorld {
     val leasing = LeasingRelay()
-    val groupRelay = FakeGroupRelay().also { it.clock = { currentTimeMillis() } }
+    /** How far this world's time (the group relay's and every phone's group manager's) runs ahead of the real clock. */
+    var aheadMs = 0L
+    val groupRelay = FakeGroupRelay().also { it.clock = { currentTimeMillis() + aheadMs } }
     val router = RouterRelay(leasing, groupRelay)
     val phones = LinkedHashMap<String, HookPhone>()
 
@@ -104,6 +106,7 @@ internal class HookPhone(val world: HookWorld, val name: String, val vault: V3Te
         val real = MessageManagerGroupV2Host(vault) { mm }
         val host = object : GroupV2Host by real {
             override fun mintDeliveryInbox(): GroupV2MintedInbox? = world.groupRelay.mintInbox()
+            override fun now(): Long = real.now() + world.aheadMs
         }
         v2 = GroupV2Manager(vault, api, host)
         gm.attachRelayGroups(v2, api, world.router) { FakeGroupRelay.BASE }
@@ -228,6 +231,28 @@ class GroupV2HookupTest {
         b.gm.pollAllControls()
         assertEquals(listOf(gid2), b.gm.pendingInvites().map { it.groupId })
         assertTrue(w.phones.isNotEmpty())
+    }
+
+    @Test
+    fun invitedContacts_areListedForTheAdmin_untilTheyAreMembers() {
+        if (!up()) return
+        val (w, ps, _) = threePaired()
+        val (a, b, c) = ps
+        val gid = a.gm.createRelayGroup("Crew", listOf(a.cid(b), a.cid(c)))!!
+        // Both invited, nobody has answered: both are listed, in the order they were invited.
+        assertEquals(listOf(a.cid(b), a.cid(c)), a.gm.relayGroupInvited(gid))
+        assertEquals(1, a.gm.relayGroupMembers(gid).size)
+        b.gm.pollAllControls()
+        assertTrue(b.gm.acceptInvite(gid))
+        w.settle(gid)
+        // B is a member now and no longer listed as invited; C still is.
+        assertEquals(listOf(a.cid(c)), a.gm.relayGroupInvited(gid))
+        assertEquals(2, a.gm.relayGroupMembers(gid).size)
+        assertTrue(b.gm.relayGroupInvited(gid).isEmpty(), "only the admin knows who is invited")
+        // A withdrawn invite is no longer shown.
+        assertTrue(a.gm.withdrawRelayGroupInvite(gid, a.cid(c)))
+        assertTrue(a.gm.relayGroupInvited(gid).isEmpty())
+        assertTrue(a.gm.relayGroupInvited("no-such-group").isEmpty())
     }
 
     @Test

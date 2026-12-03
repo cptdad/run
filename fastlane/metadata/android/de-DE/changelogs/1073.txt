@@ -1,0 +1,4 @@
+• Gruppen-Admins sehen, wer eingeladen, aber noch nicht beigetreten ist, und können eine Einladung zurückziehen.
+• Die Punkte für Ungelesenes bei Gruppen sind zuverlässiger.
+• Maximum lehnt mehr leicht zu erratende Passphrasen ab.
+• Ein seltener Absturz beim Start ist behoben.

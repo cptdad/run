@@ -1,6 +1,7 @@
 package com.vg.run.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import kotlin.math.absoluteValue
 
 // ---------------------------------------------------------------------------
 // Rún colour palette — dark theme only.
@@ -44,7 +45,7 @@ val RunBubbleReceived = Color(0xFF1E1E1E)
 // The colour is selected by hashing the contactId, so the same contact always
 // gets the same colour across sessions. No real identity info is leaked.
 // ---------------------------------------------------------------------------
-val AvatarColors = listOf(
+private val AvatarColors = listOf(
     Color(0xFF5C6BC0),   // indigo
     Color(0xFF26A69A),   // teal
     Color(0xFFEF5350),   // red
@@ -56,3 +57,21 @@ val AvatarColors = listOf(
     Color(0xFF8D6E63),   // brown
     Color(0xFF78909C)    // blue-grey
 )
+
+/**
+ * The avatar colour for [id] (a contact id, group id or member key).
+ *
+ * The ONLY way to pick one: [AvatarColors] is private so no screen can index it by
+ * hand. The ids come off the wire (a peer or the relay chooses them), and the old
+ * `hashCode().absoluteValue % size` threw for an id whose hash is Int.MIN_VALUE:
+ * its absolute value is still negative, the index came out as -8, and the crash
+ * was inside composition of the contact list, on every launch (2026-12-01 review).
+ */
+fun avatarColor(id: String): Color = AvatarColors[avatarColorIndex(id, AvatarColors.size)]
+
+/**
+ * Always in 0 until [size]. Widened to Long before the absolute value, so every id
+ * keeps the colour it had (the result is identical for every hash but Int.MIN_VALUE).
+ */
+internal fun avatarColorIndex(id: String, size: Int): Int =
+    (id.hashCode().toLong().absoluteValue % size).toInt()

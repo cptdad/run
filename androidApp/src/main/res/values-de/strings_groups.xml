@@ -35,6 +35,10 @@
     <string name="group_info_not_reachable">Noch nicht erreichbar</string>
     <string name="group_info_no_verified_pairing">Noch keine verifizierte Kopplung mit diesem Mitglied</string>
     <string name="group_info_admin_badge">Admin</string>
+    <string name="group_info_invited">Eingeladen, noch nicht beigetreten</string>
+    <string name="group_info_withdraw_confirm_title">Einladung an %1$s zurückziehen?</string>
+    <string name="group_info_withdraw_confirm_body">Die Person kann damit nicht mehr beitreten. Du kannst sie später erneut einladen.</string>
+    <string name="group_info_withdraw_confirm_action">Zurückziehen</string>
     <string name="group_info_leave_group">Gruppe verlassen</string>
     <string name="group_info_make_admin">Zum Admin machen</string>
     <string name="group_info_make_admin_confirm_title">%1$s zum Admin machen?</string>

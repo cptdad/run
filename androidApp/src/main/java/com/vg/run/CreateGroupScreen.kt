@@ -41,13 +41,12 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.vg.run.ui.theme.AvatarColors
+import com.vg.run.ui.theme.avatarColor
 import com.vg.run.ui.theme.RunBlack
 import com.vg.run.ui.theme.RunGrey
 import com.vg.run.ui.theme.RunSurface
 import com.vg.run.ui.theme.RunSurfaceAlt
 import com.vg.run.ui.theme.RunWhite
-import kotlin.math.absoluteValue
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.text.input.KeyboardType
@@ -202,7 +201,7 @@ fun CreateGroupScreen(
                         .testTag("group_member_row_${contact.contactId}"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val color = AvatarColors[contact.contactId.hashCode().absoluteValue % AvatarColors.size]
+                    val color = avatarColor(contact.contactId)
                     Box(
                         modifier = Modifier
                             .size(40.dp)

@@ -79,7 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import com.vg.run.ui.theme.AvatarColors
+import com.vg.run.ui.theme.avatarColor
 import com.vg.run.ui.theme.RunBlack
 import com.vg.run.ui.theme.RunGrey
 import com.vg.run.ui.theme.RunSurface
@@ -90,7 +90,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
-import kotlin.math.absoluteValue
+import androidx.compose.ui.platform.LocalWindowInfo
 import com.vg.run.ui.theme.RunError
 import com.vg.run.ui.theme.RunSurfaceAlt
 import com.vg.run.ui.theme.RuneAsh
@@ -451,10 +451,10 @@ fun ContactListScreen(
         Image(
             painter = painterResource(id = RunestoneArt.dim(artLevel)),
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
+                .fillMaxSize()
         )
 
         // Bright runestone — fades in as Tor bootstraps, and fades out (into the
@@ -463,10 +463,10 @@ fun ContactListScreen(
         Image(
             painter = painterResource(id = RunestoneArt.bright(artLevel)),
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
+                .fillMaxSize()
                 .alpha(ringAlpha * (1f - litAlpha))
         )
 
@@ -475,10 +475,10 @@ fun ContactListScreen(
         Image(
             painter = painterResource(id = RunestoneArt.brightAndLit(artLevel)),
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
+                .fillMaxSize()
                 .alpha(litAlpha)
         )
 
@@ -517,17 +517,20 @@ fun ContactListScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     // Anchor below the stone (RunestoneGeometry, shared with
-                    // iOS): the art is width-filled from the window top, so
+                    // iOS): the art aspect-fills the WINDOW (centred, as on iOS), so
                     // the stone's foot is at a known y; the Add-contact pill
                     // (≈48 dp) sits on the foot and the caption starts just
                     // below it. Weighted spacers used to float the caption
                     // over the stone on tall phones.
-                    val screenWDp = LocalConfiguration.current.screenWidthDp.toFloat()
-                    val screenHDp = LocalConfiguration.current.screenHeightDp.toFloat()
-                    val stoneBottom = RunestoneGeometry.stoneBottomY(screenWDp, screenHDp, fillWidth = true).dp
+                    // The window, not Configuration.screenHeightDp: the art is drawn
+                    // edge to edge, under the system bars, and its scale follows that.
+                    val windowPx = LocalWindowInfo.current.containerSize
+                    val screenWDp = with(LocalDensity.current) { windowPx.width.toDp().value }
+                    val screenHDp = with(LocalDensity.current) { windowPx.height.toDp().value }
+                    val stoneBottom = RunestoneGeometry.stoneBottomY(screenWDp, screenHDp).dp
                     // The connect caption block starts BELOW the blue ring's
                     // bottom edge (RunestoneGeometry.captionTopY), whatever sits above it.
-                    val captionTop = RunestoneGeometry.captionTopY(screenWDp, screenHDp, fillWidth = true).dp
+                    val captionTop = RunestoneGeometry.captionTopY(screenWDp, screenHDp).dp
                     val addButtonComposed = surface != ContactListSurface.HiddenUntilConnected
                     Spacer(
                         Modifier.height(
@@ -962,6 +965,8 @@ fun ContactListScreen(
                     .semantics { testTagsAsResourceId = BuildConfig.DEBUG }
                     .background(RunSurface)
             ) {
+                // Own popup window: opt it out of Autofill (DialogInteraction.kt).
+                ExcludeWindowFromAutofill()
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.add_contact_title), color = if (contactsReady) RunWhite else RunGrey) },
                     onClick = {
@@ -2510,7 +2515,7 @@ private fun GroupRow(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val color = AvatarColors[group.groupId.hashCode().absoluteValue % AvatarColors.size]
+        val color = avatarColor(group.groupId)
         Box(
             modifier = Modifier
                 .size(44.dp)
@@ -2749,7 +2754,7 @@ private fun PairAgainGuideDialog(onDismiss: () -> Unit) {
 
 @Composable
 private fun ContactAvatar(alias: String, contactId: String) {
-    val color = AvatarColors[contactId.hashCode().absoluteValue % AvatarColors.size]
+    val color = avatarColor(contactId)
     val initial = alias.firstOrNull()?.uppercaseChar() ?: '?'
 
     Box(

@@ -36,6 +36,10 @@
     <string name="group_info_not_reachable">Går inte att nå än</string>
     <string name="group_info_no_verified_pairing">Ingen verifierad parkoppling med den här medlemmen än</string>
     <string name="group_info_admin_badge">Admin</string>
+    <string name="group_info_invited">Inbjuden, har inte gått med än</string>
+    <string name="group_info_withdraw_confirm_title">Dra tillbaka inbjudan till %1$s?</string>
+    <string name="group_info_withdraw_confirm_body">Personen kan inte längre gå med via den. Du kan bjuda in igen senare.</string>
+    <string name="group_info_withdraw_confirm_action">Dra tillbaka</string>
     <string name="group_info_leave_group">Lämna gruppen</string>
     <string name="group_info_make_admin">Gör till admin</string>
     <string name="group_info_make_admin_confirm_title">Göra %1$s till admin?</string>
