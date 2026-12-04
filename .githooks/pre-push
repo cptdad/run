@@ -90,7 +90,21 @@ echo "=== Pre-push: sync single-source runestone assets ==="
 # Fan the canonical assets/runestone/ PNGs out to both platforms' asset stores
 # BEFORE the iOS build below (xcodebuild reads Assets.xcassets, and does not run
 # the Android preBuild sync). Idempotent — a no-op when already in sync.
-"$REPO_ROOT/scripts/sync-runestone-assets.sh" || echo "  WARNING: runestone asset sync failed (continuing)"
+if ! "$REPO_ROOT/scripts/sync-runestone-assets.sh"; then
+    echo "ERROR: runestone asset sync failed (unknown theme or a missing picture); every Android build would fail on it too."
+    exit 1
+fi
+# The iOS build in Xcode Cloud uses the COMMITTED copies, while every Android
+# build runs the sync itself. So if the sync just changed a file (a theme was
+# switched by hand, or a picture was edited, without committing the copies),
+# the two platforms would ship different pictures: stop here. The sources and
+# the THEME file are in the check too: the sync above read them from the
+# working tree, so they must be the committed ones.
+if [ -n "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=all -- assets/runestone 'androidApp/src/main/res/drawable/runestone_*' 'androidApp/src/main/res/drawable/pairing_*' 'androidApp/src/main/res/mipmap-*/ic_launcher_foreground.png' 'iosApp/iosApp/Assets.xcassets/runestone_*' 'iosApp/iosApp/Assets.xcassets/pairing_*' iosApp/iosApp/Assets.xcassets/AppIcon.appiconset)" ]; then
+    echo "ERROR: the runestone pictures / app icon (sources, THEME or platform copies) are not committed."
+    echo "       Commit them (see scripts/set-theme.sh), then push again."
+    exit 1
+fi
 
 echo ""
 echo "=== Pre-push: iOS build check ==="

@@ -1,0 +1,5 @@
+• Group keys get added protection once every member has updated and their keys are renewed.
+• "Renew keys" can also renew the admin's own key, skips recently renewed keys and says when nobody needed asking.
+• Fixed a rare missing notification for a new group message.
+• Tor and other components are updated.
+• A temporary winter look: snow on the runestone, a frozen stream and a winter app icon.

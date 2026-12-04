@@ -60,7 +60,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• Group keys get added protection once every member has updated and their keys are renewed.\n• \"Renew keys\" can now renew the admin's own key too, skips keys renewed recently, and says so when nobody needed asking.\n• Fixed a rare case where a new group message did not bring a notification.\n• Tor and other components are updated.",
+      "en": "• Group keys get added protection once every member has updated and their keys are renewed.\n• \"Renew keys\" can also renew the admin's own key, skips recently renewed keys and says when nobody needed asking.\n• Fixed a rare missing notification for a new group message.\n• Tor and other components are updated.\n• A temporary winter look: snow on the runestone, a frozen stream and a winter app icon.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },

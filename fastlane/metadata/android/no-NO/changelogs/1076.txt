@@ -1,0 +1,5 @@
+• Gruppenøkler får økt beskyttelse når alle medlemmer har oppdatert og nøklene deres er byttet.
+• «Bytt nøkler» kan nå også bytte administratorens egen nøkkel, hopper over nylig byttede nøkler og sier fra når ingen trengte å bli spurt.
+• Et sjeldent manglende varsel for en ny gruppemelding er rettet.
+• Tor og andre komponenter er oppdatert.
+• Et midlertidig vinterpreg: snø på runesteinen, en frossen bekk og et vinterikon for appen.

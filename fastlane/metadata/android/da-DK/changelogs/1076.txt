@@ -1,0 +1,5 @@
+• Gruppenøgler får ekstra beskyttelse, når alle medlemmer har opdateret, og deres nøgler er skiftet.
+• »Skift nøgler« kan nu også skifte administratorens egen nøgle, springer nyligt skiftede nøgler over og siger til, når ingen behøvede at blive spurgt.
+• En sjælden manglende notifikation for en ny gruppebesked er rettet.
+• Tor og andre komponenter er opdateret.
+• Et midlertidigt vinterlook: sne på runestenen, en frossen bæk og et vinterikon til appen.

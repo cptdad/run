@@ -1,0 +1,5 @@
+• Gruppenschlüssel erhalten mehr Schutz, sobald alle Mitglieder aktualisiert haben und die Schlüssel erneuert sind.
+• „Schlüssel erneuern“ kann auch den Schlüssel des Admins erneuern, überspringt kürzlich erneuerte und sagt Bescheid, wenn niemand gefragt werden musste.
+• Selten fehlende Benachrichtigung bei neuen Gruppennachrichten behoben.
+• Tor und weitere Komponenten sind aktualisiert.
+• Vorübergehend winterlich: Schnee auf dem Runenstein, gefrorener Bach, Winter-App-Symbol.

@@ -1,0 +1,5 @@
+• Las claves de grupo ganan protección adicional cuando todos los miembros han actualizado y las claves están renovadas.
+• «Renovar claves» también puede renovar la clave del administrador, omite las renovadas hace poco y avisa cuando no hacía falta pedírselo a nadie.
+• Corregida una notificación que a veces faltaba en un mensaje de grupo nuevo.
+• Tor y otros componentes están actualizados.
+• Aspecto invernal temporal: nieve en la piedra rúnica, arroyo helado e icono de app invernal.

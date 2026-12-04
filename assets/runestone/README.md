@@ -31,3 +31,29 @@ The two platform copies are kept committed so fresh checkouts and the IDE work
 without a sync step; the build keeps them matching this canonical source. (If you
 prefer a leaner git tree, the platform copies can be `.gitignore`d — but then a
 local Xcode build needs a sync run first.)
+
+## Themes (seasonal looks)
+
+`THEME` in this folder holds one word: `default`, or the name of a folder under
+`themes/`. A theme folder holds replacement pictures with the **same file names**
+as the default set: the nine runestone tiles, and `icon/` for the app icon
+(`app_icon_1024.png` for iOS, `ic_launcher_foreground_<density>.png` for Android;
+the default ones are in `icon/` here). A file a theme does not hold falls back to
+the default one. A theme may also replace the three pairing pictures (app
+screenshots); the winter theme does not.
+
+Switch with one command, then commit what it changed:
+
+    scripts/set-theme.sh            # list themes, the active one is starred
+    scripts/set-theme.sh winter
+    scripts/set-theme.sh default
+
+The theme is picked at build time: the sync script copies the active theme into
+both platforms' asset stores, and the app always loads the same resource names.
+A switch therefore reaches users with the next release, and going back takes
+another one. Store pictures (screenshots, the Play listing icon) are not themed.
+
+`themes/winter/` is painted from the default tiles by `scripts/art/winter-theme.py`
+(snow on the stone, frozen stream, snowfall; the glowing parts untouched). Its
+output is committed; no build runs the script. A new theme needs all nine tiles
+pixel-aligned with each other, because the app crossfades between them.

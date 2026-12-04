@@ -1,0 +1,5 @@
+• Gruppnycklar får ett utökat skydd när alla medlemmar har uppdaterat och deras nycklar har bytts.
+• ”Byt nycklar” kan nu även byta admins egen nyckel, hoppar över nyligen bytta nycklar och säger till när ingen behövde tillfrågas.
+• En sällsynt utebliven notis för ett nytt gruppmeddelande är åtgärdad.
+• Tor och andra komponenter är uppdaterade.
+• En tillfällig vinterlook: snö på runstenen, en frusen bäck och en vinterikon för appen.

@@ -1,0 +1,5 @@
+• Les clés de groupe gagnent en protection quand tous les membres ont mis à jour et que les clés sont renouvelées.
+• « Renouveler les clés » peut aussi renouveler la clé de l’admin, ignore les clés récemment renouvelées et le signale si personne n’était à solliciter.
+• Correction d’une rare absence de notification pour un nouveau message de groupe.
+• Tor et d’autres composants sont mis à jour.
+• Look d’hiver temporaire : neige sur la pierre runique, ruisseau gelé, icône hivernale.

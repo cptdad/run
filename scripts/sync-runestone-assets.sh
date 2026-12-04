@@ -14,7 +14,14 @@
 # Android build (preBuild) and the pre-push hook; run by hand for local Xcode:
 #     ./scripts/sync-runestone-assets.sh
 # Usage: no arguments. Exit 0 = in sync (or synced); non-zero = a source PNG is
-# missing or a copy failed (set -eu). Not a release gate.
+# missing, the theme is unknown, or a copy failed (set -eu). Not a release gate.
+#
+# THEMES. assets/runestone/THEME holds one word: "default" or the name of a
+# folder under assets/runestone/themes/. A theme folder holds replacements with
+# the SAME file names as the default set (the nine runestone tiles, and icon/
+# for the app icon); a file it does not hold falls back to the default one. To
+# switch: scripts/set-theme.sh <name>, then commit what it changed. The app
+# itself knows nothing about themes: it always loads the same resource names.
 # ---------------------------------------------------------------------------
 set -eu
 
@@ -49,6 +56,52 @@ pairing_choice:pairing_choice
 pairing_secret:pairing_secret
 pairing_chat:pairing_chat"
 
+# The app icon, per theme like the tiles: <source under icon/>:<platform file>.
+ICON_PAIRS="app_icon_1024:iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png
+ic_launcher_foreground_mdpi:androidApp/src/main/res/mipmap-mdpi/ic_launcher_foreground.png
+ic_launcher_foreground_hdpi:androidApp/src/main/res/mipmap-hdpi/ic_launcher_foreground.png
+ic_launcher_foreground_xhdpi:androidApp/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png
+ic_launcher_foreground_xxhdpi:androidApp/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png
+ic_launcher_foreground_xxxhdpi:androidApp/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png"
+
+THEME=default
+if [ -f "$SRC/THEME" ]; then THEME="$(tr -d '[:space:]' < "$SRC/THEME")"; fi
+[ -n "$THEME" ] || THEME=default
+THEME_DIR="$SRC/themes/$THEME"
+if [ "$THEME" != default ]; then
+    # Exact entry name, not just "the directory exists": on a Mac "Winter" opens
+    # the folder "winter", on the Linux build machines it does not.
+    if ! ls "$SRC/themes" 2>/dev/null | grep -qxF -- "$THEME"; then
+        echo "  ERROR: assets/runestone/THEME names '$THEME' but there is no assets/runestone/themes/$THEME/" >&2
+        exit 1
+    fi
+    # A misspelt file name in a theme would silently fall back to the default
+    # picture, so every PNG in the theme must be one this script knows.
+    # (read line by line: the checkout's path may hold spaces)
+    unknown="$(find "$THEME_DIR" -name '*.png' | while IFS= read -r f; do
+        rel="${f#"$THEME_DIR"/}"; rel="${rel%.png}"
+        known=0
+        for pair in $PAIRS; do [ "${pair%%:*}" = "$rel" ] && known=1; done
+        for pair in $ICON_PAIRS; do [ "icon/${pair%%:*}" = "$rel" ] && known=1; done
+        [ "$known" -eq 1 ] || echo "$rel.png"
+    done)"
+    if [ -n "$unknown" ]; then
+        echo "  ERROR: theme '$THEME' holds a file that is not a name of the default set:" >&2
+        echo "$unknown" | sed 's/^/    /' >&2
+        exit 1
+    fi
+fi
+
+# The active theme's copy of $1 (path under assets/runestone, no extension)
+# when the theme has one, else the default file.
+resolve() {
+    if [ "$THEME" != default ] && [ -f "$THEME_DIR/$1.png" ]; then
+        echo "$THEME_DIR/$1.png"
+    else
+        echo "$SRC/$1.png"
+    fi
+}
+
 sha() { shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; }
 
 # Copy $1 -> $2 only if they differ (or $2 is missing). Echoes on change.
@@ -65,21 +118,40 @@ copy_if_changed() {
     fi
 }
 
+# Every source must be there BEFORE anything is copied, so a missing file can
+# never leave the platforms with half of one theme and half of another.
+for pair in $PAIRS; do
+    picked="$(resolve "${pair%%:*}")"
+    [ -f "$picked" ] || { echo "  ERROR: canonical asset missing: $picked" >&2; exit 1; }
+done
+for pair in $ICON_PAIRS; do
+    picked="$(resolve "icon/${pair%%:*}")"
+    [ -f "$picked" ] || { echo "  ERROR: canonical asset missing: $picked" >&2; exit 1; }
+done
+
 changed=0
 for pair in $PAIRS; do
     # NB: copy_if_changed assigns src/dst globally (no locals in sh) — keep
     # these loop names distinct.
     from="${pair%%:*}"; to="${pair##*:}"
+    picked="$(resolve "$from")"
     before_a=$(sha "$ANDROID_DIR/$to.png" 2>/dev/null || echo "")
     before_i=$(sha "$IOS_XCASSETS/$to.imageset/$to.png" 2>/dev/null || echo "")
-    copy_if_changed "$SRC/$from.png" "$ANDROID_DIR/$to.png"
-    copy_if_changed "$SRC/$from.png" "$IOS_XCASSETS/$to.imageset/$to.png"
-    if [ "$before_a" != "$(sha "$SRC/$from.png")" ]; then changed=1; fi
-    if [ "$before_i" != "$(sha "$SRC/$from.png")" ]; then changed=1; fi
+    copy_if_changed "$picked" "$ANDROID_DIR/$to.png"
+    copy_if_changed "$picked" "$IOS_XCASSETS/$to.imageset/$to.png"
+    if [ "$before_a" != "$(sha "$picked")" ]; then changed=1; fi
+    if [ "$before_i" != "$(sha "$picked")" ]; then changed=1; fi
+done
+for pair in $ICON_PAIRS; do
+    from="${pair%%:*}"; to="${pair#*:}"
+    picked="$(resolve "icon/$from")"
+    before_a=$(sha "$REPO_ROOT/$to" 2>/dev/null || echo "")
+    copy_if_changed "$picked" "$REPO_ROOT/$to"
+    if [ "$before_a" != "$(sha "$picked")" ]; then changed=1; fi
 done
 
 if [ "$changed" -eq 0 ]; then
-    echo "runestone assets: already in sync (Android + iOS)"
+    echo "runestone assets: already in sync (Android + iOS, theme: $THEME)"
 else
-    echo "runestone assets: sync complete"
+    echo "runestone assets: sync complete (theme: $THEME)"
 fi
