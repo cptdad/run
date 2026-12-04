@@ -39,6 +39,8 @@ internal object GroupV2Wire {
     const val WRAP_BYTES: Int = GCM_OVERHEAD + KEY_BYTES                 // 60
     const val ADMIN_CAP_WRAP_BYTES: Int = GCM_OVERHEAD + CAPABILITY_CHARS // 71
     const val TAG_BYTES: Int = 16
+    /** Contract revision 8: the wrap secret of a member key (random; pairwise channel only). */
+    const val WRAP_SECRET_BYTES: Int = 32
     const val MAX_HANDOFFS: Int = 8
     const val NAME_MIN_BYTES: Int = 1
     const val NAME_MAX_BYTES: Int = 256

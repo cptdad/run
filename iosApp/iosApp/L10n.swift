@@ -622,16 +622,18 @@ enum L10n {
     static func groupKeyRenewed(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_key_renewed", value: "Key renewed %1$@", comment: ""), p1) }
     /// en: "Waiting for this member's app"
     static var groupKeyWaiting: String { NSLocalizedString("group_key_waiting", value: "Waiting for this member's app", comment: "") }
-    /// en: "Your own key as admin is not renewed by this. To renew it, hand the admin role to another member, who can then renew yours."
-    static var groupKeysAdminNote: String { NSLocalizedString("group_keys_admin_note", value: "Your own key as admin is not renewed by this. To renew it, hand the admin role to another member, who can then renew yours.", comment: "") }
+    /// en: "Your own key is replaced once no invitation is open."
+    static var groupKeysAdminNote: String { NSLocalizedString("group_keys_admin_note", value: "Your own key is replaced once no invitation is open.", comment: "") }
     /// en: "Asked. A member's key is renewed the next time their app is open."
     static var groupKeysAsked: String { NSLocalizedString("group_keys_asked", value: "Asked. A member's key is renewed the next time their app is open.", comment: "") }
-    /// en: "Renewing asks each member's app for a new key. A copy of a member's phone made before that can no longer read new messages in this group."
-    static var groupKeysExplain: String { NSLocalizedString("group_keys_explain", value: "Renewing asks each member's app for a new key. A copy of a member's phone made before that can no longer read new messages in this group.", comment: "") }
+    /// en: "Renewing asks each member's app for a new key and replaces your own. A copy of a phone made before that can no longer read new messages in this group."
+    static var groupKeysExplain: String { NSLocalizedString("group_keys_explain", value: "Renewing asks each member's app for a new key and replaces your own. A copy of a phone made before that can no longer read new messages in this group.", comment: "") }
     /// en: "Could not ask right now. Try again."
     static var groupKeysFailed: String { NSLocalizedString("group_keys_failed", value: "Could not ask right now. Try again.", comment: "") }
     /// en: "No member can be asked: none of them is one of your contacts."
     static var groupKeysNobody: String { NSLocalizedString("group_keys_nobody", value: "No member can be asked: none of them is one of your contacts.", comment: "") }
+    /// en: "Nobody was asked: the keys of the members that can be asked were renewed within the last day."
+    static var groupKeysRecent: String { NSLocalizedString("group_keys_recent", value: "Nobody was asked: the keys of the members that can be asked were renewed within the last day.", comment: "") }
     /// en: "Renew keys"
     static var groupKeysRenew: String { NSLocalizedString("group_keys_renew", value: "Renew keys", comment: "") }
     /// en: "Keys"

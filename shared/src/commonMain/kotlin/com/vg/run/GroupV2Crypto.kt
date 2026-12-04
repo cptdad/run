@@ -122,6 +122,11 @@ internal class GroupV2AcceptedRoster(
     /** The hand-off records, to be copied unchanged by this phone if it is or becomes admin. */
     val handoffs: List<GroupV2HandoffRecord>,
     val timestampMs: Long,
+    /**
+     * Contract revision 8: the own wrap opened under the key that has the own wrap secret mixed in.
+     * False: it opened under the plain pair key (the author holds no secret for this phone's key).
+     */
+    val secretWrap: Boolean = false,
 ) {
     /** Installs into [chains] (members + chain starts). False when [chains] refuses (not newer, own slot missing). */
     fun installInto(chains: GroupV2ChainState, nowMs: Long): Boolean =
@@ -210,6 +215,7 @@ internal object GroupV2Crypto {
     private val SUB_WRAP = "wrap".encodeToByteArray()
     private val SUB_TAG = "tag".encodeToByteArray()
     private val SUB_HANDOFF = "handoff".encodeToByteArray()
+    private val LABEL_WRAP2 = "run-grp2-wrap2".encodeToByteArray()
 
     // ------------------------------------------------------------ keys (3)
 
@@ -254,6 +260,25 @@ internal object GroupV2Crypto {
             null
         } finally {
             k.secureWipe()
+        }
+    }
+
+    /**
+     * Contract revision 8 (9.1): the wrap key of a member key that has a wrap secret —
+     * `HKDF-SHA256(ikm = secret ‖ Kwrap, salt = groupId, info = "run-grp2-wrap2", 32)`. The secret only
+     * ever travels inside the pairwise channel (or, for the author's own wrap, never leaves the phone),
+     * so this key cannot be computed from the X25519 keys alone. Null on a malformed input. The caller
+     * wipes the result.
+     */
+    fun secretWrapKey(groupId: ByteArray, wrapKey: ByteArray, secret: ByteArray): ByteArray? {
+        if (groupId.size != W.GROUP_ID_BYTES || wrapKey.size != W.KEY_BYTES || secret.size != W.WRAP_SECRET_BYTES) return null
+        val ikm = W.concat(secret, wrapKey)
+        return try {
+            hkdfSha256(ikm, groupId, LABEL_WRAP2, 32)
+        } catch (_: Exception) {
+            null
+        } finally {
+            ikm.secureWipe()
         }
     }
 
@@ -309,6 +334,9 @@ internal object GroupV2Crypto {
      * The outgoing admin's hand-off record for roster [version] (the hand-off roster itself): one
      * tag for every member of [members] (the hand-off roster's member list) except [fromSlot].
      * Null on bad input or a degenerate member key.
+     *
+     * Contract revision 8 (9.3): [fromSlot] == [toSlot] is the admin replacing its OWN key. The
+     * roster then lists [toPub] at that slot, so [fromPublic] is not (and must not be) in [members].
      */
     fun createHandoffRecord(
         groupId: ByteArray,
@@ -322,7 +350,9 @@ internal object GroupV2Crypto {
     ): GroupV2HandoffRecord? {
         if (!W.slotsStrictlyAscending(members.map { it.slot })) return null
         if (members.none { it.slot == toSlot && it.pub.contentEquals(toPub) }) return null
-        if (members.none { it.slot == fromSlot && it.pub.contentEquals(fromPublic) }) return null
+        if (fromSlot == toSlot) {
+            if (toPub.contentEquals(fromPublic) || members.any { it.pub.contentEquals(fromPublic) }) return null
+        } else if (members.none { it.slot == fromSlot && it.pub.contentEquals(fromPublic) }) return null
         val tags = ArrayList<GroupV2SlotTag>()
         for (m in members) {
             if (m.slot == fromSlot) continue
@@ -361,6 +391,10 @@ internal object GroupV2Crypto {
      * given (oldest first, at most 8; append a new record with [appendHandoff] first).
      * Returns the blob plus the author's chain starts (group secret already erased), or null on any
      * contract violation or if the blob would exceed 49 152 bytes.
+     *
+     * [secretOf] (contract revision 8): the wrap secret of a member key, or null when the author
+     * holds none for it. A member with one gets its wrap under [secretWrapKey]; the others under the
+     * plain pair key. Not wiped here.
      */
     fun sealRoster(
         groupId: ByteArray,
@@ -374,10 +408,11 @@ internal object GroupV2Crypto {
         adminCapability: String?,
         handoffs: List<GroupV2HandoffRecord>,
         timestampMs: Long,
+        secretOf: (ByteArray) -> ByteArray? = { null },
     ): GroupV2SealedRoster? {
         val gs = generateSecureRandom(W.KEY_BYTES)
         return try {
-            sealRosterWithSecret(groupId, version, authorPrivate, authorPublic, authorSlot, adminSlot, name, members, adminCapability, handoffs, timestampMs, gs)
+            sealRosterWithSecret(groupId, version, authorPrivate, authorPublic, authorSlot, adminSlot, name, members, adminCapability, handoffs, timestampMs, gs, secretOf)
         } finally {
             gs.secureWipe()
         }
@@ -397,6 +432,7 @@ internal object GroupV2Crypto {
         handoffs: List<GroupV2HandoffRecord>,
         timestampMs: Long,
         groupSecret: ByteArray,
+        secretOf: (ByteArray) -> ByteArray? = { null },
     ): GroupV2SealedRoster? {
         if (groupId.size != W.GROUP_ID_BYTES || groupSecret.size != W.KEY_BYTES) return null
         val header = W.encodeRosterHeader(version, authorSlot, authorPublic) ?: return null
@@ -425,10 +461,14 @@ internal object GroupV2Crypto {
             val wraps = ArrayList<GroupV2Wrap>(members.size)
             for (m in members) {
                 val keys = derivePairKeys(groupId, authorPrivate, authorPublic, m.pub) ?: return null
+                var mixed: ByteArray? = null
                 try {
-                    wraps.add(GroupV2Wrap(m.slot, aesGcmEncrypt(contentKey, keys.wrapKey, wrapAad(groupId, header, m.slot, bodyHash))))
+                    val secret = secretOf(m.pub)
+                    if (secret != null) mixed = secretWrapKey(groupId, keys.wrapKey, secret) ?: return null
+                    wraps.add(GroupV2Wrap(m.slot, aesGcmEncrypt(contentKey, mixed ?: keys.wrapKey, wrapAad(groupId, header, m.slot, bodyHash))))
                 } finally {
                     keys.wipe()
+                    mixed?.secureWipe()
                 }
             }
             val blob = W.encodeRosterBlob(GroupV2RosterBlob(version, authorSlot, authorPublic, header, wraps, bodyCt)) ?: return null
@@ -451,6 +491,11 @@ internal object GroupV2Crypto {
      *
      * [pinnedAdminPub] is the currently pinned admin key (from the invite for a new member, whose
      * [heldVersion] is 0).
+     *
+     * [ownSecret] (contract revision 8, 9.2): the wrap secret of [ownPublic], when this phone holds
+     * one. The own wrap is then tried under [secretWrapKey] first and under the plain pair key second
+     * (an author that holds no secret for this key: an older app, or an admin that took over by a
+     * hand-off). [GroupV2AcceptedRoster.secretWrap] says which one opened it. Not wiped here.
      */
     fun acceptRoster(
         groupId: ByteArray,
@@ -460,8 +505,9 @@ internal object GroupV2Crypto {
         ownSlot: Int,
         pinnedAdminPub: ByteArray,
         heldVersion: Int,
+        ownSecret: ByteArray? = null,
     ): GroupV2RosterResult = try {
-        acceptRosterInner(groupId, blob, ownPrivate, ownPublic, ownSlot, pinnedAdminPub, heldVersion)
+        acceptRosterInner(groupId, blob, ownPrivate, ownPublic, ownSlot, pinnedAdminPub, heldVersion, ownSecret)
     } catch (_: Exception) {
         GroupV2RosterResult.Rejected(GroupV2RosterReject.MALFORMED)
     }
@@ -476,7 +522,9 @@ internal object GroupV2Crypto {
         ownSlot: Int,
         pinnedAdminPub: ByteArray,
         heldVersion: Int,
+        ownSecret: ByteArray?,
     ): GroupV2RosterResult {
+        if (ownSecret != null && ownSecret.size != W.WRAP_SECRET_BYTES) return reject(GroupV2RosterReject.BAD_INPUT)
         if (groupId.size != W.GROUP_ID_BYTES || !W.isSlot(ownSlot) || heldVersion < 0) return reject(GroupV2RosterReject.BAD_INPUT)
         if (ownPrivate.size != W.KEY_BYTES || ownPublic.size != W.PUB_BYTES || pinnedAdminPub.size != W.PUB_BYTES) {
             return reject(GroupV2RosterReject.BAD_INPUT)
@@ -495,10 +543,23 @@ internal object GroupV2Crypto {
         var body: GroupV2RosterBody? = null
         val chainStarts = HashMap<Int, ByteArray>()
         var ok = false
+        var secretWrap = false
         try {
             val bodyHash = sha256(rb.bodyCiphertext)
-            contentKey = try {
-                aesGcmDecrypt(ownWrap.wrap, keys.wrapKey, wrapAad(groupId, rb.headerBytes, ownSlot, bodyHash))
+            val aad = wrapAad(groupId, rb.headerBytes, ownSlot, bodyHash)
+            if (ownSecret != null) {
+                val mixed = secretWrapKey(groupId, keys.wrapKey, ownSecret) ?: return reject(GroupV2RosterReject.BAD_KEY)
+                contentKey = try {
+                    aesGcmDecrypt(ownWrap.wrap, mixed, aad)
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    mixed.secureWipe()
+                }
+                secretWrap = contentKey != null
+            }
+            contentKey = contentKey ?: try {
+                aesGcmDecrypt(ownWrap.wrap, keys.wrapKey, aad)
             } catch (_: Exception) {
                 null
             } ?: return reject(GroupV2RosterReject.WRAP_OPEN_FAILED)
@@ -578,6 +639,7 @@ internal object GroupV2Crypto {
                     adminCapability = capability,
                     handoffs = b.handoffs,
                     timestampMs = b.timestampMs,
+                    secretWrap = secretWrap,
                 )
             )
         } finally {

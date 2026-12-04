@@ -1,0 +1,4 @@
+• Group keys get added protection once every member has updated and their keys are renewed.
+• "Renew keys" can now renew the admin's own key too, skips keys renewed recently, and says so when nobody needed asking.
+• Fixed a rare case where a new group message did not bring a notification.
+• Tor and other components are updated.

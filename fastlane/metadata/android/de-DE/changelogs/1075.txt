@@ -1,0 +1,4 @@
+• Gruppenschlüssel erhalten zusätzlichen Schutz, sobald alle Mitglieder aktualisiert und ihre Schlüssel erneuert haben.
+• „Schlüssel erneuern“ kann jetzt auch den eigenen Schlüssel des Admins erneuern, überspringt kürzlich erneuerte Schlüssel und sagt Bescheid, wenn niemand angefragt werden musste.
+• Ein seltener Fall, in dem eine neue Gruppennachricht keine Benachrichtigung brachte, ist behoben.
+• Tor und weitere Komponenten sind aktualisiert.

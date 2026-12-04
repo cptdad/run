@@ -37,12 +37,13 @@
     <string name="group_info_admin_badge">Admin</string>
     <string name="group_info_invited">Eingeladen, noch nicht beigetreten</string>
     <string name="group_keys_title">Schlüssel</string>
-    <string name="group_keys_explain">Beim Erneuern wird die App jedes Mitglieds um einen neuen Schlüssel gebeten. Eine Kopie des Telefons eines Mitglieds, die vorher angefertigt wurde, kann danach keine neuen Nachrichten in dieser Gruppe mehr lesen.</string>
+    <string name="group_keys_explain">Beim Erneuern wird die App jedes Mitglieds um einen neuen Schlüssel gebeten und dein eigener ersetzt. Eine Kopie eines Telefons, die vorher angefertigt wurde, kann danach keine neuen Nachrichten in dieser Gruppe mehr lesen.</string>
     <string name="group_keys_renew">Schlüssel erneuern</string>
     <string name="group_keys_asked">Angefragt. Der Schlüssel eines Mitglieds wird erneuert, sobald die App des Mitglieds das nächste Mal geöffnet ist.</string>
+    <string name="group_keys_recent">Niemand wurde angefragt: Die Schlüssel der Mitglieder, die angefragt werden können, wurden innerhalb des letzten Tages erneuert.</string>
     <string name="group_keys_nobody">Kein Mitglied kann angefragt werden: Keines davon gehört zu deinen Kontakten.</string>
     <string name="group_keys_failed">Anfrage gerade nicht möglich. Versuch es erneut.</string>
-    <string name="group_keys_admin_note">Dein eigener Schlüssel als Admin wird dadurch nicht erneuert. Um ihn zu erneuern, übertrage die Admin-Rolle an ein anderes Mitglied, das dann deinen erneuern kann.</string>
+    <string name="group_keys_admin_note">Dein eigener Schlüssel wird erneuert, sobald keine Einladung mehr offen ist.</string>
     <string name="group_key_renewed">Schlüssel erneuert am %1$s</string>
     <string name="group_key_waiting">Warte auf die App dieses Mitglieds</string>
     <string name="group_key_cannot">Kann nicht angefragt werden: gehört nicht zu deinen Kontakten</string>

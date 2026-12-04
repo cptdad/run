@@ -1,0 +1,4 @@
+• Gruppenøgler får ekstra beskyttelse, når alle medlemmer har opdateret, og deres nøgler er skiftet.
+• »Skift nøgler« kan nu også skifte administratorens egen nøgle, springer nøgler over, der for nylig er skiftet, og siger til, når ingen behøvede at blive spurgt.
+• Et sjældent tilfælde, hvor en ny gruppebesked ikke gav nogen notifikation, er rettet.
+• Tor og andre komponenter er opdateret.

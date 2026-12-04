@@ -26313,79 +26313,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "هذا لا يجدّد مفتاحك أنت بصفتك المشرف. لتجديده، انقل دور المشرف إلى عضو آخر، ليتمكن بعدها من تجديد مفتاحك."
+            "value": "يُستبدل مفتاحك أنت عندما لا تبقى أي دعوة مفتوحة."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Din egen nøgle som admin skiftes ikke af dette. For at skifte den skal du overdrage adminrollen til et andet medlem, som så kan skifte din."
+            "value": "Din egen nøgle skiftes, når ingen invitation er åben."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dein eigener Schlüssel als Admin wird dadurch nicht erneuert. Um ihn zu erneuern, übertrage die Admin-Rolle an ein anderes Mitglied, das dann deinen erneuern kann."
+            "value": "Dein eigener Schlüssel wird erneuert, sobald keine Einladung mehr offen ist."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your own key as admin is not renewed by this. To renew it, hand the admin role to another member, who can then renew yours."
+            "value": "Your own key is replaced once no invitation is open."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esto no renueva tu propia clave como administrador. Para renovarla, cede el cargo de administrador a otro miembro, que luego podrá renovar la tuya."
+            "value": "Tu propia clave se renueva cuando ya no hay ninguna invitación abierta."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "این کار کلید خود شما را به‌عنوان مدیر تعویض نمی‌کند. برای تعویض آن، نقش مدیر را به عضو دیگری واگذار کنید تا او بتواند کلید شما را تعویض کند."
+            "value": "کلید خود شما وقتی تعویض می‌شود که هیچ دعوتی باز نباشد."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tämä ei vaihda omaa avaintasi ylläpitäjänä. Jos haluat vaihtaa sen, siirrä ylläpitäjän rooli toiselle jäsenelle, joka voi sitten vaihtaa sinun avaimesi."
+            "value": "Oma avaimesi vaihdetaan, kun yhtään kutsua ei ole enää auki."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Votre propre clé d’admin n’est pas renouvelée ainsi. Pour la renouveler, confiez le rôle d’admin à un autre membre, qui pourra ensuite renouveler la vôtre."
+            "value": "Votre propre clé est renouvelée dès qu’aucune invitation n’est en attente."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ова не го заменува вашиот сопствен клуч како администратор. За да го замените, пренесете ја улогата администратор на друг член, кој потоа може да го замени вашиот."
+            "value": "Вашиот сопствен клуч се заменува кога повеќе нема отворена покана."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Din egen nøkkel som administrator byttes ikke av dette. For å bytte den, overfør administratorrollen til et annet medlem, som da kan bytte din."
+            "value": "Din egen nøkkel byttes når ingen invitasjon er åpen."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Это не меняет ваш собственный ключ администратора. Чтобы сменить его, передайте роль администратора другому участнику, и тот сможет сменить ваш."
+            "value": "Ваш собственный ключ будет сменён, когда не останется открытых приглашений."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tani ma beddesho furahaaga adiga oo maamule ah. Si aad u beddesho, doorka maamulaha u wareeji xubin kale, oo markaas beddeli kara kaaga."
+            "value": "Furahaaga waa la beddelayaa marka aanu jirin casuumad furan."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Din egen nyckel som admin byts inte av detta. Vill du byta den, lämna över adminrollen till en annan medlem, som sedan kan byta din."
+            "value": "Din egen nyckel byts när ingen inbjudan är öppen."
           }
         }
       }
@@ -26479,79 +26479,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يطلب التجديد من تطبيق كل عضو مفتاحًا جديدًا. وبعدها لن تستطيع أي نسخة من هاتف عضو أُخذت قبل ذلك قراءة الرسائل الجديدة في هذه المجموعة."
+            "value": "يطلب التجديد من تطبيق كل عضو مفتاحًا جديدًا ويستبدل مفتاحك أنت. وبعدها لن تستطيع أي نسخة من هاتف أُخذت قبل ذلك قراءة الرسائل الجديدة في هذه المجموعة."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "At skifte nøgler beder hvert medlems app om en ny nøgle. En kopi af et medlems telefon lavet før da kan derefter ikke længere læse nye beskeder i denne gruppe."
+            "value": "At skifte nøgler beder hvert medlems app om en ny nøgle og skifter din egen. En kopi af en telefon lavet før da kan derefter ikke længere læse nye beskeder i denne gruppe."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beim Erneuern wird die App jedes Mitglieds um einen neuen Schlüssel gebeten. Eine Kopie des Telefons eines Mitglieds, die vorher angefertigt wurde, kann danach keine neuen Nachrichten in dieser Gruppe mehr lesen."
+            "value": "Beim Erneuern wird die App jedes Mitglieds um einen neuen Schlüssel gebeten und dein eigener ersetzt. Eine Kopie eines Telefons, die vorher angefertigt wurde, kann danach keine neuen Nachrichten in dieser Gruppe mehr lesen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Renewing asks each member's app for a new key. A copy of a member's phone made before that can no longer read new messages in this group."
+            "value": "Renewing asks each member's app for a new key and replaces your own. A copy of a phone made before that can no longer read new messages in this group."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Renovar las claves pide una clave nueva a la app de cada miembro. Una copia del teléfono de un miembro hecha antes ya no podrá leer los mensajes nuevos de este grupo."
+            "value": "Renovar las claves pide una clave nueva a la app de cada miembro y sustituye la tuya. Una copia de un teléfono hecha antes ya no podrá leer los mensajes nuevos de este grupo."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعویض کلیدها از برنامهٔ هر عضو یک کلید تازه می‌خواهد. پس از آن، نسخه‌ای از گوشی یک عضو که پیش‌تر گرفته شده دیگر نمی‌تواند پیام‌های تازهٔ این گروه را بخواند."
+            "value": "تعویض کلیدها از برنامهٔ هر عضو یک کلید تازه می‌خواهد و کلید خود شما را هم تعویض می‌کند. پس از آن، نسخه‌ای از گوشی که پیش‌تر گرفته شده دیگر نمی‌تواند پیام‌های تازهٔ این گروه را بخواند."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vaihtaminen pyytää jokaisen jäsenen sovellukselta uuden avaimen. Jäsenen puhelimesta ennen sitä tehty kopio ei sen jälkeen voi enää lukea tämän ryhmän uusia viestejä."
+            "value": "Vaihtaminen pyytää jokaisen jäsenen sovellukselta uuden avaimen ja vaihtaa sinun oman avaimesi. Puhelimesta ennen sitä tehty kopio ei sen jälkeen voi enää lukea tämän ryhmän uusia viestejä."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le renouvellement demande une nouvelle clé à l’application de chaque membre. Une copie du téléphone d’un membre faite avant ne pourra plus lire les nouveaux messages de ce groupe."
+            "value": "Le renouvellement demande une nouvelle clé à l’application de chaque membre et remplace la vôtre. Une copie d’un téléphone faite avant ne pourra plus lire les nouveaux messages de ce groupe."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Замената бара нов клуч од апликацијата на секој член. Копија од телефонот на член направена пред тоа повеќе не може да чита нови пораки во оваа група."
+            "value": "Замената бара нов клуч од апликацијата на секој член и го заменува вашиот. Копија од телефон направена пред тоа повеќе не може да чита нови пораки во оваа група."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Å bytte nøkler ber hvert medlems app om en ny nøkkel. En kopi av et medlems telefon laget før dette kan da ikke lenger lese nye meldinger i denne gruppen."
+            "value": "Å bytte nøkler ber hvert medlems app om en ny nøkkel og bytter din egen. En kopi av en telefon laget før dette kan da ikke lenger lese nye meldinger i denne gruppen."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "При смене ключей приложение каждого участника получает запрос на новый ключ. Копия телефона участника, сделанная до этого, больше не сможет читать новые сообщения в этой группе."
+            "value": "При смене ключей приложение каждого участника получает запрос на новый ключ, а ваш собственный ключ заменяется. Копия телефона, сделанная до этого, больше не сможет читать новые сообщения в этой группе."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beddelidda waxay app-ka xubin kasta ka codsanaysaa fure cusub. Nuqul laga sameeyay taleefanka xubin ka hor intaas mar dambe ma akhrin karo fariimaha cusub ee kooxdan."
+            "value": "Beddelidda waxay app-ka xubin kasta ka codsanaysaa fure cusub, waxayna beddelaysaa kaaga. Nuqul laga sameeyay taleefan ka hor intaas mar dambe ma akhrin karo fariimaha cusub ee kooxdan."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Att byta nycklar ber varje medlems app om en ny nyckel. En kopia av en medlems telefon som gjorts innan dess kan sedan inte längre läsa nya meddelanden i den här gruppen."
+            "value": "Att byta nycklar ber varje medlems app om en ny nyckel och byter din egen. En kopia av en telefon som gjorts innan dess kan sedan inte längre läsa nya meddelanden i den här gruppen."
           }
         }
       }
@@ -26718,6 +26718,89 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ingen medlem kan tillfrågas: ingen av dem är en av dina kontakter."
+          }
+        }
+      }
+    },
+    "group_keys_recent": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُطلب من أحد: تم تجديد مفاتيح الأعضاء الذين يمكن الطلب منهم خلال اليوم الأخير."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen blev spurgt: nøglerne til de medlemmer, der kan spørges, blev skiftet inden for det seneste døgn."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niemand wurde angefragt: Die Schlüssel der Mitglieder, die angefragt werden können, wurden innerhalb des letzten Tages erneuert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nobody was asked: the keys of the members that can be asked were renewed within the last day."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pidió a nadie: las claves de los miembros a los que se puede pedir se renovaron en el último día."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "از هیچ‌کس درخواست نشد: کلید اعضایی که می‌توان از آن‌ها درخواست کرد در یک روز گذشته تعویض شده است."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keneltäkään ei pyydetty: niiden jäsenten avaimet, joilta voi pyytää, on vaihdettu viimeisen vuorokauden aikana."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personne n’a été sollicité : les clés des membres qui peuvent l’être ont été renouvelées au cours des dernières 24 heures."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Никој не беше прашан: клучевите на членовите од кои може да се побара се заменети во последниот ден."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen ble spurt: nøklene til medlemmene som kan spørres ble byttet i løpet av det siste døgnet."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Никого не запрашивали: ключи участников, у которых можно запросить, были сменены за последние сутки."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qofna lama weydiin: furayaasha xubnaha la weydiin karo waa la beddelay maalinta ugu dambaysay gudaheeda."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen tillfrågades: nycklarna för de medlemmar som går att tillfråga byttes för mindre än ett dygn sedan."
           }
         }
       }

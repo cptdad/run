@@ -5993,8 +5993,10 @@ class GroupManager private constructor(
     /**
      * Admin of relay group [groupId]: ask every member linked to a contact for a new member key
      * (contract revision 7, the "renew keys" button). Blocking (pairwise sends, maybe a roster
-     * commit). OK = all asked; PENDING = recorded, some sends left to the sweep; NOT_FOUND = nobody
-     * can be asked; NOT_ADMIN; RETRY_LATER (also: no transport). The admin's own key is not renewed.
+     * commit). OK = all asked; ALREADY = nobody needed asking (every askable member was renewed
+     * within the last day); PENDING = recorded, some sends left to the sweep; NOT_FOUND = nobody
+     * can be asked; NOT_ADMIN; RETRY_LATER (also: no transport). The admin's own key is renewed on
+     * the same press when it is due (contract 9.3).
      */
     fun renewRelayGroupMemberKeys(groupId: String): GroupV2OpResult {
         val m = v2 ?: return GroupV2OpResult.NOT_FOUND
@@ -6262,11 +6264,12 @@ class GroupManager private constructor(
      * that arrived in between is counted as loud, the safe side). The look can lower the loud count
      * (a loud blob that could only be dropped) but never raise it with silent blobs it left behind a
      * shown message.
+     *
+     * Floor (review of 3390d13d): a look that itself OPENED a message that is shown counts one, even
+     * when the sums say nothing arrived — the quiet blob the peek counted can have expired while an
+     * earlier lease released a message, and the queue is then no longer than it was.
      */
-    private fun loudAfterLook(left: GroupV2Left, pending: Int, loud: Int): Int {
-        val arrived = (left.queued + left.taken - pending).coerceAtLeast(0)
-        return minOf(left.showable, loud + arrived)
-    }
+    private fun loudAfterLook(left: GroupV2Left, pending: Int, loud: Int): Int = loudAfterLookCount(left, pending, loud)
 
     /**
      * Writes the relay-group dots of one round's peek: a group with an inbox missing from [counted]
@@ -6408,3 +6411,11 @@ class GroupManager private constructor(
         parseTopLevelJson(body)[key]?.text?.toLongOrNull()
 
 }
+
+/** [GroupManager]'s count after a look (see `loudAfterLook` there); top-level so the rule can be tested by itself. */
+internal fun loudAfterLookCount(left: GroupV2Left, pending: Int, loud: Int): Int {
+    val arrived = (left.queued + left.taken - pending).coerceAtLeast(0)
+    val counted = minOf(left.showable, loud + arrived)
+    return if (left.opened && left.showable > 0) maxOf(counted, 1) else counted
+}
+

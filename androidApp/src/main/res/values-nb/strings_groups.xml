@@ -33,12 +33,13 @@
     <string name="group_info_admin_badge">Admin</string>
     <string name="group_info_invited">Invitert, har ikke blitt med ennå</string>
     <string name="group_keys_title">Nøkler</string>
-    <string name="group_keys_explain">Å bytte nøkler ber hvert medlems app om en ny nøkkel. En kopi av et medlems telefon laget før dette kan da ikke lenger lese nye meldinger i denne gruppen.</string>
+    <string name="group_keys_explain">Å bytte nøkler ber hvert medlems app om en ny nøkkel og bytter din egen. En kopi av en telefon laget før dette kan da ikke lenger lese nye meldinger i denne gruppen.</string>
     <string name="group_keys_renew">Bytt nøkler</string>
     <string name="group_keys_asked">Forespørsel sendt. Nøkkelen til et medlem byttes neste gang medlemmets app er åpen.</string>
+    <string name="group_keys_recent">Ingen ble spurt: nøklene til medlemmene som kan spørres ble byttet i løpet av det siste døgnet.</string>
     <string name="group_keys_nobody">Ingen medlemmer kan spørres: ingen av dem er blant kontaktene dine.</string>
     <string name="group_keys_failed">Kunne ikke spørre akkurat nå. Prøv igjen.</string>
-    <string name="group_keys_admin_note">Din egen nøkkel som administrator byttes ikke av dette. For å bytte den, overfør administratorrollen til et annet medlem, som da kan bytte din.</string>
+    <string name="group_keys_admin_note">Din egen nøkkel byttes når ingen invitasjon er åpen.</string>
     <string name="group_key_renewed">Nøkkel byttet %1$s</string>
     <string name="group_key_waiting">Venter på appen til dette medlemmet</string>
     <string name="group_key_cannot">Kan ikke spørres: ikke blant kontaktene dine</string>

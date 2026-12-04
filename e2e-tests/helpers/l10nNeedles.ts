@@ -108,3 +108,28 @@ const NUDGE_MESSAGE: Record<string, string> = {
 export function nudgeMessageNeedle(langTag: string): string {
     return NUDGE_MESSAGE[langTag] ?? NUDGE_MESSAGE.en
 }
+
+// androidApp/src/main/res/values{,-*}/strings_groups.xml : group_keys_recent
+// iosApp/iosApp/L10n.swift : groupKeysRecent. The part before the colon: what tells this answer
+// of the "Renew keys" button from group_keys_asked in every language.
+const KEYS_RECENT: Record<string, string> = {
+    en: 'Nobody was asked',
+    sv: 'Ingen tillfrågades',
+    de: 'Niemand wurde angefragt',
+    fr: 'Personne n’a été sollicité',
+    es: 'No se pidió a nadie',
+    nb: 'Ingen ble spurt',
+    da: 'Ingen blev spurgt',
+    fi: 'Keneltäkään ei pyydetty',
+    ar: 'لم يُطلب من أحد',
+    fa: 'از هیچ‌کس درخواست نشد',
+    so: 'Qofna lama weydiin',
+    ru: 'Никого не запрашивали',
+    mk: 'Никој не беше прашан',
+}
+
+/** The start of the "nobody was asked" answer of the Renew keys button for [langTag]. Falls back
+ *  to English — see this file's header for why every needle here does the same. */
+export function keysRecentNeedle(langTag: string): string {
+    return KEYS_RECENT[langTag] ?? KEYS_RECENT.en
+}

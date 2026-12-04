@@ -29,24 +29,24 @@ Pins come from `gradle/libs.versions.toml`, `shared/build.gradle.kts`,
 
 | Component | Version | SPDX | Upstream | Source |
 |---|---|---|---|---|
-| Tink for Android (`com.google.crypto.tink:tink-android`) | 1.23.0 | Apache-2.0 | https://github.com/tink-crypto/tink-java | POM |
-| OkHttp (`com.squareup.okhttp3:okhttp`) | 5.5.0 | Apache-2.0 | https://github.com/square/okhttp | POM |
+| Tink for Android (`com.google.crypto.tink:tink-android`) | 1.24.0 | Apache-2.0 | https://github.com/tink-crypto/tink-java | POM |
+| OkHttp (`com.squareup.okhttp3:okhttp`) | 5.5.1 | Apache-2.0 | https://github.com/square/okhttp | POM |
 | Okio (transitive of OkHttp, resolved by Gradle) | 3.x (resolved) | Apache-2.0 | https://github.com/square/okio | POM |
 | SQLCipher for Android (`net.zetetic:sqlcipher-android`) | 4.19.0 | BSD-3-Clause (Zetetic) | https://www.zetetic.net/sqlcipher/ | POM links the Zetetic licence page; BSD text read from the SQLCipher licence file in the iOS package checkout (see 2.4) |
 | AndroidX SQLite (`androidx.sqlite:sqlite`) | 2.7.1 | Apache-2.0 | https://developer.android.com/jetpack/androidx/releases/sqlite | POM |
-| Bouncy Castle (`org.bouncycastle:bcprov-jdk18on`) | 1.86 | MIT (Bouncy Castle Licence) | https://www.bouncycastle.org/ | POM; text from `META-INF/LICENSE.md` inside the jar |
-| Guardian Project `tor-android` (`info.guardianproject:tor-android`) | 0.4.9.14 | BSD-3-Clause (wrapper; bundles Tor, see 1.3) | https://github.com/guardianproject/tor-android | POM |
+| Bouncy Castle (`org.bouncycastle:bcprov-jdk18on`) | 1.87 | MIT (Bouncy Castle Licence) | https://www.bouncycastle.org/ | POM; text from `META-INF/LICENSE.md` inside the jar |
+| Guardian Project `tor-android` (`info.guardianproject:tor-android`) | 0.4.9.17 | BSD-3-Clause (wrapper; bundles Tor, see 1.3) | https://github.com/guardianproject/tor-android | POM |
 | kotlinx.coroutines (`kotlinx-coroutines-core`) | 1.11.0 | Apache-2.0 | https://github.com/Kotlin/kotlinx.coroutines | POM |
-| Kotlin standard library | 2.4.20 | Apache-2.0 | https://github.com/JetBrains/kotlin | POM |
-| UnifiedPush connector (`org.unifiedpush.android:connector`) | 3.3.5 | Apache-2.0 | https://codeberg.org/UnifiedPush/android-connector | POM |
+| Kotlin standard library | 2.4.21 | Apache-2.0 | https://github.com/JetBrains/kotlin | POM |
+| UnifiedPush connector (`org.unifiedpush.android:connector`) | 3.3.6 | Apache-2.0 | https://codeberg.org/UnifiedPush/android-connector | POM |
 | ZXing core (`com.google.zxing:core`) | 3.5.4 | Apache-2.0 | https://github.com/zxing/zxing | POM (parent `zxing-parent`) |
-| AndroidX Core KTX | 1.19.0 | Apache-2.0 | https://developer.android.com/jetpack/androidx | POM |
-| AndroidX Lifecycle (runtime-ktx, viewmodel-compose, runtime-compose) | 2.11.0 | Apache-2.0 | https://developer.android.com/jetpack/androidx | POM (runtime-ktx version from catalog; others pinned inline; POM read for related Jetpack artifacts) |
+| AndroidX Core KTX | 1.19.1 | Apache-2.0 | https://developer.android.com/jetpack/androidx | POM |
+| AndroidX Lifecycle (runtime-ktx, viewmodel-compose, runtime-compose) | 2.11.1 | Apache-2.0 | https://developer.android.com/jetpack/androidx | POM (runtime-ktx version from catalog; others pinned inline; POM read for related Jetpack artifacts) |
 | AndroidX Activity Compose | 1.13.0 | Apache-2.0 | https://developer.android.com/jetpack/androidx | POM (same AndroidX licence terms) |
-| AndroidX Navigation Compose | 2.10.1 | Apache-2.0 | https://developer.android.com/jetpack/androidx | POM |
-| AndroidX CameraX (camera2, lifecycle, view) | 1.6.2 | Apache-2.0 | https://developer.android.com/jetpack/androidx/releases/camera | POM (camera-camera2) |
+| AndroidX Navigation Compose | 2.10.2 | Apache-2.0 | https://developer.android.com/jetpack/androidx | POM |
+| AndroidX CameraX (camera2, lifecycle, view) | 1.7.0 | Apache-2.0 | https://developer.android.com/jetpack/androidx/releases/camera | POM (camera-camera2) |
 | AndroidX Fragment / AppCompat (constraint pins) | 1.9.0 / 1.8.0 | Apache-2.0 | https://developer.android.com/jetpack/androidx | POM (`fragment-1.9.0.pom`, `appcompat-1.8.0.pom`) |
-| Jetpack Compose BOM, UI, Graphics, Material 3 | BOM 2026.09.00 (material3 resolves 1.4.0) | Apache-2.0 | https://developer.android.com/jetpack/compose | POM (material3) |
+| Jetpack Compose BOM, UI, Graphics, Material 3 | BOM 2026.12.00 (material3 resolves 1.5.0) | Apache-2.0 | https://developer.android.com/jetpack/compose | POM (material3) |
 
 Notes for 1.1:
 
@@ -116,7 +116,7 @@ The SQLCipher core is built on SQLite, which is in the public domain
 | AndroidX Test JUnit extension | 1.3.0 | Apache-2.0 | POM (`junit-1.3.0.pom`) |
 | AndroidX Espresso core | 3.7.0 | Apache-2.0 | POM (`espresso-core-3.7.0.pom`) |
 | Compose UI test (junit4, manifest), UI tooling | via BOM (resolve to 1.12.1) | Apache-2.0 | POM (`ui-test-junit4-1.12.1.pom`, `ui-test-manifest-1.12.1.pom`, `ui-tooling-1.12.1.pom`) |
-| OkHttp MockWebServer | 5.5.0 | Apache-2.0 | POM |
+| OkHttp MockWebServer | 5.5.1 | Apache-2.0 | POM |
 | kotlinx-coroutines-test | 1.11.0 | Apache-2.0 | same project as coroutines-core (POM) |
 | Jazzer JUnit (`com.code-intelligence:jazzer-junit`, `:fuzz` module) | 0.30.0 | Apache-2.0 | POM (https://github.com/CodeIntelligenceTesting/jazzer) |
 | JUnit Jupiter API / Params / Engine (`:fuzz`) | 5.14.4 | EPL-2.0 | POM (api) |
@@ -124,21 +124,21 @@ The SQLCipher core is built on SQLite, which is in the public domain
 
 ### 1.3 Tor inside `tor-android` (Android)
 
-`tor-android` 0.4.9.14 ships `libtor.so` for arm64-v8a, armeabi-v7a, x86 and x86_64
+`tor-android` 0.4.9.17 ships `libtor.so` for arm64-v8a, armeabi-v7a and x86_64
 (read from the AAR). The library packages the Tor daemon together with its native
 dependencies.
 
 The `tor-android` POM declares "The 3-Clause BSD License". The components statically
 linked into `libtor.so` were read from the arm64-v8a binary itself (version strings
-and exported symbols, 2026-11-05); the only shared-library dependencies are Android's
+and exported symbols, 2026-12-04); the only shared-library dependencies are Android's
 `libc`, `libdl`, `liblog` and `libm`. No liblzma is linked in this build.
 
 | Component | Version | SPDX | Upstream | Source |
 |---|---|---|---|---|
-| Tor | 0.4.9.14 | BSD-3-Clause | https://www.torproject.org/ | version string in `libtor.so`; `LICENSE` at tag `tor-0.4.9.14` (file) |
+| Tor | 0.4.9.17 | BSD-3-Clause | https://www.torproject.org/ | version string in `libtor.so`; `LICENSE` at tag `tor-0.4.9.17` (file) |
 | OpenSSL | 3.5.9 | Apache-2.0 | https://www.openssl.org/ | `OpenSSL 3.5.9 29 Sep 2026` in `libtor.so`; `LICENSE.txt` at tag `openssl-3.5.9` (file) |
 | libevent | 2.1.13-stable | BSD-3-Clause | https://libevent.org/ | version string in `libtor.so`; `LICENSE` at tag `release-2.1.13-stable` (file) |
-| zlib | 1.3.2 | Zlib | https://zlib.net/ | `inflate 1.3.2` / `deflate 1.3.2` in `libtor.so`; `LICENSE` at tag `v1.3.2` (file) |
+| zlib | 1.4 | Zlib | https://zlib.net/ | `inflate 1.4` / `deflate 1.4` in `libtor.so`; `LICENSE` at tag `v1.4` (file) |
 | Zstandard (libzstd) | 1.5.7 | BSD-3-Clause (upstream also offers GPL-2.0; we use it under BSD) | https://github.com/facebook/zstd | 292 exported `ZSTD_*` symbols + `1.5.7` in `libtor.so`; `LICENSE` at tag `v1.5.7` (file) |
 
 Tor copyright line: Copyright (c) 2001-2004, Roger Dingledine; (c) 2004-2007, Roger
@@ -174,15 +174,15 @@ via `shared/src/androidMain/cpp/CMakeLists.txt`.
 ### 2.1 Tor runtime: `iosApp/Frameworks/tor.xcframework`
 
 Built from source via `iosApp/scripts/build-tor-xcframework.sh` from the iCepa project
-(https://github.com/iCepa/Tor.framework), tag `v409.14.1`, with Tor pinned to
-0.4.9.14. The components statically linked into the shipped `ios-arm64` binary were
-read from the binary itself (version strings and symbols, 2026-11-05); zlib is NOT
+(https://github.com/iCepa/Tor.framework), tag `v409.14.1`, with Tor taken at
+0.4.9.18 through the script's Tor tag override. The components statically linked into the shipped `ios-arm64` binary were
+read from the binary itself (version strings and symbols, 2026-12-04); zlib is NOT
 bundled on iOS — the binary links the system `/usr/lib/libz.1.dylib` — and no
 Zstandard is linked.
 
 | Component | Version | SPDX | Upstream | Source |
 |---|---|---|---|---|
-| Tor | 0.4.9.14 | BSD-3-Clause | https://www.torproject.org/ | `tor 0.4.9.14` in the binary; `LICENSE` at tag `tor-0.4.9.14` (file) |
+| Tor | 0.4.9.18 | BSD-3-Clause | https://www.torproject.org/ | `tor 0.4.9.18` in the binary; `LICENSE` at tag `tor-0.4.9.18` (file) |
 | OpenSSL | 3.6.5 | Apache-2.0 | https://www.openssl.org/ | `OpenSSL 3.6.5 29 Sep 2026` in the binary; `LICENSE.txt` at tag `openssl-3.6.5` (file) |
 | libevent | 2.1.13-stable | BSD-3-Clause | https://libevent.org/ | version string in the binary; `LICENSE` at tag `release-2.1.13-stable` (file) |
 | xz (liblzma) | 5.8.4 | 0BSD | https://tukaani.org/xz/ | `5.8.4` + 142 `_lzma_*` symbols in the binary; `COPYING` at tag `v5.8.4` (file: "liblzma is under the BSD Zero Clause License (0BSD)") |

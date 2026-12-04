@@ -49,10 +49,13 @@ camerax="$(grep -oE 'camera-camera2:[0-9.]+' androidApp/build.gradle.kts | head 
 # tink-android pin above). Pinned in the version catalog, not a module file.
 upconn="$(grep -oE '^unifiedpush = "[0-9.]+"' gradle/libs.versions.toml | head -1 | grep -oE '[0-9.]+')"
 
-# Floors match the shipped pins since the 2026-07 maintenance pass (Tor
-# 0.4.9.11), the 2026-09 BouncyCastle bump to 1.86, the 2026-09 SQLCipher
-# core bump to 4.19.0, and the 2026-09-16 transport/crypto pass (OkHttp 5.5.0,
-# Tink 1.23.0, UnifiedPush connector 3.3.5); no active exceptions. When a floor
+# Floors match the shipped pins since the 2026-12-04 pass (iOS Tor 0.4.9.18
+# from source, OkHttp 5.5.1, Tink 1.24.0, UnifiedPush connector 3.3.6,
+# BouncyCastle 1.87; SQLCipher core stays 4.19.0 because no swift-sqlcipher
+# release wraps a newer 4.x core; Android Tor 0.4.9.17, the newest
+# tor-android package); no active exceptions. THE FLOORS DO NOT
+# FIND NEW RELEASES: this gate only stops a downgrade or a forgotten pin. Look
+# upstream (Maven Central, the Tor ChangeLog) at every release. When a floor
 # is next raised ahead of the pin, add a time-boxed exception (expiry +
 # rationale).
 #
@@ -63,7 +66,8 @@ upconn="$(grep -oE '^unifiedpush = "[0-9.]+"' gradle/libs.versions.toml | head -
 # pin, which is the number that matters here. The bump was gated on
 # re-verifying the SOCKS remote-DNS invariant against the 5.5.0 sources
 # (RouteSelector still returns an UNRESOLVED address for Proxy.Type.SOCKS,
-# never reaching the Dns lookup) — see PlatformHttpClientSocksDnsTest.
+# never reaching the Dns lookup) — see PlatformHttpClientSocksDnsTest. 5.5.1
+# (2026-12-04): RouteSelector.class is byte-identical to 5.5.0 in okhttp-android.
 #
 # SQLCipher core 4.19.0 on BOTH platforms as of 2026-09-16 (the older note here
 # claimed no swift-sqlcipher release wrapped core 4.18.0 — true when written,
@@ -78,19 +82,19 @@ upconn="$(grep -oE '^unifiedpush = "[0-9.]+"' gradle/libs.versions.toml | head -
 # default pages, i.e. it changes how an EXISTING vault file is read. That is a
 # per-vault migration (cipher_compatibility / cipher_migrate) with a brick
 # hazard, not a version bump — it needs its own design pass on both platforms.
-gate "Tor (guardianproject:tor-android)" "$tor"  "0.4.9.13" "" \
-     "keep in lockstep with the iOS tor.xcframework rebuild (same TOR_VERSION)"
+gate "Tor (guardianproject:tor-android)" "$tor"  "0.4.9.17" "" \
+     "prebuilt package; follows Tor by days to weeks (iOS is built from source and can be a release ahead)"
 gate "SQLCipher (net.zetetic)"           "$sqlc" "4.19.0"   "" \
      "keep in lockstep with iOS swift-sqlcipher (same SQLCipher core)"
-gate "OkHttp (com.squareup.okhttp3)"     "$okhttp" "5.5.0"  "" \
+gate "OkHttp (com.squareup.okhttp3)"     "$okhttp" "5.5.1"  "" \
      "SOCKS/Tor transport on Android; 5.x since 2026-09-16 (remote DNS re-verified)"
-gate "Tink (com.google.crypto.tink)"     "$tink"   "1.23.0" "" \
+gate "Tink (com.google.crypto.tink)"     "$tink"   "1.24.0" "" \
      "AEAD + Android Keystore master key; COUPLED to the UnifiedPush connector pin"
-gate "BouncyCastle (org.bouncycastle)"   "$bc"     "1.86"   "" \
+gate "BouncyCastle (org.bouncycastle)"   "$bc"     "1.87"   "" \
      "Argon2id vault KDF (v3)"
 gate "CameraX (androidx.camera)"         "$camerax" "1.3.4" "" \
      "QR pairing scanner; pulls transitive appcompat/fragment (pinned up)"
-gate "UnifiedPush connector"             "$upconn" "3.3.5"  "" \
+gate "UnifiedPush connector"             "$upconn" "3.3.6"  "" \
      "RFC 8291 WebPush decryption; COUPLED to the Tink pin (see androidApp/build.gradle.kts)"
 
 # The freshness floor was Android-only. The iOS transport/crypto
@@ -100,8 +104,8 @@ gate "UnifiedPush connector"             "$upconn" "3.3.5"  "" \
 # from Package.resolved.
 ios_tor="$(grep -oE 'TOR_VERSION="[0-9.]+"' iosApp/scripts/build-tor-xcframework.sh | head -1 | grep -oE '[0-9.]+')"
 ios_sqlc="$(grep -A5 '"identity" : "swift-sqlcipher"' iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved | grep -oE '"version" : "[0-9.]+"' | head -1 | grep -oE '[0-9.]+')"
-gate "iOS Tor (tor.xcframework TOR_VERSION)" "$ios_tor"  "0.4.9.13" "" \
-     "keep in lockstep with the Android tor-android pin (same Tor core)"
+gate "iOS Tor (tor.xcframework TOR_VERSION)" "$ios_tor"  "0.4.9.18" "" \
+     "built from source; may be a release ahead of the Android tor-android package"
 gate "iOS SQLCipher (swift-sqlcipher SPM)"   "$ios_sqlc" "1.13.0"   "" \
      "SQLCipher core for the iOS vault; wrapper version — 1.13.0 wraps core 4.19.0"
 
@@ -109,13 +113,20 @@ gate "iOS SQLCipher (swift-sqlcipher SPM)"   "$ios_sqlc" "1.13.0"   "" \
 # pin. It silently drifted (0.4.9.8 displayed while the bundle was 0.4.9.11) because
 # nothing checked it. Assert it here so a future Tor bump that misses AboutContent
 # fails the gate.
-about_tor="$(grep -oE 'torVersion: String = "[0-9.]+"' shared/src/commonMain/kotlin/com/vg/run/AboutContent.kt | grep -oE '[0-9]+\.[0-9.]+' | head -1)"
-if [ "$about_tor" = "$tor" ]; then
-  echo "  ✓ About-box torVersion matches the Tor pin ($about_tor)"
-else
-  echo "  ✗ About-box torVersion ($about_tor) != bundled tor-android pin ($tor) — update AboutContent.kt" >&2
-  fail=1
-fi
+# Per platform since 2026-12-04: iOS builds Tor from source and can be a release ahead
+# of the Android package, so each platform shows (and is checked against) its own pin.
+about_check() {
+  local label="$1" file="$2" pin="$3" shown
+  shown="$(grep -oE 'bundledTorVersion: String = "[0-9.]+"' "$file" | grep -oE '[0-9]+\.[0-9.]+' | head -1)"
+  if [ -n "$shown" ] && [ "$shown" = "$pin" ]; then
+    echo "  ✓ About-box Tor version ($label) matches the pin ($shown)"
+  else
+    echo "  ✗ About-box Tor version ($label: '$shown') != bundled pin ($pin) — update $file" >&2
+    fail=1
+  fi
+}
+about_check "Android" shared/src/androidMain/kotlin/com/vg/run/AboutContent.android.kt "$tor"
+about_check "iOS"     shared/src/iosMain/kotlin/com/vg/run/AboutContent.ios.kt         "$ios_tor"
 
 if [ "$fail" -ne 0 ]; then
   echo "✗ A security-critical dependency is stale past its exception window — upgrade it or renew the exception (with rationale)." >&2

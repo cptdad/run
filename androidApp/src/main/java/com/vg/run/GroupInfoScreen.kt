@@ -422,6 +422,7 @@ fun GroupInfoScreen(
                                         renewing = false
                                         renewResultRes = when (r) {
                                             GroupV2OpResult.OK, GroupV2OpResult.PENDING -> R.string.group_keys_asked
+                                            GroupV2OpResult.ALREADY -> R.string.group_keys_recent
                                             GroupV2OpResult.NOT_FOUND -> R.string.group_keys_nobody
                                             else -> R.string.group_keys_failed
                                         }

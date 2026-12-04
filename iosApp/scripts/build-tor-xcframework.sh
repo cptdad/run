@@ -34,17 +34,19 @@ ICEPA_TAG="v409.14.1"         # bundles Tor 0.4.9.14 / OpenSSL 3.6.5 / libevent 
 # assert it after clone (below), so a silently-moved tag fails the build instead
 # of building unknown source. Keep in sync with SwiftTor-VERIFICATION.md.
 ICEPA_COMMIT="2b1192c81fc359bcf1c21a16526b76a2a2c1f419"
-TOR_VERSION="0.4.9.14"
+TOR_VERSION="0.4.9.18"
 # TOR OVERRIDE (generic, normally INACTIVE). When Tor ships a security release
 # that iCepa has not re-tagged for yet, set this to the `tor-X.Y.Z.W` value of
 # the ONE `TOR_VERSION=` line in the pinned iCepa build-xcframework.sh; the
 # script then rewrites only that line so the Tor source cloned is the tag
 # TOR_VERSION names, keeping iCepa's audited OpenSSL/libevent/xz pins and
 # recipe. The rewrite refuses unless exactly one line matches, and the built
-# binary is asserted to embed exactly TOR_VERSION below. Used once for 0.4.9.12
-# (2026-09-21, on iCepa v409.11.1). Leave EMPTY whenever the pinned iCepa tag's
+# binary is asserted to embed exactly TOR_VERSION below. Used for 0.4.9.12
+# (2026-09-21, on iCepa v409.11.1) and for 0.4.9.18 (2026-12-04, on iCepa
+# v409.14.1: the iCepa tags after it change the output layout and, from
+# 409.18.1, the OpenSSL major — see SwiftTor-VERIFICATION.md). Leave EMPTY whenever the pinned iCepa tag's
 # own pin already equals tor-$TOR_VERSION (as v409.13.1 does).
-TOR_OVERRIDE_ICEPA_PIN=""
+TOR_OVERRIDE_ICEPA_PIN="tor-0.4.9.14"
 # CFBundleShortVersionString must be <= 3 period-separated integers (App Store
 # ITMS-90060), so the embedded framework advertises the 3-component prefix.
 # The exact Tor version (TOR_VERSION) is asserted from the binary below and
@@ -194,6 +196,30 @@ fi
 # scripts/verify-tor-xcframework.sh re-hashes these on every pre-push so tampering
 # with the committed framework BETWEEN rare rebuilds fails closed. The record MUST
 # only ever change via a genuine rebuild — commit it alongside the framework.
+# The version is asserted on the FINAL binaries too, one architecture at a time:
+# the check above reads only the device archive, so a stale simulator input would
+# otherwise get a fresh, passing checksum. (grep -c, not -q: the pipefail trap above.)
+assert_tor_version() {
+  local bin="$1" label="$2" want="$3" archs arch thin found
+  # A checked assignment: a failing lipo must stop the build, not run the loop zero times.
+  archs="$(lipo -archs "$bin")" || { echo "ERROR: cannot read the architectures of $bin"; exit 1; }
+  [[ "$(echo $archs | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')" == "$(echo $want | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')" ]] \
+    || { echo "ERROR: $label has architectures '$archs', expected '$want'"; exit 1; }
+  for arch in $archs; do
+    thin="$WORK/vercheck-$label-$arch"
+    if [[ "$archs" == "$arch" ]]; then cp "$bin" "$thin"; else lipo -thin "$arch" "$bin" -output "$thin"; fi
+    # The whole set of version markers must be exactly the one literal for the pin
+    # (so 0.4.9.180 is not taken for 0.4.9.18, and a second version is refused).
+    found="$(strings "$thin" | { grep -oE '\(tor [0-9]+\.[0-9.]+\)' || [[ $? == 1 ]]; } | LC_ALL=C sort -u)"
+    [[ "$found" == "(tor $TOR_VERSION)" ]] \
+      || { echo "ERROR: $label ($arch) embeds '${found:-no Tor version marker}', expected '(tor $TOR_VERSION)'"; exit 1; }
+    rm -f "$thin"
+    echo "OK: $label ($arch) embeds tor $TOR_VERSION"
+  done
+}
+assert_tor_version "$DEST/ios-arm64/Tor.framework/Tor" device "arm64"
+assert_tor_version "$DEST/ios-arm64_x86_64-simulator/Tor.framework/Tor" simulator "arm64 x86_64"
+
 REC="$REPO_ROOT/iosApp/Frameworks/tor.xcframework.sha256"
 {
   echo "# SHA-256 of the committed tor.xcframework Tor binaries AND its Info.plists"

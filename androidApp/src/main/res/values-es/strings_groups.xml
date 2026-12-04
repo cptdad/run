@@ -36,12 +36,13 @@
     <string name="group_info_admin_badge">Admin</string>
     <string name="group_info_invited">Invitación pendiente, aún no se ha unido</string>
     <string name="group_keys_title">Claves</string>
-    <string name="group_keys_explain">Renovar las claves pide una clave nueva a la app de cada miembro. Una copia del teléfono de un miembro hecha antes ya no podrá leer los mensajes nuevos de este grupo.</string>
+    <string name="group_keys_explain">Renovar las claves pide una clave nueva a la app de cada miembro y sustituye la tuya. Una copia de un teléfono hecha antes ya no podrá leer los mensajes nuevos de este grupo.</string>
     <string name="group_keys_renew">Renovar claves</string>
     <string name="group_keys_asked">Solicitado. La clave de un miembro se renueva la próxima vez que su app esté abierta.</string>
+    <string name="group_keys_recent">No se pidió a nadie: las claves de los miembros a los que se puede pedir se renovaron en el último día.</string>
     <string name="group_keys_nobody">No se puede pedir a ningún miembro: ninguno está entre tus contactos.</string>
     <string name="group_keys_failed">No se ha podido pedir ahora. Inténtalo de nuevo.</string>
-    <string name="group_keys_admin_note">Esto no renueva tu propia clave como administrador. Para renovarla, cede el cargo de administrador a otro miembro, que luego podrá renovar la tuya.</string>
+    <string name="group_keys_admin_note">Tu propia clave se renueva cuando ya no hay ninguna invitación abierta.</string>
     <string name="group_key_renewed">Clave renovada el %1$s</string>
     <string name="group_key_waiting">Esperando a la app de este miembro</string>
     <string name="group_key_cannot">No se le puede pedir: no está entre tus contactos</string>

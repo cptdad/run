@@ -215,6 +215,8 @@ internal class GroupV2PendingRoster(val version: Int, val slots: List<Int>, val 
         const val PURPOSE_CHANGE = 0
         const val PURPOSE_HANDOFF = 1
         const val PURPOSE_HEAL = 2
+        /** Contract revision 8 (9.3): sealed with the admin's pending own key; installing it takes that key into use. */
+        const val PURPOSE_OWN_KEY = 3
     }
 }
 
@@ -256,7 +258,14 @@ internal class GroupV2Lost(val pub: ByteArray, val slot: Int)
  * Contract revision 7: a member key pair of this phone — the pending next key ([announcedAt] = when
  * the relay last took its kind-6 announcement, 0 = not yet) or a retired one ([announcedAt] unused).
  */
-internal class GroupV2NextKey(val priv: ByteArray, val pub: ByteArray, var announcedAt: Long = 0L)
+internal class GroupV2NextKey(
+    val priv: ByteArray, val pub: ByteArray, var announcedAt: Long = 0L,
+    /** Contract revision 8: the wrap secret made with a pending key (null: none; unused for a retired key). */
+    var secret: ByteArray? = null,
+)
+
+/** Contract revision 8, admin: the wrap secret the holder of member key [pub] sent with it (`g2join` / `g2key`). */
+internal class GroupV2WrapSecret(val pub: ByteArray, val secret: ByteArray)
 
 /**
  * Contract revision 7: member key [old] said its successor is [new] (a kind 6 it posted, or, on the
@@ -376,8 +385,21 @@ internal class GroupV2State(
     var keyReqs: MutableList<GroupV2KeyReq> = ArrayList(),
     /** Contract revision 7, admin: when the last automatic key rosters were installed (last 48 h, at most 8). */
     var keyRosterAt: MutableList<Long> = ArrayList(),
+    /**
+     * Contract revision 8: the wrap secret of the own member key. A member made it with the key and
+     * sent it to the admin with that key (`g2join` / `g2key`); the admin made its own and sends it to
+     * nobody (its own wrap). Null: none (the key predates revision 8, or the admin of the last roster
+     * held none for it — then it is forgotten, 9.2). Format 7.
+     */
+    var ownSecret: ByteArray? = null,
+    /** Contract revision 8, admin: the wrap secrets of the other members' keys (members, answered invites, received next keys). */
+    var secrets: MutableList<GroupV2WrapSecret> = ArrayList(),
 ) {
     val isAdmin: Boolean get() = adminCap != null || adminCapNew != null
+
+    /** True when a revision-8 field is in use (the record is then written as format 7). */
+    val usesWrapSecrets: Boolean get() =
+        ownSecret != null || pending?.secret != null || secrets.isNotEmpty() || pendingRoster?.purpose == GroupV2PendingRoster.PURPOSE_OWN_KEY
 
     /** True when a revision-7 field is in use (the record is then written as format 6). */
     val usesKeyRenewal: Boolean get() =
@@ -387,7 +409,10 @@ internal class GroupV2State(
         ownPriv.secureWipe()
         chains.secureWipe()
         pending?.priv?.secureWipe()
+        pending?.secret?.secureWipe()
         for (r in retired) r.priv.secureWipe()
+        ownSecret?.secureWipe()
+        for (x in secrets) x.secret.secureWipe()
     }
 
     companion object {
@@ -461,6 +486,13 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
          * other record stays format 5, so an app without revision 7 still reads it. 4 and 5 still read.
          */
         const val STATE_FMT_V6 = 6
+        /**
+         * Contract revision 8 (2026-12-04, wrap secrets and the admin's own key): format 6 plus the
+         * secrets after the key-roster times. Written ONLY while one of them is in use
+         * ([GroupV2State.usesWrapSecrets]); 4, 5 and 6 still read.
+         */
+        const val STATE_FMT_V7 = 7
+        const val MAX_WRAP_SECRETS = 192
         const val MAX_RETIRED = 4
         const val MAX_KEY_LINKS = 64
         const val MAX_KEY_REQS = 64
@@ -559,8 +591,9 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
 
         fun encodeState(s: GroupV2State): String {
             val w = W()
-            val v6 = s.usesKeyRenewal
-            w.bytes(MAGIC_STATE); w.u8(if (v6) STATE_FMT_V6 else STATE_FMT)
+            val v7 = s.usesWrapSecrets
+            val v6 = v7 || s.usesKeyRenewal
+            w.bytes(MAGIC_STATE); w.u8(if (v7) STATE_FMT_V7 else if (v6) STATE_FMT_V6 else STATE_FMT)
             w.str(s.groupId)
             w.u8(s.status.code)
             w.u8(s.ownSlot)
@@ -635,6 +668,14 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
                 val ka = s.keyRosterAt.takeLast(MAX_KEY_ROSTER_AT)
                 w.u8(ka.size); for (t in ka) w.u64(t.coerceAtLeast(0))
             }
+            if (v7) {
+                val os = s.ownSecret
+                if (os == null) w.u8(0) else { w.u8(1); w.bytes(os) }
+                val ps = s.pending?.secret
+                if (ps == null) w.u8(0) else { w.u8(1); w.bytes(ps) }
+                val ws = s.secrets.takeLast(MAX_WRAP_SECRETS)
+                w.u8(ws.size); for (x in ws) { w.bytes(x.pub); w.bytes(x.secret) }
+            }
             w.blob(s.chains)
             val bytes = w.toByteArray()
             return try { encodeBase64(bytes) } finally { bytes.secureWipe() }
@@ -650,7 +691,7 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             if (!(r.bytes(4) ?: return null).contentEquals(MAGIC_STATE)) return null
             // Contract revision 5: formats 4 and 5. Older (nickname) formats are not read.
             val fmt = r.u8()
-            if (fmt != STATE_FMT && fmt != STATE_FMT_V4 && fmt != STATE_FMT_V6) return null
+            if (fmt != STATE_FMT && fmt != STATE_FMT_V4 && fmt != STATE_FMT_V6 && fmt != STATE_FMT_V7) return null
             val gid = r.str() ?: return null
             if (gid != expectedGroupId || !isGroupId(gid)) return null
             val status = GroupV2Status.of(r.u8()) ?: return null
@@ -737,7 +778,7 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
                     if (!GroupV2Wire.slotsStrictlyAscending(slots)) return null
                     val b = r.blob(GroupV2Wire.MAX_ROSTER_BYTES) ?: return null
                     if (b.isEmpty()) return null
-                    val purpose = r.u8(); if (purpose !in 0..2) return null
+                    val purpose = r.u8(); if (purpose !in 0..3) return null
                     GroupV2PendingRoster(v.toInt(), slots, b, purpose)
                 }
                 else -> return null
@@ -803,7 +844,7 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             val keyLinks = ArrayList<GroupV2KeyLink>()
             val keyReqs = ArrayList<GroupV2KeyReq>()
             val keyRosterAt = ArrayList<Long>()
-            if (fmt == STATE_FMT_V6) {
+            if (fmt == STATE_FMT_V6 || fmt == STATE_FMT_V7) {
                 pending = when (r.u8()) {
                     0 -> null
                     1 -> {
@@ -850,6 +891,23 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
                     keyRosterAt.add(t)
                 }
             }
+            var ownSecret: ByteArray? = null
+            val secrets = ArrayList<GroupV2WrapSecret>()
+            if (fmt == STATE_FMT_V7) {
+                ownSecret = when (r.u8()) { 0 -> null; 1 -> r.bytes(GroupV2Wire.WRAP_SECRET_BYTES) ?: return null; else -> return null }
+                val ps = when (r.u8()) { 0 -> null; 1 -> r.bytes(GroupV2Wire.WRAP_SECRET_BYTES) ?: return null; else -> return null }
+                if (ps != null) { (pending ?: return null).secret = ps }
+                val sn = r.u8(); if (sn < 0 || sn > MAX_WRAP_SECRETS) return null
+                repeat(sn) {
+                    val p = r.bytes(32) ?: return null
+                    val x = r.bytes(GroupV2Wire.WRAP_SECRET_BYTES) ?: return null
+                    secrets.add(GroupV2WrapSecret(p, x))
+                }
+            }
+            // The admin's own-key roster is sealed with the pending key. Without that key it can never
+            // be installed from here (the relay's copy is met by the fetch, like any roster): it is
+            // dropped, never a reason to refuse the whole record (that would lose the group).
+            val prKept = if (pr?.purpose == GroupV2PendingRoster.PURPOSE_OWN_KEY && pending == null) null else pr
             val chains = r.blob(MAX_CHAINS_BYTES) ?: return null
             if (r.remaining() != 0) return null
             // The chain state must parse and belong to this phone's slot (or be the empty slot-0
@@ -861,10 +919,10 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             if (version > 0L && (csSlot != ownSlot || csVersion != version.toInt())) return null
             return GroupV2State(
                 gid, status, ownSlot, priv, pub, mc, inbox, rc, adminSlot, pin, ac, acNew, acKept, name, version.toInt(),
-                members, handoffs, inviter, createdAt, lastRoster, jt, joinStage, invites, pr, posts, lost, links, heal,
+                members, handoffs, inviter, createdAt, lastRoster, jt, joinStage, invites, prKept, posts, lost, links, heal,
                 nr, rb == 1, chains, announced, removals, undelivered, departed,
                 heard, first, tagsDueAt, askDue == 1, lastTagsAt, lastAskAt, introsDue, everJoined == 1,
-                owed == 1, pending, promotedAt, retired, keyLinks, keyReqs, keyRosterAt,
+                owed == 1, pending, promotedAt, retired, keyLinks, keyReqs, keyRosterAt, ownSecret, secrets,
             )
         }
 

@@ -383,6 +383,9 @@ class GroupV2TagSpacingTest {
         val (a, b) = w.phones("A", "B")
         val gid = w.formGroup(a, listOf(b)); w.settleTags(gid)
         val key = GroupV2MetaKeys.stateKey(gid)
+        // A record from before contract revisions 7 and 8 (no renewal state, no wrap secret) is format 5.
+        b.vault.meta[key] = GroupV2Store.encodeState(b.st(gid).also { it.ownSecret = null })
+        b.kill()
         val cur = decodeBase64(b.vault.meta[key]!!)
         assertEquals(GroupV2Store.STATE_FMT, cur[4].toInt())
         assertEquals(5, GroupV2Store.STATE_FMT)

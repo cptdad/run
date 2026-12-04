@@ -60,7 +60,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• In groups made with version 2.0 or later, admins can renew the keys of members in their contacts, which limits what an earlier copy of such a member's phone can read. The admin's app also asks weekly. Members need this version.\n• Fixed an unread dot on groups with nothing new to read.\n• A group invitation arriving at the same moment as another no longer goes missing.\n• Rún can show a signed message from its makers, once per message.",
+      "en": "• Group keys get added protection once every member has updated and their keys are renewed.\n• \"Renew keys\" can now renew the admin's own key too, skips keys renewed recently, and says so when nobody needed asking.\n• Fixed a rare case where a new group message did not bring a notification.\n• Tor and other components are updated.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },
@@ -1298,7 +1298,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_keys_admin_note": {
-      "en": "Your own key as admin is not renewed by this. To renew it, hand the admin role to another member, who can then renew yours.",
+      "en": "Your own key is replaced once no invitation is open.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_keys_asked": {
@@ -1306,7 +1306,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_keys_explain": {
-      "en": "Renewing asks each member's app for a new key. A copy of a member's phone made before that can no longer read new messages in this group.",
+      "en": "Renewing asks each member's app for a new key and replaces your own. A copy of a phone made before that can no longer read new messages in this group.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_keys_failed": {
@@ -1315,6 +1315,10 @@
     },
     "group_keys_nobody": {
       "en": "No member can be asked: none of them is one of your contacts.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "group_keys_recent": {
+      "en": "Nobody was asked: the keys of the members that can be asked were renewed within the last day.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_keys_renew": {

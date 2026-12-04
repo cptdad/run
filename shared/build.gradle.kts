@@ -327,14 +327,14 @@ kotlin {
             // Tink (AEAD + the Android Keystore master key). PINNED EXACTLY and
             // COUPLED to the UnifiedPush connector pin in gradle/libs.versions.toml:
             // the connector's published runtime metadata requires the JVM artifact
-            // `com.google.crypto.tink:tink` at the SAME version (connector 3.3.5 →
-            // tink 1.23.0), which :androidApp excludes in favour of this one. See the
+            // `com.google.crypto.tink:tink` at the SAME version (connector 3.3.6 →
+            // tink 1.24.0), which :androidApp excludes in favour of this one. See the
             // long COUPLING comment on the connector dependency in
             // androidApp/build.gradle.kts before moving either version.
-            implementation("com.google.crypto.tink:tink-android:1.23.0")
+            implementation("com.google.crypto.tink:tink-android:1.24.0")
             // Argon2id (vault KDF_VERSION_3). Low-level BC generator only —
             // R8 strips the unused remainder in release.
-            implementation("org.bouncycastle:bcprov-jdk18on:1.86")
+            implementation("org.bouncycastle:bcprov-jdk18on:1.87")
             // Vault engine. KEEP IN LOCKSTEP with iOS swift-sqlcipher (project.pbxproj
             // `exactVersion`): the wrapper versions differ but BOTH must wrap the same
             // SQLCipher CORE — 1.13.0 wraps core 4.19.0, which is what this pin is.
@@ -346,12 +346,12 @@ kotlin {
             // Android relay transport (PlatformHttpClient.android.kt) — OkHttp over
             // the embedded Tor's SOCKS port. 5.x is a Kotlin-Multiplatform module, so
             // this coordinate is a metadata redirect: Gradle resolves the Android
-            // variant to `com.squareup.okhttp3:okhttp-android:5.5.0` (and the JVM one
+            // variant to `com.squareup.okhttp3:okhttp-android:5.5.1` (and the JVM one
             // to okhttp-jvm), which is why verification-metadata.xml now pins those
-            // artifacts rather than a single okhttp-5.5.0.jar.
+            // artifacts rather than a single okhttp-5.5.1.jar.
             //
-            // REMOTE-DNS INVARIANT (re-verified against the 5.5.0 sources before this
-            // bump): a `.onion` must never be resolved locally. OkHttp achieves this
+            // REMOTE-DNS INVARIANT (re-verified against the 5.5.0 sources before that
+            // bump; RouteSelector.class is byte-identical in 5.5.1): a `.onion` must never be resolved locally. OkHttp achieves this
             // structurally, not via a custom Dns — `RouteSelector.nextRoutes` still
             // short-circuits `Proxy.Type.SOCKS` to a single Route built from
             // `InetSocketAddress.createUnresolved(host, port)` and returns BEFORE the
@@ -368,13 +368,14 @@ kotlin {
             // note in androidApp/build.gradle.kts) this one only stashes the
             // application Context in PlatformRegistry — it opens no database and
             // leaves no at-rest artifact, so it is accepted.
-            implementation("com.squareup.okhttp3:okhttp:5.5.0")
+            implementation("com.squareup.okhttp3:okhttp:5.5.1")
             // Embedded Tor binary (libtor.so), Guardian Project. Replaces the
             // dead kmp-tor 1.x line (frozen at Tor 0.4.8.10). We only consume
             // the binary — TorManager runs it via ProcessBuilder — so no Tor
-            // Kotlin/Java API or control lib (jtorctl) is needed. Tor 0.4.9.13,
-            // matching the iOS side (tor.xcframework rebuilt to 0.4.9.13).
-            implementation("info.guardianproject:tor-android:0.4.9.14")
+            // Kotlin/Java API or control lib (jtorctl) is needed. The package
+            // follows Tor by days to weeks, so iOS (built from source) can be a release
+            // ahead: 0.4.9.17 here, 0.4.9.18 in tor.xcframework.
+            implementation("info.guardianproject:tor-android:0.4.9.17")
         }
     }
 }
@@ -429,9 +430,9 @@ android {
         ndkVersion = runNdkVersion
         if (!runNdkViaNdkDir) ndkPath = runNdkPath
     }
-    // 37.1 (minor release) required by tor-android 0.4.9.12+ (now 0.4.9.14) — keep in step with androidApp.
+    // 37.2 (minor release) required by tor-android 0.4.9.17 — keep in step with androidApp.
     compileSdk {
-        version = release(37) { minorApiLevel = 1 }
+        version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
@@ -443,11 +444,12 @@ android {
             cmake {
                 // Pure C (no STL). -O3 / visibility / link flags live in CMakeLists.txt.
                 arguments += listOf("-DANDROID_STL=none")
-                // The same four ABIs the shipped native deps carry (tor-android and
-                // sqlcipher-android both ship arm64-v8a, armeabi-v7a, x86, x86_64): a
-                // device whose ABI dir lacks librunargon2.so would silently take the
-                // slow BouncyCastle fallback.
-                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+                // The same three ABIs the app ships (tor-android carries arm64-v8a,
+                // armeabi-v7a and x86_64 from 0.4.9.17 on; 32-bit x86 is not supported,
+                // see the ndk abiFilters in androidApp/build.gradle.kts): a device whose
+                // ABI dir lacks librunargon2.so would silently take the slow
+                // BouncyCastle fallback.
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
             }
         }
     }

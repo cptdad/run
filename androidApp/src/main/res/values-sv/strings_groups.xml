@@ -38,12 +38,13 @@
     <string name="group_info_admin_badge">Admin</string>
     <string name="group_info_invited">Inbjuden, har inte gått med än</string>
     <string name="group_keys_title">Nycklar</string>
-    <string name="group_keys_explain">Att byta nycklar ber varje medlems app om en ny nyckel. En kopia av en medlems telefon som gjorts innan dess kan sedan inte längre läsa nya meddelanden i den här gruppen.</string>
+    <string name="group_keys_explain">Att byta nycklar ber varje medlems app om en ny nyckel och byter din egen. En kopia av en telefon som gjorts innan dess kan sedan inte längre läsa nya meddelanden i den här gruppen.</string>
     <string name="group_keys_renew">Byt nycklar</string>
     <string name="group_keys_asked">Förfrågan skickad. En medlems nyckel byts nästa gång medlemmens app är öppen.</string>
+    <string name="group_keys_recent">Ingen tillfrågades: nycklarna för de medlemmar som går att tillfråga byttes för mindre än ett dygn sedan.</string>
     <string name="group_keys_nobody">Ingen medlem kan tillfrågas: ingen av dem är en av dina kontakter.</string>
     <string name="group_keys_failed">Det gick inte att fråga just nu. Försök igen.</string>
-    <string name="group_keys_admin_note">Din egen nyckel som admin byts inte av detta. Vill du byta den, lämna över adminrollen till en annan medlem, som sedan kan byta din.</string>
+    <string name="group_keys_admin_note">Din egen nyckel byts när ingen inbjudan är öppen.</string>
     <string name="group_key_renewed">Nyckel bytt %1$s</string>
     <string name="group_key_waiting">Väntar på den här medlemmens app</string>
     <string name="group_key_cannot">Kan inte tillfrågas: inte en av dina kontakter</string>

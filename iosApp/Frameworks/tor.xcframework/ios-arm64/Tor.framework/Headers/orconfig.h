@@ -7,12 +7,12 @@
 /* All assert failures are fatal */
 /* #undef ALL_BUGS_ARE_FATAL */
 
-/* # for 0.4.9.14 Approximate date when this software was released. (Updated
+/* # for 0.4.9.18 Approximate date when this software was released. (Updated
    when the version changes.) */
-#define APPROX_RELEASE_DATE "2026-10-07"
+#define APPROX_RELEASE_DATE "2026-12-02"
 
 /* tor's build directory */
-#define BUILDDIR "/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.mfz559lxlo/tor"
+#define BUILDDIR "/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.oamhmNMimv/tor"
 
 /* Compiler name */
 #define COMPILER /**/
@@ -24,10 +24,10 @@
 #define COMPILER_VERSION "21.0.0"
 
 /* tor's configuration directory */
-#define CONFDIR "/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.mfz559lxlo/iphoneos/libtor-arm64/etc/tor"
+#define CONFDIR "/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.oamhmNMimv/iphoneos/libtor-arm64/etc/tor"
 
 /* Flags passed to configure */
-#define CONFIG_FLAGS "--enable-silent-rules --enable-pic --disable-module-relay --disable-module-dirauth --disable-tool-name-check --disable-unittests --enable-static-openssl --enable-static-libevent --disable-asciidoc --disable-system-torrc --disable-linker-hardening --disable-dependency-tracking --disable-manpage --disable-html-manual --disable-gcc-warnings-advisory --enable-lzma=yes --disable-zstd --with-libevent-dir=/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.mfz559lxlo/iphoneos/libevent-arm64 --with-openssl-dir=/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.mfz559lxlo/iphoneos/libssl-arm64 --prefix=/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.mfz559lxlo/iphoneos/libtor-arm64 CC=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -arch arm64 -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.0.sdk CPP=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -E -arch arm64 -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.0.sdk CPPFLAGS=-fembed-bitcode -Isrc/core -I/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.mfz559lxlo/iphoneos/libssl-arm64/include -I/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.mfz559lxlo/iphoneos/libevent-arm64/include -miphoneos-version-min=15.0 LDFLAGS=-lz -fembed-bitcode LZMA_CFLAGS=-I/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.mfz559lxlo/iphoneos/liblzma-arm64/include LZMA_LIBS=/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.mfz559lxlo/iphoneos/liblzma-arm64/lib/liblzma.a cross_compiling=yes ac_cv_func__NSGetEnviron=no ac_cv_func_clock_gettime=no ac_cv_func_getentropy=no ac_cv_func_pipe2=no"
+#define CONFIG_FLAGS "--enable-silent-rules --enable-pic --disable-module-relay --disable-module-dirauth --disable-tool-name-check --disable-unittests --enable-static-openssl --enable-static-libevent --disable-asciidoc --disable-system-torrc --disable-linker-hardening --disable-dependency-tracking --disable-manpage --disable-html-manual --disable-gcc-warnings-advisory --enable-lzma=yes --disable-zstd --with-libevent-dir=/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.oamhmNMimv/iphoneos/libevent-arm64 --with-openssl-dir=/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.oamhmNMimv/iphoneos/libssl-arm64 --prefix=/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.oamhmNMimv/iphoneos/libtor-arm64 CC=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -arch arm64 -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.2.sdk CPP=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -E -arch arm64 -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.2.sdk CPPFLAGS=-fembed-bitcode -Isrc/core -I/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.oamhmNMimv/iphoneos/libssl-arm64/include -I/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.oamhmNMimv/iphoneos/libevent-arm64/include -miphoneos-version-min=15.0 LDFLAGS=-lz -fembed-bitcode LZMA_CFLAGS=-I/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.oamhmNMimv/iphoneos/liblzma-arm64/include LZMA_LIBS=/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.oamhmNMimv/iphoneos/liblzma-arm64/lib/liblzma.a cross_compiling=yes ac_cv_func__NSGetEnviron=no ac_cv_func_clock_gettime=no ac_cv_func_getentropy=no ac_cv_func_pipe2=no"
 
 /* Enable smartlist debugging */
 /* #undef DEBUG_SMARTLIST */
@@ -698,7 +698,7 @@
 #define PACKAGE_NAME "tor"
 
 /* Define to the full name and version of this package. */
-#define PACKAGE_STRING "tor 0.4.9.14"
+#define PACKAGE_STRING "tor 0.4.9.18"
 
 /* Define to the one symbol short name of this package. */
 #define PACKAGE_TARNAME "tor"
@@ -707,7 +707,7 @@
 #define PACKAGE_URL ""
 
 /* Define to the version of this package. */
-#define PACKAGE_VERSION "0.4.9.14"
+#define PACKAGE_VERSION "0.4.9.18"
 
 /* How to access the PC from a struct ucontext */
 /* #undef PC_FROM_UCONTEXT */
@@ -755,7 +755,7 @@
 #define SIZEOF___INT64 0
 
 /* tor's sourcedir directory */
-#define SRCDIR "/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.mfz559lxlo/tor"
+#define SRCDIR "/var/folders/31/c0fc_0gs54d8vqsf129h7qm40000gn/T/tmp.oamhmNMimv/tor"
 
 /* Set to 1 if we can compile a simple stdatomic example. */
 #define STDATOMIC_WORKS 1
@@ -887,7 +887,7 @@
 #define USING_TWOS_COMPLEMENT 1
 
 /* Version number of package */
-#define VERSION "0.4.9.14"
+#define VERSION "0.4.9.18"
 
 /* Define WORDS_BIGENDIAN to 1 if your processor stores words with the most
    significant byte first (like Motorola and SPARC, unlike Intel). */

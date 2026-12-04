@@ -1253,6 +1253,7 @@ struct GroupInfoView: View {
             let r = await appState.renewRelayGroupKeys(groupId: groupId)
             switch r {
             case .some(.ok), .some(.pending): renewResult = L10n.groupKeysAsked
+            case .some(.already): renewResult = L10n.groupKeysRecent
             case .some(.notFound): renewResult = L10n.groupKeysNobody
             default: renewResult = L10n.groupKeysFailed
             }

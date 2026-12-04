@@ -1,0 +1,4 @@
+• Ryhmäavaimet saavat lisäsuojaa, kun kaikki jäsenet ovat päivittäneet ja heidän avaimensa on vaihdettu.
+• ”Vaihda avaimet” voi nyt vaihtaa myös ylläpitäjän oman avaimen, ohittaa äskettäin vaihdetut avaimet ja kertoo, kun keneltäkään ei tarvinnut pyytää.
+• Korjattu harvinainen tilanne, jossa uusi ryhmäviesti ei tuonut ilmoitusta.
+• Tor ja muut osat on päivitetty.

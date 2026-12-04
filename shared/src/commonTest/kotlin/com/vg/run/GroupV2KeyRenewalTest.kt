@@ -103,18 +103,24 @@ class GroupV2KeyRenewalTest {
     // ------------------------------------------------------------------ store
 
     @Test
-    fun store_writesFormatSix_onlyWhileARenewalFieldIsInUse_andFormatsFourFiveSixRead() {
+    fun store_writesTheLowestFormatThatHoldsTheFieldsInUse_andFormatsFourToSevenRead() {
         if (!gv2Up()) return
         val t = trio()
         val key = GroupV2MetaKeys.stateKey(t.gid)
-        assertEquals(5, decodeBase64(t.b.vault.meta[key]!!)[4].toInt(), "nothing renewed yet: still format 5")
+        assertEquals(7, decodeBase64(t.b.vault.meta[key]!!)[4].toInt(), "a member key with its wrap secret (revision 8): format 7")
         assertEquals(GroupV2OpResult.OK, t.ask())
         val raw = t.b.vault.meta[key]!!
-        assertEquals(6, decodeBase64(raw)[4].toInt(), "a pending key: format 6")
+        assertEquals(7, decodeBase64(raw)[4].toInt())
         val s = GroupV2Store.decodeState(t.gid, raw)!!
         assertNotNull(s.pending)
+        assertNotNull(s.pending!!.secret, "the pending key has its own wrap secret")
         assertTrue(s.pending!!.announcedAt > 0, "the relay took the announcement")
-        assertEquals(raw, GroupV2Store.encodeState(s), "format 6 round-trips byte for byte")
+        assertEquals(raw, GroupV2Store.encodeState(s), "format 7 round-trips byte for byte")
+        // Without a wrap secret in use the record is format 6, and reads back the same.
+        s.ownSecret = null; s.pending!!.secret = null
+        val six = GroupV2Store.encodeState(s)
+        assertEquals(6, decodeBase64(six)[4].toInt(), "a pending key and nothing of revision 8: format 6")
+        assertEquals(six, GroupV2Store.encodeState(GroupV2Store.decodeState(t.gid, six)!!))
         val adminRaw = t.a.vault.meta[key]!!
         val ad = GroupV2Store.decodeState(t.gid, adminRaw)!!
         assertEquals(2, ad.keyReqs.size)
@@ -124,7 +130,7 @@ class GroupV2KeyRenewalTest {
         s.pending = null
         assertEquals(5, decodeBase64(GroupV2Store.encodeState(s))[4].toInt())
         // A truncated format-6 tail does not decode (left untouched as corrupt, never misread).
-        val bytes = decodeBase64(raw)
+        val bytes = decodeBase64(six)
         val cut = bytes.copyOfRange(0, bytes.size - 4 - s.chains.size - 3) + bytes.copyOfRange(bytes.size - 4 - s.chains.size, bytes.size)
         assertNull(GroupV2Store.decodeState(t.gid, encodeBase64(cut)))
     }
@@ -149,7 +155,7 @@ class GroupV2KeyRenewalTest {
         assertTrue(b.rec(gid).tagsOwed, "the new key's tags are owed, spaced")
         assertEquals(GroupV2KeyRenewalState.RENEWED, t.statusOf(b).state)
         assertEquals(GroupV2KeyRenewalState.RENEWED, t.statusOf(c).state)
-        assertTrue(a.mgr.keyRenewalStatus(gid)!!.adminKeyNotCovered)
+        assertFalse(a.mgr.keyRenewalStatus(gid)!!.adminKeyNotCovered, "no invite is open: the admin's own key can be renewed")
         assertNull(b.mgr.keyRenewalStatus(gid), "a member sees nothing of it")
         // The admin's roster carries the new keys.
         assertTrue(a.rec(gid).members.any { it.pub.contentEquals(b.key(gid)) })
@@ -699,7 +705,7 @@ class GroupV2KeyRenewalTest {
         val bNew = b.memberId(gid, "B")
         assertTrue(bNew != bOld, "B's member key was renewed")
         val st = a.gm.relayGroupKeyRenewal(gid)!!
-        assertTrue(st.adminKeyNotCovered)
+        assertFalse(st.adminKeyNotCovered)
         assertTrue(st.members.all { it.state == GroupV2KeyRenewalState.RENEWED }, "${st.members.map { it.state }}")
         assertEquals(setOf("A", "B", "C"), c.names(gid))
         assertEquals(2, b.gm.sendGroupMessage(gid, "new key").delivered)

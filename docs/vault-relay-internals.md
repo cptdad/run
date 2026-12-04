@@ -3125,9 +3125,9 @@ unchanged. Code: `GroupV2Manager` (`renewMemberKeys`, `keyRenewalStatus`, `onRen
   announced someone else's key and was then removed must not hand its name to whoever is seated there next.
 - **What a security claim may say.** Renewal shuts out a vault copy taken BEFORE the request, from the key
   roster on, and bounds what recorded traffic plus that member's phone opens to the time since its last
-  renewal (plus the 48 h a retired key is kept). It does NOT cover: the ADMIN's own key (a copy of the
-  admin's phone can derive every member's wrap key, new keys included, and reads everything the admin
-  writes; the remedy today is to hand the admin role over and let the new admin renew the old one's key); a
+  renewal (plus the 48 h a retired key is kept). The ADMIN's own key was not covered by this revision (a
+  copy of the admin's phone derives every member's wrap key, new keys included); since the next section it
+  is renewed too. It does NOT cover: a
   copy taken after the member answered; the member capability and the delivery inbox's read capability,
   which stay with a copy (it can make the member leave, post blobs every phone drops, and lease and
   acknowledge the phone's queued blobs, which is lost delivery, not reading). A copy that answers the
@@ -3139,6 +3139,53 @@ unchanged. Code: `GroupV2Manager` (`renewMemberKeys`, `keyRenewalStatus`, `onRen
   sweep commits at most one key roster per hour and 8 per 48 h, so a phone that was away does not meet more
   than the 32 kept versions. Times found ahead of the clock (a request, a promotion) are brought back to now,
   so a clock that was once wrong cannot block a member's renewal for good.
+
+### Relay groups: wrap secrets and the admin's own key (wire contract section 9, 2026-12-04)
+
+Code: `GroupV2Crypto.secretWrapKey` / `sealRoster(secretOf)` / `acceptRoster(ownSecret)`, `GroupV2Manager`
+(`commitRoster`, `installOwnRoster`, `acceptStep`, `OwnKeySwap`, `ownKeyDue`, `prepareOwnKeyLocked`, `keepSecret`),
+`GroupV2Store` format 7. Tests: `GroupV2WrapSecretTest`, `GroupV2LookFloorTest`.
+
+- **The hole it closes.** A roster header names the author's public key in clear, and before this revision the
+  author's OWN wrap was sealed under the pair key of that key with itself. One private key computed from one
+  public key (a broken X25519) therefore opened the content key, the group secret, every chain and every
+  recorded message. `GroupV2WrapSecretTest.aRecordedRoster_staysClosedWhenTheCurveIsBroken…` keeps the old
+  layout as a must-OPEN control.
+- **The wrap secret.** 32 random bytes per member key, made with the key, sent to the admin in the same
+  ratchet-sealed pairwise message as the key (`"ps"` in `g2join` and `g2key`); the admin's own never leaves
+  its phone. Wrap key = `HKDF(secret ‖ Kwrap, salt = groupId, "run-grp2-wrap2")`. The roster and message
+  formats are unchanged, and a member key without a secret at the author gets the plain wrap as before.
+- **Try the secret, then the plain key, and FORGET on plain.** A phone that holds a secret tries the mixed
+  key first and the plain one second. If the plain one opened the roster, the author holds no secret for this
+  key (an app before revision 8, or an admin that took over by a hand-off), and the phone erases its own in
+  the same commit. That is what keeps the two sides agreeing without a capability flag. Do not "harden" this
+  into refuse-on-plain: the first roster of a new admin would then lock every member out.
+- **A new admin holds nobody's secret.** The outgoing admin erases the members' secrets with the hand-off
+  roster's install; the incoming one erases its own and its pending key's (both were sent to the admin before
+  it) and makes fresh ones at its first roster. Until its next key renewal every member has a plain wrap.
+- **The admin's own key** is replaced by a roster the NEW key seals, with a hand-off record to the admin's
+  own slot made by the OLD key. Released phones accept it unchanged (the trust walk follows any record from
+  the pinned key); phones with this revision also take the record as the succession itself (name and contact
+  link carried without the kind 6, no "is now the admin"). It is written ahead like every roster: the pending
+  key and the sealed roster in one commit, the swap in one commit with the install
+  (`GroupV2PendingRoster.PURPOSE_OWN_KEY`; whichever path installs it drops the written-ahead copy with the
+  swap, and a reader drops such a roster that has no pending key instead of refusing the record). Not while an
+  invite is open, and no invite while the own-key roster is on its way: the invitee pinned the key the invite
+  named, and no hand-off tag exists for a phone that was not a member. Once the pending key exists the
+  renewal is carried through at every refresh; a copy of the phone shuts out only if it was made BEFORE the
+  pending key.
+- **The proof of a key answer is checked against the retired own keys too**: a member answers against the
+  admin key it has pinned, which may be the one the admin has just replaced.
+- **What a security claim may say.** With every wrap of a roster under a secret, a recording of the relay
+  does not open that version from the curve alone. It is exactly as strong as the pairwise channels the
+  secrets travelled in: an in-person pairing derives its first ratchet key from values that never crossed
+  the network; an introduction-made pairing rests on X25519 between keys the introducer carried, so the
+  introducer with the same break could open it. ONE plain wrap opens the version (a member on an older app,
+  a member that cannot be asked, everyone after a hand-off until renewed). Authentication (message tags,
+  hand-off tags, the answer's proof) and Tor are unchanged. Never write "quantum-safe" or "post-quantum"
+  about the app: no post-quantum algorithm is in it, and nobody outside has reviewed this.
+- **Not done:** the admin capability is not rotated with the own key (a copy of the admin's phone can still
+  disturb or end the group at the relay; it reads nothing of the new version).
 
 ### The info window: one SIGNED notice from the relay, shown once (2026-12-03)
 

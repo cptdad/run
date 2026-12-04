@@ -60,9 +60,9 @@ val runVersionCode: Int = versionProperties.getProperty("versionCode").trim().to
 android {
     namespace = "com.vg.run"
     compileSdk {
-        // 37.1 (minor release) required by info.guardianproject:tor-android 0.4.9.12+
-        // (the Tor binary); 37.0 was required by 0.4.9.11.
-        version = release(37) { minorApiLevel = 1 }
+        // 37.2 (minor release) required by info.guardianproject:tor-android 0.4.9.17
+        // (the Tor binary); 37.1 was required by 0.4.9.12 to 0.4.9.14.
+        version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
@@ -76,6 +76,16 @@ android {
         versionName = runVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // 32-bit x86 is not supported (owner decision 2026-12-04): tor-android ships no
+        // x86 libtor.so from 0.4.9.17 on. Without this filter the APK would still carry
+        // the x86 libraries of the other native dependencies, so it would install on an
+        // x86-only device and then never connect. With it, such a device is refused at
+        // install and the stores do not offer the app to it. Keep in step with the
+        // Argon2 abiFilters in shared/build.gradle.kts.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
     }
 
     // Two distribution flavours (reintroduced 2026-11-08 for F-Droid; supersedes the
@@ -181,11 +191,11 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    implementation("androidx.navigation:navigation-compose:2.10.1")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
+    implementation("androidx.navigation:navigation-compose:2.10.2")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     // Otherwise arrives only transitively via activity-compose (pinned at 2.9.4), skewing
     // behind the other lifecycle artifacts above; LocalLifecycleOwner lives here.
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
 
     // The Tier-1 WorkManager background poll (a periodic worker that peeked
     // every inbox on a timer) was REMOVED — notifications are FCM-only now,
@@ -233,7 +243,7 @@ dependencies {
     // ⇒ no FCM) — VendorPush.isAvailable is the first branch everywhere
     // (the connector's own Play-Services probe is a
     // PackageManager.getPackageInfo("com.google.android.gms") STRING lookup,
-    // not a linked class — verified by disassembling connector-3.3.5.aar).
+    // not a linked class — verified by disassembling connector-3.3.5.aar, and again 3.3.6).
     //
     // The `tink` exclusion is load-bearing, not hygiene. The connector's
     // published runtime metadata requires `com.google.crypto.tink:tink` (the
@@ -242,19 +252,20 @@ dependencies {
     // ALREADY ships `com.google.crypto.tink:tink-android`, so the two are pinned
     // to the SAME version and the JVM one is excluded.
     //
-    // RE-VERIFIED for the 3.3.3 → 3.3.5 / Tink 1.21.0 → 1.23.0 pair (2026-09-16),
+    // RE-VERIFIED for the 3.3.5 → 3.3.6 / Tink 1.23.0 → 1.24.0 pair (2026-12-04),
     // because the coupling is the reason Tink carries an exact pin at all:
-    //  - connector 3.3.5's POM requires `com.google.crypto.tink:tink:1.23.0`
-    //    exactly, so 1.23.0 is the version the connector needs — the coupling
+    //  - connector 3.3.6's POM requires `com.google.crypto.tink:tink:1.24.0`
+    //    exactly, so 1.24.0 is the version the connector needs — the coupling
     //    permits this bump, it does not forbid it.
-    //  - at the identical 1.23.0 the two artifacts overlap on 1312 of `tink`'s
-    //    1321 classes (tink-android ships 1878). The 9 that differ are six JWT
-    //    proto inner classes plus `util.KeysDownloader` — none of them on the
-    //    WebPush path.
-    //  - disassembling connector-3.3.5.aar's classes.jar shows it references
+    //  - at the identical 1.24.0 the two artifacts overlap on 1421 of `tink`'s
+    //    1431 classes (tink-android ships 1993). The 10 that differ are seven
+    //    proto inner classes (five JWT `CustomKid$1`, `Keyset$Key$1`,
+    //    `KeysetInfo$KeyInfo$1`) plus the three `util.KeysDownloader` classes —
+    //    none of them on the WebPush path.
+    //  - disassembling connector-3.3.6.aar's classes.jar shows it references
     //    exactly five Tink classes — subtle.Bytes / EllipticCurves (+ its
     //    CurveType, PointFormatType) / EngineFactory / Hkdf / Random — and all
-    //    five are present in tink-android 1.23.0. (The
+    //    five are present in tink-android 1.24.0. (The
     //    `apps.fixed_webpush.WebPush*` classes are bundled INSIDE the connector
     //    AAR itself, not pulled from either Tink artifact.)
     // Keeping both would duplicate the whole of Tink in the dex and additionally
@@ -279,9 +290,9 @@ dependencies {
     implementation("com.google.zxing:core:3.5.4")
     // CameraX: native libimage_processing_util_jni.so must be 16 KB-page aligned (>=1.4 is the floor)
     // 1.3.x shipped a 4 KB-aligned .so that fails the Android 15+ 16 KB check.
-    implementation("androidx.camera:camera-camera2:1.6.2")
-    implementation("androidx.camera:camera-lifecycle:1.6.2")
-    implementation("androidx.camera:camera-view:1.6.2")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
 
     // CameraX transitively drags in older androidx.appcompat/fragment; fragment 1.1.0 was
     // flagged as an unsafe version. Pin both transitives up to current, mutually-compatible
@@ -296,7 +307,7 @@ dependencies {
     }
 
     // Testing
-    androidTestImplementation("com.squareup.okhttp3:mockwebserver:5.5.0")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
     // compileOnly: VaultSchemaParityTest opens the vault DB files
     // raw to compare sqlite_master. The class is provided at runtime by the app
     // process (:shared bundles it), so it must NOT be packaged into the test APK

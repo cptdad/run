@@ -6,3 +6,7 @@ package com.vg.run
 // text overstates there — but debug builds are never shipped.
 internal actual val screenPrivacyBody: String
     get() = platformString("about_screen_privacy_body_android")
+
+// Keep in sync with info.guardianproject:tor-android in shared/build.gradle.kts
+// (asserted by scripts/security-deps-report.sh).
+internal actual val bundledTorVersion: String = "0.4.9.17"

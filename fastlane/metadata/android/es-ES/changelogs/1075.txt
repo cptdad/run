@@ -1,0 +1,4 @@
+• Las claves de grupo obtienen una protección adicional cuando todos los miembros han actualizado y sus claves están renovadas.
+• «Renovar claves» ahora también puede renovar la clave del propio administrador, omite las claves renovadas hace poco, y lo indica cuando no hacía falta pedírselo a nadie.
+• Corregido un caso poco frecuente en el que un nuevo mensaje de grupo no traía notificación.
+• Tor y otros componentes están actualizados.

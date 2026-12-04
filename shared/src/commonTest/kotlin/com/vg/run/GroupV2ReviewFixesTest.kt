@@ -225,6 +225,7 @@ class GroupV2ReviewFixesTest {
         // is treated like any record that does not decode: never "no group", never written over.
         for (fmt in 1..3) {
             val bytes = decodeBase64(a.vault.meta[key]!!)
+            val current = bytes[4]
             bytes[4] = fmt.toByte()
             val old = encodeBase64(bytes)
             a.vault.meta[key] = old
@@ -235,7 +236,7 @@ class GroupV2ReviewFixesTest {
             a.mgr.sweepAll(); a.mgr.resumePending(); a.mgr.unlock()
             assertEquals(old, a.vault.meta[key], "format $fmt record left untouched")
             // Put the current record back for the next round.
-            bytes[4] = GroupV2Store.STATE_FMT.toByte()
+            bytes[4] = current
             a.vault.meta[key] = encodeBase64(bytes)
             a.kill()
         }

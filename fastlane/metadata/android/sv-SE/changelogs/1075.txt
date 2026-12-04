@@ -1,0 +1,4 @@
+• Gruppnycklar får ett utökat skydd när alla medlemmar har uppdaterat och deras nycklar har bytts.
+• ”Byt nycklar” kan nu även byta admins egen nyckel, hoppar över nycklar som nyligen bytts, och säger till när ingen behövde tillfrågas.
+• En sällsynt situation där ett nytt gruppmeddelande inte gav någon notis är åtgärdad.
+• Tor och andra komponenter är uppdaterade.

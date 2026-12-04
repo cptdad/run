@@ -1,0 +1,4 @@
+• Les clés de groupe bénéficient d’une protection supplémentaire lorsque tous les membres ont mis à jour et que leurs clés sont renouvelées.
+• « Renouveler les clés » peut désormais aussi renouveler la clé de l’admin, ignore les clés renouvelées récemment, et le signale quand personne n’avait besoin d’être sollicité.
+• Correction d’un cas rare où un nouveau message de groupe n’apportait pas de notification.
+• Tor et d’autres composants sont mis à jour.

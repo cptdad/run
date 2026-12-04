@@ -21,8 +21,8 @@ You cannot get:
 ## 2. Prerequisites
 
 - JDK 17 (Gradle never downloads toolchains; install one). Gradle 9.7.1 via `./gradlew`;
-  AGP 9.4.0, Kotlin 2.4.20 (pinned in `gradle/libs.versions.toml`).
-- Android SDK platform 37.1 (`compileSdk`; minSdk 30). Set `sdk.dir` in `local.properties`
+  AGP 9.4.0, Kotlin 2.4.21 (pinned in `gradle/libs.versions.toml`).
+- Android SDK platform 37.2 (`compileSdk`; minSdk 30). Set `sdk.dir` in `local.properties`
   or `ANDROID_HOME`.
 - Android NDK 30.0.16248370, CMake 4.4.5, Ninja (native Argon2 build, below).
 - iOS only: current Xcode (deployment target iOS 16.0).

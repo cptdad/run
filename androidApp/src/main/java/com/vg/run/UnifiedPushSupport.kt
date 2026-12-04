@@ -155,16 +155,21 @@ object UnifiedPushSupport {
      * answers `FailedReason.VAPID_REQUIRED`, which the toggle surfaces as its
      * own specific error.
      *
-     * [resetConnectorBindState] runs FIRST, unconditionally — see its kdoc.
-     * Without it, a `connected` flag left stuck `true` by an earlier bind
-     * cycle in this process makes the distributor's answer to THIS register()
-     * call short-circuit straight to a stale `mService` reference instead of
-     * a fresh bind, and [RunPushService.onNewEndpoint] never runs at all
-     * (regression, hardware, 2026-08-14: ntfy answered in ~8ms and the
-     * endpoint was still never persisted).
+     * NO bind-state reset before the call (removed 2026-12-04 with connector
+     * 3.3.6). Connector 3.3.5 never cleared its private `connected`/`binding`
+     * flags when its own five-second timer unbound the service, so the app
+     * forced them back by reflection before every registration (hardware
+     * regression 2026-08-14: the distributor answered and the endpoint was
+     * never persisted). 3.3.6 clears `connected`, `binding` and `mService`
+     * itself, under its lock, in that timer's task (read from the bytecode:
+     * `InternalPushServiceConnection$scheduleUnbind$$inlined$schedule$1.run`).
+     * Keeping the forced reset would now do harm: with the service still
+     * bound, the next event would be queued for an `onServiceConnected`
+     * that Android does not deliver again for a connection it already holds.
+     * The UnifiedPush device suite (enable, opt out, enable again) is the
+     * check that an endpoint arrives across registrations.
      */
     fun register(context: Context) {
-        resetConnectorBindState()
         try {
             UnifiedPush.register(context)
         } catch (e: Exception) {
@@ -173,67 +178,6 @@ object UnifiedPushSupport {
             LogBuffer.append("W", "UnifiedPush", "register failed: ${e::class.simpleName}")
             UnifiedPushEndpointSignal.emit(PushEndpointEvent.Failed("INTERNAL_ERROR"))
         }
-    }
-
-    /**
-     * Forces the connector's OWN `InternalPushServiceConnection` bind-state
-     * (`connected`/`binding`) back to "not connected" — the private state
-     * machine that decides whether a distributor's answer to [register] is
-     * delivered through a fresh `bindService()` → `onServiceConnected()` →
-     * `handlePendingEvents()` cycle, or short-circuited straight to a cached
-     * `mService` reference.
-     *
-     * WHY THIS EXISTS (regression, hardware, 2026-08-14 — ntfy 1.25.2
-     * F-Droid, a Pixel with GMS off and no Orbot). Disassembling
-     * connector-3.3.5 shows `InternalPushServiceConnection.bind` scheduling
-     * an UNCONDITIONAL 5-second `Timer` whose task calls
-     * `context.unbindService(connection)` no matter what
-     * (`InternalPushServiceConnection$bind$$inlined$schedule$1.run`). A
-     * client-initiated `unbindService()` on an IN-PROCESS binding does NOT
-     * invoke `onServiceConnected`/`onServiceDisconnected` — that callback
-     * pair is for the framework tearing the *service's* process down, not a
-     * deliberate unbind by the client that made it — so the `connected`/
-     * `binding` static flags this object gates `sendEvent` on are NEVER reset
-     * once that timer has fired once in this process.
-     *
-     * The observed effect matches exactly: `NEW_ENDPOINT` delivered by the
-     * distributor in ~8ms, "Binding to PushService" → "Service is connected"
-     * → (+5s) "Unbinding" in logcat, and the endpoint still never reaches
-     * [RunPushService.onNewEndpoint] — because that delivery, or the ONE
-     * after it, took the "`connected == true`" fast path in `sendEvent`
-     * straight into a stale/torn-down `mService`, and a subsequent register()
-     * attempt then never calls `bind()` (never logs "Binding to PushService")
-     * at all, since `binding` reads stuck `true` too.
-     *
-     * THE FIX: force both flags back to `false` immediately before every
-     * [register] call, so the event that call is about to provoke is
-     * GUARANTEED a fresh bind/connect/handle cycle. Unconditional and safe
-     * even when a bind is genuinely still live: `bindService()` on an
-     * already-bound-in-process target is idempotent from the caller's side
-     * (it just re-delivers `onServiceConnected`), which is the same
-     * concurrent-event coalescing this class already performs internally via
-     * `binding`.
-     *
-     * REFLECTION, same reasoning and same disclaimers as
-     * [closeConnectorDbHandle]: the library exposes no reset for this state.
-     * Field names verified against connector-3.3.5's bytecode
-     * (`org.unifiedpush.android.connector.internal.InternalPushServiceConnection`,
-     * private static `connected` / `binding`). Best-effort and silent on any
-     * failure — a connector upgrade that renames either field degrades back
-     * to the pre-fix (rare, timing-dependent) drop instead of crashing the
-     * toggle.
-     */
-    private fun resetConnectorBindState() {
-        try {
-            val cls = Class.forName(
-                "org.unifiedpush.android.connector.internal.InternalPushServiceConnection"
-            )
-            for (name in listOf("connected", "binding")) {
-                val field = cls.getDeclaredField(name)
-                field.isAccessible = true
-                field.setBoolean(null, false)
-            }
-        } catch (_: Throwable) { /* best-effort — see kdoc */ }
     }
 
     /**

@@ -34,6 +34,13 @@ enum class AboutPageKind { TEXT, RUNESTONE_TOR, RUNESTONE_RELAY, FORCEFIELD }
 // / _ios in strings_shared.xml), so it stays reactive to a language change.
 internal expect val screenPrivacyBody: String
 
+/**
+ * The Tor release bundled on this platform. scripts/security-deps-report.sh asserts each actual
+ * against its pin: tor-android in shared/build.gradle.kts, TOR_VERSION in
+ * iosApp/scripts/build-tor-xcframework.sh.
+ */
+internal expect val bundledTorVersion: String
+
 data class AboutPage(
     val kind: AboutPageKind,
     val glyph: String,   // emoji for TEXT pages; "" for the runestone / forcefield pages
@@ -75,15 +82,12 @@ object AboutContent {
     )
 
     /**
-     * The Tor version both platforms bundle — iOS via iCepa Tor.framework,
-     * Android via info.guardianproject:tor-android (see
-     * iosApp/SwiftTor-VERIFICATION.md). Shown in the About box; keep in sync
-     * when Tor is bumped.
+     * The Tor version THIS platform bundles ([bundledTorVersion]) — iOS builds Tor from
+     * source through the iCepa recipe (iosApp/SwiftTor-VERIFICATION.md), Android takes
+     * info.guardianproject:tor-android, and the two can be one release apart (the source
+     * build can take a Tor release the day it is tagged). Shown in the About box.
      */
-    // Keep in sync with the bundled Tor: tor-android in shared/build.gradle.kts and
-    // TOR_VERSION in iosApp/scripts/build-tor-xcframework.sh. security-deps-report.sh
-    // asserts this matches the Android pin.
-    val torVersion: String = "0.4.9.14"
+    val torVersion: String get() = bundledTorVersion
 
     /**
      * Key open-source components Rún is built on, shown (with licenses) in the

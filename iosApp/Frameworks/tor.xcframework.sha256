@@ -9,8 +9,8 @@
 # recorded binary hash still matching. The per-slice Info.plists carry the
 # framework identity (name, minimum OS, platform). The verifier additionally
 # ENUMERATES the tree, so a file listed in no record at all is a failure.
-98a1bde7643bb0bd10a1409c34946598621aee0e2486a45ea31834e46283273d  ios-arm64/Tor.framework/Tor
-f070e39f387acdbb846558306d428b339173ac0dd255938a2e3550931818c8db  ios-arm64_x86_64-simulator/Tor.framework/Tor
+5bd1745eaa0450ed82ef6e9e0c2d14d3f57b909a5829199e8bfb443f9277c3d8  ios-arm64/Tor.framework/Tor
+dd5dd0ed406b364f8511af0a4b255d08174199a927fd88c1e813336eb477f793  ios-arm64_x86_64-simulator/Tor.framework/Tor
 efa06b8b8a5ebecaf9754512418beea6bcb8988aed7fec7fadaa65d91950f1fc  Info.plist
 0ac40d9bab97dd9be1c57a50b60b04a4baef2869170a475010f7a1d26750f316  ios-arm64/Tor.framework/Info.plist
 0ac40d9bab97dd9be1c57a50b60b04a4baef2869170a475010f7a1d26750f316  ios-arm64_x86_64-simulator/Tor.framework/Info.plist

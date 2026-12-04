@@ -6,3 +6,7 @@ package com.vg.run
 // screenshot and warns (ScreenshotProtection).
 internal actual val screenPrivacyBody: String
     get() = platformString("about_screen_privacy_body_ios")
+
+// Keep in sync with TOR_VERSION in iosApp/scripts/build-tor-xcframework.sh
+// (asserted by scripts/security-deps-report.sh).
+internal actual val bundledTorVersion: String = "0.4.9.18"

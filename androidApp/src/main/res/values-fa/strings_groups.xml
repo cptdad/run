@@ -37,12 +37,13 @@
     <string name="group_info_admin_badge">مدیر</string>
     <string name="group_info_invited">دعوت شده، هنوز نپیوسته است</string>
     <string name="group_keys_title">کلیدها</string>
-    <string name="group_keys_explain">تعویض کلیدها از برنامهٔ هر عضو یک کلید تازه می‌خواهد. پس از آن، نسخه‌ای از گوشی یک عضو که پیش‌تر گرفته شده دیگر نمی‌تواند پیام‌های تازهٔ این گروه را بخواند.</string>
+    <string name="group_keys_explain">تعویض کلیدها از برنامهٔ هر عضو یک کلید تازه می‌خواهد و کلید خود شما را هم تعویض می‌کند. پس از آن، نسخه‌ای از گوشی که پیش‌تر گرفته شده دیگر نمی‌تواند پیام‌های تازهٔ این گروه را بخواند.</string>
     <string name="group_keys_renew">تعویض کلیدها</string>
     <string name="group_keys_asked">درخواست شد. کلید هر عضو دفعهٔ بعد که برنامه‌اش باز باشد تعویض می‌شود.</string>
+    <string name="group_keys_recent">از هیچ‌کس درخواست نشد: کلید اعضایی که می‌توان از آن‌ها درخواست کرد در یک روز گذشته تعویض شده است.</string>
     <string name="group_keys_nobody">از هیچ عضوی نمی‌توان درخواست کرد: هیچ‌کدام از مخاطبان شما نیستند.</string>
     <string name="group_keys_failed">فعلاً درخواست ممکن نشد. دوباره تلاش کنید.</string>
-    <string name="group_keys_admin_note">این کار کلید خود شما را به‌عنوان مدیر تعویض نمی‌کند. برای تعویض آن، نقش مدیر را به عضو دیگری واگذار کنید تا او بتواند کلید شما را تعویض کند.</string>
+    <string name="group_keys_admin_note">کلید خود شما وقتی تعویض می‌شود که هیچ دعوتی باز نباشد.</string>
     <string name="group_key_renewed">کلید در %1$s تعویض شد</string>
     <string name="group_key_waiting">در انتظار برنامهٔ این عضو</string>
     <string name="group_key_cannot">نمی‌توان درخواست کرد: از مخاطبان شما نیست</string>
