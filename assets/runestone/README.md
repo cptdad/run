@@ -54,6 +54,31 @@ A switch therefore reaches users with the next release, and going back takes
 another one. Store pictures (screenshots, the Play listing icon) are not themed.
 
 `themes/winter/` is painted from the default tiles by `scripts/art/winter-theme.py`
-(snow on the stone, frozen stream, snowfall; the glowing parts untouched). Its
-output is committed; no build runs the script. A new theme needs all nine tiles
+(snow on the stone, frozen stream, snowfall; the glowing parts untouched), and
+`themes/deep-winter/` by the same script with `--theme deep-winter` (the same
+picture with a lot more snow: a thick cap, most of the face covered, snowy
+spruces and banks, heavier snowfall), and `themes/christmas/` with `--theme christmas`
+(deep-winter plus a snow lantern, a little tower of snowballs with a candle in it, on the
+snow in front of the stone). The output is committed; no build runs the script. A new theme needs all nine tiles
 pixel-aligned with each other, because the app crossfades between them.
+
+### Effects drawn by the app
+
+A theme folder may hold a file `EFFECT` naming what the app draws between the
+background picture and the screen's content, one word per line (`RunestoneEffects`
+in `androidApp/.../RunestoneEffects.kt` and `iosApp/iosApp/RunestoneEffects.swift`,
+the same arithmetic on both; the PIN screens, the contact list and the conversations):
+
+- `snowfall`: gently falling snow. `deep-winter` and `christmas` have it, so their
+  tiles hold no painted flakes (their icons, still pictures, do).
+- `flame`: the fluttering flame of the candle in the snow lantern, and its light on
+  the lantern. Only for pictures that hold the lantern (`christmas`): the flame is
+  drawn at a fixed point of the picture, `FLAME_X`, `FLAME_Y` in the painter, and
+  the app holds the same two numbers (`LanternFlame`; `LanternFlameTest` fails when
+  painter, Android and iOS disagree). The picture itself has only the candle and a
+  bright spot at the wick.
+
+The sync script writes the words to `androidApp/src/main/res/values/runestone_theme.xml`
+(one bool each) and to the iOS asset catalog (`runestone_effect` data set); both are
+committed copies like the pictures. With animations switched off in the phone's
+settings (Android "Remove animations", iOS "Reduce Motion") everything stands still.

@@ -7,6 +7,7 @@
 
     <!-- Rubrik / navigering -->
     <string name="add_contact_title">Lägg till kontakt</string>
+    <string name="add_contact_pair_again_title">Parkoppla på nytt med %1$s</string>
     <string name="add_contact_nav_title">Lägg till kontakt</string>
 
     <!-- Steg 1 — Val -->

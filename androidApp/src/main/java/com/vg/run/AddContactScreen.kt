@@ -66,6 +66,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -206,7 +207,13 @@ internal sealed class MintState {
 fun AddContactScreen(
     viewModel: RunViewModel,
     onContactAdded: () -> Unit,
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    // "Pair again": the id of the contact this pairing replaces (null = a plain Add
+    // contact). The pairing runs as ever with a NEW contact id; the alias and memory note
+    // come from the old contact (PairAgain.carryOver) and the old contact is deleted only
+    // AFTER a save outcome that PairAgain.replacesOld accepts. iOS sibling:
+    // `replacingContactId` in AddContactView.swift.
+    replacingContactId: String? = null,
 ) {
     val vault = viewModel.vault ?: return
     val context = LocalContext.current
@@ -230,6 +237,29 @@ fun AddContactScreen(
     // everything derived from the session is rebuilt from the NEW one.
     val pairing = remember(session, session.generation) { session.currentPairing() }
     val mySecret = remember(pairing) { pairing.mySecretHalf() }
+    // "Pair again": read ONCE (the session keeps it across a rotation and a "start again",
+    // when the old contact is already gone). The record's secret is wiped at once.
+    val pairAgainCarry = remember(session, replacingContactId) {
+        session.pairAgainCarry ?: replacingContactId?.let { oldId ->
+            vault.getContact(oldId)?.let { old ->
+                try { PairAgain.carryOver(old) } finally { old.sharedSecret.secureWipe() }
+            }
+        }?.also { session.pairAgainCarry = it }
+    }
+    // The new contact is saved AND its pairing is complete (PairAgain.retireDue, the effect
+    // below the announce watch): now the old one goes, through the shared PairAgain.retire —
+    // the SAME full delete path as the manual "Delete contact" (local delete first, best-effort
+    // relay purge, relay-group links dropped), except that the old contact is kept while a
+    // relay-group invite with it is unfinished. Only after a SAVED outcome, once per screen.
+    fun retireOldContact(outcome: PairingSaveOutcome) {
+        val oldId = replacingContactId ?: return
+        if (!PairAgain.replacesOld(outcome) || session.pairAgainOldRetired) return
+        // The old record could not be read, so the new contact did not get its name and note:
+        // keep the old one (it still holds them) rather than lose them.
+        if (session.pairAgainCarry == null) return
+        session.pairAgainOldRetired = true
+        viewModel.retireReplacedContactInBackground(oldId) { viewModel.refreshContactList() }
+    }
     var mintState by session::mintState
     // Retry counter — bumped to re-key the LaunchedEffect on explicit Retry.
     // Don't key the effect on mintState itself: as soon as it flips to
@@ -488,7 +518,7 @@ fun AddContactScreen(
         platformLog("AddContact", "[save] saveContact: step=$step full=${data.inboxId != null}")
         addError = null
         // Alias is auto-generated; the mnemonic is added on the Done step (or left empty).
-        val alias = generateRandomAlias()
+        val alias = pairAgainCarry?.alias ?: generateRandomAlias()
         pendingAlias = alias
         val newContactId = UUID.randomUUID().toString()
         // ONE shared save: the session derives the pairing secret from both halves and
@@ -507,13 +537,16 @@ fun AddContactScreen(
             myCtlInboxId = r.ctlMinted.inboxId,
             myCtlReadCap = r.ctlMinted.readCapability,
             alias = alias,
-            mnemonic = "",
+            mnemonic = pairAgainCarry?.mnemonic ?: "",
             myGrpInboxId = r.grpMinted?.inboxId,
             myGrpReadCap = r.grpMinted?.readCapability,
         )
         when (outcome) {
             PairingSaveOutcome.SAVED_V3, PairingSaveOutcome.SAVED_LEGACY -> {
                 pendingContactId = newContactId
+                pairAgainCarry?.let { mnemonicText = it.mnemonic }
+                // Pair again: the new contact exists; the old one goes once the pairing is complete.
+                session.pairAgainSavedOutcome = outcome
                 savedPeerInboxId = data.inboxId
                 // RÚN-03: an older pairing again (their app is older) — the Done note.
                 session.savedOlderPairing = ContactPairing.savedAsOlder(outcome)
@@ -521,11 +554,22 @@ fun AddContactScreen(
                 // own inboxes in-band (they only saw our secret-only QR). Idempotent
                 // on the receiving side; survives leaving this screen (ViewModel scope).
                 if (data.inboxId != null) {
+                    // Pair again: the old contact stays until the relay has ACCEPTED this
+                    // announce (PairAgain.retireDue). Without it the other phone cannot
+                    // complete the pairing, and this phone would have given up a working
+                    // contact for one the other side never gets. The callback runs in the
+                    // ViewModel's scope, so it also retires the old contact when the user
+                    // has already left this screen.
+                    if (replacingContactId != null) session.pairAgainAnnouncePending = true
                     viewModel.announceInbox(
                         newContactId,
                         r.minted.inboxId, r.minted.writeCapability,
                         r.ctlMinted.inboxId, r.ctlMinted.writeCapability,
                         r.grpMinted?.inboxId, r.grpMinted?.writeCapability,
+                        onDelivered = {
+                            session.pairAgainAnnouncePending = false
+                            session.pairAgainSavedOutcome?.let { saved -> retireOldContact(saved) }
+                        },
                     )
                 }
                 platformLog("AddContact", "[save] saved → step=Done")
@@ -606,6 +650,21 @@ fun AddContactScreen(
         }
     }
 
+    // "Pair again": the old contact goes when the NEW pairing is complete, not when it is saved.
+    // While this phone still waits for the other one's scan-back the user can cancel or start
+    // again, and both delete the half-made new contact: the old one must still be there then.
+    // iOS sibling: the pairAgainRetireDue onChange in AddContactView.swift.
+    val pairAgainSaved = session.pairAgainSavedOutcome
+    val pairAgainRetireDue = PairAgain.retireDue(
+        pairAgainSaved,
+        atDoneStep = step == AddStep.Done,
+        awaitingScanBack = addContactDoneState(savedPeerInboxId, peerInboxArrived) == AddContactDoneState.AWAITING_SCAN_BACK,
+        announcePending = session.pairAgainAnnouncePending,
+    )
+    LaunchedEffect(pairAgainRetireDue) {
+        if (pairAgainRetireDue && pairAgainSaved != null) retireOldContact(pairAgainSaved)
+    }
+
     // Zeroing the SCANNED peer's pairing-secret half — the sibling of the paste
     // path's parsed.secret wipe (CodeExchangeTab below) and of mySecret's wipe.
     // `scannedData.secret` (a fresh ByteArray from Base64.decode) is consumed by
@@ -636,6 +695,10 @@ fun AddContactScreen(
      */
     fun cancelPairingAndLeave() {
         showCancelPairing = false
+        // The pairing completed while the question was open (the other phone's announce
+        // landed): there is nothing half-made to delete any more, and in "Pair again" the old
+        // contact is already going. Deleting now would leave neither.
+        if (!scanBackNeeded) return
         val cid = pendingContactId
         if (cid == null) {
             onBack()
@@ -662,6 +725,8 @@ fun AddContactScreen(
     // the header arrow — otherwise the reflex gesture silently strands the peer
     // (they are holding a phone that is about to scan a code that no longer exists).
     BackHandler(enabled = scanBackNeeded) { showCancelPairing = true }
+    // The question is only about a half-done pairing: close it when the pairing completes.
+    LaunchedEffect(scanBackNeeded) { if (!scanBackNeeded) showCancelPairing = false }
 
     Column(
         modifier = Modifier
@@ -716,9 +781,13 @@ fun AddContactScreen(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = stringResource(R.string.add_contact_title),
+                text = if (replacingContactId != null && pairAgainCarry != null)
+                    stringResource(R.string.add_contact_pair_again_title, pairAgainCarry.alias)
+                else stringResource(R.string.add_contact_title),
                 style = MaterialTheme.typography.titleMedium,
-                color = RunWhite
+                color = RunWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 
@@ -832,7 +901,10 @@ fun AddContactScreen(
                     // insertContact would have crashed the app).
                     val cid = pendingContactId
                     val typed = mnemonicText.trim()
-                    if (cid != null && typed.isNotEmpty()) {
+                    // Pair again: the carried-over note is already saved, so an emptied
+                    // field is a change too (the user cleared it).
+                    val clearedCarriedNote = typed.isEmpty() && !pairAgainCarry?.mnemonic.isNullOrEmpty()
+                    if (cid != null && (typed.isNotEmpty() || clearedCarriedNote)) {
                         ContactEdits.updateMnemonic(vault, cid, typed)
                     }
                     onContactAdded()
@@ -846,9 +918,12 @@ fun AddContactScreen(
                 myReadCap = myReadCap,
                 mintState = mintState,
                 vault = vault,
+                pairAgainCarry = pairAgainCarry,
+                onSavedOutcome = { outcome -> session.pairAgainSavedOutcome = outcome },
                 onContactSaved = { contactId, alias, peerInboxId, olderPairing ->
                     pendingContactId = contactId
                     pendingAlias = alias
+                    pairAgainCarry?.let { mnemonicText = it.mnemonic }
                     session.savedOlderPairing = olderPairing
                     // The paste exchange always trades FULL codes, so this is never
                     // null — without it the Done step would render the scan-back
@@ -1841,6 +1916,8 @@ private fun CodeExchangeTab(
     myReadCap: String?,
     mintState: MintState,
     vault: VaultDatabase,
+    pairAgainCarry: PairAgainCarryOver?,
+    onSavedOutcome: (PairingSaveOutcome) -> Unit,
     onContactSaved: (contactId: String, alias: String, peerInboxId: String?, olderPairing: Boolean) -> Unit,
     onStartAgain: (message: String) -> Unit,
 ) {
@@ -2012,7 +2089,7 @@ private fun CodeExchangeTab(
                     val data = parsed ?: return@clickable
                     val r = ready ?: return@clickable
                     addError = null
-                    val alias = generateRandomAlias()
+                    val alias = pairAgainCarry?.alias ?: generateRandomAlias()
                     val newContactId = UUID.randomUUID().toString()
                     // No announce here: the paste exchange always trades FULL
                     // codes, so neither side ends up pending. Both halves are present,
@@ -2026,12 +2103,14 @@ private fun CodeExchangeTab(
                         myCtlInboxId = r.ctlMinted.inboxId,
                         myCtlReadCap = r.ctlMinted.readCapability,
                         alias = alias,
-                        mnemonic = "",
+                        mnemonic = pairAgainCarry?.mnemonic ?: "",
                         myGrpInboxId = r.grpMinted?.inboxId,
                         myGrpReadCap = r.grpMinted?.readCapability,
                     )
                     when (outcome) {
                         PairingSaveOutcome.SAVED_V3, PairingSaveOutcome.SAVED_LEGACY -> {
+                            // Pair again: the new contact exists; the old one goes once the pairing is complete.
+                            onSavedOutcome(outcome)
                             // Latch AFTER the save succeeded (a refused save leaves the
                             // latch clear, so the user can retry) — same order as saveContact().
                             savedContactId = newContactId

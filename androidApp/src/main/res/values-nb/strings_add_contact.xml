@@ -4,6 +4,7 @@
 
     <!-- Topptekst / navigasjon -->
     <string name="add_contact_title">Legg til kontakt</string>
+    <string name="add_contact_pair_again_title">Parkoble på nytt med %1$s</string>
     <string name="add_contact_nav_title">Legg til kontakt</string>
 
     <!-- Steg 1 – valg -->

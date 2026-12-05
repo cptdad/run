@@ -8,6 +8,7 @@
 
     <!-- Header / navigation -->
     <string name="add_contact_title">افزودن مخاطب</string>
+    <string name="add_contact_pair_again_title">جفت‌سازی دوباره با %1$s</string>
     <string name="add_contact_nav_title">افزودن مخاطب</string>
 
     <!-- Step 1 — Choice -->

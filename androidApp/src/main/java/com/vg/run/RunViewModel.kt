@@ -544,6 +544,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         return "en"
     }
 
+    /** This vault's protection level for a notice that names levels; null when it cannot be read now (the notice waits). */
+    private fun noticeProtectionLevel(): ProtectionLevel? =
+        try { vaultSelector.currentProtectionLevel() } catch (_: Exception) { null }
+
     private fun fetchRelayNoticeOnce() {
         if (relayNoticeEvaluated) return
         val http = currentRelayHttp() ?: return
@@ -552,7 +556,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         val epoch = TransportFailedSends.shared.sessionEpoch
         val language = noticeLanguage()
         relayNoticeJob = viewModelScope.launch(Dispatchers.IO) {
-            val notice = RelayNotice.fetchToShow(http, RelayConfig.BASE_URL, openVault, language)
+            val notice = RelayNotice.fetchToShow(http, RelayConfig.BASE_URL, openVault, language, BuildConfig.VERSION_NAME, "android", noticeProtectionLevel(), _debugMode.value)
             if (notice != null && sessionStillCurrent(epoch)) _relayNotice.value = notice
         }
     }
@@ -2170,6 +2174,44 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             // membership itself is untouched. Never throws.
             groupManager?.forgetContactInRelayGroups(contactId)
             refreshOnce()
+        }
+    }
+
+    /**
+     * "Pair again": the new contact is saved; retire the replaced contact [oldId] through the
+     * shared [PairAgain.retire] — the SAME full delete as [deleteContactInBackground], except
+     * that the old contact is kept while a relay-group invite with it is unfinished (the delete
+     * would withdraw it). iOS sibling: IosAppController.retireReplacedContact.
+     */
+    fun retireReplacedContactInBackground(oldId: String, onDone: () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            var refreshed = false
+            fun refreshOnce() {
+                if (refreshed) return
+                refreshed = true
+                viewModelScope.launch(Dispatchers.Main) { onDone() }
+            }
+            try {
+                vault?.let { PairAgain.retire(it, messageManager, groupManager, oldId) { refreshOnce() } }
+            } catch (e: Exception) {
+                LogBuffer.append("W", "Contact", "pair again retire failed: ${e::class.simpleName}")
+            }
+            refreshOnce()
+        }
+    }
+
+    /**
+     * "Pair again" guard: whether a relay-group invite between this phone and [contactId] is
+     * unfinished ([PairAgain.blockedByGroupInvite]); read on IO, [onResult] on Main. The menu
+     * shows a notice instead of the confirmation when true. iOS sibling:
+     * AppState.pairAgainBlockedByGroupInvite.
+     */
+    fun checkPairAgainBlockedInBackground(contactId: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val blocked = try {
+                vault?.let { PairAgain.blockedByGroupInvite(it, contactId) } ?: true
+            } catch (_: Exception) { true }
+            viewModelScope.launch(Dispatchers.Main) { onResult(blocked) }
         }
     }
 
@@ -4309,6 +4351,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         peerCtlWriteCap: String? = null,
         myGrpInboxId: String? = null,
         peerGrpWriteCap: String? = null,
+        // Main thread, once, when the relay has accepted the announce ("Pair again" waits for
+        // this before the old contact goes). Never called when all attempts fail.
+        onDelivered: (() -> Unit)? = null,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             for (attempt in 1..3) {
@@ -4320,6 +4365,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (_: Exception) { false }
                 if (ok) {
                     LogBuffer.append("D", "ViewModel", "inbox announce delivered")
+                    if (onDelivered != null) withContext(Dispatchers.Main) { onDelivered() }
                     return@launch
                 }
                 if (attempt < 3) {

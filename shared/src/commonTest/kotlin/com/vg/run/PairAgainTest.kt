@@ -1,0 +1,54 @@
+package com.vg.run
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** The two shared "Pair again" rules both screens call ([PairAgain]); neither platform hardcodes them. */
+class PairAgainTest {
+
+    @Test
+    fun carryOver_isTheAliasAndTheMemoryNoteOnly() {
+        val old = ContactRecord(
+            "c-old", ByteArray(32) { 1 }, trustLevel = 3, alias = "Quiet Fox", aliasLastRotated = 99L,
+            mnemonic = "met at the harbour", outboundCounter = 7, inboundCounter = 8,
+            vouchedByContactId = "introducer", vouchedAt = 5L,
+        )
+        assertEquals(PairAgainCarryOver("Quiet Fox", "met at the harbour"), PairAgain.carryOver(old))
+    }
+
+    @Test
+    fun carryOver_ofAContactWithoutANote_hasAnEmptyNote() {
+        val old = ContactRecord("c-old", ByteArray(32), 1, "Plain Owl", 0L)
+        assertEquals("", PairAgain.carryOver(old).mnemonic)
+    }
+
+    @Test
+    fun replacesOld_onlyWhenTheNewContactWasSaved() {
+        assertTrue(PairAgain.replacesOld(PairingSaveOutcome.SAVED_V3))
+        assertTrue(PairAgain.replacesOld(PairingSaveOutcome.SAVED_LEGACY))
+        assertFalse(PairAgain.replacesOld(PairingSaveOutcome.INVALID_CODE))
+        assertFalse(PairAgain.replacesOld(PairingSaveOutcome.INBOX_IN_USE))
+        assertFalse(PairAgain.replacesOld(PairingSaveOutcome.START_AGAIN))
+        // Every outcome is decided, so a new enum value cannot slip through unreviewed.
+        assertEquals(2, PairingSaveOutcome.entries.count { PairAgain.replacesOld(it) })
+    }
+
+    @Test
+    fun theOldContactGoes_onlyWhenTheNewOneIsSaved_andItsPairingIsComplete() {
+        val saved = PairingSaveOutcome.SAVED_V3
+        assertTrue(PairAgain.retireDue(saved, atDoneStep = true, awaitingScanBack = false, announcePending = false))
+        assertTrue(PairAgain.retireDue(PairingSaveOutcome.SAVED_LEGACY, atDoneStep = true, awaitingScanBack = false, announcePending = false))
+        // Saved, but this phone still waits for the other one's scan-back: the user can cancel
+        // or start again (the new contact is deleted), so the old one stays.
+        assertFalse(PairAgain.retireDue(saved, atDoneStep = true, awaitingScanBack = true, announcePending = false))
+        assertFalse(PairAgain.retireDue(saved, atDoneStep = false, awaitingScanBack = false, announcePending = false))
+        assertFalse(PairAgain.retireDue(null, atDoneStep = true, awaitingScanBack = false, announcePending = false), "nothing saved")
+        // This phone scanned the full code and its announce is not through yet: the other
+        // phone cannot complete the pairing, so the old contact stays.
+        assertFalse(PairAgain.retireDue(saved, atDoneStep = true, awaitingScanBack = false, announcePending = true))
+        for (notSaved in listOf(PairingSaveOutcome.INVALID_CODE, PairingSaveOutcome.INBOX_IN_USE, PairingSaveOutcome.START_AGAIN))
+            assertFalse(PairAgain.retireDue(notSaved, atDoneStep = true, awaitingScanBack = false, announcePending = false), notSaved.name)
+    }
+}

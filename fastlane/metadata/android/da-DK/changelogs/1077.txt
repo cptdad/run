@@ -1,0 +1,4 @@
+• »Par jer igen« i en kontakts menu: mødes og par jer igen for nye nøgler. Navnet, hukommelsesnoten og grupperne bliver.
+• Gruppenøgler får ekstra beskyttelse, når alle medlemmer har opdateret, og deres nøgler er skiftet. »Skift nøgler« kan nu også skifte administratorens egen nøgle.
+• En sjælden manglende gruppenotifikation er rettet. Tor og andre komponenter er opdateret.
+• Et midlertidigt vinterlook: sne på runestenen og et vinterikon til appen.

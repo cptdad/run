@@ -5396,6 +5396,89 @@
         }
       }
     },
+    "add_contact_pair_again_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة الاقتران مع %1$@"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Par jer igen med %1$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut mit %1$@ koppeln"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair again with %1$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volver a emparejar con %1$@"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جفت‌سازی دوباره با %1$@"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paritus uudelleen: %1$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "S'appairer à nouveau avec %1$@"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спарете се повторно со %1$@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parkoble på nytt med %1$@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполнить сопряжение заново с %1$@"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lammaanaanta mar kale la %1$@ samee"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parkoppla på nytt med %1$@"
+          }
+        }
+      }
+    },
     "add_contact_pairing_failed": {
       "extractionState": "manual",
       "localizations": {
@@ -14054,6 +14137,172 @@
         }
       }
     },
+    "contact_list_pair_again_action": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة الاقتران"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Par jer igen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut koppeln"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair again"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volver a emparejar"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جفت‌سازی دوباره"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tee paritus uudelleen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "S'appairer à nouveau"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спарете се повторно"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parkoble på nytt"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполнить сопряжение заново"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lammaanaanta mar kale samee"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parkoppla på nytt"
+          }
+        }
+      }
+    },
+    "contact_list_pair_again_blocked_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "دعوة المجموعة بينك وبين %1$@ لم تكتمل بعد. أجب عنها أو اسحبها، ثم اختر «إعادة الاقتران»."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En gruppeinvitation mellem dig og %1$@ er ikke afsluttet endnu. Besvar den eller træk den tilbage, og vælg derefter Par jer igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine Gruppeneinladung zwischen dir und %1$@ ist noch nicht abgeschlossen. Beantworte sie oder ziehe sie zurück und wähle danach Erneut koppeln."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A group invitation between you and %1$@ is not finished yet. Answer it or withdraw it, then pair again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una invitación de grupo entre tú y %1$@ aún no ha terminado. Respóndela o retírala y después elige Volver a emparejar."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "دعوت‌نامهٔ گروهی میان شما و %1$@ هنوز تمام نشده است. به آن پاسخ دهید یا آن را پس بگیرید و سپس «جفت‌سازی دوباره» را انتخاب کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontakti %1$@: ryhmäkutsu teidän välillänne on vielä kesken. Vastaa siihen tai peruuta se ja tee sitten paritus uudelleen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une invitation de groupe entre vous et %1$@ n'est pas encore terminée. Répondez-y ou retirez-la, puis choisissez S'appairer à nouveau."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Покана за група меѓу вас и %1$@ сè уште не е завршена. Одговорете на неа или повлечете ја, па потоа изберете „Спарете се повторно“."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En gruppeinvitasjon mellom deg og %1$@ er ikke ferdig ennå. Svar på den eller trekk den tilbake, og parkoble deretter på nytt."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приглашение в группу между вами и %1$@ ещё не завершено. Ответьте на него или отзовите, а затем выберите «Выполнить сопряжение заново»."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Casuumaad kooxeed oo u dhexaysa adiga iyo %1$@ weli ma dhammaystirna. Ka jawaab ama dib u qaad, kadibna dooro Lammaanaanta mar kale samee."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En gruppinbjudan mellan dig och %1$@ är inte klar än. Svara på den eller dra tillbaka den och parkoppla sedan på nytt."
+          }
+        }
+      }
+    },
     "contact_list_pair_again_button": {
       "extractionState": "manual",
       "localizations": {
@@ -14137,85 +14386,251 @@
         }
       }
     },
+    "contact_list_pair_again_confirm_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يجب أن تكونا في المكان نفسه، ويختار كلاكما «إعادة الاقتران» على جهة اتصال الآخر. امسحا رمزي بعضكما، كما فعلتما عند اقترانكما أول مرة.\n\nتحتفظ جهة الاتصال باسمها وبملاحظة التذكير وتحصل على مفاتيح جديدة. تبقى المجموعات التي تشتركان فيها كما هي؛ وقد يظهر الشخص فيها بلا اسم لبعض الوقت، وقد يستغرق ذلك أكثر من ساعة. الرسائل الواردة من جهة الاتصال هذه التي لم تفتحها بعد تضيع. لا يمكن التراجع عن ذلك."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I skal være samme sted, og begge vælger Par jer igen på den andens kontakt. Scan hinandens koder, som da I første gang parrede jer.\n\nKontakten beholder sit navn og sin hukommelsesnote og får nye nøgler. De grupper, I deler, forbliver, som de er; der kan personen vises uden navn et stykke tid, og det kan tage mere end en time. Beskeder fra denne kontakt, som du endnu ikke har åbnet, går tabt. Det kan ikke fortrydes."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ihr müsst am selben Ort sein, und ihr beide wählt beim Kontakt des anderen Erneut koppeln. Scannt gegenseitig eure Codes, wie bei der ersten Kopplung.\n\nDer Kontakt behält Namen und Gedächtnisstütze und erhält neue Schlüssel. Die Gruppen, die ihr teilt, bleiben, wie sie sind; dort kann die Person eine Weile ohne Namen erscheinen, und das kann länger als eine Stunde dauern. Nachrichten dieses Kontakts, die du noch nicht geöffnet hast, gehen verloren. Das lässt sich nicht rückgängig machen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You both need to be in the same place, and both of you choose Pair again on each other's contact. Scan each other's codes, as when you first paired.\n\nThe contact keeps its name and memory note and gets new keys. The groups you share stay as they are; there the person may show without a name for a while, and it can take more than an hour. Messages from this contact that you have not opened yet are lost. This cannot be undone."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tenéis que estar en el mismo sitio, y los dos elegís Volver a emparejar en el contacto del otro. Escanead los códigos del otro, como cuando os emparejasteis por primera vez.\n\nEl contacto conserva su nombre y su nota de recordatorio y recibe claves nuevas. Los grupos que compartís se quedan como están; allí la persona puede aparecer sin nombre durante un tiempo, y puede tardar más de una hora. Los mensajes de este contacto que aún no has abierto se pierden. No se puede deshacer."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "باید در یک جا باشید و هر دو در مخاطب دیگری «جفت‌سازی دوباره» را انتخاب کنید. کدهای همدیگر را اسکن کنید، مثل بار اول که جفت‌سازی کردید.\n\nمخاطب نام و یادداشت یادآوری‌اش را نگه می‌دارد و کلیدهای تازه می‌گیرد. گروه‌هایی که با هم دارید همان‌طور که هستند می‌مانند؛ آنجا ممکن است آن شخص مدتی بدون نام دیده شود و ممکن است بیش از یک ساعت طول بکشد. پیام‌های این مخاطب که هنوز باز نکرده‌اید از بین می‌روند. این کار قابل بازگشت نیست."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teidän täytyy olla samassa paikassa, ja kumpikin valitsee toisen kontaktista Tee paritus uudelleen. Skannatkaa toistenne koodit, kuten ensimmäisessä parituksessa.\n\nKontakti säilyttää nimensä ja muistilappunsa ja saa uudet avaimet. Ryhmät, joissa olette yhdessä, pysyvät ennallaan; siellä henkilö voi näkyä jonkin aikaa ilman nimeä, ja siihen voi mennä yli tunti. Tämän kontaktin viestit, joita et ole vielä avannut, menetetään. Tätä ei voi perua."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous devez être au même endroit, et chacun de vous choisit S'appairer à nouveau sur le contact de l'autre. Scannez les codes l'un de l'autre, comme lors de votre premier appairage.\n\nLe contact garde son nom et sa note de mémoire et reçoit de nouvelles clés. Les groupes que vous partagez restent tels quels ; là, la personne peut apparaître sans nom pendant un moment, et cela peut prendre plus d'une heure. Les messages de ce contact que vous n'avez pas encore ouverts sont perdus. Cette action est irréversible."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Треба да сте на исто место, и двајцата избирате „Спарете се повторно“ на контактот на другиот. Скенирајте ги кодовите еден на друг, како кога првпат се спаривте.\n\nКонтактот го задржува името и личната белешка и добива нови клучеви. Групите што ги споделувате остануваат како што се; таму лицето може некое време да се прикажува без име, и може да потрае повеќе од еден час. Пораките од овој контакт што сè уште не сте ги отвориле се губат. Тоа не може да се врати."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dere må være på samme sted, og begge velger Parkoble på nytt på den andres kontakt. Skann hverandres koder, som da dere først parkoblet.\n\nKontakten beholder navnet og minnenotatet og får nye nøkler. Gruppene dere deler, forblir som de er; der kan personen vises uten navn en stund, og det kan ta mer enn en time. Meldinger fra denne kontakten som du ikke har åpnet ennå, går tapt. Dette kan ikke angres."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вам нужно быть в одном месте, и каждый из вас выбирает «Выполнить сопряжение заново» на контакте другого. Отсканируйте коды друг друга, как при первом сопряжении.\n\nКонтакт сохранит имя и заметку на память и получит новые ключи. Группы, в которых вы вместе, остаются как есть; там человек какое-то время может отображаться без имени, и это может занять больше часа. Сообщения от этого контакта, которые вы ещё не открыли, будут потеряны. Это нельзя отменить."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Labadiinuba waa inaad meel isku mid ah joogtaan, labadiinuna waxaad xiriiriyaha midba midka kale ka dooranaysaan Lammaanaanta mar kale samee. Iskaaniya koodhadhka midba midka kale, sidii markii aad hore u lammaaneen.\n\nXiriiriyuhu wuxuu haystaa magaciisa iyo xusuusinta, wuxuuna helaa furayaal cusub. Kooxaha aad wadaagtaan sidoodii ayay ahaanayaan; halkaas qofku wuxuu muddo ku muuqan karaa magac la'aan, waxayna qaadan kartaa in ka badan hal saac. Fariimaha xiriiriyahan ee aadan weli furin waa lumaan. Lama celin karo."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ni måste vara på samma plats, och båda väljer Parkoppla på nytt på varandras kontakt. Skanna varandras koder, som när ni först parkopplade er.\n\nKontakten behåller sitt namn och sin minnesanteckning och får nya nycklar. Grupperna ni delar förblir som de är; där kan personen visas utan namn en tid, och det kan ta mer än en timme. Meddelanden från den här kontakten som du inte har öppnat än går förlorade. Det går inte att ångra."
+          }
+        }
+      }
+    },
+    "contact_list_pair_again_confirm_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة الاقتران مع %1$@؟"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Par jer igen med %1$@?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut mit %1$@ koppeln?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair again with %1$@?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Volver a emparejar con %1$@?"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جفت‌سازی دوباره با %1$@؟"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tehdäänkö paritus uudelleen: %1$@?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "S'appairer à nouveau avec %1$@ ?"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спарете се повторно со %1$@?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parkoble på nytt med %1$@?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполнить сопряжение заново с %1$@?"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lammaanaanta mar kale la %1$@ samee?"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parkoppla på nytt med %1$@?"
+          }
+        }
+      }
+    },
     "contact_list_pair_again_groups": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "المجموعات التي تشتركان فيها بالفعل لا تنتقل إلى جهة الاتصال الجديدة. يجب على مشرف المجموعة إزالة هذا الشخص ثم إضافته من جديد."
+            "value": "المجموعات التي تشتركان فيها تبقى كما هي. وقد يظهر الشخص فيها بلا اسم لبعض الوقت؛ وقد يستغرق ذلك أكثر من ساعة."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Grupper, I allerede er sammen i, flytter ikke med til den nye kontakt. Gruppens admin skal fjerne denne person og tilføje vedkommende igen."
+            "value": "De grupper, I deler, forbliver, som de er. Der kan personen vises uden navn et stykke tid; det kan tage mere end en time."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gruppen, die ihr bereits teilt, ziehen nicht zum neuen Kontakt um. Der Admin der Gruppe muss diese Person entfernen und erneut hinzufügen."
+            "value": "Die Gruppen, die ihr teilt, bleiben, wie sie sind. Dort kann die Person eine Weile ohne Namen erscheinen; das kann länger als eine Stunde dauern."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Groups you already share don't move to the new contact. The group's admin needs to remove this person and add them again."
+            "value": "The groups you share stay as they are. There the person may show without a name for a while; it can take more than an hour."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los grupos que ya compartís no pasan al contacto nuevo. El administrador del grupo tiene que expulsar a esta persona y volver a añadirla."
+            "value": "Los grupos que compartís se quedan como están. Allí la persona puede aparecer sin nombre durante un tiempo; puede tardar más de una hora."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "گروه‌هایی که از قبل با هم دارید به مخاطب تازه منتقل نمی‌شوند. مدیر گروه باید این شخص را حذف کند و دوباره اضافه کند."
+            "value": "گروه‌هایی که با هم دارید همان‌طور که هستند می‌مانند. آنجا ممکن است آن شخص مدتی بدون نام دیده شود؛ ممکن است بیش از یک ساعت طول بکشد."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ryhmät, joissa jo olette yhdessä, eivät siirry uudelle kontaktille. Ryhmän ylläpitäjän täytyy poistaa tämä henkilö ja lisätä hänet uudelleen."
+            "value": "Ryhmät, joissa olette yhdessä, pysyvät ennallaan. Siellä henkilö voi näkyä jonkin aikaa ilman nimeä; siihen voi mennä yli tunti."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les groupes que vous partagez déjà ne passent pas au nouveau contact. L'admin du groupe doit retirer cette personne, puis l'ajouter de nouveau."
+            "value": "Les groupes que vous partagez restent tels quels. Là, la personne peut apparaître sans nom pendant un moment ; cela peut prendre plus d'une heure."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Групите што веќе ги споделувате не се преместуваат на новиот контакт. Администраторот на групата треба да го отстрани ова лице и повторно да го додаде."
+            "value": "Групите што ги споделувате остануваат како што се. Таму лицето може некое време да се прикажува без име; може да потрае повеќе од еден час."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Grupper dere allerede er med i, flyttes ikke til den nye kontakten. Administratoren i gruppen må fjerne denne personen og legge dem til igjen."
+            "value": "Gruppene dere deler, forblir som de er. Der kan personen vises uten navn en stund; det kan ta mer enn en time."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Группы, в которых вы уже вместе состоите, не переходят к новому контакту. Администратору группы нужно удалить этого человека и добавить его снова."
+            "value": "Группы, в которых вы вместе, остаются как есть. Там человек какое-то время может отображаться без имени; это может занять больше часа."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kooxaha aad hore u wadaagteen uma guuraan xiriiriyaha cusub. Maamulaha kooxdu waa inuu qofkan ka saaro, kadibna mar kale ku daro."
+            "value": "Kooxaha aad wadaagtaan sidoodii ayay ahaanayaan. Halkaas qofku wuxuu muddo ku muuqan karaa magac la'aan; waxay qaadan kartaa in ka badan hal saac."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Grupper ni redan delar flyttas inte till den nya kontakten. Gruppens admin måste ta bort personen och lägga till den igen."
+            "value": "Grupperna ni delar förblir som de är. Där kan personen visas utan namn en tid; det kan ta mer än en timme."
           }
         }
       }
@@ -14226,79 +14641,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. حدِّثا Rún كلاكما.\n2. التقيا وأعيدا الاقتران عبر «إضافة جهة اتصال». ستحصل على جهة اتصال جديدة، باسم جديد ومن دون ملاحظة تذكير.\n3. تحقّق من أن جهة الاتصال الجديدة تُظهر «حديث» في قائمتها وأن الرسائل تصل في الاتجاهين.\n4. بعد ذلك يحذف كلٌّ منكما جهة الاتصال القديمة. اقرأ رسائلها الجديدة أولًا: حذف جهة اتصال يحذف أيضًا رسائلها التي لا تزال تنتظر على المُرحّل."
+            "value": "1. حدِّثا Rún كلاكما.\n2. التقيا. يضغط كلٌّ منكما مطولًا على جهة اتصال الآخر ويختار «إعادة الاقتران».\n3. امسحا رمزي بعضكما، كما فعلتما عند اقترانكما أول مرة.\n4. تحتفظ جهة الاتصال باسمها وبملاحظة التذكير وتحصل على مفاتيح جديدة. تحقّقا من أنها تُظهر «حديث» في قائمتها وأن الرسائل تصل في الاتجاهين."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. I opdaterer begge Rún.\n2. Mød hinanden, og par jer igen med Tilføj kontakt. Du får en ny kontakt med et nyt navn og uden hukommelsesnote.\n3. Tjek, at den nye kontakt viser “Aktuel” i sin menu, og at beskeder kommer igennem begge veje.\n4. Slet derefter begge den gamle kontakt. Læs først dens nye beskeder: Når du sletter en kontakt, slettes også dens beskeder, der stadig venter på relæet."
+            "value": "1. I opdaterer begge Rún.\n2. Mød hinanden. Hver af jer trykker og holder på den andens kontakt og vælger Par jer igen.\n3. Scan hinandens koder, som da I første gang parrede jer.\n4. Kontakten beholder sit navn og sin hukommelsesnote og får nye nøgler. Tjek, at den viser “Aktuel” i sin menu, og at beskeder kommer igennem begge veje."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Ihr aktualisiert beide Rún.\n2. Trefft euch und koppelt euch mit „Kontakt hinzufügen“ erneut. Du erhältst einen neuen Kontakt, mit neuem Namen und ohne Gedächtnisstütze.\n3. Prüfe, ob der neue Kontakt in seinem Menü „Aktuell“ anzeigt und Nachrichten in beide Richtungen ankommen.\n4. Löscht dann beide den alten Kontakt. Lies zuerst seine neuen Nachrichten: Beim Löschen eines Kontakts werden auch seine noch auf dem Relay wartenden Nachrichten gelöscht."
+            "value": "1. Ihr aktualisiert beide Rún.\n2. Trefft euch. Jeder hält den Kontakt des anderen gedrückt und wählt Erneut koppeln.\n3. Scannt gegenseitig eure Codes, wie bei der ersten Kopplung.\n4. Der Kontakt behält Namen und Gedächtnisstütze und erhält neue Schlüssel. Prüft, ob er in seinem Menü „Aktuell“ anzeigt und Nachrichten in beide Richtungen ankommen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Both of you update Rún.\n2. Meet and pair again with Add contact. You get a new contact, with a new name and no memory note.\n3. Check that the new contact shows “Current” in its menu and that messages get through both ways.\n4. Then both of you delete the old contact. Read its new messages first: deleting a contact also deletes its messages still waiting on the relay."
+            "value": "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it shows “Current” in its menu and that messages get through both ways."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Los dos actualizáis Rún.\n2. Quedáis y os emparejáis de nuevo con Añadir contacto. Obtienes un contacto nuevo, con otro nombre y sin nota de recordatorio.\n3. Comprueba que el contacto nuevo muestra “Actual” en su menú y que los mensajes llegan en ambos sentidos.\n4. Después, los dos eliminad el contacto antiguo. Lee antes sus mensajes nuevos: al eliminar un contacto también se eliminan sus mensajes que aún esperan en el relay."
+            "value": "1. Los dos actualizáis Rún.\n2. Quedad. Cada uno mantiene pulsado el contacto del otro y elige Volver a emparejar.\n3. Escanead los códigos del otro, como cuando os emparejasteis por primera vez.\n4. El contacto conserva su nombre y su nota de recordatorio y recibe claves nuevas. Comprobad que muestra “Actual” en su menú y que los mensajes llegan en ambos sentidos."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "۱. هر دوی شما Rún را به‌روزرسانی کنید.\n۲. همدیگر را ببینید و با «افزودن مخاطب» دوباره جفت‌سازی کنید. مخاطب تازه‌ای می‌گیرید، با نامی تازه و بدون یادداشت یادآوری.\n۳. بررسی کنید که مخاطب تازه در منوی خود «به‌روز» را نشان دهد و پیام‌ها در هر دو جهت برسند.\n۴. سپس هر دوی شما مخاطب قدیمی را حذف کنید. اول پیام‌های تازهٔ آن را بخوانید: حذف یک مخاطب، پیام‌های او را هم که هنوز روی رله منتظرند حذف می‌کند."
+            "value": "۱. هر دوی شما Rún را به‌روزرسانی کنید.\n۲. همدیگر را ببینید. هر کدام مخاطب دیگری را لمس کنید و نگه دارید و «جفت‌سازی دوباره» را بزنید.\n۳. کدهای همدیگر را اسکن کنید، مثل بار اول که جفت‌سازی کردید.\n۴. مخاطب نام و یادداشت یادآوری‌اش را نگه می‌دارد و کلیدهای تازه می‌گیرد. بررسی کنید که در منوی خود «به‌روز» را نشان دهد و پیام‌ها در هر دو جهت برسند."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Molemmat päivitätte Rún-sovelluksen.\n2. Tavatkaa ja tehkää paritus uudelleen Lisää kontakti -toiminnolla. Saat uuden kontaktin, jolla on uusi nimi eikä muistilappua.\n3. Tarkista, että uusi kontakti näyttää valikossaan ”Nykyinen” ja että viestit kulkevat molempiin suuntiin.\n4. Poistakaa sitten molemmat vanha kontakti. Lue sen uudet viestit ensin: kontaktin poistaminen poistaa myös sen välityspalvelimella vielä odottavat viestit."
+            "value": "1. Molemmat päivitätte Rún-sovelluksen.\n2. Tavatkaa. Kumpikin painaa pitkään toisen kontaktia ja valitsee Tee paritus uudelleen.\n3. Skannatkaa toistenne koodit, kuten ensimmäisessä parituksessa.\n4. Kontakti säilyttää nimensä ja muistilappunsa ja saa uudet avaimet. Tarkistakaa, että se näyttää valikossaan ”Nykyinen” ja että viestit kulkevat molempiin suuntiin."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Mettez tous les deux Rún à jour.\n2. Retrouvez-vous et appairez-vous à nouveau avec Ajouter un contact. Vous obtenez un nouveau contact, avec un nouveau nom et sans note de mémoire.\n3. Vérifiez que le nouveau contact affiche « Actuel » dans son menu et que les messages passent dans les deux sens.\n4. Ensuite, supprimez tous les deux l'ancien contact. Lisez d'abord ses nouveaux messages : supprimer un contact supprime aussi ses messages encore en attente sur le relais."
+            "value": "1. Mettez tous les deux Rún à jour.\n2. Retrouvez-vous. Chacun maintient appuyé le contact de l'autre et choisit S'appairer à nouveau.\n3. Scannez les codes l'un de l'autre, comme lors de votre premier appairage.\n4. Le contact garde son nom et sa note de mémoire et reçoit de nouvelles clés. Vérifiez qu'il affiche « Actuel » dans son menu et que les messages passent dans les deux sens."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. И двајцата ажурирајте го Rún.\n2. Сретнете се и спарете се повторно со „Додај контакт“. Добивате нов контакт, со ново име и без лична белешка.\n3. Проверете дали новиот контакт покажува „Ажурно“ во своето мени и дали пораките стигнуваат во двата правца.\n4. Потоа и двајцата избришете го стариот контакт. Прво прочитајте ги неговите нови пораки: со бришењето на контактот се бришат и неговите пораки што сè уште чекаат на релето."
+            "value": "1. И двајцата ажурирајте го Rún.\n2. Сретнете се. Секој од вас притиснува и држи на контактот на другиот и избира „Спарете се повторно“.\n3. Скенирајте ги кодовите еден на друг, како кога првпат се спаривте.\n4. Контактот го задржува името и личната белешка и добива нови клучеви. Проверете дали во менито покажува „Ажурно“ и дали пораките стигнуваат во двата правца."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Dere oppdaterer begge Rún.\n2. Møtes og parkobler på nytt med Legg til kontakt. Du får en ny kontakt, med nytt navn og uten minnenotat.\n3. Sjekk at den nye kontakten viser «Oppdatert» i menyen sin, og at meldinger kommer fram begge veier.\n4. Slett deretter den gamle kontakten, begge to. Les de nye meldingene først: når du sletter en kontakt, slettes også meldingene som fortsatt venter på relayet."
+            "value": "1. Dere oppdaterer begge Rún.\n2. Møtes. Hver av dere trykker og holder på den andres kontakt og velger Parkoble på nytt.\n3. Skann hverandres koder, som da dere først parkoblet.\n4. Kontakten beholder navnet og minnenotatet og får nye nøkler. Sjekk at den viser «Oppdatert» i menyen sin, og at meldinger kommer fram begge veier."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Вы оба обновляете Rún.\n2. Встретьтесь и снова выполните сопряжение через «Добавить контакт». Вы получите новый контакт с новым именем и без заметки на память.\n3. Убедитесь, что в меню нового контакта указано «Актуальное» и что сообщения доходят в обе стороны.\n4. Затем вы оба удаляете старый контакт. Сначала прочитайте его новые сообщения: при удалении контакта также удаляются его сообщения, ещё ожидающие на ретрансляторе."
+            "value": "1. Вы оба обновляете Rún.\n2. Встретьтесь. Каждый нажимает и удерживает контакт другого и выбирает «Выполнить сопряжение заново».\n3. Отсканируйте коды друг друга, как при первом сопряжении.\n4. Контакт сохранит имя и заметку на память и получит новые ключи. Убедитесь, что в его меню указано «Актуальное» и что сообщения доходят в обе стороны."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Labadiinuba cusboonaysiiya Rún.\n2. Kulma oo lammaanaanta mar kale sameeya adigoo isticmaalaya “Ku dar xiriiriye”. Waxaad helaysaa xiriiriye cusub, oo leh magac cusub, aan lahayn xusuusin.\n3. Hubi in xiriiriyaha cusub liiskiisa lagu muujinayo “Casri ah” iyo in fariimuhu labada dhinac u gudbayaan.\n4. Kadib labadiinuba tirtira xiriiriyihii hore. Marka hore akhri fariimihiisa cusub: tirtiridda xiriiriye waxay sidoo kale tirtirtaa fariimihiisa weli ku sugaya relay-ga."
+            "value": "1. Labadiinuba cusboonaysiiya Rún.\n2. Kulma. Mid kasta wuxuu taabanayaa oo haynayaa xiriiriyaha kan kale, wuxuuna doortaa Lammaanaanta mar kale samee.\n3. Iskaaniya koodhadhka midba midka kale, sidii markii aad hore u lammaaneen.\n4. Xiriiriyuhu wuxuu haystaa magaciisa iyo xusuusinta, wuxuuna helaa furayaal cusub. Hubi in liiskiisa lagu muujinayo “Casri ah” iyo in fariimuhu labada dhinac u gudbayaan."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Ni uppdaterar båda Rún.\n2. Ni ses och parkopplar på nytt med Lägg till kontakt. Du får en ny kontakt, med nytt namn och utan minnesanteckning.\n3. Kontrollera att den nya kontakten visar ”Aktuell” i sin meny och att meddelanden kommer fram åt båda håll.\n4. Radera sedan den gamla kontakten, båda två. Läs dess nya meddelanden först: när du raderar en kontakt raderas också dess meddelanden som fortfarande väntar på reläet."
+            "value": "1. Ni uppdaterar båda Rún.\n2. Ses. Var och en håller in den andras kontakt och väljer Parkoppla på nytt.\n3. Skanna varandras koder, som när ni först parkopplade er.\n4. Kontakten behåller sitt namn och sin minnesanteckning och får nya nycklar. Kontrollera att den visar ”Aktuell” i sin meny och att meddelanden kommer fram åt båda håll."
           }
         }
       }

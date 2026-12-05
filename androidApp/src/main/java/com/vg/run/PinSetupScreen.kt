@@ -355,6 +355,8 @@ private fun PinSetupBody(
             alignment = Alignment.Center,
             modifier = Modifier.fillMaxSize(),
         )
+        // What the picture theme has the app draw: falling snow, a candle flame (nothing otherwise).
+        RunestoneEffects()
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

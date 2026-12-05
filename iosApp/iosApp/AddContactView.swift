@@ -88,6 +88,31 @@ struct AddContactView: View {
     @Environment(\.displayScale) private var displayScale
     let onDismiss: () -> Void
 
+    // "Pair again": the id of the contact this pairing replaces (nil = a plain Add contact),
+    // captured once at init so the sheet's dismissal cannot flip it mid-render. The pairing
+    // runs as ever with a NEW contact id; the alias and memory note come from the old contact
+    // (PairAgain.carryOver) and the old contact is deleted only AFTER a save outcome that
+    // PairAgain.replacesOld accepts. Android sibling: `replacingContactId` in AddContactScreen.
+    @State private var replacingId: String?
+    // Read once in .onAppear (alias + note, never a secret); kept across a "start again",
+    // when the old contact is already gone. Android sibling: AddContactSessionViewModel.pairAgainCarry.
+    @State private var pairAgainCarry: PairAgainCarryOver? = nil
+    // The old contact's delete was issued (once per screen).
+    @State private var pairAgainOldRetired = false
+    /// "Pair again" only: the outcome of THIS session's save, nil until a contact is saved. The
+    /// old contact goes when PairAgain.retireDue holds for it, not at the save. Android sibling:
+    /// AddContactSessionViewModel.pairAgainSavedOutcome.
+    @State private var pairAgainSavedOutcome: PairingSaveOutcome? = nil
+    /// "Pair again" only: this phone scanned the other one's full code and its inbox announce
+    /// has not been accepted by the relay yet. The old contact stays until it has
+    /// (PairAgain.retireDue). Android sibling: AddContactSessionViewModel.pairAgainAnnouncePending.
+    @State private var pairAgainAnnouncePending = false
+
+    init(onDismiss: @escaping () -> Void, replacingContactId: String? = nil) {
+        self.onDismiss = onDismiss
+        _replacingId = State(initialValue: replacingContactId)
+    }
+
     @State private var step: AddStep = .choice
     @State private var errorMessage: String? = nil
 
@@ -212,6 +237,15 @@ struct AddContactView: View {
         step == .done && peerInbox == nil && !peerInboxArrived
     }
 
+    /// "Pair again": the old contact goes when the NEW pairing is complete, not when it is saved.
+    /// While this phone still waits for the other one's scan-back the user can cancel or start
+    /// again, and both delete the half-made new contact: the old one must still be there then.
+    /// Android sibling: the pairAgainRetireDue LaunchedEffect in AddContactScreen.kt.
+    private var pairAgainRetireDue: Bool {
+        PairAgain.shared.retireDue(savedOutcome: pairAgainSavedOutcome, atDoneStep: step == .done, awaitingScanBack: scanBackNeeded,
+                                   announcePending: pairAgainAnnouncePending)
+    }
+
     /// Equatable phase tag so .onChange can drive the mint progress snackbar.
     private var mintPhaseTag: Int {
         switch mintState {
@@ -318,11 +352,14 @@ struct AddContactView: View {
                     Spacer()
                 }
             }
-            .navigationTitle(L10n.addContactNavTitle)
+            .navigationTitle(replacingId != nil && pairAgainCarry != nil
+                             ? L10n.addContactPairAgainTitle(pairAgainCarry?.alias ?? "")
+                             : L10n.addContactNavTitle)
             .navigationBarTitleDisplayMode(.inline)
             .runNavigationBarChrome()
             .toolbar { addContactToolbar }
             .onAppear {
+                loadPairAgainCarry()
                 // One stable session (secret half + one-time key) per PAIRING
                 // SESSION — the instant Show QR carries it, so it must NOT rotate
                 // while the peer may already have scanned it. Keyed on the session
@@ -372,6 +409,13 @@ struct AddContactView: View {
                 if case .connected = newState, mintWaitingForRelay {
                     startMint()
                 }
+            }
+            // The cancel question is only about a half-done pairing: close it when the pairing completes.
+            .onChange(of: scanBackNeeded) { needed in
+                if !needed { showCancelPairing = false }
+            }
+            .onChange(of: pairAgainRetireDue) { due in
+                if due, let outcome = pairAgainSavedOutcome { retireOldContact(outcome) }
             }
             .onChange(of: mintPhaseTag) { tag in
                 // Progress snackbar easing: glide toward ~90% across a typical PoW
@@ -1410,7 +1454,7 @@ struct AddContactView: View {
         guard pairingSession == .active, let pairing = pairing else { return }
 
         let contactId = UUID().uuidString
-        let finalAlias = alias.isEmpty ? ContactNameGenerator.generate() : alias
+        let finalAlias = alias.isEmpty ? (pairAgainCarry?.alias ?? ContactNameGenerator.generate()) : alias
         pendingAlias = finalAlias
 
         // ONE shared save: the session derives the pairing secret from both halves and
@@ -1429,7 +1473,7 @@ struct AddContactView: View {
             myCtlInboxId: ctlMinted.inboxId,
             myCtlReadCap: ctlMinted.readCapability,
             alias: finalAlias,
-            mnemonic: "",
+            mnemonic: pairAgainCarry?.mnemonic ?? "",
             myGrpInboxId: grpMinted?.inboxId,
             myGrpReadCap: grpMinted?.readCapability)
 
@@ -1462,11 +1506,24 @@ struct AddContactView: View {
         LogBuffer.shared.append(level: "D", tag: "Contacts", message: "contact added")
         // RÚN-03: an older pairing again (their app is older) — the done-step note.
         savedOlderPairing = ContactPairing.shared.savedAsOlder(outcome: outcome)
+        // Pair again: the new contact exists; the old one goes once the pairing is complete
+        // (pairAgainRetireDue), through the SAME full delete path as the manual "Delete contact".
+        pairAgainSavedOutcome = outcome
 
         // We scanned their FULL code, so we have a send channel — deliver our
         // own inbox in-band (they only saw our secret-only QR). Idempotent on
         // the receiving side; runs on AppState so it survives this sheet.
         if scan.inboxId != nil {
+            // Pair again: the old contact stays until the relay has ACCEPTED this announce
+            // (PairAgain.retireDue). Without it the other phone cannot complete the pairing,
+            // and this phone would have given up a working contact for one the other side
+            // never gets. The callback runs on AppState's task, so it retires the old contact
+            // also when this sheet is already gone (the @State writes are then no-ops).
+            // Android sibling: the onDelivered callback in AddContactScreen.kt.
+            let appState = self.appState
+            let oldIdToRetire = replacingId
+            let retires = PairAgain.shared.replacesOld(outcome: outcome) && pairAgainCarry != nil
+            if oldIdToRetire != nil { pairAgainAnnouncePending = true }
             appState.announceInbox(
                 contactId: contactId,
                 myInboxId: minted.inboxId,
@@ -1476,11 +1533,21 @@ struct AddContactView: View {
                 // Both nil when the optional third mint failed — `sendInboxAnnounce`
                 // is both-or-neither per pair and simply omits `gib`/`gwc`.
                 myGrpInboxId: grpMinted?.inboxId,
-                peerGrpWriteCap: grpMinted?.writeCapability
+                peerGrpWriteCap: grpMinted?.writeCapability,
+                onDelivered: {
+                    guard let oldId = oldIdToRetire, retires else { return }
+                    pairAgainOldRetired = true          // before the flag below: the onChange path then skips
+                    pairAgainAnnouncePending = false
+                    Task { @MainActor in
+                        _ = await appState.retireReplacedContact(oldId: oldId)
+                        NotificationCenter.default.post(name: .contactsChanged, object: nil)
+                    }
+                }
             )
         }
 
         pendingContactId = contactId
+        if let carry = pairAgainCarry { mnemonic = carry.mnemonic }
         step = .done
         // The contact list only re-queries the vault on .contactsChanged, and the
         // only post used to be the Done BUTTON (ContentView) — so a second pairing
@@ -1495,6 +1562,31 @@ struct AddContactView: View {
         // (read caps) is dead already — drop it to shrink the live window.
         peerScan = nil
         if scan.inboxId != nil { dropMintSnapshot() }
+    }
+
+    /// "Pair again": reads the alias and memory note of the contact being replaced, once. The
+    /// record's secret is wiped at once.
+    private func loadPairAgainCarry() {
+        guard let oldId = replacingId, pairAgainCarry == nil, !pairAgainOldRetired,
+              let vault = appState.vault, let old = vault.getContact(contactId: oldId) else { return }
+        pairAgainCarry = PairAgain.shared.carryOver(old: old)
+        old.sharedSecret.secureWipe()
+    }
+
+    /// "Pair again": delete the replaced contact once the new one is saved AND its pairing is
+    /// complete (pairAgainRetireDue). Never before. Through
+    /// the shared PairAgain.retire: the same full delete as "Delete contact", except that the old
+    /// contact is kept while a relay-group invite with it is unfinished. Android sibling: retireOldContact.
+    private func retireOldContact(_ outcome: PairingSaveOutcome) {
+        // pairAgainCarry == nil: the old record could not be read, so the new contact did not get
+        // its name and note. Keep the old one (it still holds them) rather than lose them.
+        guard let oldId = replacingId, PairAgain.shared.replacesOld(outcome: outcome),
+              pairAgainCarry != nil, !pairAgainOldRetired else { return }
+        pairAgainOldRetired = true
+        Task { @MainActor in
+            _ = await appState.retireReplacedContact(oldId: oldId)
+            NotificationCenter.default.post(name: .contactsChanged, object: nil)
+        }
     }
 
     /// "Start again" after a failed key confirmation: delete the half-made contact
@@ -1535,6 +1627,10 @@ struct AddContactView: View {
     /// hook is not exposed across the Swift bridge, so the row can linger for a
     /// moment here. Same outcome, same shared purge.
     private func cancelPairingAndLeave() {
+        // The pairing completed while the question was open (the other phone's announce
+        // landed): there is nothing half-made to delete any more, and in "Pair again" the old
+        // contact is already going. Deleting now would leave neither.
+        guard scanBackNeeded else { return }
         guard let cid = pendingContactId else { onDismiss(); return }
         pendingContactId = nil
         Task { @MainActor in
@@ -1547,9 +1643,13 @@ struct AddContactView: View {
     private func saveMnemonicAndDismiss() {
         LogBuffer.shared.append(level: "D", tag: "AddContact",
             message: "[save] saveMnemonicAndDismiss → step=.done")
+        // Pair again: the carried-over note is already saved, so an emptied field is a change
+        // too (the user cleared it).
+        let typedNote = mnemonic.trimmingCharacters(in: .whitespaces)
+        let clearedCarriedNote = typedNote.isEmpty && !(pairAgainCarry?.mnemonic ?? "").isEmpty
         if let vault = appState.vault,
            let contactId = pendingContactId,
-           !mnemonic.trimmingCharacters(in: .whitespaces).isEmpty {
+           !typedNote.isEmpty || clearedCarriedNote {
             // Shared read-modify-write in commonMain (ContactEdits) preserves
             // the shared secret + anti-replay state — no hand-copied fields.
             ContactEdits.shared.updateMnemonic(vault: vault, contactId: contactId, mnemonic: mnemonic)
@@ -1599,6 +1699,8 @@ struct AddContactView: View {
         peerScan = nil
         pairingFailed = false
         savedOlderPairing = false
+        pairAgainSavedOutcome = nil
+        pairAgainAnnouncePending = false
         mintState = .waitingForRelay
         mintProgress = 0.06
         step = .choice

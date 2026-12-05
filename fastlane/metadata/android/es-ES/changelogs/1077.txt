@@ -1,0 +1,4 @@
+• «Volver a emparejar» en el menú de un contacto: quedad para obtener claves nuevas. Nombre, nota de recordatorio y grupos se mantienen.
+• Las claves de grupo ganan protección cuando todos los miembros han actualizado y las claves están renovadas. «Renovar claves» ya puede renovar también la del administrador.
+• Corregida una notificación de grupo que a veces faltaba. Tor y otros componentes actualizados.
+• Aspecto invernal temporal: nieve en la piedra rúnica e icono de app invernal.

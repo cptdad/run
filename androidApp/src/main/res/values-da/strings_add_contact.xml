@@ -7,6 +7,7 @@
 
     <!-- Header / navigation -->
     <string name="add_contact_title">Tilføj kontakt</string>
+    <string name="add_contact_pair_again_title">Par jer igen med %1$s</string>
     <string name="add_contact_nav_title">Tilføj kontakt</string>
 
     <!-- Step 1 — Choice -->

@@ -1,0 +1,4 @@
+• « S'appairer à nouveau » dans le menu d'un contact : retrouvez-vous pour obtenir de nouvelles clés. Nom, note de mémoire et groupes restent.
+• Les clés de groupe gagnent en protection quand tous les membres ont mis à jour et que les clés sont renouvelées. « Renouveler les clés » peut aussi renouveler la clé de l'admin.
+• Correction d'une rare notification de groupe manquante. Tor et d'autres composants mis à jour.
+• Look d'hiver temporaire : neige sur la pierre runique et icône hivernale.

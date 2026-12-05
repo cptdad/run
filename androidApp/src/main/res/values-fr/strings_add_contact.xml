@@ -4,6 +4,7 @@
 
     <!-- Header / navigation -->
     <string name="add_contact_title">Ajouter un contact</string>
+    <string name="add_contact_pair_again_title">S\'appairer à nouveau avec %1$s</string>
     <string name="add_contact_nav_title">Ajouter un contact</string>
 
     <!-- Step 1 — Choice -->

@@ -106,6 +106,33 @@ internal class AddContactSessionViewModel(
      */
     var savedOlderPairing by mutableStateOf(false)
 
+    /**
+     * "Pair again" only: the alias and memory note of the contact this session replaces,
+     * read once when the screen first composes (alias + note, never a secret) and kept
+     * across [restartPairing], so the next try after a failed key confirmation carries the
+     * same name over. Not Compose state: it is read
+     * inside `remember`, never observed. Dies with the ViewModel. iOS sibling: `pairAgainCarry`.
+     */
+    var pairAgainCarry: PairAgainCarryOver? = null
+
+    /** "Pair again" only: the old contact's delete was already issued (once per screen). */
+    var pairAgainOldRetired: Boolean = false
+
+    /**
+     * "Pair again" only: the outcome of THIS session's save, null until a contact is saved.
+     * The old contact goes when [PairAgain.retireDue] holds for it, not at the save. Cleared by
+     * [restartPairing]: "Start again" deletes the half-made new contact, so nothing is saved then.
+     */
+    var pairAgainSavedOutcome by mutableStateOf<PairingSaveOutcome?>(null)
+
+    /**
+     * "Pair again" only: this phone scanned the other one's full code and its inbox announce
+     * has not been accepted by the relay yet. The old contact stays until it has
+     * ([PairAgain.retireDue]): without the announce the other phone cannot complete the pairing.
+     * Cleared from the announce's delivered callback and by [restartPairing].
+     */
+    var pairAgainAnnouncePending by mutableStateOf(false)
+
     private var scannedState by mutableStateOf<ScannedContact?>(null)
 
     /**
@@ -151,6 +178,8 @@ internal class AddContactSessionViewModel(
      * wizard afterwards (set AFTER the reset, which clears it).
      */
     fun restartPairing(error: String? = null) {
+        pairAgainSavedOutcome = null
+        pairAgainAnnouncePending = false
         endSession()
         currentPairing()
         generation++

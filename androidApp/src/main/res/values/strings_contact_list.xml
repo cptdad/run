@@ -147,8 +147,14 @@
     <string name="contact_list_pairing_older_note">Made with an older version of Rún. Updating the app doesn\'t change this; pairing again does.</string>
     <string name="contact_list_pair_again_button">How to pair again</string>
     <string name="contact_list_pair_again_why">Press and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing\'s key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it.</string>
-    <string name="contact_list_pair_again_steps">1. Both of you update Rún.\n2. Meet and pair again with Add contact. You get a new contact, with a new name and no memory note.\n3. Check that the new contact shows “Current” in its menu and that messages get through both ways.\n4. Then both of you delete the old contact. Read its new messages first: deleting a contact also deletes its messages still waiting on the relay.</string>
-    <string name="contact_list_pair_again_groups">Groups you already share don\'t move to the new contact. The group\'s admin needs to remove this person and add them again.</string>
+    <string name="contact_list_pair_again_steps">1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other\'s contact and chooses Pair again.\n3. Scan each other\'s codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it shows “Current” in its menu and that messages get through both ways.</string>
+    <string name="contact_list_pair_again_groups">The groups you share stay as they are. There the person may show without a name for a while; it can take more than an hour.</string>
+    <!-- "Pair again" row in the contact menu (every contact) and the confirmation before it starts. -->
+    <string name="contact_list_pair_again_action">Pair again</string>
+    <string name="contact_list_pair_again_confirm_title">Pair again with %1$s?</string>
+    <string name="contact_list_pair_again_confirm_message">You both need to be in the same place, and both of you choose Pair again on each other\'s contact. Scan each other\'s codes, as when you first paired.\n\nThe contact keeps its name and memory note and gets new keys. The groups you share stay as they are; there the person may show without a name for a while, and it can take more than an hour. Messages from this contact that you have not opened yet are lost. This cannot be undone.</string>
+    <!-- "Pair again" refused for now: a relay-group invitation between the two is not finished. -->
+    <string name="contact_list_pair_again_blocked_message">A group invitation between you and %1$s is not finished yet. Answer it or withdraw it, then pair again.</string>
 
     <!-- Personal-memory (mnemonic) edit dialog -->
     <string name="contact_list_memory_dialog_subtitle">A private reminder of who this contact is. Only you can see this.</string>

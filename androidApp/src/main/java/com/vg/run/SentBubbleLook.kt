@@ -64,7 +64,7 @@ internal class SentBubbleLook(
 }
 
 /** Animator scale 0 ("Remove animations" / Reduce Motion) = no animation, just the two states. */
-private fun animationsEnabled(context: android.content.Context): Boolean =
+internal fun animationsEnabled(context: android.content.Context): Boolean =
     Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
 
 @Composable

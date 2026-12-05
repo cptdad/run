@@ -959,7 +959,12 @@ and show it once in a window.
   passed its end date and that the phone has not shown; it cannot create, change or repeat one.
 - **The signed document** is flat JSON with string values: `notice` (a number; an app shows a notice
   only if this is higher than the last one it showed), `until` (Unix seconds after which apps
-  ignore it), and one text per language code (`en` required).
+  ignore it), and one text per language code (`en` required). Since 2026-12-05 it may also say
+  which apps show it: `from` / `upto` (app versions, both included), `platform` (`android` or
+  `ios`), `level` (the app's protection levels) and `debug` (Debug mode on or off), and carry the window's title per language
+  (`title-<language>`), with the end date named `ends` instead of `until` when the apps older than that must
+  not show it. The app decides this on the phone; the relay neither reads these fields nor learns
+  which app asked.
 - **Stored.** The file, on disk, until the operator removes it. Nothing about any caller.
 - **Logged.** The standard request line (`GET /notice -> 200` or `204`), and `Notice published:
   <n> bytes` / `No notice published` when the file changes. Never the text.

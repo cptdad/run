@@ -39,6 +39,8 @@ class ContactListDialogRoutingSourceTest {
         // RÚN-03: the pairing-kind row, the guide and the older-pairing banner.
         "menu_pairing_kind", "menu_pair_again_help", "pair_again_guide", "pair_again_guide_close",
         "older_pairing_banner", "older_pairing_banner_close",
+        // "Pair again": the menu row for every contact and its confirmation.
+        "menu_pair_again", "pair_again_alert", "pair_again_confirm_button", "pair_again_cancel_button",
     ).associateWith { 1 } + mapOf(
         // Both nudge variants (Play: Later; sideload: OK) reuse one e2e selector.
         "update_nudge_later_button" to 2,
@@ -86,6 +88,9 @@ class ContactListDialogRoutingSourceTest {
             "onResetRelay = { dialog = ContactListDialog.ResetRelayConfirm(c) }",
             "onDelete = { dialog = ContactListDialog.DeleteContact(c) }",
             "onPairAgainHelp = { dialog = ContactListDialog.PairAgainGuide }",
+            // Pair again: the relay-group invite guard picks the notice or the confirmation,
+            // still ONE assignment of the slot.
+            "dialog = if (blocked) ContactListDialog.PairAgainBlocked(c) else ContactListDialog.PairAgainConfirm(c)",
             "viewModel.rollContactAliasInBackground(c) { updated ->",
             "dialog = ContactListDialog.ContactMenu(updated)",
         )) {
@@ -100,6 +105,7 @@ class ContactListDialogRoutingSourceTest {
             "menu_introduce" to "onClick = onIntroduce",
             "menu_reset_relay_access" to "onClick = onResetRelay",
             "menu_pair_again_help" to "onClick = onPairAgainHelp",
+            "menu_pair_again" to "onClick = onPairAgain",
         )) {
             val at = menu.indexOf(".testTag(\"$tag\")")
             assertTrue("$tag row must exist", at >= 0)
@@ -114,7 +120,7 @@ class ContactListDialogRoutingSourceTest {
 
     @Test
     fun theTaggedScrims_keepTheTagOnTheScrimBeforeItsBackground() {
-        for (tag in listOf("delete_alert", "leave_group_alert", "mnemonic_alert", "pair_again_guide")) {
+        for (tag in listOf("delete_alert", "leave_group_alert", "mnemonic_alert", "pair_again_guide", "pair_again_alert")) {
             val tagAt = screen.indexOf("testTag = \"$tag\"")
             assertTrue("$tag must exist", tagAt >= 0)
             val callAt = screen.lastIndexOf("RuneScrimOverlay(", tagAt)
@@ -128,6 +134,20 @@ class ContactListDialogRoutingSourceTest {
         val imeAt = helper.indexOf("Modifier.imePadding()")
         assertTrue("scrim chain order: testTag < background < clickable < imePadding", tagAt in 0 until bgAt && bgAt < clickAt && clickAt < imeAt)
         assertTrue(runeDialog.contains("private const val SCRIM_ALPHA = 0.8f"))
+    }
+
+    @Test
+    fun pairAgainConfirm_cancelFirst_confirmLast_andOnlyTheConfirmStartsTheFlow() {
+        val dialog = screen.substring(screen.indexOf("private fun PairAgainConfirmDialog("))
+            .let { it.substring(0, it.indexOf("\n}\n")) }
+        assertTrue(dialog.indexOf("pair_again_cancel_button") in 0 until dialog.indexOf("pair_again_confirm_button"))
+        assertTrue(dialog.contains("R.string.contact_list_pair_again_confirm_title, c.alias"))
+        // Nothing starts before the confirm: the menu row only opens the confirmation; the confirm hands the id on.
+        val confirm = screen.substring(screen.indexOf("(dialog as? ContactListDialog.PairAgainConfirm)"))
+            .let { it.substring(0, it.indexOf("// \"Reset relay") .takeIf { i -> i > 0 } ?: 600) }
+        assertTrue(confirm.contains("onPairAgain(id)"))
+        assertFalse("the confirmation never deletes", confirm.contains("deleteContact"))
+        assertEquals("the screen hands the id to navigation in one place", 1, screen.split("onPairAgain(id)").size - 1)
     }
 
     private fun matchingParen(src: String, open: Int): Int {

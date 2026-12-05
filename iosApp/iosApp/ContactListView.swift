@@ -443,7 +443,7 @@ private struct RelayNoticeDialog: ViewModifier {
         content.overlay {
             if visible, let notice {
                 RuneDialogOverlay(
-                    title: L10n.relayNoticeTitle,
+                    title: notice.title ?? L10n.relayNoticeTitle,
                     a11yId: "relay_notice_dialog",
                     onScrimTap: nil,
                     actions: [
@@ -479,6 +479,9 @@ struct ContactListView: View {
     let onChangePin:     () -> Void
     let onGroupTapped:   (String) -> Void
     let onCreateGroup:   () -> Void
+    /// "Pair again": open the add-contact sheet that replaces this contact once the new pairing
+    /// is saved. Android sibling: `onPairAgain` in ContactListScreen.
+    var onPairAgain:     (String) -> Void = { _ in }
 
     @State private var contacts: [ContactItem] = []
     @State private var groups: [GroupItem] = []
@@ -512,6 +515,12 @@ struct ContactListView: View {
     // banner) and the banner's one global dismissal flag, read from the vault on
     // every loadContacts. Android sibling: ContactListSnapshot.olderPairingBannerDismissed.
     @State private var showPairAgainGuide = false
+    // "Pair again" confirmation (names the contact; nothing starts until confirmed).
+    @State private var showPairAgainConfirm = false
+    @State private var pendingPairAgainId: String? = nil
+    @State private var pendingPairAgainAlias = ""
+    // "Pair again" refused for now: a relay-group invitation with this contact is unfinished.
+    @State private var showPairAgainBlocked = false
     @State private var olderPairingBannerDismissed = false
     // About modals (cogwheel menu). Static, vault-agnostic.
     @State private var showAbout  = false
@@ -1038,6 +1047,31 @@ struct ContactListView: View {
                             pendingDeleteId = nil
                         },
                     ])
+        // "Pair again": nothing starts, and nothing is deleted, until the user confirms; the
+        // old contact is only replaced after the new pairing is saved (AddContactView).
+        // Android sibling: PairAgainConfirmDialog.
+        .runeDialog(isPresented: $showPairAgainConfirm,
+                    title: L10n.contactListPairAgainConfirmTitle(pendingPairAgainAlias),
+                    message: L10n.contactListPairAgainConfirmMessage,
+                    a11yId: "pair_again_alert",
+                    actions: [
+                        .secondary(L10n.commonCancel, a11yId: "pair_again_cancel_button") { pendingPairAgainId = nil },
+                        RuneDialogAction(L10n.contactListPairAgainAction, a11yId: "pair_again_confirm_button") {
+                            if let id = pendingPairAgainId { onPairAgain(id) }
+                            pendingPairAgainId = nil
+                        },
+                    ])
+        // "Pair again" refused for now: a group invitation between the two is not finished, and
+        // the replace would withdraw it. Android sibling: PairAgainBlockedDialog.
+        .runeDialog(isPresented: $showPairAgainBlocked,
+                    title: nil,
+                    message: L10n.contactListPairAgainBlockedMessage(pendingPairAgainAlias),
+                    a11yId: "pair_again_blocked_alert",
+                    actions: [
+                        RuneDialogAction(L10n.commonOk, a11yId: "pair_again_blocked_ok") {
+                            pendingPairAgainId = nil
+                        },
+                    ])
         // Re-key the relay side of this conversation. Honest copy — it cannot
         // un-read anything already taken, which is why it points at delete +
         // re-pair for a phone that really was seized. Identical wording on Android
@@ -1486,6 +1520,8 @@ struct ContactListView: View {
                 .clipped()
                 .opacity(litVisible ? 1 : 0)
                 .animation(.easeInOut(duration: Self.litFadeDuration), value: litVisible)
+            // What the picture theme has the app draw: falling snow, a candle flame (nothing otherwise).
+            RunestoneEffects()
 
             // Test-only marker — reflects rowsEnabled (relay reachable AND the
             // lit fade finished), i.e. "the contact list is interactive": the
@@ -1924,8 +1960,8 @@ struct ContactListView: View {
     }
 
     /// RÚN-03: "How to pair again" — generic (names no contact), same card chrome as
-    /// the contact menu. The order is the safe one: pair again, check the new contact,
-    /// then delete the old one. Android sibling: PairAgainGuideDialog.
+    /// the contact menu. The "Pair again" menu row does the work: the new contact is saved
+    /// first and the old one deleted after. Android sibling: PairAgainGuideDialog.
     @ViewBuilder
     private var pairAgainGuideOverlay: some View {
         if showPairAgainGuide {
@@ -2010,6 +2046,29 @@ struct ContactListView: View {
         }
         .disabled(!litVisible)
         .accessibilityIdentifier("menu_introduce")
+
+        // Pair again, for EVERY contact (confirmation first). Android sibling: the
+        // `menu_pair_again` row in ContactMenuDialog.
+        Button {
+            pendingPairAgainId = c.id
+            pendingPairAgainAlias = c.alias
+            menuContact = nil
+            // A relay-group invite between the two of you that is not finished would be withdrawn
+            // by the replace: say so instead of starting (PairAgain.blockedByGroupInvite).
+            let id = c.id
+            Task { @MainActor in
+                let blocked = await appState.pairAgainBlockedByGroupInvite(contactId: id)
+                guard pendingPairAgainId == id else { return }
+                if blocked { showPairAgainBlocked = true } else { showPairAgainConfirm = true }
+            }
+        } label: {
+            Text(L10n.contactListPairAgainAction)
+                .foregroundColor(.runTextPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+        }
+        .accessibilityIdentifier("menu_pair_again")
 
         // Re-roll the vault-local pseudonym. Stays open and updates
         // the title in place so the user can tap to cycle names.
@@ -2359,7 +2418,7 @@ struct ContactListView: View {
             && !showReportConfirm && !showLeaveGroupAlert && !showReportBug && !showReportBugThanks
             && !showSettingsSheet && !showAbout && !showAboutInfo && !showSupport && !showBlockedContacts
             && !showPushSettings && !showProtectionLevel && !showExtProxySettings && !showLanguagePicker
-            && !showMoveToNewDevice && !showTermsContact && !showPairAgainGuide && !showEditMnemonic
+            && !showMoveToNewDevice && !showTermsContact && !showPairAgainGuide && !showPairAgainConfirm && !showPairAgainBlocked && !showEditMnemonic
     }
 
     /// A referral OFFER consent gate (and the debug-mode dialog) always win over

@@ -1,0 +1,4 @@
+• «Parkoble på nytt» i en kontakts meny: møtes og parkoble på nytt for nye nøkler. Navnet, minnenotatet og gruppene blir værende.
+• Gruppenøkler får økt beskyttelse når alle medlemmer har oppdatert og nøklene deres er byttet. «Bytt nøkler» kan nå også bytte administratorens egen nøkkel.
+• Et sjeldent manglende gruppevarsel er rettet. Tor og andre komponenter er oppdatert.
+• Et midlertidig vinterpreg: snø på runesteinen og et vinterikon for appen.

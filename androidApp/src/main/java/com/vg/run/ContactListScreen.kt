@@ -110,6 +110,8 @@ fun ContactListScreen(
     viewModel: RunViewModel,
     onContactTapped: (String) -> Unit,
     onAddContact: () -> Unit,
+    /** "Pair again": open the add-contact flow that replaces this contact once the new pairing is saved. */
+    onPairAgain: (contactId: String) -> Unit = {},
     onChangePin: () -> Unit,
     onGroupTapped: (String) -> Unit = {},
     onCreateGroup: () -> Unit = {},
@@ -483,6 +485,8 @@ fun ContactListScreen(
                 .fillMaxSize()
                 .alpha(litAlpha)
         )
+        // What the picture theme has the app draw: falling snow, a candle flame (nothing otherwise).
+        RunestoneEffects()
 
         // Contact list content overlaid on top.
         Scaffold(
@@ -1585,6 +1589,32 @@ fun ContactListScreen(
                 onResetRelay = { dialog = ContactListDialog.ResetRelayConfirm(c) },
                 onDelete = { dialog = ContactListDialog.DeleteContact(c) },
                 onPairAgainHelp = { dialog = ContactListDialog.PairAgainGuide },
+                onPairAgain = {
+                    // A relay-group invite between the two of you that is not finished would be
+                    // withdrawn by the replace: say so instead of starting (PairAgain.blockedByGroupInvite).
+                    viewModel.checkPairAgainBlockedInBackground(c.contactId) { blocked ->
+                        dialog = if (blocked) ContactListDialog.PairAgainBlocked(c) else ContactListDialog.PairAgainConfirm(c)
+                    }
+                },
+            )
+        }
+
+        // "Pair again" refused for now: a group invitation with this contact is not finished.
+        (dialog as? ContactListDialog.PairAgainBlocked)?.c?.let { c ->
+            PairAgainBlockedDialog(c = c, onDismiss = { dialog = null })
+        }
+
+        // "Pair again" confirmation: nothing starts (and nothing is deleted) until the
+        // user confirms; the old contact is only replaced after the new pairing is saved.
+        (dialog as? ContactListDialog.PairAgainConfirm)?.c?.let { c ->
+            PairAgainConfirmDialog(
+                c = c,
+                onDismiss = { dialog = null },
+                onConfirm = {
+                    val id = c.contactId
+                    dialog = null
+                    onPairAgain(id)
+                },
             )
         }
 
@@ -1634,7 +1664,7 @@ fun ContactListScreen(
             RuneDialog(
                 onDismissRequest = null,
                 testTag = "relay_notice_dialog",
-                title = stringResource(R.string.relay_notice_title),
+                title = noticeToShow.title ?: stringResource(R.string.relay_notice_title),
                 content = {
                     Text(
                         text = noticeToShow.text,
@@ -1752,6 +1782,10 @@ private sealed interface ContactListDialog {
     /** Long-press menu; replaced in place when its alias is re-rolled. */
     data class ContactMenu(val c: ContactListItem) : ContactListDialog
     data class DeleteContact(val c: ContactListItem) : ContactListDialog
+    /** "Pair again" confirmation; names the contact it replaces. */
+    data class PairAgainConfirm(val c: ContactListItem) : ContactListDialog
+    /** "Pair again" refused for now: a relay-group invitation with this contact is unfinished. */
+    data class PairAgainBlocked(val c: ContactListItem) : ContactListDialog
     data class ResetRelayConfirm(val c: ContactListItem) : ContactListDialog
     data class EditMemory(val c: ContactListItem) : ContactListDialog
     /** The introduce (referral) recipient picker. */
@@ -1928,6 +1962,48 @@ private fun DeleteContactDialog(c: ContactListItem, onDismiss: () -> Unit, onCon
     }
 }
 
+/** "Pair again" confirmation (in-tree scrim; `pair_again_alert` names the scrim). */
+@Composable
+private fun PairAgainConfirmDialog(c: ContactListItem, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    RuneScrimOverlay(
+        onDismiss = onDismiss,
+        testTag = "pair_again_alert",
+    ) {
+        RuneCardBody {
+            RuneDialogTitle(stringResource(R.string.contact_list_pair_again_confirm_title, c.alias), maxLines = 2)
+            RuneDialogMessage(stringResource(R.string.contact_list_pair_again_confirm_message))
+        }
+        RuneActionRow(listOf(
+            runeSecondary(stringResource(R.string.common_cancel), testTag = "pair_again_cancel_button", onClick = onDismiss),
+            RuneDialogAction(
+                label = stringResource(R.string.contact_list_pair_again_action),
+                testTag = "pair_again_confirm_button",
+                onClick = onConfirm,
+            ),
+        ))
+    }
+}
+
+/** "Pair again" refused for now (in-tree scrim; `pair_again_blocked_alert`). iOS sibling: ContactListView. */
+@Composable
+private fun PairAgainBlockedDialog(c: ContactListItem, onDismiss: () -> Unit) {
+    RuneScrimOverlay(
+        onDismiss = onDismiss,
+        testTag = "pair_again_blocked_alert",
+    ) {
+        RuneCardBody {
+            RuneDialogMessage(stringResource(R.string.contact_list_pair_again_blocked_message, c.alias))
+        }
+        RuneActionRow(listOf(
+            RuneDialogAction(
+                label = stringResource(R.string.common_ok),
+                testTag = "pair_again_blocked_ok",
+                onClick = onDismiss,
+            ),
+        ))
+    }
+}
+
 /** Leave-group confirmation (in-tree scrim; see the call site for the copy rationale). */
 @Composable
 private fun LeaveGroupDialog(g: GroupRecord, mustHandOff: Boolean, relay: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
@@ -1995,6 +2071,7 @@ private fun ContactMenuDialog(
     onResetRelay: () -> Unit,
     onDelete: () -> Unit,
     onPairAgainHelp: () -> Unit,
+    onPairAgain: () -> Unit,
 ) {
     RuneScrimOverlay(
         onDismiss = onDismiss,
@@ -2094,6 +2171,17 @@ private fun ContactMenuDialog(
             ) {
                 Text(stringResource(R.string.contact_list_pair_again_button), color = RunWhite)
             }
+        }
+        // Pair again, for EVERY contact (confirmation first). iOS sibling: contactMenuView.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("menu_pair_again")
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onPairAgain)
+                .padding(horizontal = 20.dp, vertical = 14.dp)
+        ) {
+            Text(stringResource(R.string.contact_list_pair_again_action), color = RunWhite)
         }
         // Re-roll the vault-local pseudonym. Stays open and updates
         // the title in place so the user can tap to cycle names.
@@ -2754,8 +2842,8 @@ private fun OlderPairingBannerRow(count: Int, onTap: () -> Unit, onClose: () -> 
 
 /**
  * RÚN-03: "How to pair again" (in-tree scrim, `pair_again_guide`). Generic: it names
- * no contact. Order is the safe one — pair again, check the new contact, then delete
- * the old one — so a cancelled or failed pairing never costs the existing contact.
+ * no contact. The "Pair again" menu row does the work: the new contact is saved first and
+ * the old one deleted after, so a cancelled or failed pairing never costs the existing contact.
  * Same text on iOS (ContactListView.swift, pairAgainGuideOverlay).
  */
 @Composable

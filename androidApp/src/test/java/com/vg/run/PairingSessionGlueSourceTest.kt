@@ -93,6 +93,8 @@ class PairingSessionGlueSourceTest {
         assertTrue(action.contains("deleteContactInBackground(cid)"))
         assertTrue(action.contains("session.restartPairing()"))
         assertTrue("the delete is reachable only from the action",
+            // the two "Start again" / "Cancel pairing" handlers ("Pair again" retires the old
+            // contact through retireReplacedContactInBackground, the shared PairAgain.retire)
             Regex("""deleteContactInBackground\(""").findAll(android).count() == 2 &&
                 android.contains("onStartAgain = { startAgainAfterFailure() }"))
     }

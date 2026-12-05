@@ -2249,14 +2249,57 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   answers false on a read error (a current contact would read "older"). The banner's dismissal is the vault
   singleton `older_pairing_banner_v1` (`OlderPairingBanner`): no contact/group id, so no purge classifier matches it;
   explicitly denied by `MoveMetaPolicy` (a new phone shows the banner again); erased by the wipe. Re-pairing is
-  delete + add again, in the guide's order (pair again → check the new contact both ways → delete the old one), and
-  makes a NEW contact (new id, alias, empty memory, no vouch provenance). A `SAVED_LEGACY` outcome on the
-  add-contact screen shows "ask them to update, then pair again" (`ContactPairing.savedAsOlder`). Groups: the
-  re-paired person stays unresolved in existing groups (join tags were bound to the old secret and nothing re-sends
+  **"Pair again"** (owner order 2026-12-05; no crypto, schema or wire change): press and hold a contact → "Pair again" →
+  a confirmation naming it → the normal Add-contact screen in a "replacing <contactId>" mode (Android route
+  `add_contact/replace/{contactId}` + `AddContactScreen(replacingContactId)`, iOS `AddContactView(replacingContactId:)`).
+  The pairing runs exactly as for a new contact: `PairingSession.save` with a NEW random contact id. **Order is
+  load-bearing: the new contact is saved FIRST and its pairing COMPLETE, the old one deleted AFTER** — only when the
+  shared rule `PairAgain.retireDue` holds: a save outcome `PairAgain.replacesOld` accepts (`SAVED_V3`, `SAVED_LEGACY`),
+  the screen at its Done step, NOT waiting for the other phone's scan-back (`addContactDoneState` /
+  `scanBackNeeded`), and NOT `announcePending`: the phone that scanned the other one's FULL code hands its own inboxes
+  over in the inbox announce, and until the relay has accepted that announce the other phone cannot complete the
+  pairing, so the old contact stays (`pairAgainAnnouncePending`; all three announce attempts failing leaves both
+  contacts, never neither). That phone's delete is issued from the announce's delivered callback
+  (`announceInbox(onDelivered)`, ViewModel / AppState scope), so it also runs when the user has already left the
+  screen; the waiting phone's delete runs from the screen's state when the announce lands. "Relay accepted" is not
+  "the other phone applied it": a person who cancels on the waiting phone in that instant keeps the old contact while
+  the other phone has only the new one — pair again. A cancel question left open while the pairing completes deletes
+  nothing (`cancelPairingAndLeave` returns unless `scanBackNeeded`; the question is closed when the state ends), and
+  with no name and note carried over (the old record was unreadable) the old contact is kept. The saves only record
+  their outcome (`pairAgainSavedOutcome`); the delete goes through the shared `PairAgain.retire` (Android
+  `RunViewModel.retireReplacedContactInBackground`, iOS `AppState.retireReplacedContact` →
+  `IosAppController.retireReplacedContact`): the platform's ordinary full delete (`deleteContactAndPurgeRelay` — local
+  delete, best-effort relay purge of both inbound inboxes — then `forgetContactInRelayGroups`), except that the old
+  contact is KEPT while a relay-group invite with it is unfinished (below). INVALID_CODE / INBOX_IN_USE / START_AGAIN or leaving the
+  screen leave the old contact untouched. **What carries over is the alias and the memory note only**
+  (`PairAgain.carryOver`, passed straight into `save` — aliases are not unique in the vault or the generator, so both
+  contacts may briefly share one); NOT the trust level, vouch provenance, counters or block state, and nothing keyed
+  by the old id survives (a contact re-using the id must not inherit it; the new id is random, and the old id's
+  `dr-*` meta, inboxes and group links go through the existing purge lists). Unopened messages of the old contact are
+  lost with it (the confirmation says so). While this phone waits for the scan-back, "Cancel pairing" and a key-confirmation
+  failure + "Start again" delete the half-made NEW contact as in a plain Add contact; the old contact is still
+  there (it is not retired before the pairing is complete), and "Start again" clears the recorded outcome. The
+  carry-over stays on the screen so the next attempt gets the name and note. A `SAVED_LEGACY` outcome on the
+  add-contact screen shows "ask them to update, then pair again" (`ContactPairing.savedAsOlder`). Groups: in relay groups
+  (2.0.1+) the membership is untouched — it does not depend on a pairing, and nothing is sent to the group;
+  `PairingSession.save` marks the contact gain (`GroupV2ContactGain`), the old contact's delete drops its links and
+  the contact tags re-prove the link to the new contact later (the person may show unnamed for a while, over an hour;
+  links are deliberately not moved, because a link is the authority for the admin link, renewal answers and group
+  introductions). **Relay-group invite guard:** `GroupManager.pairAgainBlockedByGroupInvite` /
+  `PairAgain.blockedByGroupInvite` (`relayGroupInviteUnfinished`, `RelayGroupInviteGuard.kt`, read from the store) is
+  true while an invite this phone sent the contact is open (any stage but withdrawing — also one already answered and
+  not yet in a roster), an invite from the contact is parked for an answer, or this phone's own join through the
+  contact is still JOINING; an unreadable group record counts as unfinished. `forgetContact` would withdraw such an
+  invite (taking someone who answered it back out) or strand the join, so the "Pair again" menu row shows "A group
+  invitation between you and … is not finished yet" (`pair_again_blocked_alert` / `pair_again_blocked_ok`) instead of
+  the confirmation, and `PairAgain.retire` re-checks it after the save and keeps the old contact if it turned true
+  meanwhile (the user deletes it by hand once the invite is finished). The texts ask BOTH people to choose Pair again.
+  In old-style groups the re-paired person stays unresolved (join tags were bound to the old secret and nothing re-sends
   a join) until the admin removes and re-adds them; if they were the admin, a re-invite to the same group id meets the
   `group_admin:` tombstone (rewritten to "gone" by the delete) and shows the different-admin warning. Pinned by
-  `ContactPairingKindTest`, `PairAgainFlowTest` (cancelled / completed / older peer / lost state / member-side
-  group drop-out), `IosContactV3FlagTest`, the instrumented `ContactPairingKindUpgradeTest` and the move pins
+  `ContactPairingKindTest`, `PairAgainTest`, `PairAgainFlowTest` (replace flow, cancelled / completed / older peer / lost state / member-side
+  group drop-out), `PairAgainGuardTest` (the guard in each invite state, retire keeping the old contact),
+  `IosContactV3FlagTest`, the instrumented `ContactPairingKindUpgradeTest` and the move pins
   (`MoveMetaPolicyPinTest`, `MigrationBundleTest`). The group consequence is not device-tested.
 - **The derivation** (one private function, `RatchetBootstrapV3.derive`, used by both entry points):
 
@@ -3201,6 +3244,29 @@ by the real tool) and the relay's `NoticeTest`.
   key is two or three lower-case letters, which neither control field is, so a language code can never select a
   field that is not a text. The request carries nothing about the phone (no language, no version, no last-seen
   number): every app gets the same bytes and picks its language itself, English when it has no text of its own.
+- **Who a notice is for (2026-12-05).** The signed document may say which apps show it: `from` and `upto` (the
+  lowest and the highest app version, both included, `MAJOR.MINOR.PATCH`), `platform` (`android` or `ios`) and `level`
+  (the protection levels, by the names the app SHOWS, `decent` / `secure` / `maximum` for the stored
+  CASUAL / PRIVATE / MAXIMUM; one to three with commas between) and `debug` (`on`: only phones where Debug mode,
+  the consent to send debug logs, is on; `off`: only where it is off); each may be left out. The APP decides
+  (`RelayNotice.isFor`, after the signature and before the shown-once check): the request still carries nothing about
+  the phone, and the relay serves one file to everyone, so neither the level, the version nor the Debug mode setting of any phone leaves it.
+  A notice for other apps is skipped and NOT recorded as shown. An app whose own version cannot be read shows no
+  notice that has a range, and a vault whose level cannot be read at that moment (`currentProtectionLevel` threw)
+  shows none that names levels: it waits for a later session.
+  **The apps made before this (2.0.5–2.0.7)** know none of these fields and show every notice they can read. They
+  read the end date under `until` only, so a notice they must not show carries the same date as `ends` instead (one
+  of the two, never both): they refuse it, with the signature intact, so a relay cannot hand it to them either. The
+  signing tool picks the name (`--from` / `--upto` / `--platform`), and refuses a choice that would split those three
+  versions, or choose a platform, a level or `debug` while including them. **Later fields:** a document with a field the app does not
+  know is not shown (text keys, two or three lower-case letters, are never "unknown"), so whatever a later version
+  adds to say who a notice is for, an app that cannot read it stays silent instead of showing it to the wrong people.
+  One notice is published at a time: aiming chooses who sees THE notice, it does not give each audience its own.
+- **The window's title (2026-12-05)** may be signed too: `title-<language>` next to that language's text
+  (`<language>.title.txt` for the tool; with any title, every language that has a text needs one). The title shown
+  is the one in the language of the text shown, never another language's; a notice without one, and every 2.0.5–2.0.7
+  app, keeps the app's own title (`relay_notice_title`). One line, at most 60 characters, the same plain-text rule as
+  the text; a title that is there but unreadable refuses the whole notice. Both dialogs draw it as plain text.
 - **The relay is NOT trusted with the text.** A window the app opens is believed by its reader, so a relay that could
   write into it could tell every user to install something or to type a passphrase somewhere. The app shows only
   what verifies against a public key compiled into it, and not one byte of the document is parsed before the
@@ -3228,8 +3294,8 @@ by the real tool) and the relay's `NoticeTest`.
   them. The signing tool applies the same rule and names the file and the character, so a text the app would
   refuse is never signed. The end date is checked when the notice is fetched AND when the window is about to
   open: a notice can wait behind another dialog long after the fetch.
-- **Logs.** Fixed phrases only (`notice: none published`, `notice: refused`, `notice: shown before`,
-  `notice: one to show`): never the number, never a word of the text.
+- **Logs.** Fixed phrases only (`notice: none published`, `notice: refused`, `notice: for other apps`,
+  `notice: shown before`, `notice: one to show`): never the number, never a word of the text.
 - **e2e.** Nothing is published on the dev relay or the mock relay in normal runs (the mock answers 204 unless
   `MOCK_RELAY_NOTICE` is set). A notice left on the dev relay would open the window on every freshly installed
   test phone and stall any suite that does not expect it: publish for a check, then withdraw.

@@ -638,6 +638,8 @@ fun ConversationScreen(
                 .fillMaxSize()
                 .alpha(animatedTorProgress * litAlpha)
         )
+        // What the picture theme has the app draw: falling snow, a candle flame (nothing otherwise).
+        RunestoneEffects()
 
         // Test-only marker exposing the lit-runestone gate state. Uses the
         // same `isRelayReachable` flag as the send button so the marker and

@@ -327,6 +327,8 @@ fun ChangeCredentialScreen(
             modifier = Modifier
                 .fillMaxSize()
         )
+        // What the picture theme has the app draw: falling snow, a candle flame (nothing otherwise).
+        RunestoneEffects()
 
         Column(
             modifier = Modifier

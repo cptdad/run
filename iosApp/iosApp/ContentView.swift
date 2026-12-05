@@ -26,6 +26,8 @@ struct ContentView: View {
     @AppStorage(EulaConsent.storageKey) private var acceptedEulaVersion = 0
     @State private var navPath       = NavigationPath()
     @State private var showAddContact = false
+    // "Pair again": the contact the add-contact sheet replaces once the new pairing is saved.
+    @State private var pairAgainContactId: String? = nil
     @State private var showChangePin  = false
     @State private var showCreateGroup = false
 
@@ -403,7 +405,8 @@ struct ContentView: View {
                     onAddContact:    { showAddContact = true },
                     onChangePin:     { showChangePin = true },
                     onGroupTapped:   { id in navPath.append(GroupRoute(groupId: id)) },
-                    onCreateGroup:   { showCreateGroup = true }
+                    onCreateGroup:   { showCreateGroup = true },
+                    onPairAgain:     { id in pairAgainContactId = id }
                 )
                 .navigationDestination(for: String.self) { contactId in
                     // NO-PARK: a GROUP_ECHO's "Open group" REPLACES this
@@ -419,6 +422,14 @@ struct ContentView: View {
                 }
                 .sheet(isPresented: $showAddContact) {
                     AddContactView(onDismiss: { showAddContact = false })
+                        .coveredDarkSheet()
+                }
+                .sheet(isPresented: Binding(
+                    get: { pairAgainContactId != nil },
+                    set: { if !$0 { pairAgainContactId = nil } }
+                )) {
+                    AddContactView(onDismiss: { pairAgainContactId = nil },
+                                   replacingContactId: pairAgainContactId)
                         .coveredDarkSheet()
                 }
                 .sheet(isPresented: $showCreateGroup) {
@@ -581,6 +592,7 @@ struct ContentView: View {
         reauthDeadlineUptime = nil
         navPath = NavigationPath()
         showAddContact = false
+        pairAgainContactId = nil
         showCreateGroup = false
         showChangePin = false
     }

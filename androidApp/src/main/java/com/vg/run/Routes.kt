@@ -24,11 +24,14 @@ internal object Routes {
     const val CREATE_GROUP = "create_group"
     const val CHANGE_PIN = "change_pin"
     const val ADD_CONTACT = "add_contact"
+    const val ADD_CONTACT_REPLACING = "add_contact/replace/{contactId}"
     const val GROUP = "group/{groupId}"
     const val CONVERSATION = "conversation/{contactId}"
 
     fun group(id: String) = "group/$id"
     fun conversation(id: String) = "conversation/$id"
+    /** "Pair again": the add-contact flow that replaces contact [id] once the new pairing is saved. */
+    fun addContactReplacing(id: String) = "add_contact/replace/$id"
 }
 
 /** Navigates to [route] and clears the WHOLE back stack (`popUpTo(0)`, inclusive). */

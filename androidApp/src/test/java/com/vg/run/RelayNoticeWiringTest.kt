@@ -40,6 +40,7 @@ class RelayNoticeWiringTest {
         val block = screen.substringAfter("val noticeToShow = relayNotice").substringBefore("UpdateRequiredDialog(")
         assertTrue(block.contains("onDismissRequest = null"))
         assertTrue(block.contains("text = noticeToShow.text"))
+        assertTrue("the signed title, else the app's own", block.contains("title = noticeToShow.title ?: stringResource(R.string.relay_notice_title)"))
         assertFalse("no markup, no links", block.contains("AnnotatedString") || block.contains("ClickableText") || block.contains("autoLink"))
         assertTrue(block.contains("!updateRequired"))
         for (tag in listOf("relay_notice_dialog", "relay_notice_text", "relay_notice_ok")) assertTrue(tag, block.contains("\"$tag\""))

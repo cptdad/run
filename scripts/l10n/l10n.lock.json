@@ -60,7 +60,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• Group keys get added protection once every member has updated and their keys are renewed.\n• \"Renew keys\" can also renew the admin's own key, skips recently renewed keys and says when nobody needed asking.\n• Fixed a rare missing notification for a new group message.\n• Tor and other components are updated.\n• A temporary winter look: snow on the runestone, a frozen stream and a winter app icon.",
+      "en": "• \"Pair again\" in a contact's menu: meet and pair again for new keys. The name, memory note and groups stay.\n• Group keys get added protection once all members have updated and their keys are renewed. \"Renew keys\" can now also renew the admin's own key.\n• Fixed a rare missing group notification. Tor and other components are updated.\n• A temporary winter look: snow on the runestone and a winter app icon.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },
@@ -319,6 +319,10 @@
     },
     "add_contact_older_pairing_note": {
       "en": "Their version of Rún is older, so this is an older pairing. Ask them to update Rún, then pair again.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "add_contact_pair_again_title": {
+      "en": "Pair again with %1$s",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "add_contact_pairing_failed": {
@@ -729,16 +733,32 @@
       "en": "Notifications",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "contact_list_pair_again_action": {
+      "en": "Pair again",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "contact_list_pair_again_blocked_message": {
+      "en": "A group invitation between you and %1$s is not finished yet. Answer it or withdraw it, then pair again.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "contact_list_pair_again_button": {
       "en": "How to pair again",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "contact_list_pair_again_confirm_message": {
+      "en": "You both need to be in the same place, and both of you choose Pair again on each other's contact. Scan each other's codes, as when you first paired.\n\nThe contact keeps its name and memory note and gets new keys. The groups you share stay as they are; there the person may show without a name for a while, and it can take more than an hour. Messages from this contact that you have not opened yet are lost. This cannot be undone.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "contact_list_pair_again_confirm_title": {
+      "en": "Pair again with %1$s?",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "contact_list_pair_again_groups": {
-      "en": "Groups you already share don't move to the new contact. The group's admin needs to remove this person and add them again.",
+      "en": "The groups you share stay as they are. There the person may show without a name for a while; it can take more than an hour.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "contact_list_pair_again_steps": {
-      "en": "1. Both of you update Rún.\n2. Meet and pair again with Add contact. You get a new contact, with a new name and no memory note.\n3. Check that the new contact shows “Current” in its menu and that messages get through both ways.\n4. Then both of you delete the old contact. Read its new messages first: deleting a contact also deletes its messages still waiting on the relay.",
+      "en": "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it shows “Current” in its menu and that messages get through both ways.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "contact_list_pair_again_why": {

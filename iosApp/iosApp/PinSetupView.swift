@@ -149,6 +149,9 @@ struct PinSetupView: View {
             GeometryReader { geo in
                 Image(runestoneAsset("runestone_dim", level: level)).resizable().scaledToFill()
                     .frame(width: geo.size.width, height: geo.size.height).clipped()
+                    // What the picture theme has the app draw (falling snow, a candle flame). An overlay, so it can never size the stack
+                    // (a sibling of the screen's height would push the content when the keyboard opens).
+                    .overlay(RunestoneEffects(inPictureFrame: true))
             }.ignoresSafeArea()
             Color.black.opacity(0.7).ignoresSafeArea()
 

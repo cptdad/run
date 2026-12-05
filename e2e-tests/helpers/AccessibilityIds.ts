@@ -866,6 +866,13 @@ export const Ids = {
     /** Add contact, Done step: "Their version of Rún is older…" — shown when a
      *  NEW pairing came out as an older pairing (the peer runs a pre-1.6.70 build). */
     addContactOlderPairingNote: 'add_contact_older_pairing_note',
+    // ---- "Pair again" for an existing contact (2026-12-05) — same ids on both platforms ----
+    /** Contact long-press menu: "Pair again", on EVERY contact. Opens pairAgainAlert. */
+    menuPairAgain: 'menu_pair_again',
+    /** The confirmation that names the contact (container). */
+    pairAgainAlert: 'pair_again_alert',
+    pairAgainConfirm: 'pair_again_confirm_button',
+    pairAgainCancel: 'pair_again_cancel_button',
 } as const
 
 /**

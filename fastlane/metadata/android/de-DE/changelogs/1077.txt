@@ -1,0 +1,4 @@
+• „Erneut koppeln“ im Menü eines Kontakts: trefft euch für neue Schlüssel. Name, Gedächtnisstütze und Gruppen bleiben.
+• Gruppenschlüssel erhalten mehr Schutz, sobald alle Mitglieder aktualisiert haben und die Schlüssel erneuert sind. „Schlüssel erneuern“ kann jetzt auch den Schlüssel des Admins erneuern.
+• Selten fehlende Gruppenbenachrichtigung behoben. Tor und weitere Komponenten sind aktualisiert.
+• Vorübergehend winterlich: Schnee auf dem Runenstein und ein Winter-App-Symbol.

@@ -5,6 +5,7 @@
 -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
     <string name="add_contact_title">Ku dar xiriiriye</string>
+    <string name="add_contact_pair_again_title">Lammaanaanta mar kale la %1$s samee</string>
     <string name="add_contact_nav_title">Ku dar xiriiriye</string>
     <string name="add_contact_choice_heading">Ku dar xiriiriye</string>
     <string name="add_contact_choice_subtitle">Adiga iyo xiriiriyahaaga waxaad isweydaarsataan koodh. Dooro sida aad ku bilowdo — labadaba waad samayn doontaa.</string>

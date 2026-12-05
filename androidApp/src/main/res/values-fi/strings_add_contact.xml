@@ -4,6 +4,7 @@
 
     <!-- Header / navigation -->
     <string name="add_contact_title">Lisää kontakti</string>
+    <string name="add_contact_pair_again_title">Paritus uudelleen: %1$s</string>
     <string name="add_contact_nav_title">Kontaktin lisäys</string>
 
     <!-- Step 1 — Choice -->

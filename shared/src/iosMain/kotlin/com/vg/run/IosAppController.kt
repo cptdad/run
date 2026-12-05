@@ -172,7 +172,11 @@ class IosAppController {
      * Android sibling: RunViewModel.fetchRelayNoticeOnce.
      */
     fun fetchRelayNotice(language: String): RelayNotice.Notice? =
-        RelayNotice.fetchToShow(currentRelayHttpForTelemetry(), RelayConfig.BASE_URL, vault, language)
+        RelayNotice.fetchToShow(
+            currentRelayHttpForTelemetry(), RelayConfig.BASE_URL, vault, language, localAppVersionFromBundle(), "ios",
+            try { vaultSelector.currentProtectionLevel() } catch (_: Throwable) { null },
+            try { isDebugModeEnabled() } catch (_: Throwable) { false },
+        )
 
     /**
      * The user closed the notice window: never show it again. [openVault] is the vault that was
@@ -1384,6 +1388,29 @@ class IosAppController {
      * delete succeeded — the relay cleanup never gates it, so a user's delete is
      * never held hostage to Tor. See [deleteContactAndPurgeRelay].
      */
+    /**
+     * "Pair again": the new contact is saved; retire the replaced contact [oldId] through the
+     * shared [PairAgain.retire] (the same full delete as [deleteContactAndPurgeRelay], except
+     * that the old contact is kept while a relay-group invite with it is unfinished). False when
+     * kept or the local delete failed. Blocking; call off the main thread. Android sibling:
+     * RunViewModel.retireReplacedContactInBackground.
+     */
+    fun retireReplacedContact(oldId: String): Boolean = try {
+        val v = vault
+        if (v == null) false else PairAgain.retire(v, messageManager, groupManager, oldId)
+    } catch (e: Throwable) {
+        platformLogError("IosAppController", "retireReplacedContact failed: ${e::class.simpleName}")
+        false
+    }
+
+    /** "Pair again" guard; see [GroupManager.pairAgainBlockedByGroupInvite]. Blocking. */
+    fun pairAgainBlockedByGroupInvite(contactId: String): Boolean = try {
+        val v = vault
+        if (v == null) true else PairAgain.blockedByGroupInvite(v, contactId)
+    } catch (e: Throwable) {
+        true
+    }
+
     fun deleteContactAndPurgeRelay(contactId: String): Boolean = try {
         val v = vault
         // Fully qualified: the 3-arg commonMain top-level, not this 1-arg member.

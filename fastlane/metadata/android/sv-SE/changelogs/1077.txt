@@ -1,0 +1,4 @@
+• ”Parkoppla på nytt” i en kontakts meny: träffas och parkoppla på nytt för nya nycklar. Namnet, minnesanteckningen och grupperna finns kvar.
+• Gruppnycklar får ett utökat skydd när alla medlemmar har uppdaterat och deras nycklar har bytts. ”Byt nycklar” kan nu även byta admins egen nyckel.
+• En sällsynt utebliven gruppnotis är åtgärdad. Tor och andra komponenter är uppdaterade.
+• En tillfällig vinterlook: snö på runstenen och en vinterikon för appen.

@@ -1162,6 +1162,9 @@ private fun NavGraphBuilder.sessionRoutes(
             onAddContact = {
                 navController.navigate(Routes.ADD_CONTACT)
             },
+            onPairAgain = { contactId ->
+                navController.navigate(Routes.addContactReplacing(contactId))
+            },
             onChangePin = {
                 navController.navigate(Routes.CHANGE_PIN)
             },
@@ -1269,6 +1272,25 @@ private fun NavGraphBuilder.sessionRoutes(
             onBack = {
                 navController.popBackStack()
             }
+        )
+    }
+
+    composable(
+        route = Routes.ADD_CONTACT_REPLACING,
+        arguments = listOf(
+            navArgument("contactId") { type = NavType.StringType }
+        )
+    ) { backStackEntry ->
+        val oldContactId = backStackEntry.arguments?.getString("contactId") ?: return@composable
+        AddContactScreen(
+            viewModel = viewModel,
+            onContactAdded = {
+                navController.popBackStack()
+            },
+            onBack = {
+                navController.popBackStack()
+            },
+            replacingContactId = oldContactId,
         )
     }
 

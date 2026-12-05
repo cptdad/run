@@ -365,6 +365,8 @@ struct ConversationView: View {
                 .clipped()
                 .opacity(litVisible ? 1 : 0)
                 .animation(.easeInOut(duration: 0.6), value: litVisible)
+            // What the picture theme has the app draw: falling snow, a candle flame (nothing otherwise).
+            RunestoneEffects()
 
             // Test-only marker — reflects litVisible (see ContactListView).
             runestoneLitMarker(active: litVisible)

@@ -345,6 +345,8 @@ fun PinEntryScreen(
             modifier = Modifier
                 .fillMaxSize()
         )
+        // What the picture theme has the app draw: falling snow, a candle flame (nothing otherwise).
+        RunestoneEffects()
 
         // Credential UI overlaid on top.
         Column(

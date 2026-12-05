@@ -6032,6 +6032,16 @@ class GroupManager private constructor(
 
 
     /**
+     * "Pair again" guard: true while a relay-group invite between this phone and [contactId]
+     * is unfinished here ([relayGroupInviteUnfinished]): an open invite this phone sent them,
+     * an invite from them parked for an answer, or this phone's own join through them. The
+     * contact menu shows a notice instead of the Pair-again confirmation, and
+     * [PairAgain.retire] re-checks it. Blocking (store reads); never throws (failure = true).
+     */
+    fun pairAgainBlockedByGroupInvite(contactId: String): Boolean =
+        relayGroupInviteUnfinished(rawVault, contactId, clockMs())
+
+    /**
      * The contact-delete path: drops every reference to [contactId] from relay-group
      * state (open invites from or to it, the contact links in each group record).
      * Membership itself is untouched — a relay group does not depend on pairings.

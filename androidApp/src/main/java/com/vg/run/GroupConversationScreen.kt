@@ -579,6 +579,8 @@ fun GroupConversationScreen(
             alignment = Alignment.Center,
             modifier = Modifier.fillMaxSize().alpha(groupLitAlpha)
         )
+        // What the picture theme has the app draw: falling snow, a candle flame (nothing otherwise).
+        RunestoneEffects()
         Box(modifier = Modifier.fillMaxSize().background(RunBlack.copy(alpha = 0.55f)))
 
         Column(

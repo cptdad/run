@@ -8,6 +8,7 @@
 
     <!-- Header / navigation -->
     <string name="add_contact_title">Añadir contacto</string>
+    <string name="add_contact_pair_again_title">Volver a emparejar con %1$s</string>
     <string name="add_contact_nav_title">Añadir contacto</string>
 
     <!-- Step 1 — Choice -->

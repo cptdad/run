@@ -158,6 +158,26 @@ extension AppState {
         }.value
     }
 
+    /// "Pair again": retire the replaced contact once the new one is saved, through the shared
+    /// PairAgain.retire (the same full delete as deleteContactPurgingRelay; the old contact is
+    /// kept while a relay-group invite with it is unfinished).
+    /// Android sibling: RunViewModel.retireReplacedContactInBackground.
+    func retireReplacedContact(oldId: String) async -> Bool {
+        let controller = self.controller
+        return await Task.detached(priority: .userInitiated) {
+            controller.retireReplacedContact(oldId: oldId)
+        }.value
+    }
+
+    /// "Pair again" guard: true while a relay-group invite between this phone and the contact
+    /// is unfinished (the menu then shows a notice instead of the confirmation). Off the main thread.
+    func pairAgainBlockedByGroupInvite(contactId: String) async -> Bool {
+        let controller = self.controller
+        return await Task.detached(priority: .userInitiated) {
+            controller.pairAgainBlockedByGroupInvite(contactId: contactId)
+        }.value
+    }
+
     /// "Reset relay access": rotates the READ capability on both of this
     /// contact's inbound inboxes, so a vault copied while the phone was unlocked
     /// stops granting remote drain / delete / rotate / push-register rights.

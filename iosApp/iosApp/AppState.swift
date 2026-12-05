@@ -3804,7 +3804,10 @@ final class AppState: ObservableObject {
     /// sheet being dismissed. Receiver-side application is idempotent.
     func announceInbox(contactId: String, myInboxId: String, peerWriteCap: String,
                        myCtlInboxId: String? = nil, peerCtlWriteCap: String? = nil,
-                       myGrpInboxId: String? = nil, peerGrpWriteCap: String? = nil) {
+                       myGrpInboxId: String? = nil, peerGrpWriteCap: String? = nil,
+                       onDelivered: (@MainActor () -> Void)? = nil) {
+        // onDelivered: main actor, once, when the relay has accepted the announce ("Pair again"
+        // waits for this before the old contact goes). Never called when all attempts fail.
         let controller = self.controller
         Task.detached(priority: .userInitiated) {
             for attempt in 1...3 {
@@ -3817,6 +3820,7 @@ final class AppState: ObservableObject {
                 ) ?? false
                 if ok {
                     LogBuffer.shared.append(level: "D", tag: "AppState", message: "inbox announce delivered")
+                    if let onDelivered { await MainActor.run { onDelivered() } }
                     return
                 }
                 if attempt < 3 {

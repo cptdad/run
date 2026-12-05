@@ -299,6 +299,8 @@ struct GroupConversationView: View {
                 .clipped()
                 .opacity(appState.isRelayReachable ? 1 : 0)
                 .animation(.easeInOut(duration: 0.6), value: appState.isRelayReachable)
+            // What the picture theme has the app draw: falling snow, a candle flame (nothing otherwise).
+            RunestoneEffects()
             Color.black.opacity(0.55)
         }
         .ignoresSafeArea()

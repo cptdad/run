@@ -1,0 +1,4 @@
+• ”Tee paritus uudelleen” yhteystiedon valikossa: tapaatte ja teette parituksen uudelleen saadaksenne uudet avaimet. Nimi, muistilappu ja ryhmät säilyvät.
+• Ryhmäavaimet saavat lisäsuojaa, kun kaikki jäsenet ovat päivittäneet ja avaimet on vaihdettu. ”Vaihda avaimet” voi nyt vaihtaa myös ylläpitäjän oman avaimen.
+• Korjattu harvinainen puuttuva ryhmäilmoitus. Tor ja muut osat on päivitetty.
+• Väliaikainen talvi-ilme: lunta riimukivellä ja talvinen sovelluskuvake.

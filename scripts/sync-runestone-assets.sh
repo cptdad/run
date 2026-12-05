@@ -22,6 +22,14 @@
 # for the app icon); a file it does not hold falls back to the default one. To
 # switch: scripts/set-theme.sh <name>, then commit what it changed. The app
 # itself knows nothing about themes: it always loads the same resource names.
+#
+# EFFECT. A theme folder may also hold a file EFFECT naming what the app draws
+# over the pictures, one word per line. Known: "snowfall" (gently falling snow)
+# and "flame" (the candle flame in the snow lantern the christmas pictures
+# hold); RunestoneEffects on both platforms. No file = "none". The words are
+# written to androidApp/src/main/res/values/runestone_theme.xml (one bool each,
+# which the Compose code reads) and to the iOS asset catalog (runestone_effect
+# data set).
 # ---------------------------------------------------------------------------
 set -eu
 
@@ -92,6 +100,26 @@ if [ "$THEME" != default ]; then
     fi
 fi
 
+# What the app draws over the pictures for this theme (see EFFECT above).
+EFFECT=
+snowfall=false
+flame=false
+if [ "$THEME" != default ] && [ -f "$THEME_DIR/EFFECT" ]; then
+    # read in its own checked step: an unreadable file must fail the sync, not read as "no effects"
+    words="$(tr -s '[:space:]' ' ' < "$THEME_DIR/EFFECT")" || { echo "  ERROR: cannot read $THEME_DIR/EFFECT" >&2; exit 1; }
+    for word in $words; do
+        case "$word" in
+            none) ;;
+            snowfall) snowfall=true ;;
+            flame) flame=true ;;
+            *) echo "  ERROR: theme '$THEME' names the effect '$word'; known: none, snowfall, flame" >&2; exit 1 ;;
+        esac
+    done
+fi
+[ "$snowfall" = true ] && EFFECT=snowfall
+[ "$flame" = true ] && EFFECT="${EFFECT:+$EFFECT }flame"
+[ -n "$EFFECT" ] || EFFECT=none
+
 # The active theme's copy of $1 (path under assets/runestone, no extension)
 # when the theme has one, else the default file.
 resolve() {
@@ -149,6 +177,37 @@ for pair in $ICON_PAIRS; do
     copy_if_changed "$picked" "$REPO_ROOT/$to"
     if [ "$before_a" != "$(sha "$picked")" ]; then changed=1; fi
 done
+
+# Write the text $2 to the file $1 only if it differs. Echoes on change.
+write_if_changed() {
+    if [ ! -f "$1" ] || [ "$(cat "$1")" != "$2" ]; then
+        mkdir -p "$(dirname "$1")"
+        printf '%s\n' "$2" > "$1"
+        echo "  synced -> ${1#"$REPO_ROOT"/}"
+        changed=1
+    fi
+}
+
+write_if_changed "$REPO_ROOT/androidApp/src/main/res/values/runestone_theme.xml" "<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<!-- Written by scripts/sync-runestone-assets.sh from the active picture theme. Do not edit. -->
+<resources>
+    <bool name=\"runestone_snowfall\">$snowfall</bool>
+    <bool name=\"runestone_flame\">$flame</bool>
+</resources>"
+write_if_changed "$IOS_XCASSETS/runestone_effect.dataset/effect.txt" "$EFFECT"
+write_if_changed "$IOS_XCASSETS/runestone_effect.dataset/Contents.json" "{
+  \"data\" : [
+    {
+      \"filename\" : \"effect.txt\",
+      \"idiom\" : \"universal\",
+      \"universal-type-identifier\" : \"public.plain-text\"
+    }
+  ],
+  \"info\" : {
+    \"author\" : \"xcode\",
+    \"version\" : 1
+  }
+}"
 
 if [ "$changed" -eq 0 ]; then
     echo "runestone assets: already in sync (Android + iOS, theme: $THEME)"
