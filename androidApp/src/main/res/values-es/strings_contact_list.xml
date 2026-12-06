@@ -113,6 +113,18 @@
     <string name="contact_list_remove_memory_button">Quitar</string>
     <string name="contact_list_new_name_button">Nombre nuevo</string>
     <string name="contact_list_introduce_to_button">Presentar a…</string>
+    <string name="list_heading_move_to_button">Mover a…</string>
+    <string name="list_heading_move_title">Mover %1$s a</string>
+    <string name="list_heading_none">Sin encabezado</string>
+    <string name="list_heading_new">Nuevo encabezado</string>
+    <string name="list_heading_new_name">Nombre nuevo</string>
+    <string name="list_heading_move_up">Subir</string>
+    <string name="list_heading_move_down">Bajar</string>
+    <string name="list_heading_remove">Quitar encabezado</string>
+    <string name="list_heading_remove_note">Los contactos que hay debajo siguen en la lista.</string>
+    <string name="list_heading_expand_a11y">Mostrar lo que hay bajo %1$s</string>
+    <string name="list_heading_collapse_a11y">Ocultar lo que hay bajo %1$s</string>
+    <string name="list_heading_unread_a11y">%1$s, mensajes sin leer</string>
     <string name="contact_list_reset_relay_in_progress">Restableciendo el acceso al relay…</string>
     <string name="contact_list_reset_relay_button">Restablecer el acceso al relay</string>
     <string name="contact_list_delete_contact_button">Eliminar contacto</string>
@@ -128,6 +140,8 @@
     <string name="contact_list_pair_again_action">Volver a emparejar</string>
     <string name="contact_list_pair_again_confirm_title">¿Volver a emparejar con %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Tenéis que estar en el mismo sitio, y los dos elegís Volver a emparejar en el contacto del otro. Escanead los códigos del otro, como cuando os emparejasteis por primera vez.\n\nEl contacto conserva su nombre y su nota de recordatorio y recibe claves nuevas. Los grupos que compartís se quedan como están; allí la persona puede aparecer sin nombre durante un tiempo, y puede tardar más de una hora. Los mensajes de este contacto que aún no has abierto se pierden. No se puede deshacer.</string>
+    <string name="contact_list_pair_again_kept_title">El contacto antiguo sigue ahí</string>
+    <string name="contact_list_pair_again_kept_message">El nuevo emparejamiento está guardado, pero no se eliminó el contacto antiguo. Ahora tienes dos contactos de la misma persona. Si una invitación de grupo entre tú y esa persona no ha terminado, primero espera a que la persona invitada esté en el grupo, o rechaza o retira la invitación. Luego, cuando los mensajes funcionen con el nuevo, elimina el antiguo.</string>
     <string name="contact_list_pair_again_blocked_message">Una invitación de grupo entre tú y %1$s aún no ha terminado. Respóndela o retírala y después elige Volver a emparejar.</string>
 
     <!-- Personal-memory (mnemonic) edit dialog -->

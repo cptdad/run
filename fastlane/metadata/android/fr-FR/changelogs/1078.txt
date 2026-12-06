@@ -1,0 +1,4 @@
+• Rangez contacts et groupes sous des rubriques dépliables de la liste. Leurs noms viennent de la mythologie nordique, ne sont jamais saisis et restent dans votre coffre-fort chiffré.
+• Les nouveaux contacts peuvent aussi porter le nom des Ases, les dieux nordiques.
+• « S'appairer à nouveau » indique désormais quand l'ancien contact est toujours dans la liste.
+• Les messages sont renvoyés plus vite après une connexion perdue. Petites corrections dans les discussions de groupe.

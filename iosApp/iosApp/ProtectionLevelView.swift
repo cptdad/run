@@ -47,6 +47,7 @@ func honestPersistedLevel(_ chosen: String, leverBEnabled: Bool) -> String {
 
 struct ProtectionLevelView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var theme = RunestoneThemeStore.shared
     let hardwareSupported: Bool
     let currentLevel: String?          // nil = onboarding (bare-forced); non-nil = Settings
     let confirmLabel: String
@@ -153,11 +154,11 @@ struct ProtectionLevelView: View {
                         let p = min(max(pos, 0), Double(last))
                         let lo = Int(p.rounded(.down))
                         let hi = Int(p.rounded(.up))
-                        Image(levelCards[lo].runestone)
+                        Image(uiImage: RunestonePictures.image(levelCards[lo].runestone, choice: theme.choice))
                             .resizable().scaledToFit()
                             .frame(maxWidth: .infinity).frame(height: 250)
                         if hi != lo {
-                            Image(levelCards[hi].runestone)
+                            Image(uiImage: RunestonePictures.image(levelCards[hi].runestone, choice: theme.choice))
                                 .resizable().scaledToFit()
                                 .frame(maxWidth: .infinity).frame(height: 250)
                                 .opacity(p - Double(lo))

@@ -418,6 +418,8 @@ class MainActivity : ComponentActivity() {
         // Order is load-bearing: the cover check runs before ANY vault-state read,
         // the test hooks before the inactivity check, and both before the
         // orphaned-credential probe and the first ViewModel lookup.
+        // The runestone theme is read before anything draws a runestone (the passphrase screen shows it).
+        RunestoneThemeStore.load(this)
         if (renderProcessWipeCoverIfArmed()) return
         runLaunchTestHooks()
 

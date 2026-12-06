@@ -179,6 +179,15 @@ class IosAppController {
         )
 
     /**
+     * The relay's runestone theme ([RelayTheme] in commonMain): Swift's seam. Not blocking and no
+     * request: it reads the latest `theme` header that an answer to `GET /` carried (noted by
+     * the warm-up and by every session request). Needs no vault. Never throws; the answer says
+     * whether to keep, replace or forget the stored theme.
+     * Android sibling: RunViewModel.applyRelayThemeOnce.
+     */
+    fun relayThemeAnswer(): RelayTheme.Answer = RelayTheme.answer()
+
+    /**
      * The user closed the notice window: never show it again. [openVault] is the vault that was
      * open when the window was closed, read by the caller at that moment; this function never
      * looks the vault up itself, because it runs later and a different one may be open by then.
@@ -1395,9 +1404,20 @@ class IosAppController {
      * kept or the local delete failed. Blocking; call off the main thread. Android sibling:
      * RunViewModel.retireReplacedContactInBackground.
      */
-    fun retireReplacedContact(oldId: String): Boolean = try {
+    fun retireReplacedContact(oldId: String, openVault: VaultDatabase?): Boolean =
+        retireReplacedContact(oldId, null, openVault)
+
+    /**
+     * [retireReplacedContact] with the NEW contact's id: it takes the old one's place under its
+     * contact-list heading (ListHeadings) before the delete. Swift:
+     * `controller.retireReplacedContact(oldId:newId:openVault:)`. Android sibling:
+     * RunViewModel.retireReplacedContactInBackground(oldId, newId, …).
+     */
+    fun retireReplacedContact(oldId: String, newId: String?, openVault: VaultDatabase?): Boolean = try {
+        // [openVault]: the vault that was open when the caller checked its session. A different
+        // one open now (locked and unlocked in between) is left alone.
         val v = vault
-        if (v == null) false else PairAgain.retire(v, messageManager, groupManager, oldId)
+        if (v == null || v !== openVault) false else PairAgain.retire(v, messageManager, groupManager, oldId, newId)
     } catch (e: Throwable) {
         platformLogError("IosAppController", "retireReplacedContact failed: ${e::class.simpleName}")
         false
@@ -1899,7 +1919,7 @@ class IosAppController {
      * across the Swift bridge (an uncaught Kotlin exception reaching Swift is a
      * SIGABRT).
      */
-    fun warmRelayRendezvous(socksPort: Int, retriesUsed: Int = 0, onRotateDue: (() -> Unit)? = null) {
+    fun warmRelayRendezvous(socksPort: Int, retriesUsed: Int = 0, onRotateDue: (() -> Unit)? = null, onAnswered: (() -> Unit)? = null) {
         if (socksPort <= 0) return
         // The SOCKS client is the only transport this may use — the direct
         // Foundation URL-loading branch cannot reach an .onion (local DNS), and a clearnet
@@ -1911,6 +1931,7 @@ class IosAppController {
                     http = proxiedRelayHttp(socksPort),
                     relayBaseUrl = RelayConfig.BASE_URL,
                 )
+                if (attempt.answered) onAnswered?.invoke()
                 if (onRotateDue != null &&
                     RelayWarmup.shouldRotateAndRetry(attempt.answered, attempt.elapsedMs, retriesUsed)
                 ) {

@@ -2,6 +2,7 @@ package com.vg.run
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ContactAliasGeneratorTest {
@@ -42,6 +43,70 @@ class ContactAliasGeneratorTest {
         assertTrue(adjNoun > 0, "Adjective Noun never generated")
         assertTrue(figure > 0, "Historical figure never generated")
         assertEquals(2_000, verbAnimal + titleAnimal + titleNoun + adjNoun + figure)
+    }
+
+    @Test
+    fun theAesir_areAmongTheSingleNames_andEveryNameIsPlainAsciiAndListedOnce() {
+        for (name in listOf("Odin", "Thor", "Balder", "Heimdall", "Loki", "Frigg", "Freya", "Idun", "Sigyn")) {
+            assertTrue(ContactAliasGenerator.matchesGeneratedFormat(name), name)
+        }
+        val names = ContactAliasGenerator.FIGURES
+        assertEquals(names.size, names.toSet().size, "a name is listed twice")
+        assertEquals(names.size, names.map { it.lowercase() }.toSet().size)
+        for (name in names) {
+            assertTrue(name.length in 2..12 && name.first() in 'A'..'Z' && name.drop(1).all { it in 'a'..'z' }, name)
+        }
+        // Everyday Swedish words are left out: they would not read as a name in the list.
+        for (word in listOf("Ve", "Bil", "Sol", "Syn", "Var", "Vor", "Jord")) assertFalse(word in names, word)
+    }
+
+    // -------------------------------------------------------------------
+    // PLACES / generatePlace (contact-list heading names, ListHeadings).
+    // -------------------------------------------------------------------
+
+    @Test
+    fun places_arePlainAsciiOneWordEach_listedOnce_andInNoOtherPool() {
+        val places = ContactAliasGenerator.PLACES
+        assertTrue(places.size in 35..45, "about forty names: ${places.size}")
+        assertEquals(places.size, places.toSet().size, "a place is listed twice")
+        assertEquals(places.size, places.map { it.lowercase() }.toSet().size)
+        for (p in places) {
+            assertTrue(p.length in 2..14 && p.first() in 'A'..'Z' && p.drop(1).all { it in 'a'..'z' }, p)
+        }
+        val others = with(ContactAliasGenerator) { VERBS + ANIMALS + TITLES + NOUNS + ADJECTIVES + FIGURES }
+            .map { it.lowercase() }.toSet()
+        for (p in places) {
+            assertFalse(p.lowercase() in others, "$p is also in another pool")
+            assertFalse(ContactAliasGenerator.matchesGeneratedFormat(p), "$p reads as a contact name")
+        }
+    }
+
+    @Test
+    fun generatePlace_neverDrawsATakenName_andAnswersNullWhenAllAreTaken() {
+        val taken = mutableListOf<String>()
+        repeat(ContactAliasGenerator.PLACES.size) {
+            val p = ContactAliasGenerator.generatePlace(taken)!!
+            assertTrue(p in ContactAliasGenerator.PLACES, "drew <$p>")
+            assertFalse(p in taken, "$p drawn twice")
+            taken.add(p)
+        }
+        assertEquals(ContactAliasGenerator.PLACES.toSet(), taken.toSet())
+        assertEquals(null, ContactAliasGenerator.generatePlace(taken))
+        assertEquals(null, ContactAliasGenerator.generatePlace(ContactAliasGenerator.PLACES))
+    }
+
+    @Test
+    fun generatePlace_drawsAmongEveryFreeName() {
+        // Two free names, 400 draws: each must occur (P(miss) = 2 · 2^-400).
+        val free = ContactAliasGenerator.PLACES.take(2)
+        val taken = ContactAliasGenerator.PLACES.drop(2)
+        val seen = mutableSetOf<String>()
+        repeat(400) { seen.add(ContactAliasGenerator.generatePlace(taken)!!) }
+        assertEquals(free.toSet(), seen)
+        // Nothing taken: every name can come out (40 names, 4000 draws).
+        val all = mutableSetOf<String>()
+        repeat(4_000) { all.add(ContactAliasGenerator.generatePlace(emptyList())!!) }
+        assertEquals(ContactAliasGenerator.PLACES.toSet(), all)
     }
 
     @Test

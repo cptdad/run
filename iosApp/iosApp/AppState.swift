@@ -1263,6 +1263,8 @@ final class AppState: ObservableObject {
                 guard let self else { return }
                 self.rotateAndRetryWarmup(socksPort: port)
             }
+        }, onAnswered: { [weak self] in
+            self?.applyRelayThemeFromWarmup()
         })
     }
 
@@ -1479,7 +1481,7 @@ final class AppState: ObservableObject {
         // this one — retry the warm-up on its fresh circuits, no second NEWNYM.
         // Android sibling: armPreUnlockRelayWarmup, same check.
         if controller.descriptorHedge.stageNewnymFiredThisSession {
-            controller.warmRelayRendezvous(socksPort: Int32(socksPort), retriesUsed: 1, onRotateDue: nil)
+            controller.warmRelayRendezvous(socksPort: Int32(socksPort), retriesUsed: 1, onRotateDue: nil, onAnswered: { [weak self] in self?.applyRelayThemeFromWarmup() })
             return
         }
         guard controller.warmupNewnymAllowed(
@@ -1503,7 +1505,7 @@ final class AppState: ObservableObject {
                         logMessage: "rendezvous warm-up burned its budget — requested fresh Tor circuits")
         // retriesUsed: 1 == RelayWarmup.MAX_RETRIES, so this attempt can never
         // ask for another rotation — the shared predicate refuses it.
-        controller.warmRelayRendezvous(socksPort: Int32(socksPort), retriesUsed: 1, onRotateDue: nil)
+        controller.warmRelayRendezvous(socksPort: Int32(socksPort), retriesUsed: 1, onRotateDue: nil, onAnswered: { [weak self] in self?.applyRelayThemeFromWarmup() })
     }
 
     /// DESCRIPTOR-STAGE EARLY RECOVERY (2026-10-13; Android sibling
@@ -1600,6 +1602,22 @@ final class AppState: ObservableObject {
     // list shows it as the LOWEST-priority startup dialog. RAM only; cleared (NOT marked shown) at
     // lock/wipe. Android sibling: RunViewModel.relayNotice.
     @Published private(set) var relayNotice: RelayNotice.Notice? = nil
+
+    // "Pair again" finished with the OLD contact still in the list (an unfinished group
+    // invitation, a failed delete, an inbox announce the relay never accepted, or an old record
+    // that could not be read): the contact list says so once, because two rows with the same name
+    // are otherwise unexplained. Holds the OLD contact's id (RAM only, never logged; cleared at
+    // lock): the list shows the notice only while that contact is still in it, so a row the user
+    // deleted by hand meanwhile is not announced. Android sibling: RunViewModel.pairAgainOldKept.
+    @Published private(set) var pairAgainOldKept: String? = nil
+    /// The session a pairing started in, for notePairAgainOldKept.
+    var pairAgainSessionToken: UInt64 { sessionGeneration }
+    /// `session` from pairAgainSessionToken: a result that arrives after a lock or wipe is dropped.
+    func notePairAgainOldKept(oldId: String, session: UInt64) {
+        guard !oldId.isEmpty, isUnlocked, session == sessionGeneration else { return }
+        pairAgainOldKept = oldId
+    }
+    func dismissPairAgainOldKept() { pairAgainOldKept = nil }
 
     // Introducer-side "your intro got relayed" info modal: fed by
     // ReferralManager.onIntroRelayed (commonMain), fired whenever an
@@ -2519,6 +2537,8 @@ final class AppState: ObservableObject {
         // session, so nothing else would re-arm the fetch (review of 0c029ef).
         relayNotice = nil
         relayNoticeEvaluated = false
+        relayThemeEvaluated = false
+        pairAgainOldKept = nil
         // "Later" group-invite ids: a new session presents each pending invite once again.
         deferredGroupInviteIds = []
         deferredReferralOfferIds = []
@@ -3805,9 +3825,12 @@ final class AppState: ObservableObject {
     func announceInbox(contactId: String, myInboxId: String, peerWriteCap: String,
                        myCtlInboxId: String? = nil, peerCtlWriteCap: String? = nil,
                        myGrpInboxId: String? = nil, peerGrpWriteCap: String? = nil,
-                       onDelivered: (@MainActor () -> Void)? = nil) {
+                       onDelivered: (@MainActor () -> Void)? = nil,
+                       onFailed: (@MainActor () -> Void)? = nil) {
         // onDelivered: main actor, once, when the relay has accepted the announce ("Pair again"
         // waits for this before the old contact goes). Never called when all attempts fail.
+        // onFailed: main actor, once, when every attempt failed ("Pair again" then keeps the old
+        // contact and says so).
         let controller = self.controller
         Task.detached(priority: .userInitiated) {
             for attempt in 1...3 {
@@ -3831,6 +3854,7 @@ final class AppState: ObservableObject {
             // The peer stays in "awaiting inbox" — honest UI state; the user
             // can re-pair if this persists.
             LogBuffer.shared.append(level: "W", tag: "AppState", message: "inbox announce failed after 3 attempts")
+            if let onFailed { await MainActor.run { onFailed() } }
         }
     }
 
@@ -3961,6 +3985,10 @@ final class AppState: ObservableObject {
     // Relay notice: fetched at most once per session (re-armed with the other once-per-session
     // latches in beginWarmTorSession).
     private var relayNoticeEvaluated = false
+
+    // Relay runestone theme: same trigger and same once-per-session latching as the notice, but
+    // independent of it (it needs no vault).
+    private var relayThemeEvaluated = false
 
     // In-app store-review nudge: same "at most once per AppState instance/
     // session" shape as updateNudgeEvaluated above, and evaluated at the SAME
@@ -4188,6 +4216,7 @@ final class AppState: ObservableObject {
         sendConnectTelemetryOnce(relayAnswered: effective)
         maybeOfferPushPromptOnRelayContact(relayReachable: effective)
         publishRelayHandshake(mgr)
+        evaluateRelayThemeOnce(mgr)
         evaluateRelayNoticeOnce(mgr)
     }
 
@@ -4488,6 +4517,26 @@ final class AppState: ObservableObject {
                 guard let self, self.isUnlocked, self.sessionGeneration == session else { return }
                 self.relayNotice = notice
             }
+        }
+    }
+
+    /// Relay runestone theme, at most once per session, on the relay's first real answer (same
+    /// trigger as the notice, no vault needed). No request of its own: it reads the `theme`
+    /// header the relay's answers carried. The store is updated on the main actor. Never logs
+    /// anything. Android sibling: RunViewModel.applyRelayThemeOnce.
+    private func evaluateRelayThemeOnce(_ mgr: MessageManager?) {
+        guard !relayThemeEvaluated, mgr?.hasCompletedRelayRoundTrip() == true else { return }
+        relayThemeEvaluated = true
+        RunestoneThemeStore.shared.apply(controller.relayThemeAnswer())
+    }
+
+    /// The pre-unlock warm-up got an answer: show the theme it carried, so the passphrase screen
+    /// has it before unlock. Arrives on the controller's background scope. Does not set the
+    /// once-per-session flag.
+    private func applyRelayThemeFromWarmup() {
+        let controller = self.controller
+        hopToMain {
+            RunestoneThemeStore.shared.apply(controller.relayThemeAnswer())
         }
     }
 
@@ -5545,6 +5594,9 @@ final class AppState: ObservableObject {
         // is self-sufficient if that enumeration is ever refactored.
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: EulaConsent.storageKey)
+        // The kept relay runestone theme (plain UserDefaults, not vault material, not in
+        // IosUserDefaultsKeys.all): a wiped install starts on the built-in theme.
+        RunestoneThemeStore.shared.forget()
         // Phase-3 (docs/RELAY_SPEC.md (push)): reset the Tier-2 opt-in on every wipe path
         // too — a wiped device must come back up at the Tier-0 default, same as
         // fresh install. (The actual server-side token cleanup, when reachable,
@@ -6439,6 +6491,7 @@ final class AppState: ObservableObject {
         controller.resetEarlyNewnyms()
         updateNudgeEvaluated = false
         relayNoticeEvaluated = false
+        relayThemeEvaluated = false
         reviewPromptEvaluated = false
         sessionTierAllowsKeepAlive = false
         if relayConnectPhase == .stalled { relayConnectPhase = .connecting }

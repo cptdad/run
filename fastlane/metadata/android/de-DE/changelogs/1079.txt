@@ -1,0 +1,4 @@
+• Kontakte und Gruppen lassen sich unter aufklappbaren Überschriften in der Liste ordnen. Ihre Namen stammen aus der nordischen Mythologie, werden nie eingetippt und bleiben in deinem verschlüsselten Tresor.
+• Neue Kontakte können jetzt auch nach den Asen, den nordischen Göttern, benannt werden.
+• „Erneut koppeln“ sagt jetzt, wenn der alte Kontakt noch in der Liste ist.
+• Nachrichten werden nach einem Verbindungsabbruch schneller erneut gesendet. Kleine Korrekturen in Gruppenchats.

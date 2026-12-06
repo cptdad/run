@@ -62,6 +62,9 @@ actual fun secureRandomInt(bound: Int): Int = secureRandom.nextInt(bound)
 actual fun currentTimeMillis(): Long =
     System.currentTimeMillis()
 
+actual fun localMonthDay(): Int =
+    java.time.LocalDate.now().let { it.monthValue * 100 + it.dayOfMonth }
+
 actual fun sleepMillis(millis: Long) {
     if (millis > 0) Thread.sleep(millis)
 }

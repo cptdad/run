@@ -58,6 +58,7 @@ final class HeldSentBubbles: ObservableObject {
 
 struct ConversationView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var theme = RunestoneThemeStore.shared
     @Environment(\.dismiss) private var dismiss
     let contactId: String
     /// NO-PARK (2026-10-06): a GROUP_ECHO bubble's "Open group" — navigates to the
@@ -350,7 +351,7 @@ struct ConversationView: View {
             Color.runBackground
 
             // Base dim stone — always present, never fades out.
-            Image(runestoneAsset("runestone_dim", level: artLevel))
+            Image(uiImage: RunestonePictures.image(runestoneAsset("runestone_dim", level: artLevel), choice: theme.choice))
                 .resizable()
                 .scaledToFill()
                 .frame(width: screen.width, height: screen.height)
@@ -358,7 +359,7 @@ struct ConversationView: View {
 
             // Lit stone — the chat is only reachable once Tor is up, so this is
             // normally shown; fade it on litVisible. Opacity-only, fixed frame.
-            Image(runestoneAsset("runestone_bright_and_lit", level: artLevel))
+            Image(uiImage: RunestonePictures.image(runestoneAsset("runestone_bright_and_lit", level: artLevel), choice: theme.choice))
                 .resizable()
                 .scaledToFill()
                 .frame(width: screen.width, height: screen.height)

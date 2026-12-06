@@ -247,14 +247,14 @@ actual class PlatformHttpClient(
                 // Update-nudge: OkHttp's Response.header(name) is a
                 // single-value, case-insensitive, LAST-WINS lookup — never
                 // headers.values()/toMultimap(), which would expose every
-                // relay header (and any duplicates) instead of the one
-                // allowlisted key. Cap-check + map-building lives in the
-                // extracted pure appVersionHeaderMap() below (unit-tested).
+                // relay header (and any duplicates) instead of the two
+                // allowlisted keys (version, theme). Cap-check + map-building
+                // lives in the pure relayResponseHeaderMap() (unit-tested).
                 val result = HttpResult(
                     code = response.code,
                     body = raw.decodeToString(),
                     isSuccess = response.isSuccessful,
-                    headers = appVersionHeaderMap(response.header("android-version"))
+                    headers = relayResponseHeaderMap(response.header("android-version"), response.header(RELAY_THEME_HEADER_KEY))
                 )
                 // WARN only on transport failure (code <= 0, which only
                 // happens in the catch below). A 4xx/5xx is a valid server

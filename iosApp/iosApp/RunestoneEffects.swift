@@ -1,20 +1,59 @@
 import SwiftUI
 import UIKit
+import shared
 
-/// What the active picture theme asks the app to draw over the background pictures.
-/// The words come from the theme's EFFECT file; scripts/sync-runestone-assets.sh writes them
-/// into the asset catalog (`runestone_effect` data set). "none" for a theme without any.
-enum RunestoneTheme {
-    private static let effects: Set<String> = {
-        guard let data = NSDataAsset(name: "runestone_effect")?.data,
-              let words = String(data: data, encoding: .utf8) else { return [] }
-        return Set(words.split(whereSeparator: { $0 == " " || $0.isNewline }).map(String.init))
-    }()
+/// Which runestone theme the screens show (RunestoneThemes.kt in commonMain has the rules).
+///
+/// The relay's theme, kept from the last session that got one, lives in plain app storage
+/// (UserDefaults) OUTSIDE the vault: the passphrase screen shows the runestone before anything
+/// is unlocked, and the value is one short line that is the same on every phone. It is never
+/// logged. Android sibling: RunestoneThemeStore.kt.
+final class RunestoneThemeStore: ObservableObject {
+    static let shared = RunestoneThemeStore()
 
-    /// Gently falling snow.
-    static let snowfall = effects.contains("snowfall")
-    /// The flame of the candle in the snow lantern.
-    static let flame = effects.contains("flame")
+    private static let storageKey = "runestone_theme_relay"
+    private let builtIn: RunestoneChoice
+    @Published private(set) var choice: RunestoneChoice
+
+    private init() {
+        let text = Bundle.main.resourceURL.flatMap {
+            try? String(contentsOf: $0.appendingPathComponent("Runestone/THEME"), encoding: .utf8)
+        }
+        let builtIn = RunestoneThemes.shared.builtIn(themeFileText: text)
+        self.builtIn = builtIn
+        self.choice = RunestoneThemes.shared.current(
+            stored: UserDefaults.standard.string(forKey: Self.storageKey), builtIn: builtIn)
+        // A new day can change what is shown (a layer of one day, a theme's end date) while the
+        // app has been in the background: looked at again every time the app comes to the front.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            let now = RunestoneThemes.shared.current(
+                stored: UserDefaults.standard.string(forKey: Self.storageKey), builtIn: self.builtIn)
+            if now != self.choice { self.choice = now }
+        }
+    }
+
+    /// Keeps what the relay answered, if it changed anything, and shows it.
+    @MainActor
+    func apply(_ answer: RelayTheme.Answer) {
+        guard answer.changed else { return }
+        if UserDefaults.standard.string(forKey: Self.storageKey) == answer.stored { return }
+        if let stored = answer.stored {
+            UserDefaults.standard.set(stored, forKey: Self.storageKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.storageKey)
+        }
+        choice = RunestoneThemes.shared.current(stored: answer.stored, builtIn: builtIn)
+    }
+
+    /// A wipe: drops the kept relay theme and goes back to the built-in one.
+    @MainActor
+    func forget() {
+        UserDefaults.standard.removeObject(forKey: Self.storageKey)
+        choice = builtIn
+    }
 }
 
 /// Where each snowflake is at a given time. Pure arithmetic on the flake's number and the
@@ -77,9 +116,12 @@ enum RunestonePicture {
     static func y(_ py: Double, _ w: Double, _ h: Double) -> Double { h / 2 + (py - height / 2) * scale(w, h) }
 }
 
-/// The candle flame in the snow lantern of the `christmas` theme: how it flutters. Pure
-/// arithmetic on the time, like the snowfall, and the same numbers on Android
-/// (androidApp/src/main/java/com/vg/run/RunestoneEffects.kt): change both together.
+/// The candle in the snow lantern (the `lantern` layer): how its light flickers. The lantern is
+/// a CLOSED dome of snowballs, so no flame is seen, only its light between the balls and on the
+/// snow round it. The picture has that light painted still; the app lays a little more of it on
+/// top, which grows, fades and wanders a little. Pure arithmetic on the time, like the snowfall,
+/// and the same numbers on Android (androidApp/src/main/java/com/vg/run/RunestoneEffects.kt):
+/// change both together.
 ///
 /// `x`, `y` is the foot of the flame in picture pixels. The painter puts the candle there
 /// (FLAME_X, FLAME_Y in scripts/art/winter-theme.py); the Android test LanternFlameTest reads
@@ -87,19 +129,17 @@ enum RunestonePicture {
 enum LanternFlame {
     static let x: Double = 150
     static let y: Double = 1137
-    /// Size in picture pixels: the flame at rest, and how far its light reaches.
-    static let height: Double = 19
-    static let width: Double = 8.5
+    /// In picture pixels: how far above the flame's foot the middle of the light is, how far it wanders sideways, how far it reaches.
+    static let rise: Double = 24
+    static let wander: Double = 3
     static let light: Double = 80
+    /// How much of the light colour is laid on at the middle when the flame is at its brightest, and at 0.45 of the reach.
+    static let strength: Double = 0.26
+    static let strengthMid: Double = 0.09
 
-    /// How far the tip leans sideways, -1...1.
+    /// How far the flame leans sideways, -1...1.
     static func lean(_ seconds: Double) -> Double {
         0.50 * sin(3.1 * seconds) + 0.30 * sin(7.3 * seconds + 2.0) + 0.20 * sin(12.9 * seconds + 4.0)
-    }
-
-    /// The flame's height as a share of `height`, 0.8...1.2.
-    static func stretch(_ seconds: Double) -> Double {
-        1.0 + 0.10 * sin(5.7 * seconds + 0.5) + 0.06 * sin(11.3 * seconds + 1.1) + 0.04 * sin(19.1 * seconds + 3.0)
     }
 
     /// How strongly it shines, 0.68...1.
@@ -107,16 +147,48 @@ enum LanternFlame {
         0.84 + 0.08 * sin(4.3 * seconds + 0.2) + 0.05 * sin(10.9 * seconds + 2.2) + 0.03 * sin(17.3 * seconds + 1.0)
     }
 
+    /// The flicker: `glow` spread over 0...1 (0 = the picture's own painted light only).
+    static func flicker(_ seconds: Double) -> Double { min(1, max(0, (glow(seconds) - 0.68) / 0.32)) }
+
     static let lightColour = Color(red: 1.0, green: 0xA0 / 255.0, blue: 0x40 / 255.0)
     static let outerColour = Color(red: 1.0, green: 0x7A / 255.0, blue: 0x1A / 255.0)
     static let bodyColour = Color(red: 1.0, green: 0xB8 / 255.0, blue: 0x4D / 255.0)
     static let coreColour = Color(red: 1.0, green: 0xF3 / 255.0, blue: 0xC4 / 255.0)
 }
 
+/// The candles of the Lucia crown (the `lucia` layer): where each flame stands and how it
+/// flutters. The picture has the candles with a bright spot at each wick; the flames are drawn
+/// here, each on its own beat. The same numbers on Android
+/// (androidApp/src/main/java/com/vg/run/RunestoneEffects.kt) and in the painter
+/// (WICKS_FOR_THE_APPS in scripts/art/lucia-layer.py): the Android test LuciaCandlesTest reads
+/// the numbers below and fails when the three disagree.
+enum LuciaCandles {
+    /// For each candle: x and y of the flame's foot in picture pixels, then its size against the nearest candle.
+    static let wicks: [Double] = [
+        339.2, 210.6, 0.87, 274.9, 208.0, 0.87, 225.5, 239.7, 0.95, 388.3, 236.9, 0.95,
+        255.8, 242.5, 0.99, 358.0, 246.4, 0.99, 307.3, 247.0, 1.0,
+    ]
+    /// In picture pixels, for the nearest candle: the flame at rest, and how far its light reaches.
+    static let height: Double = 12
+    static let width: Double = 5.4
+    static let light: Double = 26
+    /// Seconds between one candle's beat and the next one's, so no two flutter alike.
+    static let apart: Double = 1.9
+
+    /// The time candle number `candle` reads its flutter at.
+    static func time(_ seconds: Double, _ candle: Int) -> Double { seconds + apart * Double(candle) }
+
+    /// A flame's height as a share of `height`, 0.8...1.2.
+    static func stretch(_ seconds: Double) -> Double {
+        1.0 + 0.10 * sin(5.7 * seconds + 0.5) + 0.06 * sin(11.3 * seconds + 1.1) + 0.04 * sin(19.1 * seconds + 3.0)
+    }
+}
+
 /// What the active picture theme has the app draw between the background picture and the
-/// screen's content: gently falling snow (`RunestoneTheme.snowfall`) and the flame of the
-/// candle in the snow lantern (`RunestoneTheme.flame`). Draws nothing unless the theme asks
-/// for it.
+/// screen's content: gently falling snow (`RunestoneChoice.snowfall`), the flicker of the
+/// candle in the snow lantern (`RunestoneChoice.flame`) and the flames of the Lucia crown
+/// (`RunestoneChoice.candles`), all from `RunestoneThemeStore`. Draws nothing unless the theme
+/// asks for it.
 ///
 /// Redrawn 30 times a second while the screen is shown. With Reduce Motion on, everything
 /// stands still.
@@ -128,11 +200,12 @@ enum LanternFlame {
 /// exactly the frame the picture was given.
 struct RunestoneEffects: View {
     var inPictureFrame = false
+    @ObservedObject private var theme = RunestoneThemeStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
 
     var body: some View {
-        if RunestoneTheme.snowfall || RunestoneTheme.flame {
+        if theme.choice.snowfall || theme.choice.flame || theme.choice.candles {
             let screen = UIScreen.main.bounds.size
             Group {
                 if reduceMotion {
@@ -151,10 +224,13 @@ struct RunestoneEffects: View {
 
     private func canvas(at seconds: Double) -> some View {
         Canvas { ctx, size in
-            if RunestoneTheme.flame {
-                Self.drawLanternFlame(ctx, size, seconds)      // first: the snow falls in front of the lantern
+            if theme.choice.flame {
+                Self.drawLanternLight(ctx, size, seconds)      // first: the snow falls in front of the lantern
             }
-            if RunestoneTheme.snowfall {
+            if theme.choice.candles {
+                Self.drawLuciaFlames(ctx, size, seconds)
+            }
+            if theme.choice.snowfall {
                 for i in 0..<Snowfall.flakes {
                     let r = Snowfall.radius(i)
                     let box = CGRect(x: Snowfall.x(i, seconds) * size.width - r,
@@ -166,27 +242,32 @@ struct RunestoneEffects: View {
         }
     }
 
-    /// The flame and the light it throws on the lantern round it, where the picture has the candle.
-    private static func drawLanternFlame(_ ctx: GraphicsContext, _ size: CGSize, _ seconds: Double) {
+    /// The flames of the Lucia crown's candles, each with the light it throws round itself.
+    private static func drawLuciaFlames(_ ctx: GraphicsContext, _ size: CGSize, _ seconds: Double) {
         let s = RunestonePicture.scale(size.width, size.height)
-        let bx = RunestonePicture.x(LanternFlame.x, size.width, size.height)
-        let by = RunestonePicture.y(LanternFlame.y, size.width, size.height)
-        let glow = LanternFlame.glow(seconds)
-        let h = LanternFlame.height * s * LanternFlame.stretch(seconds)
-        let w = LanternFlame.width * s
-        let tip = LanternFlame.lean(seconds) * 0.22 * h
-        let centre = CGPoint(x: bx, y: by - 0.45 * h)
-        let reach = LanternFlame.light * s
-        let light = Gradient(stops: [
-            .init(color: LanternFlame.lightColour.opacity(0.34 * glow), location: 0),
-            .init(color: LanternFlame.lightColour.opacity(0.12 * glow), location: 0.4),
-            .init(color: LanternFlame.lightColour.opacity(0), location: 1),
-        ])
-        ctx.fill(Path(ellipseIn: CGRect(x: centre.x - reach, y: centre.y - reach, width: 2 * reach, height: 2 * reach)),
-                 with: .radialGradient(light, center: centre, startRadius: 0, endRadius: reach))
-        ctx.fill(teardrop(bx, by + 0.04 * h, w * 1.45, h * 1.14, tip * 1.1), with: .color(LanternFlame.outerColour.opacity(0.50 * glow)))
-        ctx.fill(teardrop(bx, by, w, h, tip), with: .color(LanternFlame.bodyColour.opacity(0.95)))
-        ctx.fill(teardrop(bx, by - 0.05 * h, w * 0.5, h * 0.55, tip * 0.45), with: .color(LanternFlame.coreColour))
+        let wicks = LuciaCandles.wicks
+        for i in 0..<(wicks.count / 3) {
+            let t = LuciaCandles.time(seconds, i)
+            let k = wicks[3 * i + 2] * s
+            let bx = RunestonePicture.x(wicks[3 * i], size.width, size.height)
+            let by = RunestonePicture.y(wicks[3 * i + 1], size.width, size.height)
+            let glow = LanternFlame.glow(t)
+            let h = LuciaCandles.height * k * LuciaCandles.stretch(t)
+            let w = LuciaCandles.width * k
+            let tip = LanternFlame.lean(t) * 0.22 * h
+            let centre = CGPoint(x: bx, y: by - 0.45 * h)
+            let reach = LuciaCandles.light * k
+            let light = Gradient(stops: [
+                .init(color: LanternFlame.lightColour.opacity(0.30 * glow), location: 0),
+                .init(color: LanternFlame.lightColour.opacity(0.10 * glow), location: 0.4),
+                .init(color: LanternFlame.lightColour.opacity(0), location: 1),
+            ])
+            ctx.fill(Path(ellipseIn: CGRect(x: centre.x - reach, y: centre.y - reach, width: 2 * reach, height: 2 * reach)),
+                     with: .radialGradient(light, center: centre, startRadius: 0, endRadius: reach))
+            ctx.fill(teardrop(bx, by + 0.04 * h, w * 1.45, h * 1.14, tip * 1.1), with: .color(LanternFlame.outerColour.opacity(0.50 * glow)))
+            ctx.fill(teardrop(bx, by, w, h, tip), with: .color(LanternFlame.bodyColour.opacity(0.95)))
+            ctx.fill(teardrop(bx, by - 0.05 * h, w * 0.5, h * 0.55, tip * 0.45), with: .color(LanternFlame.coreColour))
+        }
     }
 
     /// A flame's outline: round at the foot (`bx`, `by`), pointed at the tip, which leans `tip` sideways.
@@ -201,5 +282,22 @@ struct RunestoneEffects: View {
                    control2: CGPoint(x: bx + 0.75 * w, y: by))
         p.closeSubpath()
         return p
+    }
+
+    /// The candle's flickering light over the lantern and the snow next to it, where the picture has the candle.
+    private static func drawLanternLight(_ ctx: GraphicsContext, _ size: CGSize, _ seconds: Double) {
+        let s = RunestonePicture.scale(size.width, size.height)
+        let k = LanternFlame.flicker(seconds)
+        let centre = CGPoint(
+            x: RunestonePicture.x(LanternFlame.x, size.width, size.height) + LanternFlame.lean(seconds) * LanternFlame.wander * s,
+            y: RunestonePicture.y(LanternFlame.y, size.width, size.height) - LanternFlame.rise * s)
+        let reach = LanternFlame.light * s
+        let light = Gradient(stops: [
+            .init(color: LanternFlame.lightColour.opacity(LanternFlame.strength * k), location: 0),
+            .init(color: LanternFlame.lightColour.opacity(LanternFlame.strengthMid * k), location: 0.45),
+            .init(color: LanternFlame.lightColour.opacity(0), location: 1),
+        ])
+        ctx.fill(Path(ellipseIn: CGRect(x: centre.x - reach, y: centre.y - reach, width: 2 * reach, height: 2 * reach)),
+                 with: .radialGradient(light, center: centre, startRadius: 0, endRadius: reach))
     }
 }

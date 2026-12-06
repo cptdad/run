@@ -118,6 +118,17 @@ object IosUserDefaultsKeys {
      */
     const val PUSH_TIER2_LEGACY = "push_tier2_enabled"
 
+    /**
+     * The relay's runestone theme kept between sessions (`RunestoneThemeStore`,
+     * RunestoneEffects.swift; the line [RunestoneThemes.stored] makes). Plain
+     * storage by design: the passphrase screen shows the runestone before
+     * anything is unlocked. It is the same on every phone and says nothing about
+     * the user, but a wiped install must look like a new one, so every sweep
+     * removes it (Swift's `clearWipeResidue()` does too). Never read through
+     * `KeyValueStore`, so being on this list opens no fallback for it.
+     */
+    const val RUNESTONE_THEME = "runestone_theme_relay"
+
     val all: List<String> = listOf(
         CREDENTIAL_VERIFIER,
         PIN_FAILED_ATTEMPTS_LEGACY,
@@ -185,6 +196,7 @@ object IosUserDefaultsKeys {
         VaultStoreKeys.REMOVED_DECOY_DBKEY,
         VaultStoreKeys.REMOVED_LEGACY_DECOY_CREDENTIAL,
         VaultStoreKeys.REMOVED_LEGACY_DECOY_DBKEY,
+        RUNESTONE_THEME,
     )
 
     private val allSet: Set<String> = all.toSet()

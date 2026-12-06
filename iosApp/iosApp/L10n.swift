@@ -350,6 +350,10 @@ enum L10n {
     static func contactListPairAgainConfirmTitle(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_pair_again_confirm_title", value: "Pair again with %1$@?", comment: ""), p1) }
     /// en: "The groups you share stay as they are. There the person may show without a name for a while; it can take more than an hour."
     static var contactListPairAgainGroups: String { NSLocalizedString("contact_list_pair_again_groups", value: "The groups you share stay as they are. There the person may show without a name for a while; it can take more than an hour.", comment: "") }
+    /// en: "The new pairing is saved, but the old contact was not removed. You now have two contacts for the same person. If a group invitation between you is not finished, first wait until the invited person is in the group, or decline or withdraw the invitation. Then, when messages work with the new one, delete the old one."
+    static var contactListPairAgainKeptMessage: String { NSLocalizedString("contact_list_pair_again_kept_message", value: "The new pairing is saved, but the old contact was not removed. You now have two contacts for the same person. If a group invitation between you is not finished, first wait until the invited person is in the group, or decline or withdraw the invitation. Then, when messages work with the new one, delete the old one.", comment: "") }
+    /// en: "The old contact is still there"
+    static var contactListPairAgainKeptTitle: String { NSLocalizedString("contact_list_pair_again_kept_title", value: "The old contact is still there", comment: "") }
     /// en: "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it shows “Current” in its menu and that messages get through both ways."
     static var contactListPairAgainSteps: String { NSLocalizedString("contact_list_pair_again_steps", value: "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it shows “Current” in its menu and that messages get through both ways.", comment: "") }
     /// en: "Press and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing's key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it."
@@ -692,6 +696,30 @@ enum L10n {
     static var groupStatusWaitingAdmin: String { NSLocalizedString("group_status_waiting_admin", value: "Waiting for the admin's phone. Messages can't be sent right now.", comment: "") }
     /// en: "System default"
     static var languageOptionSystem: String { NSLocalizedString("language_option_system", value: "System default", comment: "") }
+    /// en: "Hide what is under %1$s"
+    static func listHeadingCollapseA11y(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("list_heading_collapse_a11y", value: "Hide what is under %1$@", comment: ""), p1) }
+    /// en: "Show what is under %1$s"
+    static func listHeadingExpandA11y(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("list_heading_expand_a11y", value: "Show what is under %1$@", comment: ""), p1) }
+    /// en: "Move down"
+    static var listHeadingMoveDown: String { NSLocalizedString("list_heading_move_down", value: "Move down", comment: "") }
+    /// en: "Move %1$s to"
+    static func listHeadingMoveTitle(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("list_heading_move_title", value: "Move %1$@ to", comment: ""), p1) }
+    /// en: "Move to…"
+    static var listHeadingMoveToButton: String { NSLocalizedString("list_heading_move_to_button", value: "Move to…", comment: "") }
+    /// en: "Move up"
+    static var listHeadingMoveUp: String { NSLocalizedString("list_heading_move_up", value: "Move up", comment: "") }
+    /// en: "New heading"
+    static var listHeadingNew: String { NSLocalizedString("list_heading_new", value: "New heading", comment: "") }
+    /// en: "New name"
+    static var listHeadingNewName: String { NSLocalizedString("list_heading_new_name", value: "New name", comment: "") }
+    /// en: "No heading"
+    static var listHeadingNone: String { NSLocalizedString("list_heading_none", value: "No heading", comment: "") }
+    /// en: "Remove heading"
+    static var listHeadingRemove: String { NSLocalizedString("list_heading_remove", value: "Remove heading", comment: "") }
+    /// en: "The contacts under it stay in the list."
+    static var listHeadingRemoveNote: String { NSLocalizedString("list_heading_remove_note", value: "The contacts under it stay in the list.", comment: "") }
+    /// en: "%1$s, unread messages"
+    static func listHeadingUnreadA11y(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("list_heading_unread_a11y", value: "%1$@, unread messages", comment: ""), p1) }
     /// en: "Terms & contact"
     static var menuTermsContact: String { NSLocalizedString("menu_terms_contact", value: "Terms & contact", comment: "") }
     /// en: "Cancel the move"

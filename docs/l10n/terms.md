@@ -2618,3 +2618,9 @@ Title of the start-up notice from the makers of the app. Title register, no full
 - fi: **Viesti Rún-tiimiltä** — "from Rún" needs the ablative, which `Rún` cannot take; the hyphenated compound *Rún-tiimi* carries the case (same device as *Rún-sovellus*, *Rún-versio*) and matches the sender: the people who make the app.
 - so: *Fariin ka timid Rún* (locale spelling *fariin*); ar/fa/ru/mk use the plain preposition (*من* / *از* / *от* / *од*) before the Latin name.
 - sv/nb/da keep the indefinite article (*Ett meddelande / En melding / En besked*), de/fr/es likewise.
+
+---
+
+## Contact-list HEADING (section title, 2026-12-06)
+
+`list_heading_*`: sv **rubrik** · de **Überschrift** · fr **rubrique** · es **encabezado** · nb/da **overskrift** · fi **otsikko** · ar **عنوان** · fa **سرفصل** · so **cinwaan** · ru **заголовок** · mk **наслов**. Never "group" (groups are chat groups). "New name" reuses `contact_list_new_name_button`.

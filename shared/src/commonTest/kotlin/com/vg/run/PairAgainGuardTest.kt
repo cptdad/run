@@ -110,6 +110,14 @@ class PairAgainGuardTest {
         }, null, null, GD_OLD), "and the old contact is kept")
         assertNotNull(noScan.getContact(GD_OLD))
 
+        // The iOS shape: the store answers an EMPTY list when the scan could not run, and says so
+        // only through metaKeysOrNull.
+        val emptyOnFailure = object : InMemoryVault() {
+            override fun metaKeys(): List<String> = emptyList()
+            override fun metaKeysOrNull(): List<String>? = null
+        }
+        assertTrue(PairAgain.blockedByGroupInvite(emptyOnFailure, GD_OLD), "an empty answer from a failed scan is not 'nothing in flight'")
+
         // A received-invite row that cannot be read may be an invite from this very contact.
         val inviteUnreadable = object : InMemoryVault() {
             override fun getMeta(key: String): String? =

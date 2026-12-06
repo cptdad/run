@@ -33,6 +33,13 @@ data class HttpBridgeResult(
      */
     val appVersionHeader: String? = null,
     /**
+     * The relay's `theme` response header, length-capped on the Swift side
+     * (4096 chars, [MAX_RELAY_THEME_HEADER_CHARS]); null on every failure path
+     * and whenever the header is absent or oversized. Fed into
+     * [HttpResult.headers] under [RELAY_THEME_HEADER_KEY].
+     */
+    val themeHeader: String? = null,
+    /**
      * The SOCKS5 CONNECT succeeded but no response byte arrived
      * within the request's first-byte budget, so SwiftTorHttp cancelled it.
      * Always false when no budget was passed. See [HttpResult.firstByteTimeout].

@@ -256,4 +256,13 @@ class IosUserDefaultsKeysTest {
             "Legacy pre-v2 PIN-attempts key must remain in the wipe list."
         )
     }
+
+    @Test
+    fun wipeListIncludesTheKeptRunestoneTheme() {
+        // The relay's theme is kept in plain storage (the passphrase screen shows the
+        // runestone); a wiped install must look like a new one. The Swift side of the
+        // name is held by RunestoneThemeWiringParitySourceTest.
+        assertTrue(IosUserDefaultsKeys.RUNESTONE_THEME in IosUserDefaultsKeys.all)
+        assertEquals("runestone_theme_relay", IosUserDefaultsKeys.RUNESTONE_THEME)
+    }
 }

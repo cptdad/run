@@ -464,8 +464,33 @@ private struct RelayNoticeDialog: ViewModifier {
     }
 }
 
+/// "Pair again" ended with the old contact still in the list (AppState.pairAgainOldKept): says why
+/// the person is there twice. Only the button closes it.
+/// Android sibling: ContactListScreen.kt (RuneDialog `pair_again_kept_dialog`).
+private struct PairAgainKeptDialog: ViewModifier {
+    let visible: Bool
+    let onClose: () -> Void
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if visible {
+                RuneDialogOverlay(
+                    title: L10n.contactListPairAgainKeptTitle,
+                    message: L10n.contactListPairAgainKeptMessage,
+                    a11yId: "pair_again_kept_dialog",
+                    onScrimTap: nil,
+                    actions: [
+                        RuneDialogAction(L10n.commonOk, a11yId: "pair_again_kept_ok") { onClose() },
+                    ]
+                )
+            }
+        }
+    }
+}
+
 struct ContactListView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var theme = RunestoneThemeStore.shared
     // In-app update nudge's store button (StoreInstall.appStoreURL) — same
     // openURL idiom AboutInfoView uses.
     @Environment(\.openURL) private var openURL
@@ -511,6 +536,15 @@ struct ContactListView: View {
     // (memory on the left, Add/Edit + Remove buttons on the right, Delete
     // below) rather than the native iOS context menu.
     @State private var menuContact: ContactItem? = nil
+    // Headings in the list: the arrangement of the listed ids, the document (for the move
+    // sheet), taps drawn before the write is read back, and the two menus.
+    private struct HeadingMenuTarget { let headingId: String }
+    private struct HeadingMoveTarget { let memberId: String; let name: String }
+    @State private var listLayout: ListLayout = ListHeadings.shared.empty().layout(idsInListOrder: [])
+    @State private var headingsState: ListHeadingsState = ListHeadings.shared.empty()
+    @State private var foldedOverrides: [String: Bool] = [:]
+    @State private var headingMenu: HeadingMenuTarget? = nil
+    @State private var moveTarget: HeadingMoveTarget? = nil
     // RÚN-03: the "How to pair again" guide (from an older contact's menu or the
     // banner) and the banner's one global dismissal flag, read from the vault on
     // every loadContacts. Android sibling: ContactListSnapshot.olderPairingBannerDismissed.
@@ -817,6 +851,11 @@ struct ContactListView: View {
             visible: relayNoticeVisible,
             onClose: { appState.dismissRelayNotice() }
         ))
+        // "Pair again" kept the old contact: explained once (see PairAgainKeptDialog).
+        .modifier(PairAgainKeptDialog(
+            visible: pairAgainKeptVisible,
+            onClose: { appState.dismissPairAgainOldKept() }
+        ))
         // Debug mode confirm — WITH a title: a title-less RuneDialog flattens
         // its button ids (see ReportBugAlert's container-id note above), and
         // this dialog needs both debug_mode_confirm and debug_mode_cancel
@@ -949,6 +988,12 @@ struct ContactListView: View {
         }
         .overlay {
             pairAgainGuideOverlay
+        }
+        .overlay {
+            headingMenuOverlay
+        }
+        .overlay {
+            moveSheetOverlay
         }
         // Feeds the pacer the REAL state once a second, across the WHOLE
         // pre-connect window — the previous tick only ran once Tor was already
@@ -1485,7 +1530,7 @@ struct ContactListView: View {
             Color.runBackground
 
             // Base dim stone — always present, never fades out.
-            Image(runestoneAsset("runestone_dim", level: artLevel))
+            Image(uiImage: RunestonePictures.image(runestoneAsset("runestone_dim", level: artLevel), choice: theme.choice))
                 .resizable()
                 .scaledToFill()
                 .frame(width: screen.width, height: screen.height)
@@ -1499,7 +1544,7 @@ struct ContactListView: View {
             // solid the instant the relay answers, hidden once the R is lit.
             // TimelineView redraws only while the pulse is actually visible.
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: litVisible || ringSolid)) { ctx in
-                Image(runestoneAsset("runestone_bright", level: artLevel))
+                Image(uiImage: RunestonePictures.image(runestoneAsset("runestone_bright", level: artLevel), choice: theme.choice))
                     .resizable()
                     .scaledToFill()
                     .frame(width: screen.width, height: screen.height)
@@ -1513,7 +1558,7 @@ struct ContactListView: View {
             // (litVisible), NOT at Tor 100%: the rows enable when this fade
             // completes (rowsEnabled), so the R is lit the moment before the
             // contacts become tappable. Opacity-only.
-            Image(runestoneAsset("runestone_bright_and_lit", level: artLevel))
+            Image(uiImage: RunestonePictures.image(runestoneAsset("runestone_bright_and_lit", level: artLevel), choice: theme.choice))
                 .resizable()
                 .scaledToFill()
                 .frame(width: screen.width, height: screen.height)
@@ -2028,6 +2073,19 @@ struct ContactListView: View {
     /// relay access, report, block, delete.
     @ViewBuilder
     private func contactMenuActions(_ c: ContactItem) -> some View {
+        // Headings: "Move to…" opens the sheet listing the headings.
+        Button {
+            moveTarget = HeadingMoveTarget(memberId: c.id, name: c.alias)
+            menuContact = nil
+        } label: {
+            Text(L10n.listHeadingMoveToButton)
+                .foregroundColor(.runTextPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+        }
+        .accessibilityIdentifier("contact_menu_move_to")
+
         // Referral: introduce this contact to others of yours. F5:
         // gated on the same debounced [litVisible] signal
         // "Reset relay access" below uses — it is a relay
@@ -2404,12 +2462,24 @@ struct ContactListView: View {
         appState.showUpdateNudge != nil && !appState.showPushPrompt && !appState.updateRequired
     }
 
+    /// "Pair again" kept the old contact: shown only while that contact is still in the list (the
+    /// user may have deleted it by hand meanwhile) and no other prompt is up. An incoming group
+    /// invitation can be the very reason the old contact was kept, and its prompt must not be covered.
+    private var pairAgainKeptVisible: Bool {
+        guard let keptId = appState.pairAgainOldKept, contacts.contains(where: { $0.id == keptId }) else { return false }
+        return appState.contactsReady && listRevealed && menuContact == nil && !appState.updateRequired
+            && !appState.showPushPrompt && appState.showUpdateNudge == nil
+            && pendingOffer == nil && pendingGroupInvite == nil
+            && !showDeleteAlert && !showResetRelayConfirm && !showResetRelayResult
+    }
+
     /// The relay notice is the LOWEST-priority startup dialog: it waits in AppState until the list is
     /// revealed and nothing else is up or pending (forced update, push prompt, update nudge, review
     /// request, referral offer / relay-info event, group invite, any user-opened dialog or sheet).
     private var relayNoticeVisible: Bool {
         guard let notice = appState.relayNotice, RelayNotice.shared.isCurrent(notice: notice) else { return false }
         return appState.contactsReady && listRevealed && menuContact == nil && !appState.reviewRequestedThisSession
+            && !pairAgainKeptVisible
             && !appState.updateRequired && !appState.showPushPrompt && appState.showUpdateNudge == nil
             && !appState.requestReviewFlow
             && pendingOffer == nil && pendingGroupInvite == nil && appState.referralRelayEvents.isEmpty
@@ -2543,6 +2613,328 @@ struct ContactListView: View {
     /// RÚN-03: how many listed contacts use an older pairing (the banner's count).
     private var olderPairingCount: Int { contacts.filter { $0.olderPairing }.count }
 
+    @ViewBuilder
+    private func groupRowView(_ group: GroupItem) -> some View {
+            Button {
+                appState.markGroupRead(group.id)
+                onGroupTapped(group.id)
+            } label: {
+                GroupListRow(group: group, unreadCount: appState.groupUnreadCounts[group.id] ?? 0)
+            }
+            .accessibilityIdentifier("group_row_\(group.id)")
+            // Grey out + disable until rowsEnabled: relay reachable AND
+            // the white R's fade-in complete, so the tap-disable lifts the
+            // moment AFTER the runestone lights (never before it) and
+            // snaps back the instant reachability is lost. Only the
+            // opacity fade is animated; Button already no-ops its action
+            // while disabled.
+            .opacity(rowsEnabled ? 1 : 0.4)
+            .animation(.easeInOut(duration: 0.4), value: rowsEnabled)
+            .disabled(!rowsEnabled)
+            .contextMenu {
+                Button {
+                    guard rowsEnabled else { return }
+                    moveTarget = HeadingMoveTarget(memberId: group.id, name: group.name)
+                } label: {
+                    Label(L10n.listHeadingMoveToButton, systemImage: "arrow.right.circle")
+                }
+                .accessibilityIdentifier("contact_menu_move_to")
+                Button(role: .destructive) {
+                    guard rowsEnabled else { return }
+                    pendingLeaveGroupId = group.id
+                    pendingLeaveGroupIsAdmin = group.isAdmin
+                    pendingLeaveGroupIsRelay = appState.isRelayGroup(groupId: group.id)
+                    showLeaveGroupAlert = true
+                } label: {
+                    Label(L10n.groupInfoLeaveGroup, systemImage: "rectangle.portrait.and.arrow.right")
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func contactRowView(_ contact: ContactItem) -> some View {
+            Button {
+                if contact.stale { onAddContact() }
+                else {
+                    appState.markContactRead(contact.id)
+                    onContactTapped(contact.id)
+                }
+            } label: {
+                ContactRow(contact: contact, unreadCount: appState.unreadCounts[contact.id] ?? 0)
+            }
+            .accessibilityIdentifier("contact_row_\(contact.id)")
+            // Same dim+disable treatment as the group row above.
+            .opacity(rowsEnabled ? 1 : 0.4)
+            .animation(.easeInOut(duration: 0.4), value: rowsEnabled)
+            .disabled(!rowsEnabled)
+            // highPriority (not simultaneous): a recognized long press shows
+            // the menu and SUPPRESSES the row's tap. A quick tap still opens it.
+            // Guarded the same way — long-press is a row interaction too.
+            .highPriorityGesture(
+                LongPressGesture(minimumDuration: 0.4)
+                    .onEnded { _ in if rowsEnabled { menuContact = contact } }
+            )
+    }
+
+    // MARK: - Headings (Android sibling: ContactListScreen.kt; plan docs/plan-contact-list-headings-2026-12-06.md)
+
+    /// One list row by id: a chat group or a contact (an id the list no longer has draws nothing).
+    @ViewBuilder
+    private func listRow(_ id: String) -> some View {
+        if let group = groups.first(where: { $0.id == id }) {
+            groupRowView(group)
+        } else if let contact = contacts.first(where: { $0.id == id }) {
+            contactRowView(contact)
+        }
+    }
+
+    /// Folded as the screen shows it: a tap is drawn at once, before the write is read back.
+    private func effectiveFolded(_ s: ListLayoutSection) -> Bool {
+        foldedOverrides[s.headingId] ?? s.folded
+    }
+
+    @ViewBuilder
+    private func headingRow(_ s: ListLayoutSection) -> some View {
+        let folded = effectiveFolded(s)
+        let unread = folded && s.memberIds.contains {
+            (appState.unreadCounts[$0] ?? 0) > 0 || (appState.groupUnreadCounts[$0] ?? 0) > 0
+        }
+        let base = folded ? L10n.listHeadingExpandA11y(s.name) : L10n.listHeadingCollapseA11y(s.name)
+        Button {
+            toggleHeading(s)
+        } label: {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: folded ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Color.runTextPrimary.opacity(0.85))
+                        .frame(width: 18)
+                    // Read against the night sky of the picture: near the contact names' colour,
+                    // a step smaller, so a heading is seen at once but does not shout.
+                    Text(s.name)
+                        .font(.runeSubheadline)
+                        .foregroundColor(Color.runTextPrimary.opacity(0.85))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(verbatim: "\(s.memberIds.count)")
+                        .font(.runeCaption)
+                        .foregroundColor(Color.runTextPrimary.opacity(0.55))
+                    Spacer()
+                    if unread {
+                        Text(verbatim: "●")
+                            .font(.system(size: 22))
+                            .foregroundColor(.runError)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                Rectangle()
+                    .fill(Color.runTextSecondary.opacity(0.3))
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 16)
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(unread ? L10n.listHeadingUnreadA11y(base) : base)
+        .accessibilityIdentifier("list_heading_\(s.headingId)")
+        .opacity(rowsEnabled ? 1 : 0.4)
+        .animation(.easeInOut(duration: 0.4), value: rowsEnabled)
+        .disabled(!rowsEnabled)
+        // Same 0.4 s long press as the contact rows: opens the heading menu, suppresses the tap.
+        .highPriorityGesture(
+            LongPressGesture(minimumDuration: 0.4)
+                .onEnded { _ in if rowsEnabled { headingMenu = HeadingMenuTarget(headingId: s.headingId) } }
+        )
+    }
+
+    private func toggleHeading(_ s: ListLayoutSection) {
+        let next = !effectiveFolded(s)
+        foldedOverrides[s.headingId] = next
+        let id = s.headingId
+        editHeadings { vault in
+            _ = ListHeadings.shared.setFolded(vault: vault, headingId: id, folded: next)
+        }
+    }
+
+    /// One heading edit: off the main thread, on the vault that was open when the action
+    /// started (a lock or wipe in between never writes into another vault), then the list is
+    /// re-read on the main thread. A write that did not land is simply not shown.
+    private func editHeadings(_ op: @escaping (VaultDatabase) -> Void) {
+        guard let vault = appState.vault else { return }
+        Task.detached(priority: .userInitiated) {
+            op(vault)
+            await MainActor.run {
+                guard let now = appState.vault, (now as AnyObject) === (vault as AnyObject) else { return }
+                loadContacts()
+            }
+        }
+    }
+
+    private func moveMember(_ memberId: String, to headingId: String?) {
+        editHeadings { vault in
+            _ = ListHeadings.shared.moveMember(vault: vault, memberId: memberId, headingId: headingId)
+        }
+    }
+
+    private func newHeadingFor(_ memberId: String) {
+        editHeadings { vault in
+            _ = ListHeadings.shared.doNewHeading(vault: vault, memberId: memberId)
+        }
+    }
+
+    /// The long-press menu of a heading: New name, Move up / down, Remove heading.
+    @ViewBuilder
+    private var headingMenuOverlay: some View {
+        if let target = headingMenu,
+           let index = listLayout.sections.firstIndex(where: { $0.headingId == target.headingId }) {
+            let section = listLayout.sections[index]
+            let id = section.headingId
+            ZStack {
+                Color.runBackground.opacity(0.8)
+                    .ignoresSafeArea()
+                    .onTapGesture { headingMenu = nil }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(section.name)
+                        .font(.runeHeadline)
+                        .foregroundColor(.runTextPrimary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 12)
+                    headingMenuItem(L10n.listHeadingNewName, id: "list_heading_menu_new_name") {
+                        editHeadings { vault in _ = ListHeadings.shared.doNewName(vault: vault, headingId: id) }
+                    }
+                    headingMenuItem(L10n.listHeadingMoveUp, id: "list_heading_menu_up", enabled: index > 0) {
+                        editHeadings { vault in _ = ListHeadings.shared.moveHeadingUp(vault: vault, headingId: id) }
+                    }
+                    headingMenuItem(L10n.listHeadingMoveDown, id: "list_heading_menu_down",
+                                    enabled: index < listLayout.sections.count - 1) {
+                        editHeadings { vault in _ = ListHeadings.shared.moveHeadingDown(vault: vault, headingId: id) }
+                    }
+                    headingMenuItem(L10n.listHeadingRemove, id: "list_heading_menu_remove", color: .runError, closes: true) {
+                        editHeadings { vault in _ = ListHeadings.shared.removeHeading(vault: vault, headingId: id) }
+                    }
+                    Text(L10n.listHeadingRemoveNote)
+                        .font(.runeCaption2)
+                        .foregroundColor(.runTextSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 8)
+                }
+                .padding(.vertical, 8)
+                .background(Color.runeCardFill)
+                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22)
+                        .strokeBorder(
+                            LinearGradient(colors: [.runeBorderBright, .runeBorderDim],
+                                           startPoint: .top, endPoint: .bottom),
+                            lineWidth: 2
+                        )
+                )
+                .padding(36)
+            }
+        }
+    }
+
+    @ViewBuilder
+    /// [closes]: only "Remove heading" closes the menu. New name / Move up / Move down change the
+    /// heading in place and the menu stays open (as on Android, and as the contact menu's
+    /// "New name" does), so the user can tap again.
+    private func headingMenuItem(_ title: String, id: String, enabled: Bool = true,
+                                 color: Color = .runTextPrimary, closes: Bool = false,
+                                 action: @escaping () -> Void) -> some View {
+        Button {
+            if closes { headingMenu = nil }
+            action()
+        } label: {
+            Text(title)
+                .foregroundColor(enabled ? color : Color.runTextSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+        }
+        .disabled(!enabled)
+        .accessibilityIdentifier(id)
+    }
+
+    /// "Move <name> to": every heading by name (check on the current one), No heading, New heading.
+    @ViewBuilder
+    private var moveSheetOverlay: some View {
+        if let t = moveTarget {
+            let current = headingsState.headingOf(memberId: t.memberId)
+            ZStack {
+                Color.runBackground.opacity(0.8)
+                    .ignoresSafeArea()
+                    .onTapGesture { moveTarget = nil }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.listHeadingMoveTitle(bidiIsolate(t.name)))
+                        .font(.runeHeadline)
+                        .foregroundColor(.runTextPrimary)
+                        .lineLimit(2)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 12)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(headingsState.headings, id: \.headingId) { h in
+                                moveSheetItem(h.name, checked: current == h.headingId,
+                                              id: "move_to_heading_\(h.headingId)") {
+                                    moveMember(t.memberId, to: h.headingId)
+                                }
+                            }
+                            moveSheetItem(L10n.listHeadingNone, checked: current == nil, id: "move_to_none") {
+                                moveMember(t.memberId, to: nil)
+                            }
+                            moveSheetItem(L10n.listHeadingNew, checked: false, id: "move_to_new",
+                                          enabled: headingsState.canMakeHeading()) {
+                                newHeadingFor(t.memberId)
+                            }
+                        }
+                    }
+                    // A ScrollView takes all the height it is offered: the card would fill the
+                    // screen for two rows. As high as its rows, scrolling only when they are many.
+                    .frame(maxHeight: min(CGFloat(headingsState.headings.count + 2) * 52, 420))
+                }
+                .padding(.vertical, 8)
+                .background(Color.runeCardFill)
+                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22)
+                        .strokeBorder(
+                            LinearGradient(colors: [.runeBorderBright, .runeBorderDim],
+                                           startPoint: .top, endPoint: .bottom),
+                            lineWidth: 2
+                        )
+                )
+                .padding(36)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func moveSheetItem(_ title: String, checked: Bool, id: String, enabled: Bool = true,
+                               action: @escaping () -> Void) -> some View {
+        Button {
+            moveTarget = nil
+            action()
+        } label: {
+            HStack {
+                Text(title)
+                    .foregroundColor(enabled ? Color.runTextPrimary : Color.runTextSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer()
+                if checked {
+                    Image(systemName: "checkmark").foregroundColor(.runTextPrimary)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .disabled(!enabled)
+        .accessibilityIdentifier(id)
+    }
+
     private var contactsList: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
@@ -2581,58 +2973,15 @@ struct ContactListView: View {
                     }
                     .accessibilityIdentifier("group_invite_row_\(inv.groupId)")
                 }
-                ForEach(groups) { group in
-                    Button {
-                        appState.markGroupRead(group.id)
-                        onGroupTapped(group.id)
-                    } label: {
-                        GroupListRow(group: group, unreadCount: appState.groupUnreadCounts[group.id] ?? 0)
-                    }
-                    .accessibilityIdentifier("group_row_\(group.id)")
-                    // Grey out + disable until rowsEnabled: relay reachable AND
-                    // the white R's fade-in complete, so the tap-disable lifts the
-                    // moment AFTER the runestone lights (never before it) and
-                    // snaps back the instant reachability is lost. Only the
-                    // opacity fade is animated; Button already no-ops its action
-                    // while disabled.
-                    .opacity(rowsEnabled ? 1 : 0.4)
-                    .animation(.easeInOut(duration: 0.4), value: rowsEnabled)
-                    .disabled(!rowsEnabled)
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            guard rowsEnabled else { return }
-                            pendingLeaveGroupId = group.id
-                            pendingLeaveGroupIsAdmin = group.isAdmin
-                            pendingLeaveGroupIsRelay = appState.isRelayGroup(groupId: group.id)
-                            showLeaveGroupAlert = true
-                        } label: {
-                            Label(L10n.groupInfoLeaveGroup, systemImage: "rectangle.portrait.and.arrow.right")
-                        }
+                // Headings (docs/plan-contact-list-headings-2026-12-06.md): with none, every
+                // row is loose and the list is exactly the flat list it always was.
+                ForEach(listLayout.sections, id: \.headingId) { section in
+                    headingRow(section)
+                    if !effectiveFolded(section) {
+                        ForEach(section.memberIds, id: \.self) { id in listRow(id) }
                     }
                 }
-                ForEach(contacts) { contact in
-                    Button {
-                        if contact.stale { onAddContact() }
-                        else {
-                            appState.markContactRead(contact.id)
-                            onContactTapped(contact.id)
-                        }
-                    } label: {
-                        ContactRow(contact: contact, unreadCount: appState.unreadCounts[contact.id] ?? 0)
-                    }
-                    .accessibilityIdentifier("contact_row_\(contact.id)")
-                    // Same dim+disable treatment as the group row above.
-                    .opacity(rowsEnabled ? 1 : 0.4)
-                    .animation(.easeInOut(duration: 0.4), value: rowsEnabled)
-                    .disabled(!rowsEnabled)
-                    // highPriority (not simultaneous): a recognized long press shows
-                    // the menu and SUPPRESSES the row's tap. A quick tap still opens it.
-                    // Guarded the same way — long-press is a row interaction too.
-                    .highPriorityGesture(
-                        LongPressGesture(minimumDuration: 0.4)
-                            .onEnded { _ in if rowsEnabled { menuContact = contact } }
-                    )
-                }
+                ForEach(listLayout.looseIds, id: \.self) { id in listRow(id) }
                 // Baseline breathing room below the last row, mirroring the
                 // 44pt top spacer — without it the last row's bottom edge sits
                 // exactly on the safe-area/home-indicator line with zero
@@ -2866,6 +3215,12 @@ struct ContactListView: View {
             .map { group in
                 GroupItem(id: group.groupId, name: group.name, isAdmin: group.isAdmin)
             }
+        // Headings: read with the list (the same vault), then arrange the ids the list shows
+        // (chat groups first, then contacts, as before). No headings = every id loose.
+        let state = ListHeadings.shared.read(vault: vault)
+        headingsState = state
+        listLayout = state.layout(idsInListOrder: groups.map { $0.id } + contacts.map { $0.id })
+        foldedOverrides = [:]
     }
 
     private func deleteContact(contactId: String) {
@@ -3954,6 +4309,7 @@ private struct PushSwitchPageView: View {
 // an opacity-crossfade animation when the page becomes active (and re-play
 // when swiped back to).
 private struct AboutPageView: View {
+    @ObservedObject private var theme = RunestoneThemeStore.shared
     let page: AboutPage
     let isActive: Bool
 
@@ -3999,7 +4355,7 @@ private struct AboutPageView: View {
         } else if page.kind == AboutPageKind.forcefield {
             // The full blue forcefield around the lit runestone — the visual for
             // the Forensic-safe page (a static image, sized like the runestone pages).
-            Image("runestone_bright_and_lit_forcefield")
+            Image(uiImage: RunestonePictures.image("runestone_bright_and_lit_forcefield", choice: theme.choice))
                 .resizable()
                 .scaledToFit()
                 .frame(maxWidth: .infinity)
@@ -4020,18 +4376,18 @@ private struct AboutPageView: View {
     // withAnimation from onAppear/onChange did NOT animate inside the pager.)
     private func runestoneStack(litCentre: Bool) -> some View {
         ZStack {
-            Image("runestone_dim")
+            Image(uiImage: RunestonePictures.image("runestone_dim", choice: theme.choice))
                 .resizable()
                 .scaledToFit()
                 .opacity(isActive ? 0 : 1)
 
-            Image("runestone_bright")
+            Image(uiImage: RunestonePictures.image("runestone_bright", choice: theme.choice))
                 .resizable()
                 .scaledToFit()
                 .opacity(isActive ? 1 : 0)
 
             if litCentre {
-                Image("runestone_bright_and_lit")
+                Image(uiImage: RunestonePictures.image("runestone_bright_and_lit", choice: theme.choice))
                     .resizable()
                     .scaledToFit()
                     .opacity(isActive ? 1 : 0)

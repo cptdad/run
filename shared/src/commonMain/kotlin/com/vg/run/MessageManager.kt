@@ -1583,6 +1583,9 @@ class MessageManager(
      * headers, never a merge.
      */
     private fun observeRelayResponse(result: HttpResult): HttpResult {
+        // The relay's `theme` header (RelayTheme): latched from every answer, own try so
+        // it can never fail a relay call.
+        try { RelayTheme.note(result.headers) } catch (_: Exception) { }
         if (!updateCheckDone && result.code > 0) {
             updateCheckDone = true
             newerRelayVersion = try {
@@ -3257,6 +3260,8 @@ class MessageManager(
             val timeout =
                 if (hasCompletedRelayRoundTrip()) DEFAULT_RELAY_HTTP_TIMEOUT_SECONDS
                 else SEND_COLD_TIMEOUT_SECONDS
+            // Monotonic: a wall-clock correction during the POST must not fake a long or short attempt.
+            val attemptStarted = TimeSource.Monotonic.markNow()
             val result = try {
                 httpClient.post(url, body, CONTENT_TYPE, headers, timeout)
             } catch (e: Exception) {
@@ -3288,7 +3293,17 @@ class MessageManager(
                 return null
             }
             // Transport drop (threw or code <= 0) → brief backoff, re-POST same bytes.
-            if (attempt < SEND_TRANSIENT_ATTEMPTS - 1) sendRetrySleep(jitterMs(SEND_RETRY_BACKOFF_BASE_MS, SEND_RETRY_BACKOFF_SPREAD_MS))
+            // No backoff after an attempt that itself took at least the longest backoff
+            // ([sendRetryPauseMs]): the user has already waited, and Tor replaces a dead
+            // circuit while the next attempt connects.
+            if (attempt < SEND_TRANSIENT_ATTEMPTS - 1) {
+                val pause = sendRetryPauseMs(
+                    failedAttemptMs = attemptStarted.elapsedNow().inWholeMilliseconds,
+                    backoffMs = jitterMs(SEND_RETRY_BACKOFF_BASE_MS, SEND_RETRY_BACKOFF_SPREAD_MS),
+                )
+                if (pause > 0L) sendRetrySleep(pause)
+                else platformLog(LOG_TAG, "send retry at once — the failed attempt already took longer than a backoff ($logLabel)")
+            }
         }
         platformLogWarn(LOG_TAG, "send exhausted $SEND_TRANSIENT_ATTEMPTS transient retries ($logLabel)")
         return null
@@ -9859,6 +9874,18 @@ class MessageManager(
         // so a burst has no fixed-interval fingerprint:
         internal const val RELAY_REQUEST_JITTER_BASE_MS = 100L
         internal const val RELAY_REQUEST_JITTER_SPREAD_MS = 300
+
+        /**
+         * The pause before the next transient re-POST of a send. An attempt that failed FAST
+         * (dead SOCKS port, refused connection) gets the jittered [backoffMs], so four attempts
+         * do not burn in a few milliseconds. An attempt that failed only after at least the
+         * longest backoff (a circuit that went silent until Tor closed it, a timeout) gets NONE:
+         * the wait has already happened and the next attempt's connect is what makes Tor build
+         * the replacement circuit. Measured 2026-12-05 on production: 9.0 s on a dead rendezvous
+         * circuit, then 2.8 s of backoff with the new circuit ready after 0.9 s.
+         */
+        internal fun sendRetryPauseMs(failedAttemptMs: Long, backoffMs: Long): Long =
+            if (failedAttemptMs >= SEND_RETRY_BACKOFF_BASE_MS + SEND_RETRY_BACKOFF_SPREAD_MS) 0L else backoffMs
 
         /** `base + secureRandomInt(spread)` — the one shape every wait above uses. */
         internal fun jitterMs(baseMs: Long, spreadMs: Int): Long = baseMs + secureRandomInt(spreadMs).toLong()

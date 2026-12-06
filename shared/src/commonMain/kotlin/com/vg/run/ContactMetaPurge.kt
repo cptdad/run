@@ -7,6 +7,15 @@ package com.vg.run
 // the residue classifiers. Any new per-contact / per-group `_meta` key MUST be
 // added here, or it leaks across a delete / re-pair. (Moved verbatim out of
 // MessageManager.kt, 2026-11-06.)
+//
+// NOT a key here, on purpose: the contact-list headings singleton
+// `list_headings_v1` ([ListHeadings]) names contact AND group ids inside its
+// VALUE. Deleting the key with one contact would erase the user's whole
+// arrangement, so no classifier matches it; instead both actuals' (and
+// InMemoryVault's) deleteContact AND deleteGroup take the deleted id OUT of the
+// value in the same transaction ([ListHeadings.purgeActionIn], the
+// `purgeFromListHeadings` step), with [ListHeadings.withDocumentLock] taken before
+// the transaction. A new place where a contact or group id dies must do the same.
 // ---------------------------------------------------------------------------
 
 /**

@@ -33,7 +33,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
@@ -202,7 +201,7 @@ private fun AboutPageContent(page: AboutPage, isCurrent: Boolean) {
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.runestone_bright_and_lit_forcefield),
+                        painter = runestonePainter("runestone_bright_and_lit_forcefield"),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
@@ -248,14 +247,14 @@ private fun RunestonePages(brightAlpha: Float, litAlpha: Float) {
     ) {
         // Dim runestone — always visible base layer.
         Image(
-            painter = painterResource(id = R.drawable.runestone_dim),
+            painter = runestonePainter("runestone_dim"),
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize()
         )
         // Bright (red) runestone — fades in.
         Image(
-            painter = painterResource(id = R.drawable.runestone_bright),
+            painter = runestonePainter("runestone_bright"),
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier
@@ -264,7 +263,7 @@ private fun RunestonePages(brightAlpha: Float, litAlpha: Float) {
         )
         // Lit runestone (white centre ᚱ) — fades in.
         Image(
-            painter = painterResource(id = R.drawable.runestone_bright_and_lit),
+            painter = runestonePainter("runestone_bright_and_lit"),
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier

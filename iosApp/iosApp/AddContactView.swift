@@ -1523,6 +1523,8 @@ struct AddContactView: View {
             let appState = self.appState
             let oldIdToRetire = replacingId
             let retires = PairAgain.shared.replacesOld(outcome: outcome) && pairAgainCarry != nil
+            // The session this pairing runs in: a "kept" result that arrives after a lock is dropped.
+            let session = appState.pairAgainSessionToken
             if oldIdToRetire != nil { pairAgainAnnouncePending = true }
             appState.announceInbox(
                 contactId: contactId,
@@ -1535,14 +1537,22 @@ struct AddContactView: View {
                 myGrpInboxId: grpMinted?.inboxId,
                 peerGrpWriteCap: grpMinted?.writeCapability,
                 onDelivered: {
+                    // No name and note carried over (the old record was unreadable): the old
+                    // contact stays, and the contact list says so.
+                    if let keptId = oldIdToRetire, !retires, PairAgain.shared.replacesOld(outcome: outcome) {
+                        appState.notePairAgainOldKept(oldId: keptId, session: session)
+                    }
                     guard let oldId = oldIdToRetire, retires else { return }
                     pairAgainOldRetired = true          // before the flag below: the onChange path then skips
                     pairAgainAnnouncePending = false
                     Task { @MainActor in
-                        _ = await appState.retireReplacedContact(oldId: oldId)
+                        _ = await appState.retireReplacedContact(oldId: oldId, newId: contactId, session: session)
                         NotificationCenter.default.post(name: .contactsChanged, object: nil)
                     }
-                }
+                },
+                // Every attempt failed: the old contact stays (see above), and the contact list
+                // explains why there are two.
+                onFailed: { if let keptId = oldIdToRetire { appState.notePairAgainOldKept(oldId: keptId, session: session) } }
             )
         }
 
@@ -1581,10 +1591,19 @@ struct AddContactView: View {
         // pairAgainCarry == nil: the old record could not be read, so the new contact did not get
         // its name and note. Keep the old one (it still holds them) rather than lose them.
         guard let oldId = replacingId, PairAgain.shared.replacesOld(outcome: outcome),
-              pairAgainCarry != nil, !pairAgainOldRetired else { return }
+              !pairAgainOldRetired else { return }
+        guard pairAgainCarry != nil else {
+            // kept: the contact list says so
+            appState.notePairAgainOldKept(oldId: oldId, session: appState.pairAgainSessionToken)
+            return
+        }
         pairAgainOldRetired = true
+        let session = appState.pairAgainSessionToken
+        // The new contact takes the old one's place under its heading. A missing id never
+        // stops the retire: the new contact is then simply under no heading.
+        let newId = pendingContactId
         Task { @MainActor in
-            _ = await appState.retireReplacedContact(oldId: oldId)
+            _ = await appState.retireReplacedContact(oldId: oldId, newId: newId, session: session)
             NotificationCenter.default.post(name: .contactsChanged, object: nil)
         }
     }

@@ -114,6 +114,18 @@
     <string name="contact_list_remove_memory_button">إزالة</string>
     <string name="contact_list_new_name_button">اسم جديد</string>
     <string name="contact_list_introduce_to_button">تقديم إلى…</string>
+    <string name="list_heading_move_to_button">نقل إلى…</string>
+    <string name="list_heading_move_title">نقل %1$s إلى</string>
+    <string name="list_heading_none">بلا عنوان</string>
+    <string name="list_heading_new">عنوان جديد</string>
+    <string name="list_heading_new_name">اسم جديد</string>
+    <string name="list_heading_move_up">نقل لأعلى</string>
+    <string name="list_heading_move_down">نقل لأسفل</string>
+    <string name="list_heading_remove">إزالة العنوان</string>
+    <string name="list_heading_remove_note">تبقى جهات الاتصال التي تحته في القائمة.</string>
+    <string name="list_heading_expand_a11y">إظهار ما تحت %1$s</string>
+    <string name="list_heading_collapse_a11y">إخفاء ما تحت %1$s</string>
+    <string name="list_heading_unread_a11y">%1$s، رسائل غير مقروءة</string>
     <string name="contact_list_reset_relay_in_progress">جارٍ إعادة تعيين الوصول إلى المُرحّل…</string>
     <string name="contact_list_reset_relay_button">إعادة تعيين الوصول إلى المُرحّل</string>
     <string name="contact_list_delete_contact_button">حذف جهة الاتصال</string>
@@ -129,6 +141,8 @@
     <string name="contact_list_pair_again_action">إعادة الاقتران</string>
     <string name="contact_list_pair_again_confirm_title">إعادة الاقتران مع %1$s؟</string>
     <string name="contact_list_pair_again_confirm_message">يجب أن تكونا في المكان نفسه، ويختار كلاكما «إعادة الاقتران» على جهة اتصال الآخر. امسحا رمزي بعضكما، كما فعلتما عند اقترانكما أول مرة.\n\nتحتفظ جهة الاتصال باسمها وبملاحظة التذكير وتحصل على مفاتيح جديدة. تبقى المجموعات التي تشتركان فيها كما هي؛ وقد يظهر الشخص فيها بلا اسم لبعض الوقت، وقد يستغرق ذلك أكثر من ساعة. الرسائل الواردة من جهة الاتصال هذه التي لم تفتحها بعد تضيع. لا يمكن التراجع عن ذلك.</string>
+    <string name="contact_list_pair_again_kept_title">جهة الاتصال القديمة ما زالت موجودة</string>
+    <string name="contact_list_pair_again_kept_message">تم حفظ الاقتران الجديد، لكن لم تُزَل جهة الاتصال القديمة. لديك الآن جهتا اتصال للشخص نفسه. إذا لم تكتمل دعوة مجموعة بينكما، فانتظر أولًا حتى يصبح الشخص المدعو في المجموعة، أو ارفض الدعوة أو اسحبها. ثم، عندما تعمل الرسائل مع الجديدة، احذف القديمة.</string>
     <string name="contact_list_pair_again_blocked_message">دعوة المجموعة بينك وبين %1$s لم تكتمل بعد. أجب عنها أو اسحبها، ثم اختر «إعادة الاقتران».</string>
 
     <!-- Personal-memory (mnemonic) edit dialog -->

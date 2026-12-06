@@ -251,14 +251,19 @@ fun AddContactScreen(
     // the SAME full delete path as the manual "Delete contact" (local delete first, best-effort
     // relay purge, relay-group links dropped), except that the old contact is kept while a
     // relay-group invite with it is unfinished. Only after a SAVED outcome, once per screen.
+    // The session this pairing runs in: a "kept" result that arrives after a lock is dropped.
+    val pairAgainEpoch = remember { viewModel.pairAgainSessionToken }
     fun retireOldContact(outcome: PairingSaveOutcome) {
         val oldId = replacingContactId ?: return
         if (!PairAgain.replacesOld(outcome) || session.pairAgainOldRetired) return
         // The old record could not be read, so the new contact did not get its name and note:
-        // keep the old one (it still holds them) rather than lose them.
-        if (session.pairAgainCarry == null) return
+        // keep the old one (it still holds them) rather than lose them, and say so on the list.
+        if (session.pairAgainCarry == null) {
+            viewModel.notePairAgainOldKept(oldId, pairAgainEpoch)
+            return
+        }
         session.pairAgainOldRetired = true
-        viewModel.retireReplacedContactInBackground(oldId) { viewModel.refreshContactList() }
+        viewModel.retireReplacedContactInBackground(oldId, session.pendingContactId, pairAgainEpoch) { viewModel.refreshContactList() }
     }
     var mintState by session::mintState
     // Retry counter — bumped to re-key the LaunchedEffect on explicit Retry.
@@ -570,6 +575,9 @@ fun AddContactScreen(
                             session.pairAgainAnnouncePending = false
                             session.pairAgainSavedOutcome?.let { saved -> retireOldContact(saved) }
                         },
+                        // Every attempt failed: the old contact stays (see above), and the
+                        // contact list explains why there are two.
+                        onFailed = { replacingContactId?.let { viewModel.notePairAgainOldKept(it, pairAgainEpoch) } },
                     )
                 }
                 platformLog("AddContact", "[save] saved → step=Done")

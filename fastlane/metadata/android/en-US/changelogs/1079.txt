@@ -1,0 +1,4 @@
+• Put contacts and groups under headings in the list that fold out and in. Heading names come from Norse mythology, never typed, and stay in your encrypted vault.
+• New contacts can also be named after the Aesir, the Norse gods.
+• "Pair again" now says when the old contact is still in the list.
+• Messages are resent sooner after a lost connection. Small fixes in group chats.

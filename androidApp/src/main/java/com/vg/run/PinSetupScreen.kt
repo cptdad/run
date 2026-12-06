@@ -32,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.semantics.semantics
@@ -349,7 +348,7 @@ private fun PinSetupBody(
         Modifier.fillMaxSize().semantics { testTagsAsResourceId = BuildConfig.DEBUG }.background(RunBlack),
     ) {
         Image(
-            painter = painterResource(id = RunestoneArt.dim(level)),
+            painter = runestonePainter(RunestoneArt.dim(level)),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.Center,

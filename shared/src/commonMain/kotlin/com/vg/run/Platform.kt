@@ -36,6 +36,9 @@ expect fun secureRandomInt(bound: Int): Int
 /** Returns the current time in milliseconds since Unix epoch. */
 expect fun currentTimeMillis(): Long
 
+/** Today by the phone's own calendar and time zone, as month * 100 + day (13 December = 1213). */
+expect fun localMonthDay(): Int
+
 /**
  * Blocks the calling thread for [millis] milliseconds. MUST be called only off
  * the main/UI thread. Main callers are network backoff/jitter (MessageManager,

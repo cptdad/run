@@ -53,7 +53,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -91,13 +90,13 @@ import kotlinx.coroutines.launch
 private data class LevelCard(
     val level: ProtectionLevel,
     val accent: Color,
-    val runestone: Int,      // per-level runestone art (plain → base ring → full forcefield)
+    val runestone: String,   // tile name; per-level runestone art (plain → base ring → full forcefield)
 )
 
 private val LEVEL_CARDS = listOf(
-    LevelCard(ProtectionLevel.CASUAL, Color(0xFF7B8590), R.drawable.runestone_dim),
-    LevelCard(ProtectionLevel.PRIVATE, Color(0xFFD4463A), R.drawable.runestone_dim_ring),
-    LevelCard(ProtectionLevel.MAXIMUM, Color(0xFFF1EADC), R.drawable.runestone_dim_forcefield),
+    LevelCard(ProtectionLevel.CASUAL, Color(0xFF7B8590), "runestone_dim"),
+    LevelCard(ProtectionLevel.PRIVATE, Color(0xFFD4463A), "runestone_dim_ring"),
+    LevelCard(ProtectionLevel.MAXIMUM, Color(0xFFF1EADC), "runestone_dim_forcefield"),
 )
 
 // Device base security panel — temporarily disabled at the product's
@@ -352,7 +351,7 @@ private fun LevelRunestone(pos: Float) {
         contentAlignment = Alignment.Center,
     ) {
         Image(
-            painter = painterResource(id = LEVEL_CARDS[lo].runestone),
+            painter = runestonePainter(LEVEL_CARDS[lo].runestone),
             contentDescription = stringResource(
                 R.string.protection_level_accessibility_label,
                 ProtectionLevelContent.displayName(LEVEL_CARDS[nearest].level),
@@ -362,7 +361,7 @@ private fun LevelRunestone(pos: Float) {
         )
         if (hi != lo) {
             Image(
-                painter = painterResource(id = LEVEL_CARDS[hi].runestone),
+                painter = runestonePainter(LEVEL_CARDS[hi].runestone),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.height(250.dp).alpha(frac),

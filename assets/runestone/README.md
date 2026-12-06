@@ -13,72 +13,103 @@ start with a digit; see the PAIRS table in the script). The dim/bright/lit
 tiers map to `runestone_dim` / `runestone_bright` / `runestone_bright_and_lit`
 (+ `_ring` / `_forcefield` suffixes).
 
-They can't be shared as one native asset (Compose reads `res/drawable` via
-`R.drawable.*`; SwiftUI reads `Assets.xcassets` from the app bundle), so
-`scripts/sync-runestone-assets.sh` fans this canonical copy out to both:
+The apps do not load these PNGs. `scripts/art/pack-themes.py` packs every look's nine tiles
+into small WebP files under `packed/` (committed), and `scripts/sync-runestone-assets.sh`
+copies that tree, byte for byte, into both apps:
 
-- `androidApp/src/main/res/drawable/<name>.png` — auto-synced by the Android build
-  (`syncRunestoneAssets` runs before `preBuild`).
-- `iosApp/iosApp/Assets.xcassets/<name>.imageset/<name>.png` — synced by the
-  pre-push hook (before the iOS build, which `xcodebuild` runs).
+- `androidApp/src/main/assets/runestone/` (read with `AssetManager`; the Android build runs
+  the sync before `preBuild`),
+- `iosApp/iosApp/Runestone/` (a folder in the app bundle; synced by the pre-push hook).
 
-The sync is **idempotent** (a no-op when already in sync). After changing an
-asset for a **local Xcode** build, run it by hand:
+The sync is **idempotent** (a no-op when already in sync) and refuses to run when a
+painting changed after the pack (`packed/SOURCES` holds the hash of every PNG that went in).
+After changing a picture:
 
+    /tmp/art/bin/python scripts/art/pack-themes.py     # see the script's header for the venv
     ./scripts/sync-runestone-assets.sh
 
-The two platform copies are kept committed so fresh checkouts and the IDE work
-without a sync step; the build keeps them matching this canonical source. (If you
-prefer a leaner git tree, the platform copies can be `.gitignore`d — but then a
-local Xcode build needs a sync run first.)
+and commit the paintings, `packed/` and the two platform copies together. The three pairing
+pictures (app screenshots) and the app icon are still copied as PNG into `res/drawable` /
+`Assets.xcassets`.
 
-## Themes (seasonal looks)
+## Looks and layers: the relay decides what is shown
 
-`THEME` in this folder holds one word: `default`, or the name of a folder under
-`themes/`. A theme folder holds replacement pictures with the **same file names**
-as the default set: the nine runestone tiles, and `icon/` for the app icon
-(`app_icon_1024.png` for iOS, `ic_launcher_foreground_<density>.png` for Android;
-the default ones are in `icon/` here). A file a theme does not hold falls back to
-the default one. A theme may also replace the three pairing pictures (app
-screenshots); the winter theme does not.
+The apps carry **every look and layer**; which one is shown is decided at run time
+(`RunestoneThemes.kt` in `shared/src/commonMain`, the single description of the rules):
 
-Switch with one command, then commit what it changed:
+- A **look** is a full set of the nine tiles: `default` (the paintings in this folder),
+  `winter` and `deep-winter` (`themes/<look>/`).
+- A **layer** is put on top of a look. `snowfall` is drawn by the app and fits every look.
+  `lantern` is a snow lantern painted for `deep-winter` (one see-through picture per tile,
+  `packed/layer/lantern/deep-winter/`, the pixels where `themes/christmas/` differs from
+  `themes/deep-winter/`), whose candle light the app makes flicker. `presents` is Christmas
+  presents stacked round the foot of the stone, also painted for `deep-winter`
+  (`themes/presents/`). `lucia` is a Lucia crown on the stone (a wreath of lingonberry
+  twigs with seven candles, `themes/lucia/`), painted for `deep-winter`, with candle flames
+  drawn by the app; it is a layer of ONE DAY: the apps show it on 13 December only, by the
+  phone's own calendar, however long the theme that names it holds (a debug build shows it
+  every day). A layer with pictures is left out on a look it is not painted for; layers with
+  pictures can be shown together.
+- **The relay's theme**: `node scripts/notice/publish-theme.mjs --look deep-winter --layers
+  snowfall,lantern --days 30` signs a small document (same key as the notice) and prints the
+  command that puts it on a relay; the relay sends it in the `theme` header of its answer to `GET /` (no request of its
+  own), and the app verifies it, keeps
+  it in plain app storage (the passphrase screen shows the runestone before unlock) and shows
+  it from then on. Removing the file on the relay brings the built-in theme back; so does
+  the document's end date, on every phone, also one that never connects again.
+- **The built-in theme** is what a phone shows without word from the relay: the file `THEME`
+  here, one look optionally followed by layers (`winter`, or `deep-winter snowfall lantern`).
+  The sync copies it into both apps. Its look also picks the **app icon**
+  (`themes/<look>/icon/`, else `icon/` here): the icon ships with the build and the relay
+  cannot change it.
 
-    scripts/set-theme.sh            # list themes, the active one is starred
-    scripts/set-theme.sh winter
-    scripts/set-theme.sh default
+      scripts/set-theme.sh                      # looks, layers and the built-in theme
+      scripts/set-theme.sh winter
+      scripts/set-theme.sh deep-winter snowfall lantern
 
-The theme is picked at build time: the sync script copies the active theme into
-both platforms' asset stores, and the app always loads the same resource names.
-A switch therefore reaches users with the next release, and going back takes
-another one. Store pictures (screenshots, the Play listing icon) are not themed.
+  Commit what it changed; it ships with the next release. Store pictures (screenshots, the
+  Play listing icon) are not themed.
+
+Adding a look or a layer touches `pack-themes.py` (LOOKS / LAYERS), `RunestoneThemes`
+(LOOKS / LAYER_LOOKS), `publish-theme.mjs` (the same two lists) and, for a drawn-only layer,
+`DRAWN_LAYERS` in the sync script; `RunestoneThemeAssetsTest` fails when they disagree. An app
+that is older than a look shows its built-in theme when the relay names that look, and leaves
+out a layer it does not know.
 
 `themes/winter/` is painted from the default tiles by `scripts/art/winter-theme.py`
 (snow on the stone, frozen stream, snowfall; the glowing parts untouched), and
 `themes/deep-winter/` by the same script with `--theme deep-winter` (the same
 picture with a lot more snow: a thick cap, most of the face covered, snowy
-spruces and banks, heavier snowfall), and `themes/christmas/` with `--theme christmas`
-(deep-winter plus a snow lantern, a little tower of snowballs with a candle in it, on the
-snow in front of the stone). The output is committed; no build runs the script. A new theme needs all nine tiles
-pixel-aligned with each other, because the app crossfades between them.
+spruces and banks, heavier snowfall; the blue ring lies in the snow as light: a glow
+spread in the snow, drifted over in places, in a shallow melted bed), and
+`themes/christmas/` with `--theme christmas` (deep-winter plus a snow lantern, a closed
+dome of snowballs with a candle in it, on the snow in front of the stone).
+`themes/presents/` is deep-winter plus the presents, painted by
+`scripts/art/presents-layer.py` from the deep-winter tiles, and `themes/lucia/` is
+deep-winter plus the Lucia crown, painted by `scripts/art/lucia-layer.py`: after repainting
+deep-winter, run both again, then `pack-themes.py`, then the sync. The output is committed; no build runs
+the scripts. A new theme needs all nine tiles pixel-aligned with each other, because the
+app crossfades between them.
 
-### Effects drawn by the app
+### What the app draws
 
-A theme folder may hold a file `EFFECT` naming what the app draws between the
-background picture and the screen's content, one word per line (`RunestoneEffects`
-in `androidApp/.../RunestoneEffects.kt` and `iosApp/iosApp/RunestoneEffects.swift`,
-the same arithmetic on both; the PIN screens, the contact list and the conversations):
+`RunestoneEffects` (`androidApp/.../RunestoneEffects.kt` and `iosApp/iosApp/RunestoneEffects.swift`,
+the same arithmetic on both; the PIN screens, the contact list and the conversations) draws
+between the background picture and the screen's content:
 
-- `snowfall`: gently falling snow. `deep-winter` and `christmas` have it, so their
-  tiles hold no painted flakes (their icons, still pictures, do).
-- `flame`: the fluttering flame of the candle in the snow lantern, and its light on
-  the lantern. Only for pictures that hold the lantern (`christmas`): the flame is
-  drawn at a fixed point of the picture, `FLAME_X`, `FLAME_Y` in the painter, and
-  the app holds the same two numbers (`LanternFlame`; `LanternFlameTest` fails when
-  painter, Android and iOS disagree). The picture itself has only the candle and a
-  bright spot at the wick.
+- `snowfall` layer: gently falling snow. The `deep-winter` tiles hold no painted flakes
+  (the icons, still pictures, do).
+- `lantern` layer: the flicker of the candle in the snow lantern. The lantern is closed, so
+  no flame is seen: the picture has the candle's light between the snowballs painted still,
+  and the app lays a little more warm light over it that grows, fades and wanders. It is
+  drawn round a fixed point of the picture, `FLAME_X`, `FLAME_Y` in the painter, and the app
+  holds the same two numbers (`LanternFlame`; `LanternFlameTest` fails when painter, Android
+  and iOS disagree).
 
-The sync script writes the words to `androidApp/src/main/res/values/runestone_theme.xml`
-(one bool each) and to the iOS asset catalog (`runestone_effect` data set); both are
-committed copies like the pictures. With animations switched off in the phone's
-settings (Android "Remove animations", iOS "Reduce Motion") everything stands still.
+- `lucia` layer: the seven candle flames of the Lucia crown, each fluttering on its own beat,
+  with the light round it. They stand at the wicks the painter put there
+  (`WICKS_FOR_THE_APPS` in `scripts/art/lucia-layer.py`; `LuciaCandles` in both apps;
+  `LuciaCandlesTest` fails when the three disagree).
+
+With animations switched off in the phone's settings (Android "Remove animations", iOS
+"Reduce Motion") everything stands still.

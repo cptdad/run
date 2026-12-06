@@ -1,5 +1,5 @@
-import { join } from 'path'
-import { cpSync, existsSync, readFileSync, rmSync, statSync, unlinkSync } from 'fs'
+import { basename, join } from 'path'
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { execFileSync } from 'child_process'
 import { multiremotebrowser } from '@wdio/globals'
@@ -113,6 +113,67 @@ const WDA_SEED_COMMAND = `cd e2e-tests && xcodebuild build-for-testing \\
  * reads as forever-stale → reseed loop on every config load.
  */
 export function ensurePrebuiltWdaSeeded(derivedDataPaths: string[]): void {
+    try { seedPrebuiltWda(derivedDataPaths) } finally { parkRunnerLogs(derivedDataPaths) }
+}
+
+/**
+ * The drive a lab keeps its test logs on: `logVolume` in lab-paths.json next to this file. The
+ * file is a lab's own (it is not part of the public tree); without it no log is moved anywhere.
+ */
+function labLogVolume(): string | null {
+    try {
+        const v = JSON.parse(readFileSync(join(__dirname, 'lab-paths.json'), 'utf8')).logVolume
+        return typeof v === 'string' && v.trim() ? v.trim() : null
+    } catch { return null }
+}
+const RUNNER_LOG_KEEP_MS = 7 * 24 * 3600_000
+
+/**
+ * xcodebuild writes every WebDriverAgent command into <derived data>/Logs/Test, on the internal
+ * disk (/tmp): about 2 GB per iPhone in six hours, 25 GB over all suites on 2026-12-06 when the
+ * disk filled. Each path's Logs/Test becomes a link to `into`/<folder name> (default: run-e2e-logs/wda
+ * on the lab's log drive), so the runner writes there directly; entries older than a week are
+ * dropped. With the drive not mounted the folder stays where it is and its old entries are dropped;
+ * with no lab-paths.json and no `into`, nothing is touched.
+ * A link that already points at the right place is left alone (a runner may be writing through it).
+ */
+export function parkRunnerLogs(derivedDataPaths: string[], into?: string): void {
+    const volume = labLogVolume()
+    if (!volume && !into) return
+    const external = volume !== null && existsSync(volume)
+    const root = into ?? join(volume as string, 'run-e2e-logs', 'wda')
+    const prune = (dir: string) => {
+        for (const f of readdirSync(dir)) {
+            const p = join(dir, f)
+            try { if (Date.now() - lstatSync(p).mtimeMs > RUNNER_LOG_KEEP_MS) rmSync(p, { recursive: true, force: true }) } catch { /* in use */ }
+        }
+    }
+    for (const w of derivedDataPaths) {
+        const logs = join(w, 'Logs', 'Test')
+        try {
+            if (!existsSync(w)) continue
+            const st = lstatSync(logs, { throwIfNoEntry: false })
+            if (!external && !into) {
+                if (st?.isDirectory()) prune(logs)
+                console.log(`[wda-logs] WARNING: ${volume} is not mounted — ${logs} stays on the internal disk`)
+                continue
+            }
+            const target = join(root, basename(w))
+            mkdirSync(target, { recursive: true })
+            prune(target)
+            if (st?.isSymbolicLink()) {
+                if (existsSync(logs) && statSync(logs).ino === statSync(target).ino) continue
+                unlinkSync(logs)
+            } else if (st) rmSync(logs, { recursive: true, force: true })
+            mkdirSync(join(w, 'Logs'), { recursive: true })
+            symlinkSync(target, logs)
+        } catch (e) {
+            console.log(`[wda-logs] ${logs} stays as it is: ${String((e as Error).message).slice(0, 140)}`)
+        }
+    }
+}
+
+function seedPrebuiltWda(derivedDataPaths: string[]): void {
     const runnerBinary = (root: string) => join(root, WDA_RUNNER_BINARY)
     const hasBuiltWda = (root: string) => existsSync(runnerBinary(root))
     const wdaMtime = (root: string) => statSync(runnerBinary(root)).mtime

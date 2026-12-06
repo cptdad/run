@@ -26,7 +26,7 @@ private fun logPath(url: String): String {
 // One Swift transport result as the shared [HttpResult] (the four bridge verbs).
 // [firstByteTimeout] is the caller's decision (GET only).
 private fun HttpBridgeResult.toHttpResult(firstByteTimeout: Boolean = false): HttpResult =
-    HttpResult(code, body, isSuccess, headers = appVersionHeaderMap(appVersionHeader), firstByteTimeout = firstByteTimeout)
+    HttpResult(code, body, isSuccess, headers = relayResponseHeaderMap(appVersionHeader, themeHeader), firstByteTimeout = firstByteTimeout)
 
 // ---------------------------------------------------------------------------
 // PlatformHttpClient — iOS actual implementation.
@@ -322,9 +322,10 @@ actual class PlatformHttpClient {
             // see it. valueForHTTPHeaderField is a case-insensitive lookup;
             // deliberately NOT allHeaderFields (never expose the full set).
             val versionHeader = http?.valueForHTTPHeaderField("ios-version")
+            val themeHeader = http?.valueForHTTPHeaderField(RELAY_THEME_HEADER_KEY)
             result = HttpResult(code = if (oversize) -1 else code, body = body,
                                 isSuccess = !oversize && code in 200..299,
-                                headers = appVersionHeaderMap(versionHeader))
+                                headers = relayResponseHeaderMap(versionHeader, themeHeader))
 
             condition.lock()
             done = true

@@ -161,6 +161,11 @@ private fun readInt32(): Int {
 
 actual fun currentTimeMillis(): Long = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
 
+actual fun localMonthDay(): Int {
+    val parts = NSCalendar.currentCalendar.components(NSCalendarUnitMonth or NSCalendarUnitDay, fromDate = NSDate())
+    return parts.month.toInt() * 100 + parts.day.toInt()
+}
+
 actual fun sleepMillis(millis: Long) {
     if (millis > 0) NSThread.sleepForTimeInterval(millis / 1000.0)
 }

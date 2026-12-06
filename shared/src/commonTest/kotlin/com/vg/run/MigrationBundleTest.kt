@@ -48,6 +48,8 @@ internal val migAllowedMeta: Map<String, String> = linkedMapOf(
     "cap-pend/c-one/inbound" to migTestCap(9),
     "grp_ctl_pend:g-one:c-one" to "roster|4|abcdef|2|1725000000000",
     "ref_p:offer-1" to "{\"k\":\"v\"}",
+    // The contact-list headings travel with the vault (ListHeadings).
+    "list_headings_v1" to "{\"v\":1,\"h\":[{\"id\":\"AAAAAAAAAAAAAAAA\",\"n\":\"Asgard\",\"f\":1,\"m\":[\"c-one\"]}]}",
 )
 
 /** Keys that must NEVER travel — every denied prefix plus an unlisted key. */

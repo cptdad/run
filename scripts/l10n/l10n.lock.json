@@ -60,7 +60,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• \"Pair again\" in a contact's menu: meet and pair again for new keys. The name, memory note and groups stay.\n• Group keys get added protection once all members have updated and their keys are renewed. \"Renew keys\" can now also renew the admin's own key.\n• Fixed a rare missing group notification. Tor and other components are updated.\n• A temporary winter look: snow on the runestone and a winter app icon.",
+      "en": "• Put contacts and groups under headings in the list that fold out and in. Heading names come from Norse mythology, never typed, and stay in your encrypted vault.\n• New contacts can also be named after the Aesir, the Norse gods.\n• \"Pair again\" now says when the old contact is still in the list.\n• Messages are resent sooner after a lost connection. Small fixes in group chats.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },
@@ -757,6 +757,14 @@
       "en": "The groups you share stay as they are. There the person may show without a name for a while; it can take more than an hour.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "contact_list_pair_again_kept_message": {
+      "en": "The new pairing is saved, but the old contact was not removed. You now have two contacts for the same person. If a group invitation between you is not finished, first wait until the invited person is in the group, or decline or withdraw the invitation. Then, when messages work with the new one, delete the old one.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "contact_list_pair_again_kept_title": {
+      "en": "The old contact is still there",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "contact_list_pair_again_steps": {
       "en": "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it shows “Current” in its menu and that messages get through both ways.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -1451,6 +1459,54 @@
     },
     "language_option_system": {
       "en": "System default",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_collapse_a11y": {
+      "en": "Hide what is under %1$s",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_expand_a11y": {
+      "en": "Show what is under %1$s",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_move_down": {
+      "en": "Move down",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_move_title": {
+      "en": "Move %1$s to",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_move_to_button": {
+      "en": "Move to…",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_move_up": {
+      "en": "Move up",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_new": {
+      "en": "New heading",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_new_name": {
+      "en": "New name",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_none": {
+      "en": "No heading",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_remove": {
+      "en": "Remove heading",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_remove_note": {
+      "en": "The contacts under it stay in the list.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "list_heading_unread_a11y": {
+      "en": "%1$s, unread messages",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "menu_terms_contact": {

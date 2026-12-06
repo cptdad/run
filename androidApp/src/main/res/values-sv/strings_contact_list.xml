@@ -121,6 +121,18 @@
     <string name="contact_list_remove_memory_button">Ta bort</string>
     <string name="contact_list_new_name_button">Nytt namn</string>
     <string name="contact_list_introduce_to_button">Introducera för…</string>
+    <string name="list_heading_move_to_button">Flytta till…</string>
+    <string name="list_heading_move_title">Flytta %1$s till</string>
+    <string name="list_heading_none">Ingen rubrik</string>
+    <string name="list_heading_new">Ny rubrik</string>
+    <string name="list_heading_new_name">Nytt namn</string>
+    <string name="list_heading_move_up">Flytta upp</string>
+    <string name="list_heading_move_down">Flytta ner</string>
+    <string name="list_heading_remove">Ta bort rubriken</string>
+    <string name="list_heading_remove_note">Kontakterna under den finns kvar i listan.</string>
+    <string name="list_heading_expand_a11y">Visa vad som finns under %1$s</string>
+    <string name="list_heading_collapse_a11y">Dölj vad som finns under %1$s</string>
+    <string name="list_heading_unread_a11y">%1$s, olästa meddelanden</string>
     <string name="contact_list_reset_relay_in_progress">Återställer reläåtkomst…</string>
     <string name="contact_list_reset_relay_button">Återställ reläåtkomst</string>
     <string name="contact_list_delete_contact_button">Radera kontakt</string>
@@ -136,6 +148,8 @@
     <string name="contact_list_pair_again_action">Parkoppla på nytt</string>
     <string name="contact_list_pair_again_confirm_title">Parkoppla på nytt med %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Ni måste vara på samma plats, och båda väljer Parkoppla på nytt på varandras kontakt. Skanna varandras koder, som när ni först parkopplade er.\n\nKontakten behåller sitt namn och sin minnesanteckning och får nya nycklar. Grupperna ni delar förblir som de är; där kan personen visas utan namn en tid, och det kan ta mer än en timme. Meddelanden från den här kontakten som du inte har öppnat än går förlorade. Det går inte att ångra.</string>
+    <string name="contact_list_pair_again_kept_title">Den gamla kontakten finns kvar</string>
+    <string name="contact_list_pair_again_kept_message">Den nya parkopplingen är sparad, men den gamla kontakten togs inte bort. Nu har du två kontakter för samma person. Om en gruppinbjudan mellan er inte är klar, vänta först tills den inbjudna personen är med i gruppen, eller avböj eller dra tillbaka inbjudan. När meddelanden sedan fungerar med den nya, radera den gamla.</string>
     <string name="contact_list_pair_again_blocked_message">En gruppinbjudan mellan dig och %1$s är inte klar än. Svara på den eller dra tillbaka den och parkoppla sedan på nytt.</string>
 
     <!-- Dialog för personligt minne (minnesregel) -->

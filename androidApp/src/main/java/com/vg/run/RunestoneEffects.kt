@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -14,7 +15,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.booleanResource
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.floor
@@ -83,9 +83,11 @@ internal object RunestonePicture {
 }
 
 /**
- * The candle flame in the snow lantern of the `christmas` theme: how it flutters. Pure
- * arithmetic on the time, like the snowfall, and the same numbers on iOS
- * (iosApp/iosApp/RunestoneEffects.swift): change both together.
+ * The candle in the snow lantern (the `lantern` layer): how its light flickers. The lantern is
+ * a CLOSED dome of snowballs, so no flame is seen, only its light between the balls and on the
+ * snow round it. The picture has that light painted still; the app lays a little more of it on
+ * top, which grows, fades and wanders a little. Pure arithmetic on the time, like the snowfall,
+ * and the same numbers on iOS (iosApp/iosApp/RunestoneEffects.swift): change both together.
  *
  * [X], [Y] is the foot of the flame in picture pixels. The painter puts the candle there
  * (FLAME_X, FLAME_Y in scripts/art/winter-theme.py); LanternFlameTest holds the three together.
@@ -93,22 +95,52 @@ internal object RunestonePicture {
 internal object LanternFlame {
     const val X = 150f
     const val Y = 1137f
-    /** Size in picture pixels: the flame at rest, and how far its light reaches. */
-    const val HEIGHT = 19f
-    const val WIDTH = 8.5f
+    /** In picture pixels: how far above the flame's foot the middle of the light is, how far it wanders sideways, how far it reaches. */
+    const val RISE = 24f
+    const val WANDER = 3f
     const val LIGHT = 80f
+    /** How much of the light colour is laid on at the middle when the flame is at its brightest, and at 0.45 of the reach. */
+    const val STRENGTH = 0.26f
+    const val STRENGTH_MID = 0.09f
 
-    /** How far the tip leans sideways, -1..1. */
+    /** How far the flame leans sideways, -1..1. */
     fun lean(seconds: Double): Float =
         (0.50 * sin(3.1 * seconds) + 0.30 * sin(7.3 * seconds + 2.0) + 0.20 * sin(12.9 * seconds + 4.0)).toFloat()
-
-    /** The flame's height as a share of [HEIGHT], 0.8..1.2. */
-    fun stretch(seconds: Double): Float =
-        (1.0 + 0.10 * sin(5.7 * seconds + 0.5) + 0.06 * sin(11.3 * seconds + 1.1) + 0.04 * sin(19.1 * seconds + 3.0)).toFloat()
 
     /** How strongly it shines, 0.68..1. */
     fun glow(seconds: Double): Float =
         (0.84 + 0.08 * sin(4.3 * seconds + 0.2) + 0.05 * sin(10.9 * seconds + 2.2) + 0.03 * sin(17.3 * seconds + 1.0)).toFloat()
+
+    /** The flicker: [glow] spread over 0..1 (0 = the picture's own painted light only). */
+    fun flicker(seconds: Double): Float = ((glow(seconds) - 0.68f) / 0.32f).coerceIn(0f, 1f)
+}
+
+/**
+ * The candles of the Lucia crown (the `lucia` layer): where each flame stands and how it
+ * flutters. The picture has the candles with a bright spot at each wick; the flames are drawn
+ * here, each on its own beat. The same numbers on iOS (iosApp/iosApp/RunestoneEffects.swift)
+ * and in the painter (WICKS_FOR_THE_APPS in scripts/art/lucia-layer.py): LuciaCandlesTest
+ * holds the three together.
+ */
+internal object LuciaCandles {
+    /** For each candle: x and y of the flame's foot in picture pixels, then its size against the nearest candle. */
+    val WICKS = floatArrayOf(
+        339.2f, 210.6f, 0.87f, 274.9f, 208.0f, 0.87f, 225.5f, 239.7f, 0.95f, 388.3f, 236.9f, 0.95f,
+        255.8f, 242.5f, 0.99f, 358.0f, 246.4f, 0.99f, 307.3f, 247.0f, 1.0f,
+    )
+    /** In picture pixels, for the nearest candle: the flame at rest, and how far its light reaches. */
+    const val HEIGHT = 12f
+    const val WIDTH = 5.4f
+    const val LIGHT = 26f
+    /** Seconds between one candle's beat and the next one's, so no two flutter alike. */
+    const val APART = 1.9
+
+    /** The time candle number [candle] reads its flutter at. */
+    fun time(seconds: Double, candle: Int): Double = seconds + APART * candle
+
+    /** A flame's height as a share of [HEIGHT], 0.8..1.2. */
+    fun stretch(seconds: Double): Float =
+        (1.0 + 0.10 * sin(5.7 * seconds + 0.5) + 0.06 * sin(11.3 * seconds + 1.1) + 0.04 * sin(19.1 * seconds + 3.0)).toFloat()
 }
 
 private val FLAKE_COLOUR = Color(0xFFDDE6FA)   // snow under a night sky: white with a little blue
@@ -121,10 +153,10 @@ private const val FRAME_SLACK_NANOS = 1_000_000L
 
 /**
  * What the active picture theme has the app draw between the background picture and the
- * screen's content: gently falling snow (`R.bool.runestone_snowfall`) and the flame of the
- * candle in the snow lantern (`R.bool.runestone_flame`). Draws nothing unless the theme asks
- * for it: the two bools are written by scripts/sync-runestone-assets.sh from the theme's
- * EFFECT file.
+ * screen's content: gently falling snow (`RunestoneChoice.snowfall`), the flicker of the
+ * candle in the snow lantern (`RunestoneChoice.flame`) and the flames of the Lucia crown
+ * (`RunestoneChoice.candles`), all from [RunestoneThemeStore]. Draws nothing unless the theme
+ * asks for it.
  *
  * Redrawn 30 times a second while the screen is shown; the time is read only while
  * drawing, so a frame never recomposes anything. With animations switched off in the
@@ -133,12 +165,14 @@ private const val FRAME_SLACK_NANOS = 1_000_000L
  */
 @Composable
 internal fun RunestoneEffects(modifier: Modifier = Modifier) {
-    val snowfall = booleanResource(R.bool.runestone_snowfall)
-    val flame = booleanResource(R.bool.runestone_flame)
-    if (!snowfall && !flame) return
+    val choice = RunestoneThemeStore.choice.collectAsState().value
+    val snowfall = choice.snowfall
+    val flame = choice.flame
+    val candles = choice.candles
+    if (!snowfall && !flame && !candles) return
+    val path = remember { Path() }
     val context = LocalContext.current
     val seconds = remember { mutableDoubleStateOf(0.0) }
-    val path = remember { Path() }
     LaunchedEffect(Unit) {
         var moving = animationsEnabled(context)
         var start = -1L
@@ -169,7 +203,8 @@ internal fun RunestoneEffects(modifier: Modifier = Modifier) {
     }
     Canvas(modifier = modifier.fillMaxSize()) {
         val t = seconds.doubleValue
-        if (flame) drawLanternFlame(t, path)      // first: the snow falls in front of the lantern
+        if (flame) drawLanternLight(t)            // first: the snow falls in front of the lantern
+        if (candles) drawLuciaFlames(t, path)
         if (snowfall) {
             val dp = density
             for (i in 0 until Snowfall.FLAKES) {
@@ -184,32 +219,57 @@ internal fun RunestoneEffects(modifier: Modifier = Modifier) {
     }
 }
 
-/** The flame and the light it throws on the lantern round it, where the picture has the candle. */
-private fun DrawScope.drawLanternFlame(seconds: Double, path: Path) {
+/** The candle's flickering light over the lantern and the snow next to it, where the picture has the candle. */
+private fun DrawScope.drawLanternLight(seconds: Double) {
     val s = RunestonePicture.scale(size.width, size.height)
-    val bx = RunestonePicture.x(LanternFlame.X, size.width, size.height)
-    val by = RunestonePicture.y(LanternFlame.Y, size.width, size.height)
-    val glow = LanternFlame.glow(seconds)
-    val h = LanternFlame.HEIGHT * s * LanternFlame.stretch(seconds)
-    val w = LanternFlame.WIDTH * s
-    val tip = LanternFlame.lean(seconds) * 0.22f * h
-    val centre = Offset(bx, by - 0.45f * h)
+    val k = LanternFlame.flicker(seconds)
+    val centre = Offset(
+        RunestonePicture.x(LanternFlame.X, size.width, size.height) + LanternFlame.lean(seconds) * LanternFlame.WANDER * s,
+        RunestonePicture.y(LanternFlame.Y, size.width, size.height) - LanternFlame.RISE * s,
+    )
     val reach = LanternFlame.LIGHT * s
     drawCircle(
         brush = Brush.radialGradient(
-            0f to FLAME_LIGHT.copy(alpha = 0.34f * glow),
-            0.4f to FLAME_LIGHT.copy(alpha = 0.12f * glow),
+            0f to FLAME_LIGHT.copy(alpha = LanternFlame.STRENGTH * k),
+            0.45f to FLAME_LIGHT.copy(alpha = LanternFlame.STRENGTH_MID * k),
             1f to FLAME_LIGHT.copy(alpha = 0f),
             center = centre, radius = reach,
         ),
         radius = reach, center = centre,
     )
-    teardrop(path, bx, by + 0.04f * h, w * 1.45f, h * 1.14f, tip * 1.1f)
-    drawPath(path, FLAME_OUTER, alpha = 0.50f * glow)
-    teardrop(path, bx, by, w, h, tip)
-    drawPath(path, FLAME_BODY, alpha = 0.95f)
-    teardrop(path, bx, by - 0.05f * h, w * 0.5f, h * 0.55f, tip * 0.45f)
-    drawPath(path, FLAME_CORE)
+}
+
+/** The flames of the Lucia crown's candles, each with the light it throws round itself. */
+private fun DrawScope.drawLuciaFlames(seconds: Double, path: Path) {
+    val s = RunestonePicture.scale(size.width, size.height)
+    val wicks = LuciaCandles.WICKS
+    for (i in 0 until wicks.size / 3) {
+        val t = LuciaCandles.time(seconds, i)
+        val k = wicks[3 * i + 2] * s
+        val bx = RunestonePicture.x(wicks[3 * i], size.width, size.height)
+        val by = RunestonePicture.y(wicks[3 * i + 1], size.width, size.height)
+        val glow = LanternFlame.glow(t)
+        val h = LuciaCandles.HEIGHT * k * LuciaCandles.stretch(t)
+        val w = LuciaCandles.WIDTH * k
+        val tip = LanternFlame.lean(t) * 0.22f * h
+        val centre = Offset(bx, by - 0.45f * h)
+        val reach = LuciaCandles.LIGHT * k
+        drawCircle(
+            brush = Brush.radialGradient(
+                0f to FLAME_LIGHT.copy(alpha = 0.30f * glow),
+                0.4f to FLAME_LIGHT.copy(alpha = 0.10f * glow),
+                1f to FLAME_LIGHT.copy(alpha = 0f),
+                center = centre, radius = reach,
+            ),
+            radius = reach, center = centre,
+        )
+        teardrop(path, bx, by + 0.04f * h, w * 1.45f, h * 1.14f, tip * 1.1f)
+        drawPath(path, FLAME_OUTER, alpha = 0.50f * glow)
+        teardrop(path, bx, by, w, h, tip)
+        drawPath(path, FLAME_BODY, alpha = 0.95f)
+        teardrop(path, bx, by - 0.05f * h, w * 0.5f, h * 0.55f, tip * 0.45f)
+        drawPath(path, FLAME_CORE)
+    }
 }
 
 /** A flame's outline: round at the foot ([bx], [by]), pointed at the tip, which leans [tip] sideways. */

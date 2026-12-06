@@ -132,6 +132,21 @@
     <string name="contact_list_remove_memory_button">Remove</string>
     <string name="contact_list_new_name_button">New name</string>
     <string name="contact_list_introduce_to_button">Introduce to…</string>
+
+    <!-- Headings in the contact list (ListHeadings in commonMain; docs/plan-contact-list-headings-2026-12-06.md).
+         A heading's NAME is never typed: it is drawn from places in Norse mythology and is not translated. -->
+    <string name="list_heading_move_to_button">Move to…</string>
+    <string name="list_heading_move_title">Move %1$s to</string>
+    <string name="list_heading_none">No heading</string>
+    <string name="list_heading_new">New heading</string>
+    <string name="list_heading_new_name">New name</string>
+    <string name="list_heading_move_up">Move up</string>
+    <string name="list_heading_move_down">Move down</string>
+    <string name="list_heading_remove">Remove heading</string>
+    <string name="list_heading_remove_note">The contacts under it stay in the list.</string>
+    <string name="list_heading_expand_a11y">Show what is under %1$s</string>
+    <string name="list_heading_collapse_a11y">Hide what is under %1$s</string>
+    <string name="list_heading_unread_a11y">%1$s, unread messages</string>
     <string name="contact_list_reset_relay_in_progress">Resetting relay access…</string>
     <string name="contact_list_reset_relay_button">Reset relay access</string>
     <string name="contact_list_delete_contact_button">Delete contact</string>
@@ -153,6 +168,9 @@
     <string name="contact_list_pair_again_action">Pair again</string>
     <string name="contact_list_pair_again_confirm_title">Pair again with %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">You both need to be in the same place, and both of you choose Pair again on each other\'s contact. Scan each other\'s codes, as when you first paired.\n\nThe contact keeps its name and memory note and gets new keys. The groups you share stay as they are; there the person may show without a name for a while, and it can take more than an hour. Messages from this contact that you have not opened yet are lost. This cannot be undone.</string>
+    <!-- "Pair again" ended with the old contact still in the list (it could not be removed): shown once on the contact list. -->
+    <string name="contact_list_pair_again_kept_title">The old contact is still there</string>
+    <string name="contact_list_pair_again_kept_message">The new pairing is saved, but the old contact was not removed. You now have two contacts for the same person. If a group invitation between you is not finished, first wait until the invited person is in the group, or decline or withdraw the invitation. Then, when messages work with the new one, delete the old one.</string>
     <!-- "Pair again" refused for now: a relay-group invitation between the two is not finished. -->
     <string name="contact_list_pair_again_blocked_message">A group invitation between you and %1$s is not finished yet. Answer it or withdraw it, then pair again.</string>
 

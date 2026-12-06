@@ -126,6 +126,23 @@ class TransportRedriveTest {
     }
 
     @Test
+    fun aFastFailure_keepsTheBackoff_aSlowOneRetriesAtOnce() {
+        // Fast failures (dead SOCKS port): the jittered backoff stays, whatever it drew.
+        assertEquals(1_000L, MessageManager.sendRetryPauseMs(failedAttemptMs = 0L, backoffMs = 1_000L))
+        assertEquals(2_999L, MessageManager.sendRetryPauseMs(failedAttemptMs = 2_999L, backoffMs = 2_999L))
+        // An attempt that already lasted the longest backoff (1 s + 2 s spread) or more: no pause.
+        assertEquals(0L, MessageManager.sendRetryPauseMs(failedAttemptMs = 3_000L, backoffMs = 2_500L))
+        assertEquals(0L, MessageManager.sendRetryPauseMs(failedAttemptMs = 9_000L, backoffMs = 1_000L))
+
+        // The scripted relay fails at once, so every retry of a full loop still sleeps.
+        if (!aeadUp()) return
+        val rig = Rig(-1)
+        rig.manager().sendMessageWithOutcome(RD_CONTACT, "hello", redriveToken = "t")
+        assertEquals(MessageManager.SEND_TRANSIENT_ATTEMPTS - 1, rig.sleeps.size, "one backoff between each pair of attempts")
+        assertTrue(rig.sleeps.all { it in 1_000L..2_999L }, "each inside the jitter window")
+    }
+
+    @Test
     fun clientThrow_isTransportClassToo() {
         if (!aeadUp()) return
         val rig = Rig(ScriptedRelay.THROW)

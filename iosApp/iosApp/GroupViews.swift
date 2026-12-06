@@ -195,6 +195,7 @@ struct CreateGroupView: View {
 
 struct GroupConversationView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var theme = RunestoneThemeStore.shared
     let groupId: String
     /// NO-PARK (2026-10-06): another group's GROUP_ECHO "Open group".
     var onOpenGroup: (String) -> Void = { _ in }
@@ -289,11 +290,11 @@ struct GroupConversationView: View {
         let artLevel = appState.controller.displayProtectionLevel()
         return ZStack {
             Color.runBackground
-            Image(runestoneAsset("runestone_dim", level: artLevel))
+            Image(uiImage: RunestonePictures.image(runestoneAsset("runestone_dim", level: artLevel), choice: theme.choice))
                 .resizable().scaledToFill()
                 .frame(width: screenSize.width, height: screenSize.height)
                 .clipped()
-            Image(runestoneAsset("runestone_bright_and_lit", level: artLevel))
+            Image(uiImage: RunestonePictures.image(runestoneAsset("runestone_bright_and_lit", level: artLevel), choice: theme.choice))
                 .resizable().scaledToFill()
                 .frame(width: screenSize.width, height: screenSize.height)
                 .clipped()

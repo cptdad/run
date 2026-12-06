@@ -22,6 +22,8 @@ data class ContactListSnapshot(
     val lostIds: Set<String> = emptySet(),
     /** RÚN-03: the older-pairing banner's one global dismissal flag ([OlderPairingBanner]). */
     val olderPairingBannerDismissed: Boolean = false,
+    /** The headings the user made (vault-local, read together with the list); empty = the flat list. */
+    val headings: ListHeadingsState = ListHeadingsState.EMPTY,
 ) {
     /** RÚN-03: how many listed contacts use an older pairing (the banner's count). */
     val olderPairingCount: Int get() = ContactPairing.olderCount(contacts.map { it.pairingKind })

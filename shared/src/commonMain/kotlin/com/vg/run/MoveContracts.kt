@@ -101,6 +101,11 @@ object MoveMetaPolicy {
         // once that contact was deleted) and contact ids are preserved by the bundle,
         // so it is meaningful on arrival; it carries no key material.
         GroupAdminTombstone.PREFIX,
+        // The contact-list headings (`list_headings_v1`, ListHeadings): the user's own
+        // arrangement of the list travels with the vault. It names only contact and group
+        // ids, which the bundle preserves, plus drawn place names; no key material. Not
+        // matched by any denied prefix (pinned in MoveMetaPolicyPinTest).
+        ListHeadings.META_KEY,
     )
     val deniedPrefixes: List<String> = listOf(
         "vlt_", "pin_", "inactivity_", "change_pin_", "run.crypto", "review_prompt", "update_nudge",

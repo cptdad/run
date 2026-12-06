@@ -85,6 +85,17 @@ internal open class InMemoryVault : VaultDatabase {
         meta.keys.toList()
             .filter { isGroupV2ResidueForGroup(it, groupId) }
             .forEach { meta.remove(it) }
+        // Mirror production: the group id leaves its contact-list heading.
+        purgeFromListHeadings(groupId)
+    }
+
+    /** Mirrors both actuals' `purgeFromListHeadings` (the shared [ListHeadings.purgeActionFor]). */
+    private fun purgeFromListHeadings(memberId: String) {
+        when (val action = ListHeadings.purgeActionIn(this, memberId)) {
+            is ListHeadingsPurge.Rewrite -> putMeta(ListHeadings.META_KEY, action.value)
+            ListHeadingsPurge.DeleteDocument -> deleteMeta(ListHeadings.META_KEY)
+            ListHeadingsPurge.Keep -> Unit
+        }
     }
     override fun insertGroupMember(member: GroupMemberRecord): Long {
         groupMembers.removeAll { it.groupId == member.groupId && it.memberId == member.memberId }
@@ -127,6 +138,8 @@ internal open class InMemoryVault : VaultDatabase {
         meta.keys.toList()
             .filter { groupAdminTombstoneNamesContact(it, meta[it], contactId) }
             .forEach { meta[it] = GroupAdminTombstone.DELETED_ADMIN }
+        // Mirror production: the contact leaves its contact-list heading.
+        purgeFromListHeadings(contactId)
         // Production behaviour: group member rows become unresolved.
         for (i in groupMembers.indices) {
             if (groupMembers[i].contactId == contactId) {

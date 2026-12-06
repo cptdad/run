@@ -103,7 +103,7 @@ class PairingKindUiParitySourceTest {
         val retire = androidAdd.substring(androidAdd.indexOf("fun retireOldContact("))
             .let { it.substring(0, it.indexOf("\n    }\n")) }
         assertTrue(retire.contains("PairAgain.replacesOld(outcome)"))
-        assertTrue(retire.contains("viewModel.retireReplacedContactInBackground(oldId)"))
+        assertTrue(retire.contains("viewModel.retireReplacedContactInBackground(oldId, session.pendingContactId, pairAgainEpoch)"))
         // The saves only RECORD their outcome; the delete waits for the pairing to be complete
         // (PairAgain.retireDue), so cancelling a half-done pairing never costs the old contact.
         assertEquals("no save retires the old contact itself", 0, androidAdd.split("retireOldContact(outcome)").size - 1)
@@ -125,12 +125,13 @@ class PairingKindUiParitySourceTest {
         val iosRetire = ios.substring(ios.indexOf("private func retireOldContact("))
             .let { it.substring(0, it.indexOf("\n    }\n")) }
         assertTrue(iosRetire.contains("PairAgain.shared.replacesOld(outcome: outcome)"))
-        assertTrue(iosRetire.contains("appState.retireReplacedContact(oldId: oldId)"))
+        assertTrue(iosRetire.contains("appState.retireReplacedContact(oldId: oldId, newId: newId, session: session)"))
+        assertTrue("a missing new id never stops the retire", !iosRetire.contains("guard let newId"))
         // Both platform wrappers run the ONE shared retire (the ordinary delete + the invite guard).
         assertTrue(SourcePins.stripped("androidApp/src/main/java/com/vg/run/RunViewModel.kt")
-            .contains("PairAgain.retire(it, messageManager, groupManager, oldId)"))
+            .contains("PairAgain.retire(it, openMessages, openGroups, oldId, newId)"))
         assertTrue(SourcePins.stripped("shared/src/iosMain/kotlin/com/vg/run/IosAppController.kt")
-            .contains("PairAgain.retire(v, messageManager, groupManager, oldId)"))
+            .contains("PairAgain.retire(v, messageManager, groupManager, oldId, newId)"))
         assertTrue(iosAdd.indexOf("pairing.save(") < iosAdd.indexOf("pairAgainSavedOutcome = outcome"))
         assertTrue(iosAdd.contains("mnemonic: pairAgainCarry?.mnemonic ?? \"\""))
         assertTrue(iosAdd.contains("PairAgain.shared.retireDue(savedOutcome: pairAgainSavedOutcome, atDoneStep: step == .done, awaitingScanBack: scanBackNeeded,"))
@@ -141,13 +142,48 @@ class PairingKindUiParitySourceTest {
         assertTrue(androidAdd.contains("if (replacingContactId != null) session.pairAgainAnnouncePending = true"))
         assertTrue(androidAdd.contains("session.pairAgainSavedOutcome?.let { saved -> retireOldContact(saved) }"))
         assertTrue(iosAdd.contains("if oldIdToRetire != nil { pairAgainAnnouncePending = true }"))
-        assertTrue(iosAdd.contains("_ = await appState.retireReplacedContact(oldId: oldId)"))
+        assertTrue(iosAdd.contains("_ = await appState.retireReplacedContact(oldId: oldId, newId: contactId, session: session)"))
         // A cancel question left open while the pairing completes deletes nothing.
         assertTrue(androidAdd.contains("if (!scanBackNeeded) return"))
         assertTrue(iosAdd.contains("guard scanBackNeeded else { return }"))
         // No name and note carried over (the old record was unreadable): the old contact is kept.
-        assertTrue(androidAdd.contains("if (session.pairAgainCarry == null) return"))
-        assertTrue(iosAdd.contains("pairAgainCarry != nil, !pairAgainOldRetired else { return }"))
+        assertTrue(androidAdd.contains("if (session.pairAgainCarry == null) {"))
+        assertTrue(iosAdd.contains("guard pairAgainCarry != nil else {"))
+        // Whenever the old contact is kept after a saved pairing, the contact list says so once:
+        // no carried name, a retire that did not delete (invite unfinished, delete failed), an
+        // announce the relay never accepted.
+        assertEquals("no carry + announce failed", 2, androidAdd.split("viewModel.notePairAgainOldKept(").size - 1)
+        assertEquals("no carry (both paths) + announce failed", 3, iosAdd.split("appState.notePairAgainOldKept(").size - 1)
+        assertTrue(androidAdd.contains("onFailed = { replacingContactId?.let { viewModel.notePairAgainOldKept(it, pairAgainEpoch) } }"))
+        assertTrue(iosAdd.contains("onFailed: { if let keptId = oldIdToRetire { appState.notePairAgainOldKept(oldId: keptId, session: session) } }"))
+        val androidVm = SourcePins.stripped("androidApp/src/main/java/com/vg/run/RunViewModel.kt")
+        val iosState = SourcePins.stripped("iosApp/iosApp/AppState.swift")
+        assertTrue(androidVm.contains("if (!retired) withContext(Dispatchers.Main) { notePairAgainOldKept(oldId, epoch) }"))
+        assertTrue(SourcePins.stripped("iosApp/iosApp/AppState+Conversations.swift")
+            .contains("if !retired { notePairAgainOldKept(oldId: oldId, session: session) }"))
+        // A result that arrives after a lock or wipe is dropped, and the notice shows only while
+        // the old contact is still listed and no other prompt is up.
+        assertTrue(androidVm.contains("if (oldId.isNotEmpty() && sessionStillCurrent(epoch)) _pairAgainOldKept.value = oldId"))
+        assertTrue(iosState.contains("guard !oldId.isEmpty, isUnlocked, session == sessionGeneration else { return }"))
+        // The delete itself is bound to the session the pairing started in.
+        val androidRetire = androidVm.substring(androidVm.indexOf("fun retireReplacedContactInBackground("))
+            .let { it.substring(0, it.indexOf("\n    }\n")) }
+        assertTrue(androidRetire.contains("if (!sessionStillCurrent(epoch)) return"))
+        assertTrue(androidRetire.contains("openVault?.let { PairAgain.retire(it, openMessages, openGroups, oldId, newId)"))
+        assertTrue(SourcePins.stripped("shared/src/iosMain/kotlin/com/vg/run/IosAppController.kt")
+            .contains("if (v == null || v !== openVault) false else PairAgain.retire(v, messageManager, groupManager, oldId, newId)"))
+        assertTrue(SourcePins.stripped("iosApp/iosApp/AppState+Conversations.swift")
+            .contains("guard isUnlocked, session == pairAgainSessionToken else { return false }"))
+        assertTrue(androidList.contains("contacts.any { it.contactId == pairAgainOldKept }"))
+        assertTrue(iosList.contains("contacts.contains(where: { \$0.id == keptId })"))
+        assertTrue(androidList.contains("groupInvite == null && referralOffer == null"))
+        assertTrue(iosList.contains("pendingOffer == nil && pendingGroupInvite == nil"))
+        for (id in listOf("pair_again_kept_dialog", "pair_again_kept_ok")) {
+            assertEquals("Android $id", 1, androidList.split("\"$id\"").size - 1)
+            assertEquals("iOS $id", 1, iosList.split("\"$id\"").size - 1)
+        }
+        assertTrue(androidList.contains("R.string.contact_list_pair_again_kept_message"))
+        assertTrue(iosList.contains("L10n.contactListPairAgainKeptMessage"))
         assertTrue(iosAdd.contains("if due, let outcome = pairAgainSavedOutcome { retireOldContact(outcome) }"))
         assertEquals("the one retire call", 1, iosAdd.split("retireOldContact(outcome)").size - 1)
         assertTrue(ios.substringAfter("private func resetForNewPairingSession()").substringBefore("\n    }\n").contains("pairAgainSavedOutcome = nil"))

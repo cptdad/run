@@ -11,10 +11,12 @@ data class HttpResult(
     /**
      * A small, ALLOWLISTED, platform-filtered subset of the relay's response
      * headers — never the relay's full header set. Each platform actual reads
-     * only its own single relay header (Android: `android-version`; iOS:
-     * `ios-version`), and only when present AND no longer than
-     * [MAX_APP_VERSION_HEADER_CHARS] stores it under the single common key
-     * [APP_VERSION_HEADER_KEY]; otherwise this stays empty. Values here must
+     * only two relay headers: its own version header (Android: `android-version`;
+     * iOS: `ios-version`), kept under [APP_VERSION_HEADER_KEY] when present AND
+     * no longer than [MAX_APP_VERSION_HEADER_CHARS], and `theme`, kept under
+     * [RELAY_THEME_HEADER_KEY] when present AND no longer than
+     * [MAX_RELAY_THEME_HEADER_CHARS]. Anything else, or an oversized value, is
+     * dropped; with neither header this stays empty. Values here must
      * NEVER be logged — a hostile relay controls them.
      */
     val headers: Map<String, String> = emptyMap(),
@@ -56,17 +58,42 @@ const val APP_VERSION_HEADER_KEY: String = "app-version"
 const val MAX_APP_VERSION_HEADER_CHARS: Int = 14
 
 /**
- * The ONE allowlist step both actuals run on the platform-filtered relay
- * version header: the value (already the platform's own `ios-version` /
- * `android-version`) is kept only under [APP_VERSION_HEADER_KEY] and only when
- * it fits [MAX_APP_VERSION_HEADER_CHARS] — a hostile relay cannot park a large
- * string in [HttpResult.headers] on every response. Pure stdlib, so it lives
- * here rather than as two "keep in sync" copies (unit-tested once).
+ * The common key under which the platform actuals store the relay's `theme`
+ * response header (the signed runestone theme, or `-` for "none published") in
+ * [HttpResult.headers]. Read by [RelayTheme.note].
  */
+const val RELAY_THEME_HEADER_KEY: String = "theme"
+
+/**
+ * Cap on the `theme` header value length: the same number as the theme
+ * envelope's size limit ([RelayTheme.MAX_BODY_CHARS]). An oversized value is
+ * dropped outright (never truncated).
+ */
+const val MAX_RELAY_THEME_HEADER_CHARS: Int = 4096
+
+/**
+ * The ONE allowlist step both actuals run on the two raw relay headers: the
+ * platform's own version header value is kept under [APP_VERSION_HEADER_KEY]
+ * only when it fits [MAX_APP_VERSION_HEADER_CHARS], the `theme` value under
+ * [RELAY_THEME_HEADER_KEY] only when it fits [MAX_RELAY_THEME_HEADER_CHARS] — a
+ * hostile relay cannot park a large string in [HttpResult.headers] on every
+ * response. Pure stdlib, so it lives here rather than as two "keep in sync"
+ * copies (unit-tested once).
+ */
+internal fun relayResponseHeaderMap(appVersion: String?, theme: String?): Map<String, String> {
+    val v = appVersion?.takeIf { it.length <= MAX_APP_VERSION_HEADER_CHARS }
+    val t = theme?.takeIf { it.length <= MAX_RELAY_THEME_HEADER_CHARS }
+    return when {
+        v != null && t != null -> mapOf(APP_VERSION_HEADER_KEY to v, RELAY_THEME_HEADER_KEY to t)
+        v != null -> mapOf(APP_VERSION_HEADER_KEY to v)
+        t != null -> mapOf(RELAY_THEME_HEADER_KEY to t)
+        else -> emptyMap()
+    }
+}
+
+/** The version-header half of [relayResponseHeaderMap]. */
 internal fun appVersionHeaderMap(rawValue: String?): Map<String, String> =
-    rawValue?.takeIf { it.length <= MAX_APP_VERSION_HEADER_CHARS }
-        ?.let { mapOf(APP_VERSION_HEADER_KEY to it) }
-        ?: emptyMap()
+    relayResponseHeaderMap(rawValue, null)
 
 /**
  * The ONE per-request transport log line, identical on both platforms (fix 2a,

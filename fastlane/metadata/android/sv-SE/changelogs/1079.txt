@@ -1,0 +1,4 @@
+• Lägg kontakter och grupper under rubriker i listan som fälls ut och ihop. Rubrikernas namn kommer från nordisk mytologi, skrivs aldrig in och stannar i ditt krypterade valv.
+• Nya kontakter kan också få namn efter asarna, de nordiska gudarna.
+• ”Parkoppla på nytt” säger nu när den gamla kontakten finns kvar i listan.
+• Meddelanden skickas om snabbare efter en bruten anslutning. Mindre rättningar i gruppchattar.

@@ -60,7 +60,7 @@ THEMES = {
     ),
     'deep-winter': dict(
         icon_y0=222,
-        app_snowfall=True,      # the app draws falling snow for this theme (its EFFECT file): none is painted into the tiles
+        app_snowfall=True,      # the app draws falling snow over this look (the snowfall layer): none is painted into the tiles
         cap_rise=31.0, cap_drop=(11.0, 19.0), cap_flat=2.3, cap_taper=34,
         flakes=(720, 95, 16), flake_alpha=0.9,
         dust=(0.40, 0.62, 0.70, 0.45),
@@ -77,17 +77,28 @@ THEMES = {
         soft=dict(cover=0.47, halo=0.10, ledge=0.05, low=0.14, lee=0.13, dust=0.34, ledge_dust=0.15, relief=1.6, glow=0.45),
     ),
 }
-# `christmas` is deep-winter plus a snow lantern (a little tower of snowballs with a candle in it)
-# on the snow in front of the stone. The app draws the flame (the theme's EFFECT file names
-# "flame"): FLAME_X / FLAME_Y below are where its base is, and the app holds the same two numbers
+# `christmas` is deep-winter plus a snow lantern (a closed dome of snowballs with a candle in it)
+# on the snow in front of the stone. scripts/art/pack-themes.py turns the difference from
+# deep-winter into the `lantern` layer, and the app makes the candle light flicker: FLAME_X /
+# FLAME_Y below are where the flame's base is, and the app holds the same two numbers
 # (LanternFlame in androidApp/.../RunestoneEffects.kt and iosApp/iosApp/RunestoneEffects.swift).
 FLAME_X, FLAME_Y = 150, 1137
+# The blue ring on deep snow (see "ON the snow" in winterize): how strong the glow in the snow is
+# and its colour, where and how much drifted snow hides the ring, the light between its lines,
+# how bright a painted pixel must be to count as a line, the lit near edge and shaded far edge
+# of the bed it has melted.
+RING_ON_SNOW = dict(halo=0.30, tint=(0.62, 0.86, 1.0), cover=(0.50, 0.70), bury=0.6, body=0.32,
+                    core=(0.42, 0.70), rim=0.5, lip=0.35)
 THEMES['christmas'] = dict(
     THEMES['deep-winter'],
     # centre, where the lowest balls rest, ball radius, rings from the ground up as (ring radius,
     # balls), how much the rings are seen from above, light on the snow round it (reach, strength)
-    lantern=dict(x=FLAME_X, base=1160, ball=14.0, rings=((56, 13), (47, 11), (37, 9), (28, 7), (17, 4), (0, 1)),
-                 rise=23.4, tilt=0.20, pool=(135.0, 0.60)),
+    # A CLOSED, tall, round dome (owner's pick 2026-12-06, "hög kupa"): no ball is left out, the
+    # candle is seen only as light between the balls. `heights`: how far above the lowest ring
+    # each ring sits (a half circle of radius 50, drawn out 1.55 times in height).
+    lantern=dict(x=FLAME_X, base=1160, ball=13.0,
+                 rings=((50.0, 13), (47.8, 12), (41.5, 11), (32.1, 8), (21.1, 5), (9.5, 3), (0, 1)),
+                 heights=(0.0, 22.7, 43.3, 59.4, 70.2, 76.1, 77.5), tilt=0.20, pool=(135.0, 0.60)),
 )
 P = THEMES['winter']
 
@@ -303,10 +314,10 @@ WARM = np.array([1.00, 0.62, 0.24], np.float32)        # candle light on snow
 
 
 def lantern(out, G, amb):
-    """A snow lantern: rings of snowballs stacked into a little tower, a candle inside. The far
-    balls are seen from their lit inner side through the gaps between the near ones, and one
-    ball of the second ring is left out in front, where the flame shows. The flame itself is
-    not painted (the app draws it, moving); only the candle and a bright spot at the wick."""
+    """A snow lantern: rings of snowballs stacked into a closed, round dome, a candle inside. The
+    far balls are seen from their lit inner side through the gaps between the near ones; no ball
+    is left out, so the candle shows only as light between the balls. That light is painted
+    still; the app makes it flicker (LanternFlame on both platforms)."""
     s = P['lantern']
     cx, base, r0 = float(s['x']), float(s['base']), float(s['ball'])
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
@@ -327,22 +338,20 @@ def lantern(out, G, amb):
     pool = (np.exp(-(d / reach) ** 2) * strength * blur(np.clip(lanes, 0, 1), 1.5))[..., None]
     out = out * (1 + pool * np.array([1.25, 0.60, 0.10], np.float32)) + WARM * pool * 0.05
     # where the lowest balls meet the snow it is darkest: they stand in their own shadow
-    reachx = s['rings'][0][0] + r0
+    reachx = max(r for r, _ in s['rings']) + r0
     out = out * (1 - 0.26 * np.exp(-((yy - (base - 3)) / 5.0) ** 2) * sstep(reachx + 8, reachx - 8, np.abs(xx - cx)))[..., None]
     ground = out.copy()
     snowc = out[int(base) - 150:int(base) + 40, int(cx) - 120:int(cx) + 120].reshape(-1, 3).mean(axis=0) / (1 + 0.2 * strength)
 
-    rows = [base - r0 - 1.0 - k * s['rise'] for k in range(len(s['rings']))]
+    rows = [base - r0 - 1.0 - h for h in s['heights']]
     balls = []
     for k, (ring, n) in enumerate(s['rings']):
         for j in range(n):
             th = 2 * math.pi * (j + (0.5 if k % 2 == 0 else 0.0)) / n + rng.uniform(-0.04, 0.04)
             depth = math.cos(th)                        # 1 = nearest the viewer
-            if k == 1 and depth > 0.9:
-                continue                                # the opening
             bx = cx + ring * math.sin(th) + rng.uniform(-1.6, 1.6)
             by = rows[k] + ring * s['tilt'] * depth + rng.uniform(-1.8, 1.8)
-            balls.append((depth if n > 1 else 0.5, bx, by, r0 * rng.uniform(0.84, 1.10), rng.uniform(0.84, 1.10)))
+            balls.append((ring * depth if n > 1 else 0.5, bx, by, r0 * rng.uniform(0.84, 1.10), rng.uniform(0.84, 1.10)))   # sorted far to near
     balls.sort()
 
     def disc(bx, by, r):
@@ -579,14 +588,39 @@ def winterize(name, G, flakes=True):
     if P['ground']:
         em = em * (1 - refl)      # the glowing parts' mirror images lie under the snow
     if P['ground'] and name[:2] in PLAIN_OF:
-        # On a snow-covered ground the blue ring and field would pale against the light snow:
-        # there the original blue is put back as painted, not merely kept where it is brighter.
-        # Only the painted effect itself (what this tile has and its plain twin has not), and not
-        # its mirror image in the water, which lies under the snow.
+        # On a snow-covered ground the blue ring and field would pale against the light snow.
+        # Only the painted effect itself counts (what this tile has and its plain twin has not),
+        # and not its mirror image in the water, which lies under the snow.
         twin = next(n for n in sorted(os.listdir(SRC)) if n.startswith(PLAIN_OF[name[:2]] + '_'))
         effect = sstep(0.04, 0.14, np.abs(a - load(twin)).max(axis=2))
-        bl = (blur(blue * effect, 0.8) * (1 - refl))[..., None]
+        # ABOVE the snow (the force field): the original blue is put back as painted.
+        zone = sstep(835, 860, yf) * blur(ground, 1.5)          # the snow the ring lies in
+        bl = (blur(blue * effect, 0.8) * (1 - refl) * (1 - zone))[..., None]
         out = out * (1 - bl) + a * bl
+        # ON the snow the ring is LIGHT LYING IN THE SNOW, not paint on it (owner 2026-12-06: the
+        # ring put back as painted looked stuck on). The painting's ring is taken as the light
+        # itself, and the snow does to it what snow does:
+        rp = RING_ON_SNOW
+        e = blur(effect * sstep(0.10, 0.30, np.maximum(b - r, lum(a) - 0.5)), 1.0) * (1 - refl) * zone
+        src = a * e[..., None]
+        # - it takes the light in and spreads it: strongest close by, a faint blue far out,
+        #   brighter on the sides of the drifts that face it;
+        halo = (0.55 * blur3(src, 3.0) + 0.95 * blur3(src, 9.0) + 0.90 * blur3(src, 24.0)) * np.array(rp['tint'], np.float32)
+        out = out + halo * (np.clip(glit, 0.72, 1.14) * (0.90 + 0.20 * G['n_fine']) * rp['halo'])[..., None]
+        # - it has drifted over the ring in places: there only the glow comes through;
+        cover = sstep(rp['cover'][0], rp['cover'][1], 0.55 * G['n_mid'] + 0.45 * G['n_fine'] + 0.35 * (blur(G['drift'], 2.0) - 0.5))
+        vis = 1 - rp['bury'] * cover
+        out = out + a * (e * vis * rp['body'])[..., None]        # the band of light between the lines
+        core = (sstep(rp['core'][0], rp['core'][1], lum(a)) * e * vis)[..., None]   # the bright lines and runes
+        out = out * (1 - core) + np.maximum(out, a) * core
+        # - the ring has melted itself a shallow bed: the snow's edge on the near side is lit from
+        #   below, the edge on the far side throws a thin shadow into the bed.
+        band = blur(e, 2.0)
+        near_edge = np.clip(moved(band, 0, 3) - band, 0, 1) * zone
+        out = out * (1 + rp['rim'] * near_edge[..., None] * np.array([0.7, 0.9, 1.2], np.float32))
+        far_edge = np.clip(band - moved(band, 0, 3), 0, 1) * zone
+        out = out * (1 - rp['lip'] * far_edge[..., None])
+        em = em * (1 - blur(effect, 1.0) * zone)                 # on the snow the ring is done above
     out = out * (1 - em[..., None]) + np.maximum(out, a) * em[..., None]
 
     if P['lantern']:

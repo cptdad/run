@@ -114,6 +114,18 @@
     <string name="contact_list_remove_memory_button">Entfernen</string>
     <string name="contact_list_new_name_button">Neuer Name</string>
     <string name="contact_list_introduce_to_button">Jemandem vorstellen…</string>
+    <string name="list_heading_move_to_button">Verschieben nach…</string>
+    <string name="list_heading_move_title">%1$s verschieben nach</string>
+    <string name="list_heading_none">Keine Überschrift</string>
+    <string name="list_heading_new">Neue Überschrift</string>
+    <string name="list_heading_new_name">Neuer Name</string>
+    <string name="list_heading_move_up">Nach oben</string>
+    <string name="list_heading_move_down">Nach unten</string>
+    <string name="list_heading_remove">Überschrift entfernen</string>
+    <string name="list_heading_remove_note">Die Kontakte darunter bleiben in der Liste.</string>
+    <string name="list_heading_expand_a11y">Anzeigen, was unter %1$s steht</string>
+    <string name="list_heading_collapse_a11y">Ausblenden, was unter %1$s steht</string>
+    <string name="list_heading_unread_a11y">%1$s, ungelesene Nachrichten</string>
     <string name="contact_list_reset_relay_in_progress">Relay-Zugang wird zurückgesetzt…</string>
     <string name="contact_list_reset_relay_button">Relay-Zugang zurücksetzen</string>
     <string name="contact_list_delete_contact_button">Kontakt löschen</string>
@@ -129,6 +141,8 @@
     <string name="contact_list_pair_again_action">Erneut koppeln</string>
     <string name="contact_list_pair_again_confirm_title">Erneut mit %1$s koppeln?</string>
     <string name="contact_list_pair_again_confirm_message">Ihr müsst am selben Ort sein, und ihr beide wählt beim Kontakt des anderen Erneut koppeln. Scannt gegenseitig eure Codes, wie bei der ersten Kopplung.\n\nDer Kontakt behält Namen und Gedächtnisstütze und erhält neue Schlüssel. Die Gruppen, die ihr teilt, bleiben, wie sie sind; dort kann die Person eine Weile ohne Namen erscheinen, und das kann länger als eine Stunde dauern. Nachrichten dieses Kontakts, die du noch nicht geöffnet hast, gehen verloren. Das lässt sich nicht rückgängig machen.</string>
+    <string name="contact_list_pair_again_kept_title">Der alte Kontakt ist noch da</string>
+    <string name="contact_list_pair_again_kept_message">Die neue Kopplung ist gespeichert, aber der alte Kontakt wurde nicht entfernt. Jetzt hast du zwei Kontakte für dieselbe Person. Falls eine Gruppeneinladung zwischen euch nicht abgeschlossen ist, warte zuerst, bis die eingeladene Person in der Gruppe ist, oder lehne die Einladung ab oder ziehe sie zurück. Wenn Nachrichten dann mit dem neuen funktionieren, lösche den alten.</string>
     <string name="contact_list_pair_again_blocked_message">Eine Gruppeneinladung zwischen dir und %1$s ist noch nicht abgeschlossen. Beantworte sie oder ziehe sie zurück und wähle danach Erneut koppeln.</string>
 
     <!-- Personal-memory (mnemonic) edit dialog -->

@@ -11,7 +11,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -136,10 +135,12 @@ import kotlinx.coroutines.CancellationException
 
 // Wider than ConversationScreen's POLL_BASE_MS + POLL_JITTER_MS (0.5-1.2 s) on
 // purpose: one group cycle drains one inbox PER MEMBER, a 1:1 cycle drains one.
-private const val POLL_MIN_MS = 4_000L
+// 3-8 s, the SAME window as iOS (GroupViews.swift startPolling, `3.0...8.0`; owner
+// 2026-12-06: it was 4-18 s here). GroupPollCadenceParitySourceTest holds the two together.
+private const val POLL_MIN_MS = 3_000L
 /** How often a fetch held behind open group info looks whether the info has closed. */
 private const val COVERED_RECHECK_MS = 250L
-private const val POLL_MAX_MS = 18_000L
+private const val POLL_MAX_MS = 8_000L
 
 // NO-PARK: what a row in this screen is. PRIVATE / PRIVATE_SENT carry
 // the 1:1 counterpart in senderContactId/senderAlias; GROUP_ECHO names ANOTHER group.
@@ -226,7 +227,7 @@ fun GroupConversationScreen(
 
     // Group header data. Read OFF the main thread in the poll
     // loop below — the old remember(headerRefresh)++ ran getGroup + 2× getGroupMembers
-    // (3 SQLCipher decrypts) on the MAIN thread EVERY poll cycle (4–18 s). Initial values
+    // (3 SQLCipher decrypts) on the MAIN thread EVERY poll cycle (3–8 s). Initial values
     // are read once here on open. (Self counts as resolved — no contactId but always us.)
     var group by remember { mutableStateOf(vault.getGroup(groupId)) }
     var memberCount by remember { mutableStateOf(vault.getGroupMembers(groupId).size) }
@@ -566,14 +567,14 @@ fun GroupConversationScreen(
             label = "groupLitAlpha"
         )
         Image(
-            painter = painterResource(id = RunestoneArt.dim(artLevel)),
+            painter = runestonePainter(RunestoneArt.dim(artLevel)),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.Center,
             modifier = Modifier.fillMaxSize()
         )
         Image(
-            painter = painterResource(id = RunestoneArt.brightAndLit(artLevel)),
+            painter = runestonePainter(RunestoneArt.brightAndLit(artLevel)),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.Center,

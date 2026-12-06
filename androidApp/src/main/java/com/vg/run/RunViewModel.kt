@@ -518,7 +518,28 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     private val _relayNotice = MutableStateFlow<RelayNotice.Notice?>(null)
     val relayNotice: StateFlow<RelayNotice.Notice?> = _relayNotice.asStateFlow()
     private var relayNoticeEvaluated = false
+    // The relay's runestone theme (RelayTheme, commonMain): applied ONCE per session at the same
+    // trigger as the notice but independent of it — it needs no vault, and it makes no request of
+    // its own (it comes in the `theme` header of the answer to GET /). Also applied after a
+    // pre-unlock warm-up answer, without setting this flag. iOS sibling: AppState.relayThemeEvaluated.
+    private var relayThemeEvaluated = false
     private var relayNoticeJob: Job? by sessionJobs.slot()
+
+    // "Pair again" finished with the OLD contact still in the list (an unfinished group
+    // invitation, a failed delete, an inbox announce the relay never accepted, or an old record
+    // that could not be read): the contact list says so once, because two rows with the same
+    // name are otherwise unexplained. Holds the OLD contact's id (RAM only, never logged; cleared
+    // at lock): the list shows the notice only while that contact is still in it, so a row the
+    // user deleted by hand meanwhile is not announced. iOS sibling: AppState.pairAgainOldKept.
+    private val _pairAgainOldKept = MutableStateFlow<String?>(null)
+    val pairAgainOldKept: StateFlow<String?> = _pairAgainOldKept.asStateFlow()
+    /** The session a pairing started in, for [notePairAgainOldKept]. */
+    val pairAgainSessionToken: Long get() = TransportFailedSends.shared.sessionEpoch
+    /** [epoch] from [pairAgainSessionToken]: a result that arrives after a lock or wipe is dropped. */
+    fun notePairAgainOldKept(oldId: String, epoch: Long) {
+        if (oldId.isNotEmpty() && sessionStillCurrent(epoch)) _pairAgainOldKept.value = oldId
+    }
+    fun dismissPairAgainOldKept() { _pairAgainOldKept.value = null }
 
     /** The user closed the notice window: clear it now, then record it as shown on IO with the open vault. */
     fun dismissRelayNotice() {
@@ -547,6 +568,19 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     /** This vault's protection level for a notice that names levels; null when it cannot be read now (the notice waits). */
     private fun noticeProtectionLevel(): ProtectionLevel? =
         try { vaultSelector.currentProtectionLevel() } catch (_: Exception) { null }
+
+    private fun applyRelayThemeOnce() {
+        if (relayThemeEvaluated) return
+        relayThemeEvaluated = true
+        applyRelayTheme()
+    }
+
+    /** Shows what the latest `theme` header said; off the main thread (the store writes prefs). */
+    private fun applyRelayTheme() {
+        viewModelScope.launch(Dispatchers.IO) {
+            RunestoneThemeStore.apply(RelayTheme.answer())
+        }
+    }
 
     private fun fetchRelayNoticeOnce() {
         if (relayNoticeEvaluated) return
@@ -1786,6 +1820,30 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Applies one contact-list heading edit OFF the main thread, to the vault that was open when
+     * the action started: a lock or wipe in between writes nothing. [onDone] fires on Main, then
+     * the list is reloaded (the snapshot carries the headings). iOS sibling:
+     * ContactListView's heading edits.
+     */
+    internal fun editHeadingsInBackground(edit: HeadingEdit, onDone: () -> Unit = {}) {
+        val v = vault
+        val epoch = TransportFailedSends.shared.sessionEpoch
+        viewModelScope.launch(Dispatchers.IO) {
+            if (v != null && sessionStillCurrent(epoch) && vault === v) {
+                try {
+                    if (!applyHeadingEdit(v, edit)) LogBuffer.append("W", "Contact", "list edit not saved")
+                } catch (e: Exception) {
+                    LogBuffer.append("W", "Contact", "list edit failed: ${e::class.simpleName}")
+                }
+            }
+            withContext(Dispatchers.Main) {
+                if (sessionStillCurrent(epoch)) refreshContactList()
+                onDone()
+            }
+        }
+    }
+
+    /**
      * Rolls a fresh alias for [contact] OFF the main thread. [onDone] gets the
      * updated secret-free projection on Main (the original on a write failure).
      */
@@ -2181,9 +2239,19 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * "Pair again": the new contact is saved; retire the replaced contact [oldId] through the
      * shared [PairAgain.retire] — the SAME full delete as [deleteContactInBackground], except
      * that the old contact is kept while a relay-group invite with it is unfinished (the delete
-     * would withdraw it). iOS sibling: IosAppController.retireReplacedContact.
+     * would withdraw it). [newId]: the new contact, which takes the old one's place under its
+     * contact-list heading (ListHeadings) before the delete. iOS sibling:
+     * IosAppController.retireReplacedContact.
      */
-    fun retireReplacedContactInBackground(oldId: String, onDone: () -> Unit) {
+    fun retireReplacedContactInBackground(oldId: String, newId: String?, epoch: Long, onDone: () -> Unit) {
+        // [epoch]: the session the pairing STARTED in (pairAgainSessionToken). The announce that
+        // leads here can be accepted after a lock and a new unlock: nothing is deleted then.
+        if (!sessionStillCurrent(epoch)) return
+        // The checked session's own handles, read HERE: the worker must not pick up a vault
+        // that was reopened while it waited to run.
+        val openVault = vault
+        val openMessages = messageManager
+        val openGroups = groupManager
         viewModelScope.launch(Dispatchers.IO) {
             var refreshed = false
             fun refreshOnce() {
@@ -2191,11 +2259,15 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 refreshed = true
                 viewModelScope.launch(Dispatchers.Main) { onDone() }
             }
-            try {
-                vault?.let { PairAgain.retire(it, messageManager, groupManager, oldId) { refreshOnce() } }
+            val retired = try {
+                openVault?.let { PairAgain.retire(it, openMessages, openGroups, oldId, newId) { refreshOnce() } } ?: false
             } catch (e: Exception) {
                 LogBuffer.append("W", "Contact", "pair again retire failed: ${e::class.simpleName}")
+                false
             }
+            // Kept (invite unfinished, delete failed): the list explains the second row.
+            // On the main thread, like the lock that clears it: the check and the write cannot straddle a lock.
+            if (!retired) withContext(Dispatchers.Main) { notePairAgainOldKept(oldId, epoch) }
             refreshOnce()
         }
     }
@@ -2849,6 +2921,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             if (fetchDescriptor) tor.requestRelayDescriptorFetch()
             val http = PlatformHttpClient.torProxy(connected.socksPort).asRelayHttp()
             val attempt = RelayWarmup.warmAttempt(http = http, relayBaseUrl = RelayConfig.BASE_URL)
+            // The passphrase screen shows the relay's theme before unlock.
+            if (attempt.answered) applyRelayTheme()
             // ACT ON WARMUP_FAILED. A warm-up that burns its whole budget is
             // the same wedged introduction point the post-unlock cold rung
             // recovers from — measured in every slow connect timeline — and
@@ -2868,7 +2942,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             // REPLACES this one — retry the GET on its fresh circuits, never a
             // second NEWNYM for the same stall.
             if (!descriptorHedge.stageNewnymFiredThisSession && !fireWarmupNewnym(tor)) return@launch
-            RelayWarmup.warmAttempt(http = http, relayBaseUrl = RelayConfig.BASE_URL)
+            if (RelayWarmup.warmAttempt(http = http, relayBaseUrl = RelayConfig.BASE_URL).answered) applyRelayTheme()
         }
     }
 
@@ -4282,8 +4356,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                // Relay notice: once per session, after the relay has really answered, on its own
-                // IO job (a 30 s round trip must not hold this loop).
+                // Relay theme + notice: once per session, after the relay has really answered. The
+                // theme is read from what the answers carried (no request); the notice runs on its
+                // own IO job (a 30 s round trip must not hold this loop).
+                if (effective && handshook) applyRelayThemeOnce()
                 if (effective && handshook) fetchRelayNoticeOnce()
                 // Cadence decided in commonMain (MessageManager.relayHealthDelayMs)
                 // so both platforms schedule identically: the jittered 8-12 s
@@ -4354,6 +4430,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // Main thread, once, when the relay has accepted the announce ("Pair again" waits for
         // this before the old contact goes). Never called when all attempts fail.
         onDelivered: (() -> Unit)? = null,
+        // Main thread, once, when every attempt failed ("Pair again" then keeps the old contact
+        // and says so).
+        onFailed: (() -> Unit)? = null,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             for (attempt in 1..3) {
@@ -4375,6 +4454,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             // The peer stays in "awaiting inbox" — honest UI state; the user
             // can re-pair if this persists.
             LogBuffer.append("W", "ViewModel", "inbox announce failed after 3 attempts")
+            if (onFailed != null) withContext(Dispatchers.Main) { onFailed() }
         }
     }
 
@@ -5023,6 +5103,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // re-auth lock) asks again instead of losing the window until the next process.
         _relayNotice.value = null
         relayNoticeEvaluated = false
+        relayThemeEvaluated = false
+        _pairAgainOldKept.value = null
         // Contact aliases are identifying material too — drop any undismissed
         // relay-info modal the same way (same reasoning as above).
         _referralRelayEvents.value = emptyList()

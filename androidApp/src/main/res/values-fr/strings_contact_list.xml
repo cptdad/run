@@ -109,6 +109,18 @@
     <string name="contact_list_remove_memory_button">Retirer</string>
     <string name="contact_list_new_name_button">Nouveau nom</string>
     <string name="contact_list_introduce_to_button">Présenter à…</string>
+    <string name="list_heading_move_to_button">Déplacer vers…</string>
+    <string name="list_heading_move_title">Déplacer %1$s vers</string>
+    <string name="list_heading_none">Aucune rubrique</string>
+    <string name="list_heading_new">Nouvelle rubrique</string>
+    <string name="list_heading_new_name">Nouveau nom</string>
+    <string name="list_heading_move_up">Monter</string>
+    <string name="list_heading_move_down">Descendre</string>
+    <string name="list_heading_remove">Supprimer la rubrique</string>
+    <string name="list_heading_remove_note">Les contacts qu’elle contient restent dans la liste.</string>
+    <string name="list_heading_expand_a11y">Afficher le contenu de %1$s</string>
+    <string name="list_heading_collapse_a11y">Masquer le contenu de %1$s</string>
+    <string name="list_heading_unread_a11y">%1$s, messages non lus</string>
     <string name="contact_list_reset_relay_in_progress">Réinitialisation de l\'accès au relais…</string>
     <string name="contact_list_reset_relay_button">Réinitialiser l\'accès au relais</string>
     <string name="contact_list_delete_contact_button">Supprimer le contact</string>
@@ -124,6 +136,8 @@
     <string name="contact_list_pair_again_action">S\'appairer à nouveau</string>
     <string name="contact_list_pair_again_confirm_title">S\'appairer à nouveau avec %1$s ?</string>
     <string name="contact_list_pair_again_confirm_message">Vous devez être au même endroit, et chacun de vous choisit S\'appairer à nouveau sur le contact de l\'autre. Scannez les codes l\'un de l\'autre, comme lors de votre premier appairage.\n\nLe contact garde son nom et sa note de mémoire et reçoit de nouvelles clés. Les groupes que vous partagez restent tels quels ; là, la personne peut apparaître sans nom pendant un moment, et cela peut prendre plus d\'une heure. Les messages de ce contact que vous n\'avez pas encore ouverts sont perdus. Cette action est irréversible.</string>
+    <string name="contact_list_pair_again_kept_title">L\'ancien contact est toujours là</string>
+    <string name="contact_list_pair_again_kept_message">Le nouvel appairage est enregistré, mais l\'ancien contact n\'a pas été supprimé. Vous avez maintenant deux contacts pour la même personne. Si une invitation de groupe entre vous n\'est pas terminée, attendez d\'abord que la personne invitée soit dans le groupe, ou refusez ou retirez l\'invitation. Ensuite, quand les messages fonctionnent avec le nouveau, supprimez l\'ancien.</string>
     <string name="contact_list_pair_again_blocked_message">Une invitation de groupe entre vous et %1$s n\'est pas encore terminée. Répondez-y ou retirez-la, puis choisissez S\'appairer à nouveau.</string>
 
     <!-- Personal-memory (mnemonic) edit dialog -->

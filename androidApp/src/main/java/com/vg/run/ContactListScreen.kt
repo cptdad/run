@@ -82,6 +82,8 @@ import kotlinx.coroutines.flow.StateFlow
 import com.vg.run.ui.theme.avatarColor
 import com.vg.run.ui.theme.RunBlack
 import com.vg.run.ui.theme.RunGrey
+import com.vg.run.ui.theme.MetamorphousFamily
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.vg.run.ui.theme.RunSurface
 import com.vg.run.ui.theme.RunWhite
 import androidx.compose.foundation.verticalScroll
@@ -145,6 +147,8 @@ fun ContactListScreen(
     val updateRequired by viewModel.updateRequired.collectAsState()
     // Relay notice (startup info window): the LOWEST-priority dialog, see its block below.
     val relayNotice by viewModel.relayNotice.collectAsState()
+    // "Pair again" left the old contact in the list: explained once, see its block below.
+    val pairAgainOldKept by viewModel.pairAgainOldKept.collectAsState()
     // In-app store-review nudge (ReviewPromptPolicy.kt, commonMain) — a
     // one-shot per-session signal, not a dialog; see the LaunchedEffect below.
     val requestReviewFlow by viewModel.requestReviewFlow.collectAsState()
@@ -175,6 +179,18 @@ fun ContactListScreen(
     // RÚN-03: the dismissible older-pairing banner (one global flag, in the snapshot).
     val showOlderPairingBanner = snapshot?.showOlderPairingBanner == true
     val olderPairingCount = snapshot?.olderPairingCount ?: 0
+    // Headings (vault-local): the list's arrangement, read together with the list. Empty = the
+    // flat list as before. A fold the user just tapped shows at once (override), until its write
+    // has landed and the list was reloaded.
+    val headingsState = snapshot?.headings ?: ListHeadingsState.EMPTY
+    val foldOverrides = remember { mutableStateMapOf<String, Boolean>() }
+    // The reloaded list (after the write) is the truth again.
+    LaunchedEffect(headingsState) { foldOverrides.clear() }
+    val groupsById = remember(groups) { groups.associateBy { it.groupId } }
+    val contactsById = remember(contacts) { contacts.associateBy { it.contactId } }
+    val listLayout = remember(headingsState, groups, contacts) {
+        headingsState.layout(groups.map { it.groupId } + contacts.map { it.contactId })
+    }
 
     // The one user-initiated overlay on screen (contact menu, confirms, the
     // memory editor, the introduce picker, the settings modals). They are
@@ -453,7 +469,7 @@ fun ContactListScreen(
         val artLevel = viewModel.vaultSelector.displayProtectionLevel()
         // Dim runestone — always visible as the base layer.
         Image(
-            painter = painterResource(id = RunestoneArt.dim(artLevel)),
+            painter = runestonePainter(RunestoneArt.dim(artLevel)),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.Center,
@@ -465,7 +481,7 @@ fun ContactListScreen(
         // solid lit layer below) the instant Tor reaches 100%. Pulses gently
         // only while Tor is still bootstrapping.
         Image(
-            painter = painterResource(id = RunestoneArt.bright(artLevel)),
+            painter = runestonePainter(RunestoneArt.bright(artLevel)),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.Center,
@@ -477,7 +493,7 @@ fun ContactListScreen(
         // Lit runestone (white R) — fades in when the relay answers; the rows
         // enable when this fade completes (rowsEnabled).
         Image(
-            painter = painterResource(id = RunestoneArt.brightAndLit(artLevel)),
+            painter = runestonePainter(RunestoneArt.brightAndLit(artLevel)),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.Center,
@@ -696,6 +712,57 @@ fun ContactListScreen(
                         .fillMaxSize()
                         .padding(padding)
                 ) {
+                    // One list row by id: a group row or a contact row, unchanged.
+                    val memberRow: @Composable (String) -> Unit = { id ->
+                        val group = groupsById[id]
+                        val contact = contactsById[id]
+                        if (group != null) {
+                            GroupRow(
+                                group = group,
+                                unreadCountsFlow = viewModel.groupUnreadCounts,
+                                reachable = rowsEnabled,
+                                onClick = {
+                                    viewModel.markGroupRead(group.groupId)
+                                    onGroupTapped(group.groupId)
+                                },
+                                onLongClick = { dialog = ContactListDialog.GroupMenu(group) },
+                            )
+                        } else if (contact != null) {
+                            val stale = staleContactIds.contains(contact.contactId) ||
+                                relayLostContacts.contains(contact.contactId)
+                            ContactRow(
+                                contact = contact,
+                                stale = stale,
+                                pending = pendingContactIds.contains(contact.contactId),
+                                channelLost = lostContactIds.contains(contact.contactId),
+                                maximumShield = maximumContactIds.contains(contact.contactId),
+                                // Resolve the voucher's alias so the row can say who
+                                // introduced this contact — the one trust signal that
+                                // matters in the transitive-trust model.
+                                introducerAlias = contact.vouchedByContactId?.let { vid ->
+                                    contacts.firstOrNull { it.contactId == vid }?.alias
+                                },
+                                // ContactRow collects this itself. Computing the
+                                // count here and passing an Int did NOT make the
+                                // row react to live /peek updates — LazyColumn
+                                // never re-invoked this item lambda (verified via
+                                // logs + a11y tree). Subscribing INSIDE the row
+                                // gives each composed row its own live collector,
+                                // which invalidates the row directly on change.
+                                unreadCountsFlow = viewModel.unreadCounts,
+                                reachable = rowsEnabled,
+                                onClick = {
+                                    if (stale) onAddContact()
+                                    else {
+                                        // Clear the badge the instant they tap in.
+                                        viewModel.markContactRead(contact.contactId)
+                                        onContactTapped(contact.contactId)
+                                    }
+                                },
+                                onLongClick = { dialog = ContactListDialog.ContactMenu(contact) }
+                            )
+                        }
+                    }
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
@@ -763,56 +830,36 @@ fun ContactListScreen(
                         ) { inv ->
                             GroupInviteRow(invite = inv, onClick = { groupInvite = inv })
                         }
-                        items(groups, key = { "group_" + it.groupId }) { group ->
-                            GroupRow(
-                                group = group,
-                                unreadCountsFlow = viewModel.groupUnreadCounts,
-                                reachable = rowsEnabled,
-                                onClick = {
-                                    viewModel.markGroupRead(group.groupId)
-                                    onGroupTapped(group.groupId)
-                                },
-                                onLongClick = {
-                                    viewModel.relayGroupLeaveFacts(group.groupId) { must, relay ->
-                                        dialog = ContactListDialog.LeaveGroup(group, must, relay)
-                                    }
-                                },
-                            )
+                        // The headings, in their order: a heading row and (unless folded in)
+                        // its members, then the rows under no heading, exactly as the flat list.
+                        // No headings = no heading rows at all.
+                        listLayout.sections.forEach { section ->
+                            val folded = foldOverrides[section.headingId] ?: section.folded
+                            item(key = "list_heading_" + section.headingId) {
+                                ListHeadingRow(
+                                    headingId = section.headingId,
+                                    name = section.name,
+                                    count = section.memberIds.size,
+                                    folded = folded,
+                                    memberIds = section.memberIds,
+                                    unreadCountsFlow = viewModel.unreadCounts,
+                                    groupUnreadCountsFlow = viewModel.groupUnreadCounts,
+                                    reachable = rowsEnabled,
+                                    onClick = {
+                                        foldOverrides[section.headingId] = !folded
+                                        viewModel.editHeadingsInBackground(HeadingEdit.SetFolded(section.headingId, !folded))
+                                    },
+                                    onLongClick = { dialog = ContactListDialog.HeadingMenu(section.headingId) },
+                                )
+                            }
+                            if (!folded) {
+                                items(section.memberIds, key = { id -> if (id in groupsById) "group_" + id else id }) { id ->
+                                    memberRow(id)
+                                }
+                            }
                         }
-                        items(contacts, key = { it.contactId }) { contact ->
-                            val stale = staleContactIds.contains(contact.contactId) ||
-                                relayLostContacts.contains(contact.contactId)
-                            ContactRow(
-                                contact = contact,
-                                stale = stale,
-                                pending = pendingContactIds.contains(contact.contactId),
-                                channelLost = lostContactIds.contains(contact.contactId),
-                                maximumShield = maximumContactIds.contains(contact.contactId),
-                                // Resolve the voucher's alias so the row can say who
-                                // introduced this contact — the one trust signal that
-                                // matters in the transitive-trust model.
-                                introducerAlias = contact.vouchedByContactId?.let { vid ->
-                                    contacts.firstOrNull { it.contactId == vid }?.alias
-                                },
-                                // ContactRow collects this itself. Computing the
-                                // count here and passing an Int did NOT make the
-                                // row react to live /peek updates — LazyColumn
-                                // never re-invoked this item lambda (verified via
-                                // logs + a11y tree). Subscribing INSIDE the row
-                                // gives each composed row its own live collector,
-                                // which invalidates the row directly on change.
-                                unreadCountsFlow = viewModel.unreadCounts,
-                                reachable = rowsEnabled,
-                                onClick = {
-                                    if (stale) onAddContact()
-                                    else {
-                                        // Clear the badge the instant they tap in.
-                                        viewModel.markContactRead(contact.contactId)
-                                        onContactTapped(contact.contactId)
-                                    }
-                                },
-                                onLongClick = { dialog = ContactListDialog.ContactMenu(contact) }
-                            )
+                        items(listLayout.looseIds, key = { id -> if (id in groupsById) "group_" + id else id }) { id ->
+                            memberRow(id)
                         }
                     }
 
@@ -1561,6 +1608,60 @@ fun ContactListScreen(
             )
         }
 
+        // Group long-press menu: "Move to…" and the leave action (opens the same leave dialog).
+        (dialog as? ContactListDialog.GroupMenu)?.g?.let { g ->
+            GroupMenuDialog(
+                g = g,
+                onDismiss = { dialog = null },
+                onMoveTo = { dialog = ContactListDialog.MoveTo(g.groupId, g.name) },
+                onLeave = {
+                    viewModel.relayGroupLeaveFacts(g.groupId) { must, relay ->
+                        dialog = ContactListDialog.LeaveGroup(g, must, relay)
+                    }
+                },
+            )
+        }
+
+        // "Move to…": every heading by name, "No heading", "New heading".
+        (dialog as? ContactListDialog.MoveTo)?.let { mv ->
+            MoveToHeadingDialog(
+                memberName = mv.name,
+                headings = headingsState,
+                currentHeadingId = headingsState.headingOf(mv.memberId),
+                onDismiss = { dialog = null },
+                onChoose = { headingId ->
+                    dialog = null
+                    viewModel.editHeadingsInBackground(HeadingEdit.MoveMember(mv.memberId, headingId))
+                },
+                onNewHeading = {
+                    dialog = null
+                    viewModel.editHeadingsInBackground(HeadingEdit.NewHeading(mv.memberId))
+                },
+            )
+        }
+
+        // Heading long-press menu (New name, Move up, Move down, Remove heading).
+        (dialog as? ContactListDialog.HeadingMenu)?.let { menu ->
+            val index = headingsState.headings.indexOfFirst { it.headingId == menu.headingId }
+            if (index < 0) {
+                LaunchedEffect(Unit) { dialog = null }
+            } else {
+                HeadingMenuDialog(
+                    name = headingsState.headings[index].name,
+                    canMoveUp = index > 0,
+                    canMoveDown = index < headingsState.headings.size - 1,
+                    onDismiss = { dialog = null },
+                    onNewName = { viewModel.editHeadingsInBackground(HeadingEdit.NewName(menu.headingId)) },
+                    onMoveUp = { viewModel.editHeadingsInBackground(HeadingEdit.MoveUp(menu.headingId)) },
+                    onMoveDown = { viewModel.editHeadingsInBackground(HeadingEdit.MoveDown(menu.headingId)) },
+                    onRemove = {
+                        dialog = null
+                        viewModel.editHeadingsInBackground(HeadingEdit.Remove(menu.headingId))
+                    },
+                )
+            }
+        }
+
         // Long-press context menu. Each hand-off replaces the dialog slot in
         // one assignment; rolling the alias replaces the menu in place (it stays open
         // so the user can tap to cycle names).
@@ -1585,6 +1686,7 @@ fun ContactListScreen(
                         viewModel.refreshContactList()
                     }
                 },
+                onMoveTo = { dialog = ContactListDialog.MoveTo(c.contactId, c.alias) },
                 onIntroduce = { dialog = ContactListDialog.Introduce(c) },
                 onResetRelay = { dialog = ContactListDialog.ResetRelayConfirm(c) },
                 onDelete = { dialog = ContactListDialog.DeleteContact(c) },
@@ -1652,8 +1754,33 @@ fun ContactListScreen(
         // dialog long after it was fetched); the settings menu and the reset-result dialog are
         // user-opened surfaces that `dialog` does not cover; and a session that asked for the
         // store's review sheet shows no notice at all (that sheet has no "closed" signal).
+        // "Pair again" ended with the old contact still here (RunViewModel.pairAgainOldKept):
+        // say why the person is in the list twice. Only the button closes it. iOS sibling:
+        // PairAgainKeptDialog in ContactListView.swift.
+        // Shown only while that old contact is still in the list (the user may have deleted
+        // it by hand meanwhile) and no other prompt is up: an incoming group invitation can be
+        // the very reason the old contact was kept, and its prompt must not be covered.
+        val pairAgainKeptVisible = pairAgainOldKept != null && contacts.any { it.contactId == pairAgainOldKept } &&
+            contactsReady && !updateRequired && dialog == null && groupInvite == null && referralOffer == null &&
+            !showPushPrompt && showUpdateNudge == null
+        if (pairAgainKeptVisible) {
+            RuneDialog(
+                onDismissRequest = null,
+                testTag = "pair_again_kept_dialog",
+                title = stringResource(R.string.contact_list_pair_again_kept_title),
+                message = stringResource(R.string.contact_list_pair_again_kept_message),
+                actions = listOf(
+                    RuneDialogAction(
+                        label = stringResource(R.string.common_ok),
+                        testTag = "pair_again_kept_ok",
+                        onClick = { viewModel.dismissPairAgainOldKept() },
+                    ),
+                ),
+            )
+        }
+
         val noticeToShow = relayNotice?.takeIf { RelayNotice.isCurrent(it) }
-        if (noticeToShow != null && contactsReady && !updateRequired && !showPushPrompt &&
+        if (noticeToShow != null && contactsReady && !updateRequired && !showPushPrompt && !pairAgainKeptVisible &&
             showUpdateNudge == null && dialog == null && !requestReviewFlow &&
             !viewModel.reviewRequestedThisSession && resetRelayResult == null && !settingsMenuExpanded &&
             referralOffer == null && referralRelayEvents.isEmpty() && groupInvite == null &&
@@ -1788,6 +1915,12 @@ private sealed interface ContactListDialog {
     data class PairAgainBlocked(val c: ContactListItem) : ContactListDialog
     data class ResetRelayConfirm(val c: ContactListItem) : ContactListDialog
     data class EditMemory(val c: ContactListItem) : ContactListDialog
+    /** Long-press menu of a chat group ("Move to…", leave). */
+    data class GroupMenu(val g: GroupRecord) : ContactListDialog
+    /** "Move to…" for a contact or a group: the id and the name shown in the title. */
+    data class MoveTo(val memberId: String, val name: String) : ContactListDialog
+    /** Long-press menu of a heading. */
+    data class HeadingMenu(val headingId: String) : ContactListDialog
     /** The introduce (referral) recipient picker. */
     data class Introduce(val from: ContactListItem) : ContactListDialog
     /** [mustHandOff]: a relay group's admin with other members is steered to the hand-off (same as iOS). */
@@ -2067,6 +2200,7 @@ private fun ContactMenuDialog(
     onEditMemory: () -> Unit,
     onRemoveMemory: () -> Unit,
     onRollAlias: () -> Unit,
+    onMoveTo: () -> Unit,
     onIntroduce: () -> Unit,
     onResetRelay: () -> Unit,
     onDelete: () -> Unit,
@@ -2194,6 +2328,17 @@ private fun ContactMenuDialog(
                 .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             Text(stringResource(R.string.contact_list_new_name_button), color = RunWhite)
+        }
+        // Put this contact under a heading of the list (vault-local). iOS sibling: contactMenuView.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("contact_menu_move_to")
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onMoveTo)
+                .padding(horizontal = 20.dp, vertical = 14.dp)
+        ) {
+            Text(stringResource(R.string.list_heading_move_to_button), color = RunWhite)
         }
         // Referral: introduce this contact to another of yours. It is
         // gated on relay reachability exactly like "Reset relay
@@ -2464,6 +2609,223 @@ private fun rememberConnectHintStage(): Int {
  * iOS mirrors this in ContactListView.swift.
  */
 private fun bidiIsolate(s: String): String = String(Character.toChars(0x2068)) + s + String(Character.toChars(0x2069))
+
+// ---------------------------------------------------------------------------
+// Headings in the list (vault-local arrangement; docs/plan-contact-list-headings-2026-12-06.md).
+// iOS sibling: ContactListView.swift (heading row, move-to sheet, heading menu).
+// A heading's name is shown as stored (drawn from a fixed pool, never translated);
+// nothing here is logged.
+// ---------------------------------------------------------------------------
+
+/**
+ * One heading row: chevron, name, how many are under it, a divider under it; the unread dot
+ * shows at the right while the heading is folded in and anything under it is unread. Tap
+ * folds in/out, long-press opens the heading menu.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ListHeadingRow(
+    headingId: String,
+    name: String,
+    count: Int,
+    folded: Boolean,
+    memberIds: List<String>,
+    unreadCountsFlow: StateFlow<Map<String, Int>>,
+    groupUnreadCountsFlow: StateFlow<Map<String, Int>>,
+    reachable: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val unreadCounts by unreadCountsFlow.collectAsState()
+    val groupUnreadCounts by groupUnreadCountsFlow.collectAsState()
+    val showDot = folded && memberIds.any { (unreadCounts[it] ?: 0) > 0 || (groupUnreadCounts[it] ?: 0) > 0 }
+    val foldDescription = stringResource(
+        if (folded) R.string.list_heading_expand_a11y else R.string.list_heading_collapse_a11y, name,
+    )
+    val description = if (showDot) foldDescription + ". " + stringResource(R.string.list_heading_unread_a11y, name) else foldDescription
+    val rowAlpha by animateFloatAsState(
+        targetValue = if (reachable) 1f else 0.4f,
+        animationSpec = tween(400),
+        label = "headingRowAlpha"
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("list_heading_${headingId}")
+            .alpha(rowAlpha)
+            .combinedClickable(enabled = reachable, onClick = onClick, onLongClick = onLongClick)
+            .semantics { contentDescription = description }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (folded) "\u25B8" else "\u25BE",
+                color = RunWhite.copy(alpha = 0.85f),
+                fontSize = 20.sp,
+                modifier = Modifier.width(24.dp).clearAndSetSemantics { },
+            )
+            Text(
+                text = name,
+                fontFamily = MetamorphousFamily,
+                fontSize = 16.sp,
+                // Read against the night sky of the picture: near the contact names' white,
+                // a step smaller, so a heading is seen at once but does not shout.
+                color = RunWhite.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics { },
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = count.toString(),
+                fontSize = 13.sp,
+                color = RunWhite.copy(alpha = 0.55f),
+                modifier = Modifier.clearAndSetSemantics { },
+            )
+            Spacer(Modifier.weight(1f))
+            if (showDot) {
+                Text(
+                    text = "\u25CF",
+                    fontSize = 22.sp,
+                    color = RunError,
+                    modifier = Modifier.clearAndSetSemantics { },
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .height(1.dp)
+                .background(RunGrey.copy(alpha = 0.35f))
+        )
+    }
+}
+
+/** One text action in the small menus below. */
+@Composable
+private fun HeadingMenuItem(label: String, tag: String, enabled: Boolean = true, color: Color = RunWhite, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(tag)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+    ) {
+        Text(label, color = if (enabled) color else RunGrey)
+    }
+}
+
+/** Long-press menu of a chat group: "Move to…" and the leave action (opens the leave dialog). */
+@Composable
+private fun GroupMenuDialog(
+    g: GroupRecord,
+    onDismiss: () -> Unit,
+    onMoveTo: () -> Unit,
+    onLeave: () -> Unit,
+) {
+    RuneScrimOverlay(
+        onDismiss = onDismiss,
+        cardModifier = Modifier.padding(36.dp),
+    ) {
+        Text(
+            text = g.name,
+            style = MaterialTheme.typography.titleMedium,
+            color = RunWhite,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        )
+        HeadingMenuItem(stringResource(R.string.list_heading_move_to_button), "contact_menu_move_to", onClick = onMoveTo)
+        HeadingMenuItem(stringResource(R.string.group_info_leave_confirm_action), "group_menu_leave", color = RuneDanger, onClick = onLeave)
+    }
+}
+
+/** "Move <name> to": each heading (a check on the current one), "No heading", "New heading". */
+@Composable
+private fun MoveToHeadingDialog(
+    memberName: String,
+    headings: ListHeadingsState,
+    currentHeadingId: String?,
+    onDismiss: () -> Unit,
+    onChoose: (String?) -> Unit,
+    onNewHeading: () -> Unit,
+) {
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.5f).dp
+    RuneScrimOverlay(
+        onDismiss = onDismiss,
+        cardModifier = Modifier.padding(36.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.list_heading_move_title, memberName),
+            style = MaterialTheme.typography.titleMedium,
+            color = RunWhite,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp),
+        )
+        Column(modifier = Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
+            for (h in headings.headings) {
+                HeadingMenuItem(
+                    label = (if (h.headingId == currentHeadingId) "\u2713 " else "") + h.name,
+                    tag = "move_to_heading_${h.headingId}",
+                    onClick = { onChoose(h.headingId) },
+                )
+            }
+            HeadingMenuItem(
+                label = (if (currentHeadingId == null) "\u2713 " else "") + stringResource(R.string.list_heading_none),
+                tag = "move_to_none",
+                onClick = { onChoose(null) },
+            )
+            HeadingMenuItem(
+                label = stringResource(R.string.list_heading_new),
+                tag = "move_to_new",
+                enabled = headings.canMakeHeading(),
+                onClick = onNewHeading,
+            )
+        }
+    }
+}
+
+/** Long-press menu of a heading: New name, Move up, Move down, Remove heading (+ its note). */
+@Composable
+private fun HeadingMenuDialog(
+    name: String,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onDismiss: () -> Unit,
+    onNewName: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    RuneScrimOverlay(
+        onDismiss = onDismiss,
+        cardModifier = Modifier.padding(36.dp),
+    ) {
+        Text(
+            text = name,
+            style = MaterialTheme.typography.titleMedium,
+            color = RunWhite,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp),
+        )
+        HeadingMenuItem(stringResource(R.string.list_heading_new_name), "list_heading_menu_new_name", onClick = onNewName)
+        HeadingMenuItem(stringResource(R.string.list_heading_move_up), "list_heading_menu_up", enabled = canMoveUp, onClick = onMoveUp)
+        HeadingMenuItem(stringResource(R.string.list_heading_move_down), "list_heading_menu_down", enabled = canMoveDown, onClick = onMoveDown)
+        HeadingMenuItem(stringResource(R.string.list_heading_remove), "list_heading_menu_remove", color = RuneDanger, onClick = onRemove)
+        Text(
+            text = stringResource(R.string.list_heading_remove_note),
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+            color = RunGrey,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 16.dp),
+        )
+    }
+}
 
 // ---------------------------------------------------------------------------
 // ContactRow

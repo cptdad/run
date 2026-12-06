@@ -112,6 +112,18 @@
     <string name="contact_list_remove_memory_button">Fjern</string>
     <string name="contact_list_new_name_button">Nyt navn</string>
     <string name="contact_list_introduce_to_button">Introducér for…</string>
+    <string name="list_heading_move_to_button">Flyt til…</string>
+    <string name="list_heading_move_title">Flyt %1$s til</string>
+    <string name="list_heading_none">Ingen overskrift</string>
+    <string name="list_heading_new">Ny overskrift</string>
+    <string name="list_heading_new_name">Nyt navn</string>
+    <string name="list_heading_move_up">Flyt op</string>
+    <string name="list_heading_move_down">Flyt ned</string>
+    <string name="list_heading_remove">Fjern overskriften</string>
+    <string name="list_heading_remove_note">Kontakterne under den bliver på listen.</string>
+    <string name="list_heading_expand_a11y">Vis, hvad der er under %1$s</string>
+    <string name="list_heading_collapse_a11y">Skjul, hvad der er under %1$s</string>
+    <string name="list_heading_unread_a11y">%1$s, ulæste beskeder</string>
     <string name="contact_list_reset_relay_in_progress">Nulstiller relæadgang…</string>
     <string name="contact_list_reset_relay_button">Nulstil relæadgang</string>
     <string name="contact_list_delete_contact_button">Slet kontakt</string>
@@ -127,6 +139,8 @@
     <string name="contact_list_pair_again_action">Par jer igen</string>
     <string name="contact_list_pair_again_confirm_title">Par jer igen med %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">I skal være samme sted, og begge vælger Par jer igen på den andens kontakt. Scan hinandens koder, som da I første gang parrede jer.\n\nKontakten beholder sit navn og sin hukommelsesnote og får nye nøgler. De grupper, I deler, forbliver, som de er; der kan personen vises uden navn et stykke tid, og det kan tage mere end en time. Beskeder fra denne kontakt, som du endnu ikke har åbnet, går tabt. Det kan ikke fortrydes.</string>
+    <string name="contact_list_pair_again_kept_title">Den gamle kontakt er der stadig</string>
+    <string name="contact_list_pair_again_kept_message">Den nye parring er gemt, men den gamle kontakt blev ikke fjernet. Nu har du to kontakter for den samme person. Hvis en gruppeinvitation mellem jer ikke er afsluttet, så vent først, til den inviterede person er med i gruppen, eller afvis eller træk invitationen tilbage. Når beskeder derefter virker med den nye, så slet den gamle.</string>
     <string name="contact_list_pair_again_blocked_message">En gruppeinvitation mellem dig og %1$s er ikke afsluttet endnu. Besvar den eller træk den tilbage, og vælg derefter Par jer igen.</string>
 
     <!-- Personal-memory (mnemonic) edit dialog -->

@@ -114,6 +114,18 @@
     <string name="contact_list_remove_memory_button">برداشتن</string>
     <string name="contact_list_new_name_button">نام جدید</string>
     <string name="contact_list_introduce_to_button">معرفی به…</string>
+    <string name="list_heading_move_to_button">انتقال به…</string>
+    <string name="list_heading_move_title">انتقال %1$s به</string>
+    <string name="list_heading_none">بدون سرفصل</string>
+    <string name="list_heading_new">سرفصل جدید</string>
+    <string name="list_heading_new_name">نام جدید</string>
+    <string name="list_heading_move_up">انتقال به بالا</string>
+    <string name="list_heading_move_down">انتقال به پایین</string>
+    <string name="list_heading_remove">حذف سرفصل</string>
+    <string name="list_heading_remove_note">مخاطبان زیر آن در فهرست می‌مانند.</string>
+    <string name="list_heading_expand_a11y">نمایش آنچه زیر %1$s است</string>
+    <string name="list_heading_collapse_a11y">پنهان کردن آنچه زیر %1$s است</string>
+    <string name="list_heading_unread_a11y">%1$s، پیام‌های خوانده‌نشده</string>
     <string name="contact_list_reset_relay_in_progress">در حال بازنشانی دسترسی رله…</string>
     <string name="contact_list_reset_relay_button">بازنشانی دسترسی رله</string>
     <string name="contact_list_delete_contact_button">حذف مخاطب</string>
@@ -129,6 +141,8 @@
     <string name="contact_list_pair_again_action">جفت‌سازی دوباره</string>
     <string name="contact_list_pair_again_confirm_title">جفت‌سازی دوباره با %1$s؟</string>
     <string name="contact_list_pair_again_confirm_message">باید در یک جا باشید و هر دو در مخاطب دیگری «جفت‌سازی دوباره» را انتخاب کنید. کدهای همدیگر را اسکن کنید، مثل بار اول که جفت‌سازی کردید.\n\nمخاطب نام و یادداشت یادآوری‌اش را نگه می‌دارد و کلیدهای تازه می‌گیرد. گروه‌هایی که با هم دارید همان‌طور که هستند می‌مانند؛ آنجا ممکن است آن شخص مدتی بدون نام دیده شود و ممکن است بیش از یک ساعت طول بکشد. پیام‌های این مخاطب که هنوز باز نکرده‌اید از بین می‌روند. این کار قابل بازگشت نیست.</string>
+    <string name="contact_list_pair_again_kept_title">مخاطب قدیمی هنوز هست</string>
+    <string name="contact_list_pair_again_kept_message">جفت‌سازی جدید ذخیره شد، اما مخاطب قدیمی حذف نشد. اکنون برای یک نفر دو مخاطب دارید. اگر دعوت‌نامهٔ گروهی میان خودتان تمام نشده است، ابتدا صبر کنید تا فردِ دعوت‌شده در گروه باشد، یا دعوت‌نامه را رد کنید یا آن را پس بگیرید. سپس، وقتی پیام‌ها با مخاطب جدید کار کردند، مخاطب قدیمی را حذف کنید.</string>
     <string name="contact_list_pair_again_blocked_message">دعوت‌نامهٔ گروهی میان شما و %1$s هنوز تمام نشده است. به آن پاسخ دهید یا آن را پس بگیرید و سپس «جفت‌سازی دوباره» را انتخاب کنید.</string>
 
     <!-- Personal-memory (mnemonic) edit dialog -->

@@ -17,7 +17,7 @@ package com.vg.run
 //   • "Title Animal"       — Captain Otter
 //   • "Title Noun"         — Baron Lantern
 //   • "Adjective Noun"     — Crimson Harbor
-//   • "Historical figure"  — Cleopatra
+//   • "One name"           — Cleopatra, Odin   (a historical figure or one of the Aesir)
 // ---------------------------------------------------------------------------
 
 // Public (not `internal`): the androidApp module and the Swift layer call in,
@@ -59,14 +59,57 @@ object ContactAliasGenerator {
         "Coastal", "Thorny", "Silver", "Northern", "Ashen",
     )
 
-    // Long-dead, globally recognizable figures only — a pseudonym, not a
-    // hint: nothing here can plausibly identify a living contact.
+    // Long-dead, globally recognizable figures, and the Aesir of Norse mythology
+    // (owner request 2026-12-06: "alla asagudars namn") — a pseudonym, not a
+    // hint. The gods and goddesses Snorri counts among the Aesir, in plain ASCII
+    // like every other word here ([normalizeForCompare] folds against an ASCII
+    // list). Left out on purpose: Ve, Bil, Sol, Syn, Var, Vor and Jord, which are
+    // everyday Swedish words and would not read as a name in the list.
     val FIGURES: List<String> = listOf(
         "Cleopatra", "Tesla", "Napoleon", "Galileo", "Hypatia",
         "Magellan", "Mozart", "Darwin", "Archimedes", "Boudicca",
         "Caesar", "Leonardo", "Newton", "Plato", "Sappho",
         "Socrates", "Vivaldi", "Hannibal", "Confucius", "Nefertiti",
+        // The Aesir: gods
+        "Odin", "Thor", "Balder", "Tyr", "Heimdall",
+        "Bragi", "Vidar", "Vali", "Ull", "Forseti",
+        "Hod", "Hermod", "Hoenir", "Loki", "Njord",
+        "Frey", "Magni", "Modi", "Vili", "Mimir",
+        "Lodur",
+        // The Aesir: goddesses
+        "Frigg", "Freya", "Idun", "Sif", "Nanna",
+        "Saga", "Eir", "Gefjon", "Fulla", "Gna",
+        "Hlin", "Lofn", "Sjofn", "Snotra", "Sigyn",
+        "Skadi", "Rind", "Gerd",
     )
+
+    /**
+     * Names for the contact list's HEADINGS ([ListHeadings], owner decision 2026-12-06):
+     * places of Norse mythology, plain ASCII like every other pool here, one
+     * capitalised word each, never translated. Never typed by the user, so a heading
+     * says nothing about who is under it. No name is also in another pool here (a
+     * heading must not read as a contact). Its size is the heading limit.
+     */
+    val PLACES: List<String> = listOf(
+        "Asgard", "Midgard", "Vanaheim", "Jotunheim", "Alfheim",
+        "Niflheim", "Muspelheim", "Svartalfheim", "Helheim", "Valhalla",
+        "Bifrost", "Yggdrasil", "Gimle", "Idavoll", "Vigrid",
+        "Folkvang", "Bilskirnir", "Breidablik", "Glitnir", "Himinbjorg",
+        "Noatun", "Thrudheim", "Ydalir", "Fensalir", "Sokkvabekk",
+        "Gladsheim", "Vingolf", "Valaskjalf", "Hlidskjalf", "Utgard",
+        "Ginnungagap", "Hvergelmir", "Elivagar", "Gjoll", "Nastrond",
+        "Thrymheim", "Ironwood", "Lyngvi", "Andlang", "Vidblain",
+    )
+
+    /**
+     * A place name for a heading that none of [taken] has: a uniform CSPRNG draw
+     * ([secureRandomInt]) among the free names; null when every name is taken.
+     */
+    fun generatePlace(taken: Collection<String>): String? {
+        val free = PLACES.filter { it !in taken }
+        if (free.isEmpty()) return null
+        return free[secureRandomInt(free.size)]
+    }
 
     /**
      * Random alias in one of the configured formats, format and word(s)

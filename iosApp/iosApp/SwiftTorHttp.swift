@@ -148,10 +148,10 @@ final class SwiftTorHttp: NSObject, HttpBridge {
     // MARK: - Result builders
 
     /// Update-nudge: every failure path returns `code: -1,
-    /// isSuccess: false, appVersionHeader: nil`. Kotlin default args are NOT
-    /// exported to Swift, so adding `appVersionHeader` to `HttpBridgeResult`
-    /// turned the designated initializer into
-    /// `init(code:body:isSuccess:appVersionHeader:)` and broke all 15
+    /// isSuccess: false, appVersionHeader: nil, themeHeader: nil`. Kotlin default
+    /// args are NOT exported to Swift, so adding `appVersionHeader` (and later
+    /// `themeHeader`) to `HttpBridgeResult` turned the designated initializer into
+    /// `init(code:body:isSuccess:appVersionHeader:themeHeader:firstByteTimeout:)` and broke all 15
     /// failure-site call sites below (plus the 1 success site, handled
     /// separately in parseHttpResponse) — this factory restores a single
     /// terse call at each of them. `code` defaults to -1 (every failure site
@@ -168,7 +168,7 @@ final class SwiftTorHttp: NSObject, HttpBridge {
     }
 
     private func bridgeFail(_ body: String, code: Int32 = -1, firstByteTimeout: Bool = false) -> HttpBridgeResult {
-        HttpBridgeResult(code: code, body: body, isSuccess: false, appVersionHeader: nil, firstByteTimeout: firstByteTimeout)
+        HttpBridgeResult(code: code, body: body, isSuccess: false, appVersionHeader: nil, themeHeader: nil, firstByteTimeout: firstByteTimeout)
     }
 
     // MARK: - URL parsing
@@ -769,6 +769,10 @@ final class SwiftTorHttp: NSObject, HttpBridge {
     // it again on the Kotlin side (belt-and-braces).
     private static let maxAppVersionHeaderChars = 14
 
+    // Mirrors Kotlin's MAX_RELAY_THEME_HEADER_CHARS (PlatformHttpClient.kt): the
+    // relay's `theme` header (signed runestone theme or "-"). Oversized -> dropped.
+    private static let maxThemeHeaderChars = 4096
+
     private func receiveHTTP(
         connection: NWConnection,
         accumulated: Data,
@@ -877,11 +881,15 @@ final class SwiftTorHttp: NSObject, HttpBridge {
         // unrecognized header (dropped, not truncated).
         let versionHeader = headers["ios-version"].flatMap { $0.count <= SwiftTorHttp.maxAppVersionHeaderChars ? $0 : nil }
 
+        // The `theme` header, same rule: bounded here, dropped when oversized.
+        let themeHeader = headers["theme"].flatMap { $0.count <= SwiftTorHttp.maxThemeHeaderChars ? $0 : nil }
+
         return HttpBridgeResult(
             code: Int32(code),
             body: body.isEmpty ? nil : body,
             isSuccess: (200...299).contains(code),
             appVersionHeader: versionHeader,
+            themeHeader: themeHeader,
             firstByteTimeout: false
         )
     }

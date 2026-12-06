@@ -84,6 +84,18 @@
     <string name="contact_list_remove_memory_button">Отстрани</string>
     <string name="contact_list_new_name_button">Ново име</string>
     <string name="contact_list_introduce_to_button">Претстави на…</string>
+    <string name="list_heading_move_to_button">Премести во…</string>
+    <string name="list_heading_move_title">Премести %1$s во</string>
+    <string name="list_heading_none">Без наслов</string>
+    <string name="list_heading_new">Нов наслов</string>
+    <string name="list_heading_new_name">Ново име</string>
+    <string name="list_heading_move_up">Премести нагоре</string>
+    <string name="list_heading_move_down">Премести надолу</string>
+    <string name="list_heading_remove">Отстрани го насловот</string>
+    <string name="list_heading_remove_note">Контактите под него остануваат во листата.</string>
+    <string name="list_heading_expand_a11y">Прикажи што има под %1$s</string>
+    <string name="list_heading_collapse_a11y">Скриј што има под %1$s</string>
+    <string name="list_heading_unread_a11y">%1$s, непрочитани пораки</string>
     <string name="contact_list_reset_relay_in_progress">Се ресетира пристапот до релето…</string>
     <string name="contact_list_reset_relay_button">Ресетирај пристап до релето</string>
     <string name="contact_list_delete_contact_button">Избриши контакт</string>
@@ -99,6 +111,8 @@
     <string name="contact_list_pair_again_action">Спарете се повторно</string>
     <string name="contact_list_pair_again_confirm_title">Спарете се повторно со %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Треба да сте на исто место, и двајцата избирате „Спарете се повторно“ на контактот на другиот. Скенирајте ги кодовите еден на друг, како кога првпат се спаривте.\n\nКонтактот го задржува името и личната белешка и добива нови клучеви. Групите што ги споделувате остануваат како што се; таму лицето може некое време да се прикажува без име, и може да потрае повеќе од еден час. Пораките од овој контакт што сè уште не сте ги отвориле се губат. Тоа не може да се врати.</string>
+    <string name="contact_list_pair_again_kept_title">Стариот контакт сè уште е тука</string>
+    <string name="contact_list_pair_again_kept_message">Новото спарување е зачувано, но стариот контакт не беше отстранет. Сега имате два контакта за истата личност. Ако покана за група меѓу вас не е завршена, прво почекајте додека поканетата личност не биде во групата, или одбијте ја поканата или повлечете ја. Потоа, кога пораките ќе работат со новиот, избришете го стариот.</string>
     <string name="contact_list_pair_again_blocked_message">Покана за група меѓу вас и %1$s сè уште не е завршена. Одговорете на неа или повлечете ја, па потоа изберете „Спарете се повторно“.</string>
     <string name="contact_list_memory_dialog_subtitle">Приватен потсетник за тоа кој е овој контакт. Само вие можете да го видите ова.</string>
     <string name="contact_list_memory_placeholder_android">на пр. Се запознавме на конференцијата во 2025</string>

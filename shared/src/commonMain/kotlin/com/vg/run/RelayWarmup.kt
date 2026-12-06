@@ -32,6 +32,9 @@ import kotlinx.coroutines.withContext
 //    nothing it does not already learn seconds later.
 //  - NEVER through a MessageManager: it must be impossible for this path to
 //    touch a vault, a counter, a ratchet or an inbox.
+//  - The answer's `theme` response header (the relay's runestone theme) is noted in
+//    RelayTheme's in-memory latch, so a theme can show before unlock. Still no
+//    capability, no custom request header, no body, and nothing persisted by THIS file.
 //  - [HTTP_TIMEOUT_SECONDS] per attempt, fire-and-forget, nothing persisted,
 //    and AT MOST ONE retry — see [shouldRotateAndRetry] (2026-09-15). The
 //    post-unlock probe is still the real signal and is untouched by this file.
@@ -178,7 +181,11 @@ object RelayWarmup {
                 // test probeRelayReachable uses. Both actuals map a transport
                 // failure to code = -1 rather than throwing; the catch is
                 // defence in depth (an iOS bridge-holder misregistration).
-                http.get(warmUpUrl(target), timeoutSeconds = timeoutSeconds).code > 0
+                val r = http.get(warmUpUrl(target), timeoutSeconds = timeoutSeconds)
+                // The answer's `theme` header is latched (RelayTheme) so the passphrase
+                // screen can show it before unlock; own try, never fails the warm-up.
+                try { RelayTheme.note(r.headers) } catch (_: Exception) { }
+                r.code > 0
             } catch (_: Exception) {
                 false
             }

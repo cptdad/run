@@ -60,7 +60,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -147,7 +146,7 @@ import kotlinx.coroutines.CancellationException
 
 // Jittered in-conversation poll interval: each cycle waits POLL_BASE_MS plus a
 // random 0..POLL_JITTER_MS, so there is no fixed heartbeat for a traffic observer.
-// GroupConversationScreen's POLL_MIN_MS..POLL_MAX_MS (4-18 s) is wider on purpose:
+// GroupConversationScreen's POLL_MIN_MS..POLL_MAX_MS (3-8 s) is wider on purpose:
 // one group cycle drains one inbox PER MEMBER, a 1:1 cycle drains one.
 private const val POLL_BASE_MS = 500L
 private const val POLL_JITTER_MS = 700L
@@ -611,7 +610,7 @@ fun ConversationScreen(
         val artLevel = viewModel.vaultSelector.displayProtectionLevel()
         // Dim runestone — base layer.
         Image(
-            painter = painterResource(id = RunestoneArt.dim(artLevel)),
+            painter = runestonePainter(RunestoneArt.dim(artLevel)),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.Center,
@@ -620,7 +619,7 @@ fun ConversationScreen(
         )
         // Bright runestone — fades out when relay is reachable.
         Image(
-            painter = painterResource(id = RunestoneArt.bright(artLevel)),
+            painter = runestonePainter(RunestoneArt.bright(artLevel)),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.Center,
@@ -630,7 +629,7 @@ fun ConversationScreen(
         )
         // Lit runestone (red glow) — fades in when relay is reachable.
         Image(
-            painter = painterResource(id = RunestoneArt.brightAndLit(artLevel)),
+            painter = runestonePainter(RunestoneArt.brightAndLit(artLevel)),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.Center,

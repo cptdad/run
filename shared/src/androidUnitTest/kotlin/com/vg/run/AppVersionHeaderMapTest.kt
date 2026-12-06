@@ -54,4 +54,24 @@ class AppVersionHeaderMapTest {
         // is the client's next gate before anything is shown to the user.
         assertEquals(mapOf(APP_VERSION_HEADER_KEY to ""), appVersionHeaderMap(""))
     }
+
+    @Test
+    fun theme_keptUpToTheCap_droppedAbove_absentGivesNoKey() {
+        val atCap = "a".repeat(MAX_RELAY_THEME_HEADER_CHARS)
+        assertEquals(mapOf(RELAY_THEME_HEADER_KEY to atCap), relayResponseHeaderMap(null, atCap))
+        assertEquals(mapOf(RELAY_THEME_HEADER_KEY to "-"), relayResponseHeaderMap(null, "-"))
+        assertTrue(relayResponseHeaderMap(null, atCap + "a").isEmpty())
+        assertTrue(relayResponseHeaderMap(null, null).isEmpty())
+    }
+
+    @Test
+    fun bothKeysTogether_eachJudgedOnItsOwnCap() {
+        assertEquals(
+            mapOf(APP_VERSION_HEADER_KEY to "1.2.3", RELAY_THEME_HEADER_KEY to "-"),
+            relayResponseHeaderMap("1.2.3", "-"),
+        )
+        val bigTheme = "a".repeat(MAX_RELAY_THEME_HEADER_CHARS + 1)
+        assertEquals(mapOf(APP_VERSION_HEADER_KEY to "1.2.3"), relayResponseHeaderMap("1.2.3", bigTheme))
+        assertEquals(mapOf(RELAY_THEME_HEADER_KEY to "-"), relayResponseHeaderMap("1".repeat(15), "-"))
+    }
 }

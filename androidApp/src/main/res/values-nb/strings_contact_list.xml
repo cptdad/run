@@ -109,6 +109,18 @@
     <string name="contact_list_remove_memory_button">Fjern</string>
     <string name="contact_list_new_name_button">Nytt navn</string>
     <string name="contact_list_introduce_to_button">Introduser for…</string>
+    <string name="list_heading_move_to_button">Flytt til…</string>
+    <string name="list_heading_move_title">Flytt %1$s til</string>
+    <string name="list_heading_none">Ingen overskrift</string>
+    <string name="list_heading_new">Ny overskrift</string>
+    <string name="list_heading_new_name">Nytt navn</string>
+    <string name="list_heading_move_up">Flytt opp</string>
+    <string name="list_heading_move_down">Flytt ned</string>
+    <string name="list_heading_remove">Fjern overskriften</string>
+    <string name="list_heading_remove_note">Kontaktene under blir værende i listen.</string>
+    <string name="list_heading_expand_a11y">Vis det som ligger under %1$s</string>
+    <string name="list_heading_collapse_a11y">Skjul det som ligger under %1$s</string>
+    <string name="list_heading_unread_a11y">%1$s, uleste meldinger</string>
     <string name="contact_list_reset_relay_in_progress">Nullstiller tilgangen til relayet…</string>
     <string name="contact_list_reset_relay_button">Nullstill relaytilgang</string>
     <string name="contact_list_delete_contact_button">Slett kontakt</string>
@@ -124,6 +136,8 @@
     <string name="contact_list_pair_again_action">Parkoble på nytt</string>
     <string name="contact_list_pair_again_confirm_title">Parkoble på nytt med %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Dere må være på samme sted, og begge velger Parkoble på nytt på den andres kontakt. Skann hverandres koder, som da dere først parkoblet.\n\nKontakten beholder navnet og minnenotatet og får nye nøkler. Gruppene dere deler, forblir som de er; der kan personen vises uten navn en stund, og det kan ta mer enn en time. Meldinger fra denne kontakten som du ikke har åpnet ennå, går tapt. Dette kan ikke angres.</string>
+    <string name="contact_list_pair_again_kept_title">Den gamle kontakten finnes fortsatt</string>
+    <string name="contact_list_pair_again_kept_message">Den nye parkoblingen er lagret, men den gamle kontakten ble ikke fjernet. Nå har du to kontakter for samme person. Hvis en gruppeinvitasjon mellom dere ikke er ferdig, vent først til den inviterte personen er med i gruppen, eller avslå eller trekk tilbake invitasjonen. Når meldinger deretter fungerer med den nye, slett den gamle.</string>
     <string name="contact_list_pair_again_blocked_message">En gruppeinvitasjon mellom deg og %1$s er ikke ferdig ennå. Svar på den eller trekk den tilbake, og parkoble deretter på nytt.</string>
 
     <!-- Dialog for personlig minne -->

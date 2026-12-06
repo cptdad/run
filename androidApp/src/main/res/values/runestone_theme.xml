@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Written by scripts/sync-runestone-assets.sh from the active picture theme. Do not edit. -->
-<resources>
-    <bool name="runestone_snowfall">false</bool>
-    <bool name="runestone_flame">false</bool>
-</resources>

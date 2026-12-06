@@ -1010,7 +1010,9 @@ class DatabaseManager(
         // transaction — a crash between them must not leave orphan group_members
         // (memberIds, pairwise HMAC tags, contactId links) as a forensic residual of
         // group membership after a "delete". withTransaction commits all-or-nothing.
-        withTransaction {
+        // The contact-list headings lock is taken FIRST (lock order: headings → transaction,
+        // see ListHeadings.withDocumentLock), so an edit cannot write the id back.
+        ListHeadings.withDocumentLock { withTransaction {
             db.delete(TABLE_GROUP_MEMBERS, "$COL_GROUP_ID = ?", arrayOf(groupId))
             db.delete(TABLE_GROUPS,        "$COL_GROUP_ID = ?", arrayOf(groupId))
             // The row deletes above don't touch `_meta`,
@@ -1041,6 +1043,23 @@ class DatabaseManager(
                     isGroupV2ResidueForGroup(key, groupId)
                 ) deleteMeta(key)
             }
+            // CONTACT-LIST HEADINGS (same transaction): the group id leaves its heading in
+            // the same step as the delete. Shared rule; mirrors IosVaultDatabase.deleteGroup.
+            purgeFromListHeadings(groupId)
+        } }
+    }
+
+    /**
+     * Takes [memberId] out of the contact-list headings document ([ListHeadings.META_KEY]),
+     * INSIDE the caller's delete transaction and under [ListHeadings.withDocumentLock]. A
+     * failed write throws and rolls the delete back, like the admin-tombstone rewrite.
+     * Mirrors IosVaultDatabase.purgeFromListHeadings statement for statement.
+     */
+    private fun purgeFromListHeadings(memberId: String) {
+        when (val action = ListHeadings.purgeActionIn(this, memberId)) {
+            is ListHeadingsPurge.Rewrite -> putMeta(ListHeadings.META_KEY, action.value)
+            ListHeadingsPurge.DeleteDocument -> deleteMeta(ListHeadings.META_KEY)
+            ListHeadingsPurge.Keep -> Unit
         }
     }
 
@@ -1087,7 +1106,8 @@ class DatabaseManager(
         // torn vault (e.g. the inbox rows gone but the contact row + its live sharedSecret
         // still present, or orphaned ratchet _meta keys). withTransaction commits
         // all-or-nothing. (No message delete: v9 removed the table — messages are RAM-only.)
-        withTransaction {
+        // The contact-list headings lock is taken FIRST (lock order: headings → transaction).
+        ListHeadings.withDocumentLock { withTransaction {
             db.delete(TABLE_INBOX_IDS, "$COL_CONTACT_ID = ?", arrayOf(contactId))
             db.delete(TABLE_CONTACTS,  "$COL_CONTACT_ID = ?", arrayOf(contactId))
             // Erase the contact's ratchet/session state in _meta too —
@@ -1138,11 +1158,14 @@ class DatabaseManager(
                     isReferralMetaResidueForContact(key, getMeta(key), contactId)
                 ) deleteMeta(key)
             }
+            // CONTACT-LIST HEADINGS (same transaction): the contact leaves its heading in the
+            // same step as the delete. Shared rule; mirrors IosVaultDatabase.deleteContact.
+            purgeFromListHeadings(contactId)
             // Group members referencing the contact become unresolved — the
             // membership itself is the group admin's to change, not ours.
             val values = ContentValues().apply { putNull(COL_CONTACT_ID) }
             db.update(TABLE_GROUP_MEMBERS, values, "$COL_CONTACT_ID = ?", arrayOf(contactId))
-        }
+        } }
     }
 
     /**

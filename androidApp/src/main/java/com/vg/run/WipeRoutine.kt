@@ -75,6 +75,9 @@ object WipeRoutine {
         // CONNECTOR's own artifacts are not SharedPreferences and are handled
         // in wipePersistentState below.
         UnifiedPushStateStore.PREFS_NAME,
+        // The kept relay runestone theme (RunestoneThemeStore): not vault material, one line
+        // that is the same on every phone, but a wiped install starts on the built-in theme.
+        RunestoneThemeStore.PREFS_NAME,
     )
 
     /**
@@ -316,6 +319,10 @@ object WipeRoutine {
                     ?.applicationLocales = android.os.LocaleList.getEmptyLocaleList()
             } catch (_: Exception) { /* best-effort residue removal, never gates the wipe */ }
         }
+
+        // The file is gone with PREFS_FILES; this puts the theme being shown back to the
+        // built-in one in this process too (a wipe can fall through to setup without a relaunch).
+        RunestoneThemeStore.forget(context)
 
         // Clear the in-memory log buffer so a RAM capture taken
         // after a panic wipe can't recover buffered id prefixes / lengths /

@@ -1065,8 +1065,9 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
     // ------------------------------------------------------- invites I/O
 
     /** Every still-valid received invite, oldest first. Expired / corrupt rows are deleted; unreadable rows left. */
-    fun loadInvites(now: Long): List<GroupV2ReceivedInvite> {
-        val keys = try { vault.metaKeys().filter { it.startsWith(GroupV2MetaKeys.INVITE_PREFIX) } } catch (_: Exception) { return emptyList() }
+    /** [scannedKeys]: a key scan the caller has already made and checked ("Pair again" guard); null = scan here. */
+    fun loadInvites(now: Long, scannedKeys: List<String>? = null): List<GroupV2ReceivedInvite> {
+        val keys = try { (scannedKeys ?: vault.metaKeys()).filter { it.startsWith(GroupV2MetaKeys.INVITE_PREFIX) } } catch (_: Exception) { return emptyList() }
         val live = ArrayList<GroupV2ReceivedInvite>()
         for (k in keys) {
             when (val r = vault.readMetaForGc(k, TAG, "group v2 invite")) {

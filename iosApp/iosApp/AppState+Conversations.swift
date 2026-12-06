@@ -161,12 +161,20 @@ extension AppState {
     /// "Pair again": retire the replaced contact once the new one is saved, through the shared
     /// PairAgain.retire (the same full delete as deleteContactPurgingRelay; the old contact is
     /// kept while a relay-group invite with it is unfinished).
+    /// `newId`: the NEW contact; it takes the old one's place under its list heading.
     /// Android sibling: RunViewModel.retireReplacedContactInBackground.
-    func retireReplacedContact(oldId: String) async -> Bool {
+    /// `session`: the session the pairing STARTED in (pairAgainSessionToken). The announce that
+    /// leads here can be accepted after a lock and a new unlock: nothing is deleted then.
+    func retireReplacedContact(oldId: String, newId: String?, session: UInt64) async -> Bool {
+        guard isUnlocked, session == pairAgainSessionToken else { return false }
         let controller = self.controller
-        return await Task.detached(priority: .userInitiated) {
-            controller.retireReplacedContact(oldId: oldId)
+        let openVault = controller.vault        // the checked session's vault, read here
+        let retired = await Task.detached(priority: .userInitiated) {
+            controller.retireReplacedContact(oldId: oldId, newId: newId, openVault: openVault)
         }.value
+        // Kept (invite unfinished, delete failed): the list explains the second row.
+        if !retired { notePairAgainOldKept(oldId: oldId, session: session) }
+        return retired
     }
 
     /// "Pair again" guard: true while a relay-group invite between this phone and the contact

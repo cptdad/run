@@ -185,6 +185,18 @@ class MoveMetaPolicyPinTest {
      * rule as the screenshot notices, so a future broad allow prefix cannot pick it up
      * and all four filter sites drop it.
      */
+    /**
+     * The contact-list headings (`list_headings_v1`) are the user's own arrangement of the
+     * list and travel with the vault: allowed, and matched by NO denied prefix.
+     */
+    @Test
+    fun theContactListHeadingsTravel() {
+        assertTrue(ListHeadings.META_KEY in MoveMetaPolicy.allowedPrefixes)
+        assertFalse(MoveMetaPolicy.deniedPrefixes.any { ListHeadings.META_KEY.startsWith(it) })
+        assertTrue(MoveMetaPolicy.isAllowedKey(ListHeadings.META_KEY))
+        assertTrue(MoveMetaPolicy.isAllowedKey("list_headings_v1"), "the key name itself is pinned")
+    }
+
     @Test
     fun theOlderPairingBannerDismissalIsNeverCarried() {
         assertTrue(MoveMetaPolicy.deniedPrefixes.any { OlderPairingBanner.META_KEY.startsWith(it) })

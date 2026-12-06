@@ -1,0 +1,4 @@
+• Coloca contactos y grupos bajo encabezados de la lista que se despliegan y se pliegan. Sus nombres vienen de la mitología nórdica, nunca se escriben y se quedan en tu caja fuerte cifrada.
+• Los contactos nuevos también pueden llevar el nombre de los Ases, los dioses nórdicos.
+• «Volver a emparejar» ahora avisa cuando el contacto antiguo sigue en la lista.
+• Los mensajes se reenvían antes tras perder la conexión. Pequeñas correcciones en los chats de grupo.

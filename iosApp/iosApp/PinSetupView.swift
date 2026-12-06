@@ -17,6 +17,7 @@ private enum SetupPhase {
 
 struct PinSetupView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var theme = RunestoneThemeStore.shared
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var phase: SetupPhase = .chooseLevel
@@ -147,7 +148,7 @@ struct PinSetupView: View {
     private var pinBody: some View {
         ZStack {
             GeometryReader { geo in
-                Image(runestoneAsset("runestone_dim", level: level)).resizable().scaledToFill()
+                Image(uiImage: RunestonePictures.image(runestoneAsset("runestone_dim", level: level), choice: theme.choice)).resizable().scaledToFill()
                     .frame(width: geo.size.width, height: geo.size.height).clipped()
                     // What the picture theme has the app draw (falling snow, a candle flame). An overlay, so it can never size the stack
                     // (a sibling of the screen's height would push the content when the keyboard opens).

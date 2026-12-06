@@ -24,7 +24,8 @@ package com.vg.run
  */
 internal fun relayGroupInviteUnfinished(vault: VaultDatabase, contactId: String, now: Long): Boolean = try {
     val store = GroupV2Store(vault)
-    val keys = vault.metaKeys()                                    // a failed scan throws → true below
+    // null = the scan could not be made (iOS answers an empty list from metaKeys() then).
+    val keys = vault.metaKeysOrNull() ?: return true
     val inviteRowUnreadable = keys.any {
         it.startsWith(GroupV2MetaKeys.INVITE_PREFIX) &&
             vault.readMetaForGc(it, "PairAgain", "group v2 invite") is MetaRead.Unreadable
@@ -34,7 +35,8 @@ internal fun relayGroupInviteUnfinished(vault: VaultDatabase, contactId: String,
     when {
         contactId.isEmpty() -> false
         inviteRowUnreadable -> true
-        store.loadInvites(now).any { it.inviterContactId == contactId } -> true
+        // The checked scan above, not a second one: the store's own scan answers a short list as if whole.
+        store.loadInvites(now, keys).any { it.inviterContactId == contactId } -> true
         else -> groupIds.any { gid ->
             when (val r = store.readGroup(gid)) {
                 is GroupV2Read.Present -> {

@@ -51,7 +51,40 @@ internal fun loadContactListSnapshot(
     // RÚN-03: the pairing kind rides in each projected item (from the row flag, before
     // the secret wipe above); the banner's one global dismissal flag is read here.
     val bannerDismissed = OlderPairingBanner.isDismissed(vault)
-    return ContactListSnapshot(contacts, groups, staleIds, pendingIds, maximumIds, lostIds, bannerDismissed)
+    // The headings ride in the same snapshot, so the list and its arrangement are read together.
+    val headings = ListHeadings.read(vault)
+    return ContactListSnapshot(contacts, groups, staleIds, pendingIds, maximumIds, lostIds, bannerDismissed, headings)
+}
+
+/** One edit of the contact list's headings (the long-press menus and the heading row). */
+internal sealed interface HeadingEdit {
+    /** A new heading with a drawn name; [memberId] (a contact or group id) goes under it. */
+    data class NewHeading(val memberId: String?) : HeadingEdit
+    data class NewName(val headingId: String) : HeadingEdit
+    /** [headingId] null = under no heading. */
+    data class MoveMember(val memberId: String, val headingId: String?) : HeadingEdit
+    data class MoveUp(val headingId: String) : HeadingEdit
+    data class MoveDown(val headingId: String) : HeadingEdit
+    data class Remove(val headingId: String) : HeadingEdit
+    data class SetFolded(val headingId: String, val folded: Boolean) : HeadingEdit
+}
+
+/**
+ * Applies one heading edit to [vault] (the vault the action started in; the caller runs this
+ * on IO). True when it was written (or already so). Nothing here logs a name, id or count.
+ */
+internal fun applyHeadingEdit(vault: VaultDatabase?, edit: HeadingEdit): Boolean {
+    if (vault == null) return false
+    val result = when (edit) {
+        is HeadingEdit.NewHeading -> ListHeadings.newHeading(vault, edit.memberId)
+        is HeadingEdit.NewName -> ListHeadings.newName(vault, edit.headingId)
+        is HeadingEdit.MoveMember -> ListHeadings.moveMember(vault, edit.memberId, edit.headingId)
+        is HeadingEdit.MoveUp -> ListHeadings.moveHeadingUp(vault, edit.headingId)
+        is HeadingEdit.MoveDown -> ListHeadings.moveHeadingDown(vault, edit.headingId)
+        is HeadingEdit.Remove -> ListHeadings.removeHeading(vault, edit.headingId)
+        is HeadingEdit.SetFolded -> ListHeadings.setFolded(vault, edit.headingId, edit.folded)
+    }
+    return result != null
 }
 
 /**

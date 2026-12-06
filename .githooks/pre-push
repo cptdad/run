@@ -100,7 +100,7 @@ fi
 # the two platforms would ship different pictures: stop here. The sources and
 # the THEME file are in the check too: the sync above read them from the
 # working tree, so they must be the committed ones.
-if [ -n "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=all -- assets/runestone 'androidApp/src/main/res/drawable/runestone_*' 'androidApp/src/main/res/drawable/pairing_*' androidApp/src/main/res/values/runestone_theme.xml 'androidApp/src/main/res/mipmap-*/ic_launcher_foreground.png' 'iosApp/iosApp/Assets.xcassets/runestone_*' 'iosApp/iosApp/Assets.xcassets/pairing_*' iosApp/iosApp/Assets.xcassets/AppIcon.appiconset)" ]; then
+if [ -n "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=all -- assets/runestone androidApp/src/main/assets/runestone 'androidApp/src/main/res/drawable/pairing_*' 'androidApp/src/main/res/mipmap-*/ic_launcher_foreground.png' iosApp/iosApp/Runestone 'iosApp/iosApp/Assets.xcassets/pairing_*' iosApp/iosApp/Assets.xcassets/AppIcon.appiconset)" ]; then
     echo "ERROR: the runestone pictures / app icon (sources, THEME or platform copies) are not committed."
     echo "       Commit them (see scripts/set-theme.sh), then push again."
     exit 1

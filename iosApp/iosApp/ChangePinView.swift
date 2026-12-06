@@ -40,6 +40,7 @@ struct ChangePinView: View {
 
 struct ChangeCredentialView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var theme = RunestoneThemeStore.shared
     @Environment(\.scenePhase) private var scenePhase
     let target: CredentialChangeTarget
     let onDone:   () -> Void
@@ -95,7 +96,7 @@ struct ChangeCredentialView: View {
     var body: some View {
         ZStack {
             GeometryReader { geo in
-                Image(runestoneAsset("runestone_dim", level: appState.controller.displayProtectionLevel()))
+                Image(uiImage: RunestonePictures.image(runestoneAsset("runestone_dim", level: appState.controller.displayProtectionLevel()), choice: theme.choice))
                     .resizable()
                     .scaledToFill()
                     .frame(width: geo.size.width, height: geo.size.height)

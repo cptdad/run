@@ -690,6 +690,25 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
         } finally { lock.unlock() }
     }
 
+    /**
+     * The bridge answers "no rows" for a closed handle or a failed statement too, so [metaKeys]
+     * cannot tell an empty table from a scan that never ran. A count always yields exactly ONE
+     * row from a working database: no row means the scan could not be made (null). The bridge
+     * also returns the rows it had when a step FAILED part-way, so the listed keys are checked
+     * against that count (same connection, the lock held across both): fewer keys than counted
+     * is an incomplete scan (null), never a short list.
+     */
+    override fun metaKeysOrNull(): List<String>? {
+        lock.lock()
+        return try {
+            val counted = queryRows("SELECT count(*) AS n FROM _meta").firstOrNull()?.num("n")
+            val keys = queryRows("SELECT key FROM _meta").mapNotNull { it["key"] as? String }
+            if (counted == null || keys.size.toLong() != counted) null else keys
+        } catch (_: Throwable) {
+            null
+        } finally { lock.unlock() }
+    }
+
     // Atomic multi-row write: sqlite BEGIN/COMMIT, ROLLBACK on any throw.
     // Holds the (reentrant) lock across the whole transaction so no other thread can
     // interleave a write onto the shared connection between BEGIN and COMMIT.
@@ -783,7 +802,9 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
         // inbox_ids / group_members, key on _meta) is in its table's base CREATE since
         // the table was introduced, so no older schema makes a statement fail.
         // Callers already handle the throw (deleteContactAndPurgeRelay → false).
-        withTransaction {
+        // The contact-list headings lock is taken FIRST (lock order: headings → this
+        // database's lock + transaction, see ListHeadings.withDocumentLock).
+        ListHeadings.withDocumentLock { withTransaction {
             execChecked("DELETE FROM contacts WHERE contact_id = ?", contactId)
             execChecked("DELETE FROM inbox_ids WHERE contact_id = ?", contactId)
             // Erase the contact's ratchet/session state in _meta too
@@ -852,9 +873,30 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
                     execChecked("DELETE FROM _meta WHERE key = ?", key)
                 }
             }
+            // CONTACT-LIST HEADINGS (same transaction): the contact leaves its heading in the
+            // same step as the delete. Mirrors DatabaseManager.deleteContact.
+            purgeFromListHeadings(contactId)
             // Group members referencing the contact become unresolved — the
             // membership itself is the group admin's to change, not ours.
             execChecked("UPDATE group_members SET contact_id = NULL WHERE contact_id = ?", contactId)
+        } }
+    }
+
+    /**
+     * Takes [memberId] out of the contact-list headings document ([ListHeadings.META_KEY]),
+     * INSIDE the caller's delete transaction and under [ListHeadings.withDocumentLock].
+     * execChecked: a failed write throws and rolls the delete back, like the
+     * admin-tombstone rewrite. An unreadable value (the bridge answers null on a query
+     * error) changes nothing; the id then stays in a document no list shows it from.
+     * Mirrors DatabaseManager.purgeFromListHeadings statement for statement.
+     */
+    private fun purgeFromListHeadings(memberId: String) {
+        when (val action = ListHeadings.purgeActionIn(this, memberId)) {
+            is ListHeadingsPurge.Rewrite ->
+                execChecked("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ListHeadings.META_KEY, action.value)
+            ListHeadingsPurge.DeleteDocument ->
+                execChecked("DELETE FROM _meta WHERE key = ?", ListHeadings.META_KEY)
+            ListHeadingsPurge.Keep -> Unit
         }
     }
 
@@ -970,7 +1012,8 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
         // across BEGIN..COMMIT and ROLLBACKs on any throw. execChecked on every
         // statement for the same reason, and with the same schema argument, as
         // deleteContact (P-4); GroupManager's callers already catch the throw.
-        withTransaction {
+        // The contact-list headings lock is taken FIRST (lock order: headings → transaction).
+        ListHeadings.withDocumentLock { withTransaction {
             execChecked("DELETE FROM group_members WHERE group_id = ?", groupId)
             execChecked("DELETE FROM contact_groups WHERE group_id = ?", groupId)
             // Purge group-scoped _meta residue (the admin-side
@@ -999,7 +1042,10 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
                     execChecked("DELETE FROM _meta WHERE key = ?", key)
                 }
             }
-        }
+            // CONTACT-LIST HEADINGS (same transaction): the group id leaves its heading in
+            // the same step as the delete. Mirrors DatabaseManager.deleteGroup.
+            purgeFromListHeadings(groupId)
+        } }
     }
 
     override fun insertGroupMember(member: GroupMemberRecord): Long {

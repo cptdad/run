@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import shared
 
 // ---------------------------------------------------------------------------
 // runestoneLitMarker — invisible test marker tracking whether the
@@ -24,6 +26,50 @@ func runestoneAsset(_ base: String, level: String) -> String {
     case "private": return base + "_ring"
     case "maximum": return base + "_forcefield"
     default: return base
+    }
+}
+
+/// The runestone pictures of a theme: the look's file from the app bundle's `Runestone` folder with
+/// each of the choice's picture layers drawn over it (same size, plain source-over). A look file
+/// that is missing or cannot be decoded falls back to the default look; a missing layer file is
+/// skipped. Android sibling: RunestonePictures in RunestoneArt.kt.
+enum RunestonePictures {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 6
+        return c
+    }()
+
+    static func image(_ tile: String, choice: RunestoneChoice) -> UIImage {
+        let key = "\(choice.pictureKey)/\(tile)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        guard let base = load(RunestoneThemes.shared.lookPath(look: choice.look, tile: tile))
+                ?? load(RunestoneThemes.shared.lookPath(look: RunestoneThemes.shared.DEFAULT_LOOK, tile: tile)) else {
+            return UIImage()
+        }
+        let layers = choice.pictureLayers.compactMap {
+            load(RunestoneThemes.shared.layerPath(layer: $0, look: choice.look, tile: tile))
+        }
+        let image: UIImage
+        if layers.isEmpty {
+            image = base
+        } else {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            image = UIGraphicsImageRenderer(size: base.size, format: format).image { _ in
+                let rect = CGRect(origin: .zero, size: base.size)
+                base.draw(in: rect)
+                for layer in layers { layer.draw(in: rect) }
+            }
+        }
+        cache.setObject(image, forKey: key)
+        return image
+    }
+
+    private static func load(_ path: String) -> UIImage? {
+        guard let root = Bundle.main.resourceURL else { return nil }
+        return UIImage(contentsOfFile: root.appendingPathComponent("Runestone/" + path).path)
     }
 }
 

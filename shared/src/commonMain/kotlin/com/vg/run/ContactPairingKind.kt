@@ -97,18 +97,31 @@ object PairAgain {
      * Pair again in that state; this re-check covers an invite that became unfinished while the
      * pairing ran. The old contact then stays in the list and can be deleted by hand once the
      * invite is finished. Blocking (vault + relay); call off the main thread.
+     *
+     * [newId] (the new contact, when the caller knows it): it takes the old contact's place
+     * under the same contact-list heading ([ListHeadings.replaceMember]) BEFORE the old one is
+     * deleted, because the delete takes the old id out of the headings. Best effort: when it
+     * does not land, the new contact is simply under no heading (never hidden), and the delete
+     * still runs. [ListHeadings.replaceMember] places it only when it is a contact in the vault
+     * at that moment (checked under the headings lock).
      */
     fun retire(
         vault: VaultDatabase,
         messageManager: MessageManager?,
         groupManager: GroupManager?,
         oldId: String,
+        newId: String? = null,
         onLocalDeleted: (() -> Unit)? = null,
     ): Boolean {
         if (oldId.isEmpty()) return false
         if (blockedByGroupInvite(vault, oldId)) {
             platformLogWarn(LOG_TAG, "pair again: a relay-group invite is unfinished — the old contact is kept")
             return false
+        }
+        if (newId != null && newId.isNotEmpty() && newId != oldId) {
+            if (ListHeadings.replaceMember(vault, oldId, newId) == null) {
+                platformLogWarn(LOG_TAG, "pair again: the heading place was not carried over")
+            }
         }
         if (!deleteContactAndPurgeRelay(vault, messageManager, oldId, onLocalDeleted)) return false
         groupManager?.forgetContactInRelayGroups(oldId)

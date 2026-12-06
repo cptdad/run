@@ -84,6 +84,18 @@
     <string name="contact_list_remove_memory_button">Удалить</string>
     <string name="contact_list_new_name_button">Новое имя</string>
     <string name="contact_list_introduce_to_button">Познакомить с…</string>
+    <string name="list_heading_move_to_button">Переместить в…</string>
+    <string name="list_heading_move_title">Переместить «%1$s» в</string>
+    <string name="list_heading_none">Без заголовка</string>
+    <string name="list_heading_new">Новый заголовок</string>
+    <string name="list_heading_new_name">Новое имя</string>
+    <string name="list_heading_move_up">Выше</string>
+    <string name="list_heading_move_down">Ниже</string>
+    <string name="list_heading_remove">Удалить заголовок</string>
+    <string name="list_heading_remove_note">Контакты под ним останутся в списке.</string>
+    <string name="list_heading_expand_a11y">Показать содержимое «%1$s»</string>
+    <string name="list_heading_collapse_a11y">Скрыть содержимое «%1$s»</string>
+    <string name="list_heading_unread_a11y">%1$s, непрочитанные сообщения</string>
     <string name="contact_list_reset_relay_in_progress">Сброс доступа к ретранслятору…</string>
     <string name="contact_list_reset_relay_button">Сбросить доступ к ретранслятору</string>
     <string name="contact_list_delete_contact_button">Удалить контакт</string>
@@ -99,6 +111,8 @@
     <string name="contact_list_pair_again_action">Выполнить сопряжение заново</string>
     <string name="contact_list_pair_again_confirm_title">Выполнить сопряжение заново с %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Вам нужно быть в одном месте, и каждый из вас выбирает «Выполнить сопряжение заново» на контакте другого. Отсканируйте коды друг друга, как при первом сопряжении.\n\nКонтакт сохранит имя и заметку на память и получит новые ключи. Группы, в которых вы вместе, остаются как есть; там человек какое-то время может отображаться без имени, и это может занять больше часа. Сообщения от этого контакта, которые вы ещё не открыли, будут потеряны. Это нельзя отменить.</string>
+    <string name="contact_list_pair_again_kept_title">Старый контакт всё ещё на месте</string>
+    <string name="contact_list_pair_again_kept_message">Новое сопряжение сохранено, но старый контакт не был удалён. Теперь у вас два контакта для одного и того же человека. Если приглашение в группу между вами не завершено, сначала дождитесь, пока приглашённый человек окажется в группе, либо отклоните приглашение или отзовите его. Затем, когда сообщения заработают с новым, удалите старый.</string>
     <string name="contact_list_pair_again_blocked_message">Приглашение в группу между вами и %1$s ещё не завершено. Ответьте на него или отзовите, а затем выберите «Выполнить сопряжение заново».</string>
     <string name="contact_list_memory_dialog_subtitle">Личное напоминание о том, кто этот контакт. Это видите только вы.</string>
     <string name="contact_list_memory_placeholder_android">например, познакомились на конференции в 2025 году</string>

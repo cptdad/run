@@ -1,0 +1,4 @@
+• Læg kontakter og grupper under overskrifter i listen, som kan foldes ud og ind. Overskrifternes navne kommer fra nordisk mytologi, skrives aldrig ind og bliver i din krypterede boks.
+• Nye kontakter kan også få navn efter aserne, de nordiske guder.
+• »Par jer igen« siger nu til, når den gamle kontakt stadig er på listen.
+• Beskeder sendes hurtigere igen efter en afbrudt forbindelse. Mindre rettelser i gruppechats.

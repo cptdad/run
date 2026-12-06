@@ -84,6 +84,18 @@
     <string name="contact_list_remove_memory_button">Ka saar</string>
     <string name="contact_list_new_name_button">Magac cusub</string>
     <string name="contact_list_introduce_to_button">Isu bar…</string>
+    <string name="list_heading_move_to_button">U wareeji…</string>
+    <string name="list_heading_move_title">U wareeji %1$s</string>
+    <string name="list_heading_none">Cinwaan la\'aan</string>
+    <string name="list_heading_new">Cinwaan cusub</string>
+    <string name="list_heading_new_name">Magac cusub</string>
+    <string name="list_heading_move_up">Kor u dhaaf</string>
+    <string name="list_heading_move_down">Hoos u dhaaf</string>
+    <string name="list_heading_remove">Ka saar cinwaanka</string>
+    <string name="list_heading_remove_note">Xiriirada ka hoosaysa waxay ku hadhayaan liiska.</string>
+    <string name="list_heading_expand_a11y">Tus waxa ka hoosaya %1$s</string>
+    <string name="list_heading_collapse_a11y">Qari waxa ka hoosaya %1$s</string>
+    <string name="list_heading_unread_a11y">%1$s, fariimo aan la akhrin</string>
     <string name="contact_list_reset_relay_in_progress">Dib u dejinta gelitaanka relay-ga…</string>
     <string name="contact_list_reset_relay_button">Dib u deji gelitaanka relay-ga</string>
     <string name="contact_list_delete_contact_button">Tirtir xiriiriyaha</string>
@@ -99,6 +111,8 @@
     <string name="contact_list_pair_again_action">Lammaanaanta mar kale samee</string>
     <string name="contact_list_pair_again_confirm_title">Lammaanaanta mar kale la %1$s samee?</string>
     <string name="contact_list_pair_again_confirm_message">Labadiinuba waa inaad meel isku mid ah joogtaan, labadiinuna waxaad xiriiriyaha midba midka kale ka dooranaysaan Lammaanaanta mar kale samee. Iskaaniya koodhadhka midba midka kale, sidii markii aad hore u lammaaneen.\n\nXiriiriyuhu wuxuu haystaa magaciisa iyo xusuusinta, wuxuuna helaa furayaal cusub. Kooxaha aad wadaagtaan sidoodii ayay ahaanayaan; halkaas qofku wuxuu muddo ku muuqan karaa magac la\'aan, waxayna qaadan kartaa in ka badan hal saac. Fariimaha xiriiriyahan ee aadan weli furin waa lumaan. Lama celin karo.</string>
+    <string name="contact_list_pair_again_kept_title">Xiriiriyihii hore weli waa jiraa</string>
+    <string name="contact_list_pair_again_kept_message">Lammaanaanta cusub waa la keydiyay, laakiin xiriiriyihii hore lama saarin. Hadda waxaad leedahay laba xiriiriye oo isla qofka ah. Haddii casuumaad kooxeed oo u dhexaysa adiga iyo qofkaas aysan dhammaanin, marka hore sug ilaa qofka la casuumay uu kooxda ku jiro, ama diid casuumaadda ama dib u qaad. Kadib, marka fariimuhu la shaqeeyaan kan cusub, tirtir kii hore.</string>
     <string name="contact_list_pair_again_blocked_message">Casuumaad kooxeed oo u dhexaysa adiga iyo %1$s weli ma dhammaystirna. Ka jawaab ama dib u qaad, kadibna dooro Lammaanaanta mar kale samee.</string>
     <string name="contact_list_memory_dialog_subtitle">Xusuusin gaar ah oo ku saabsan cidda uu xiriiriyahani yahay. Adiga kaliya ayaa arki kara tan.</string>
     <string name="contact_list_memory_placeholder_android">tusaale: Kula kulmay shirka 2025</string>

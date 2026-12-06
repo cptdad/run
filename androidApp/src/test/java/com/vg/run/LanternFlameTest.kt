@@ -6,22 +6,22 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The lantern flame's arithmetic, and that painter, Android and iOS agree on where the candle is. */
+/** The lantern light's arithmetic, and that painter, Android and iOS agree on where the candle is. */
 class LanternFlameTest {
     @Test
-    fun `the flame flutters within its limits and moves a little per frame`() {
+    fun `the light flickers within its limits and moves a little per frame`() {
         val frame = 1.0 / 30
         var t = 0.0
         var leans = 0f
         while (t < 120.0) {
             val lean = LanternFlame.lean(t)
-            val stretch = LanternFlame.stretch(t)
+            val flicker = LanternFlame.flicker(t)
             val glow = LanternFlame.glow(t)
             assertTrue("lean $lean at $t s", lean in -1f..1f)
-            assertTrue("stretch $stretch at $t s", stretch in 0.8f..1.2f)
+            assertTrue("flicker $flicker at $t s", flicker in 0f..1f)
             assertTrue("glow $glow at $t s", glow in 0.68f..1f)
             assertTrue("lean jumps at $t s", abs(LanternFlame.lean(t + frame) - lean) < 0.25f)
-            assertTrue("stretch jumps at $t s", abs(LanternFlame.stretch(t + frame) - stretch) < 0.08f)
+            assertTrue("flicker jumps at $t s", abs(LanternFlame.flicker(t + frame) - flicker) < 0.16f)
             assertTrue("glow jumps at $t s", abs(LanternFlame.glow(t + frame) - glow) < 0.05f)
             leans = maxOf(leans, abs(lean))
             t += frame
@@ -68,8 +68,10 @@ class LanternFlameTest {
                 .groupValues[1].toFloat()
         assertEquals(LanternFlame.X, swiftNumber("x"), 0f)
         assertEquals(LanternFlame.Y, swiftNumber("y"), 0f)
-        assertEquals(LanternFlame.HEIGHT, swiftNumber("height"), 0f)
-        assertEquals(LanternFlame.WIDTH, swiftNumber("width"), 0f)
+        assertEquals(LanternFlame.RISE, swiftNumber("rise"), 0f)
+        assertEquals(LanternFlame.WANDER, swiftNumber("wander"), 0f)
+        assertEquals(LanternFlame.STRENGTH, swiftNumber("strength"), 0f)
+        assertEquals(LanternFlame.STRENGTH_MID, swiftNumber("strengthMid"), 0f)
         assertEquals(LanternFlame.LIGHT, swiftNumber("light"), 0f)
     }
 }

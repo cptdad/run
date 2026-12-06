@@ -2293,7 +2293,20 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   invite (taking someone who answered it back out) or strand the join, so the "Pair again" menu row shows "A group
   invitation between you and … is not finished yet" (`pair_again_blocked_alert` / `pair_again_blocked_ok`) instead of
   the confirmation, and `PairAgain.retire` re-checks it after the save and keeps the old contact if it turned true
-  meanwhile (the user deletes it by hand once the invite is finished). The texts ask BOTH people to choose Pair again.
+  meanwhile (the user deletes it by hand once the invite is finished). The guard scans the keys through
+  `VaultDatabase.metaKeysOrNull` (null = the scan could not be made = unfinished): `metaKeys` throws on a closed
+  database on Android but answers an EMPTY list on iOS (the bridge returns no rows for a closed handle or a failed
+  statement), so `IosVaultDatabase` overrides it with a `count(*)` probe that always yields one row from a working
+  database, and checks the listed keys against that count (the bridge also returns the rows it had when a step failed
+  part-way; fewer keys than counted = null). **Old contact kept → said once:** whenever a saved Pair again leaves the old contact in the list (retire
+  returned false: invite unfinished or delete failed; the announce failed all its attempts (`announceInbox(onFailed)`);
+  no name and note were carried), `RunViewModel.pairAgainOldKept` / `AppState.pairAgainOldKept` (the old contact's
+  id, RAM only, never logged, cleared at lock; a result that arrives after a lock or wipe is dropped by the session
+  token) opens a one-button dialog on the contact list (`pair_again_kept_dialog` / `pair_again_kept_ok`, "The old
+  contact is still there"), ahead of the relay notice, only while that old contact is still listed and no other
+  prompt (group invitation, introduction offer, push prompt, update nudge) is up. Its text tells the user to finish
+  any group invitation between the two BEFORE deleting the old contact by hand: the manual delete has no invite
+  guard. The texts ask BOTH people to choose Pair again.
   In old-style groups the re-paired person stays unresolved (join tags were bound to the old secret and nothing re-sends
   a join) until the admin removes and re-adds them; if they were the admin, a re-invite to the same group id meets the
   `group_admin:` tombstone (rewritten to "gone" by the delete) and shows the different-admin warning. Pinned by
@@ -3097,7 +3110,8 @@ holds these rules (`UpdateCheck.kt`, `UpdateNudge.kt`, the `MessageManager` tran
   `android-version`, iOS ONLY `ios-version` (both the SOCKS bridge path and the NSURLSession
   simulator path), and both surface it under the single normalised key `app-version` in
   `HttpResult.headers`, capped at 14 chars; the full relay header set never transits the Swift
-  bridge (`HttpBridgeResult.appVersionHeader` is one nullable string).
+  bridge (`HttpBridgeResult.appVersionHeader` is one nullable string). Since 2026-12-06 one more header, `theme` (capped at 4096 chars, see the runestone theme section), is
+  allowlisted the same way (`relayResponseHeaderMap`, `HttpBridgeResult.themeHeader`).
 - **Read once per `MessageManager` instance**, from the first `code > 0` response on ANY endpoint
   (the health probe, the unread prime `/peek` and the warm-gate race on the same transport —
   nothing orders them), via the private `RelayHttp` observer wrapper; later responses cannot
@@ -3299,6 +3313,93 @@ by the real tool) and the relay's `NoticeTest`.
 - **e2e.** Nothing is published on the dev relay or the mock relay in normal runs (the mock answers 204 unless
   `MOCK_RELAY_NOTICE` is set). A notice left on the dev relay would open the window on every freshly installed
   test phone and stall any suite that does not expect it: publish for a check, then withdraw.
+
+### The runestone theme: the relay says which bundled pictures to show (2026-12-06)
+
+`RunestoneThemes.kt` (commonMain: `RunestoneThemes`, `RunestoneChoice`, `RelayTheme`), the stores and picture loaders
+on each platform (`RunestoneThemeStore`, `RunestonePictures`), the relay's `Themes` shelf in `Notice.kt`, the signing
+tool `scripts/notice/publish-theme.mjs`. Tests: `RunestoneThemesTest` (samples signed by the tool),
+`RunestoneThemeAssetsTest`, relay `NoticeTest`. Asset pipeline: `assets/runestone/README.md`.
+
+- **Nothing is downloaded.** Every look and layer ships in the app. The relay's document only NAMES a look and layers;
+  the worst a hostile relay can do is pick among pictures the owner shipped.
+- **Wire.** A response header named `theme` on the relay's answer to `GET /` (the reachability probe, also the
+  pre-unlock warm-up request and the first request of every session), the way the advertised app version travels. Its
+  value is `-` (none published) or the notice's envelope `{"v":1,"doc":…,"sig":…}` (compact), at most 4096 chars (an
+  oversized value is dropped by the transport, `MAX_RELAY_THEME_HEADER_CHARS`, mirrored in `SwiftTorHttp.swift`); the
+  signed bytes are flat JSON, string values only:
+  `{"theme":"1","ends":"<unix s>","look":"deep-winter","layers":"snowfall,lantern"}`. An answer WITHOUT the header (older
+  relay, a proxy's error page, a transport failure) says nothing. The app makes no request of its own for this, so
+  nothing about the phone is sent; every app gets the same bytes. `RelayTheme.note` latches the latest value in RAM
+  (from `MessageManager.observeRelayResponse` and `RelayWarmup.warmAttempt`; no vault needed), `RelayTheme.answer()`
+  reads it.
+- **Signed with the notice keys** (`RelayNotice.trustedKeys`: production key in release, dev key in debug). A theme
+  and a notice cannot stand in for each other: each reader refuses a field it does not know.
+- **What an answer does** (`RelayTheme.Answer`): a verified theme the app can show is KEPT (one line
+  `<ends>|<look>|<layers>`) and shown from now on; `-`, and a verified theme this app cannot show (unknown
+  look, later format, unknown field, past its end), FORGET the kept one; no header, anything unverified or a transport
+  failure changes nothing. A layer the app does not know is left out, the rest is shown. It is applied once per
+  session after the first completed round trip and also right after a pre-unlock warm-up answered, so the kept theme
+  can arrive before unlock (the passphrase screen).
+- **What is shown** (`RunestoneThemes.current`): the kept theme while its signed end date has not passed and the app
+  has the look; otherwise the built-in theme (the bundled `THEME` file, from `assets/runestone/THEME`). The end date
+  therefore ends a seasonal look on every phone, also one that never reaches the relay again.
+- **A layer of one day** (`RunestoneThemes.LAYER_DAY`: `lucia` = 13 December). Shown only on that day by the phone's
+  OWN calendar and time zone (`localMonthDay()`), however long the theme that names it holds: the relay names it once
+  and the day brings it; nothing is asked of the relay on the day. A debug build shows it every day. The choice is
+  worked out again at every activity start on Android and every time the app comes to the front on iOS.
+- **Where the kept line lives: PLAIN app storage, outside the vault** (Android `SharedPreferences("runestone_theme")`,
+  iOS `UserDefaults`), on purpose: the passphrase screen shows the runestone before anything is unlocked. The line is
+  the same on every phone and says nothing about the user or the vault. What it does tell someone holding the phone:
+  that the app reached the relay at some time after that theme was published, which the files' own dates already
+  tell. A wipe removes it. It is never logged; the shared code logs fixed phrases only.
+- **Fetch**: once per session at the notice's trigger (first completed relay round trip), independent of the notice
+  and of the vault.
+- **The app icon is not part of this**: it ships with the build (the built-in theme's look).
+
+### Headings in the contact list: one vault singleton, never on the wire (2026-12-06)
+
+The user can put contacts and chat groups under headings that fold out and in (plan:
+`docs/plan-contact-list-headings-2026-12-06.md`; code: `ListHeadings.kt` in commonMain).
+
+- **A heading's name is never typed.** It is drawn from `ContactAliasGenerator.PLACES` (places of Norse
+  mythology, plain ASCII, no name twice on one phone), so a heading says nothing about who is under it.
+- **One meta singleton, `list_headings_v1`**: a small versioned JSON document (headings in order, each a random id,
+  the name, a folded flag, member ids). In the vault only: nothing in plain app storage, erased by a wipe, carried
+  by a device move (`MoveMetaPolicy.allowedPrefixes`). Every size is bounded.
+- **Never on the wire and never visible to the relay.** The unread prime / batch peek does not read it
+  (`ListHeadingsRelayIsolationSourceTest` fails if `MessageManager.kt` or `GroupManager.kt` names `ListHeadings`);
+  what is folded in changes no request.
+- **Reading never hides a contact.** Unreadable, unknown version, over a bound: "no headings". The layout shows
+  every id the list has exactly once; an id the document names but the list lacks is simply not shown.
+- **Writes** are one read-modify-write under one process-wide lock; a failed read is never taken for "no document"
+  (on iOS an absent value is confirmed by the key scan before a first write). A damaged v1 document is replaced by
+  the next write. A document of ANOTHER version (it opens with `{"v":<integer other than 1>` — a move from a newer
+  app, a downgrade) is never written over: every edit answers null and writes nothing; it reads as "no headings".
+- **A heading with no members does not exist** (owner decision 2026-12-06). `ListHeadingsState` drops every empty
+  heading in its constructor, so the move that takes out a heading's last member (to "no heading" or to another
+  heading), `dropMember` and the delete purge all remove that heading in the same write; when none is left the
+  stored value is the empty document `{"v":1,"h":[]}`. A heading is only made WITH a member (`newHeading` with a
+  null member answers null). `decode` drops a heading left empty after its members are cleaned, so an older
+  document is normalised by the next write. `layout` also leaves out a heading none of whose members is listed
+  (it has no rows); such a heading still counts in `headings` / `takenNames` / `canMakeHeading` until its last
+  member is deleted.
+- **An edit only places ids that exist now.** An operation that puts an id UNDER a heading (`newHeading` with a
+  member, `moveMember` to a heading, `replaceMember`'s new id) is refused (null, nothing written) unless, inside the
+  write under the lock, the id is a contact (`getContact`, secret wiped at once) or a chat group (`getGroup`) in
+  that vault. A failed or null lookup is "no". Both lists build their rows from `getAllContacts` / `getAllGroups`
+  (relay groups keep ordinary group rows), so every listed row passes. This closes the window where a "Move to…"
+  card left open across a delete (a remote group removal, a delete from another flow) would write the deleted id
+  back. Taking an id out needs no lookup.
+- **Delete and leave**: `deleteContact` / `deleteGroup` on both platforms take the document lock, then remove the
+  id inside the delete's own transaction. A document this build cannot read (damaged, or another version) that
+  names the deleted id is deleted WHOLE (privacy first). Known residue (accepted, LOW): if the document cannot be
+  READ during a delete, the delete goes on and the id stays in the document until its next rewrite; no list shows
+  it. There is no automatic clean-up against the live list on purpose: a failed list read answers "empty" on iOS
+  and a clean-up would then erase the user's arrangement.
+- **Pair again**: `PairAgain.retire(…, oldId, newId)` puts the new contact in the old one's place before the delete
+  (through `replaceMember`, so the new contact must be in the vault at that moment, checked under the lock).
+- **Logs**: fixed phrases; never a heading name, a member id or a count.
 
 ### iOS bounded Tor keep-alive after backgrounding (2026-10-23)
 

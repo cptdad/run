@@ -340,6 +340,20 @@ interface VaultDatabase {
     //                             (UpdateNudge). Holds relay-advertised state,
     //                             bounded by the AppVersion grammar.
     //
+    // One singleton that DOES name contacts and groups, inside its VALUE:
+    //
+    //   `list_headings_v1`        the contact-list headings (ListHeadings): an
+    //                             ordered, bounded JSON list of headings, each with
+    //                             a random id, a drawn place name, a folded flag and
+    //                             the contact / group ids under it. No classifier
+    //                             matches the KEY (a delete must not erase the whole
+    //                             arrangement); instead BOTH actuals' deleteContact
+    //                             and deleteGroup take the deleted id out of the
+    //                             VALUE in the same transaction
+    //                             (ListHeadings.purgeActionIn, under
+    //                             ListHeadings.withDocumentLock taken before the
+    //                             transaction). Carried by MoveMetaPolicy.
+    //
     // (Schema note: `seeded` is also a `_meta` row both actuals upsert on every
     // open — a historical seeding marker, not app state.)
     //
@@ -374,6 +388,15 @@ interface VaultDatabase {
      * Best-effort and non-throwing in spirit — treat a failure as "no keys".
      */
     fun metaKeys(): List<String>
+
+    /**
+     * [metaKeys], or null when the scan itself could not be made (closed database, failed
+     * statement). For the few callers that must tell "no keys" from "could not look" — the
+     * "Pair again" invite guard keeps the old contact on null. The default covers a store whose
+     * [metaKeys] throws on failure (Android); a store that answers an empty list instead (iOS)
+     * overrides it.
+     */
+    fun metaKeysOrNull(): List<String>? = try { metaKeys() } catch (_: Exception) { null }
 
     /**
      * Runs [block] inside ONE DB transaction: every vault write it performs commits
