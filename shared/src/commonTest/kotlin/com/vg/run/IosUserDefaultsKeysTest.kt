@@ -265,4 +265,13 @@ class IosUserDefaultsKeysTest {
         assertTrue(IosUserDefaultsKeys.RUNESTONE_THEME in IosUserDefaultsKeys.all)
         assertEquals("runestone_theme_relay", IosUserDefaultsKeys.RUNESTONE_THEME)
     }
+
+    @Test
+    fun wipeListIncludesThePlainModeSwitch() {
+        // Plain mode is kept in plain storage (the passphrase screen is drawn before the
+        // unlock); a wiped install is off again. The Swift side of the name is held by
+        // PlainModeWiringParitySourceTest.
+        assertTrue(IosUserDefaultsKeys.PLAIN_MODE in IosUserDefaultsKeys.all)
+        assertEquals("plain_mode_on", IosUserDefaultsKeys.PLAIN_MODE)
+    }
 }

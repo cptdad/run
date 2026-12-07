@@ -5,6 +5,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
     <string name="settings_language">Luqadda</string>
     <string name="language_option_system">Sida nidaamku dejiyay</string>
+    <string name="settings_plain_mode">Habka fudud</string>
+    <string name="settings_plain_mode_description">Far fudud iyo sawir dhagaxa runaha oo la\'aan. Qoraalka xidhiidhka oo keliya ayaa la muujiyaa.</string>
     <string name="notif_settings_carousel_back">‹ Gadaal</string>
     <string name="notif_settings_carousel_next">Xiga ›</string>
     <string name="notif_settings_technical_details">Faahfaahinta farsamada</string>

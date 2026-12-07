@@ -1,0 +1,3 @@
+• Nuevo en Ajustes: Modo sencillo. Una fuente simple, sin imagen de piedra rúnica y solo el texto de conexión mientras se conecta. El ajuste se queda en este teléfono y un borrado lo desactiva.
+• Un chat o grupo que ya has leído ya no recupera su punto de no leído.
+• Al volver a la lista se comprueban de nuevo los mensajes sin leer.

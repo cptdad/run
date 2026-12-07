@@ -5016,6 +5016,10 @@ final class AppState: ObservableObject {
         // Captured on Main, used off-main in onComplete below (the control loop
         // calls groupUnreadCounts() off-main the same way).
         let gm = controller.groupManager
+        // Before any of the prime's peeks: a count above 0 for a contact read after
+        // this is out of date (ReadStamps; Android sibling:
+        // RunViewModel.startUnreadPrime).
+        let primeReadStamp = ReadStamps.shared.current()
         controller.primeUnreadCounts(blockedContactIds: blocked, onContactUnread: { id, n in
             // Callback arrives on a BACKGROUND thread (Kotlin coroutine) —
             // hop to Main before touching @Published state, same idiom as
@@ -5026,7 +5030,12 @@ final class AppState: ObservableObject {
                 // arrives as KotlinInt (NSNumber) — unbox, don't Int(n).
                 let count = Int(truncating: n)
                 var dots = self.unreadCounts
-                if count > 0 {
+                // Checked on main, where markContactRead clears.
+                if !ReadStamps.shared.answerStillCurrent(
+                    contactId: id, count: Int32(clamping: count), peekStamp: primeReadStamp
+                ) {
+                    // Answered before this contact was read: keep what is shown.
+                } else if count > 0 {
                     dots[id] = count
                 } else {
                     dots.removeValue(forKey: id)
@@ -5055,6 +5064,7 @@ final class AppState: ObservableObject {
             // contact dot is (correctly) withheld. Same boxed-Int unwrap as the
             // control loop's intMap; hop to Main before touching @Published.
             guard let gm else { return }
+            let primedStamp = ReadStamps.shared.current()
             var groupUnread: [String: Int] = [:]
             for (k, v) in gm.groupUnreadCounts() {
                 groupUnread[k] = (v as? Int) ?? ((v as? NSNumber)?.intValue ?? 0)
@@ -5063,7 +5073,8 @@ final class AppState: ObservableObject {
                 guard let self, self.isUnlocked else { return }
                 // Once per session the line is written also when no dot changed: a session
                 // with no other dot line then still says what the list showed.
-                self.setGroupDots(groupUnread, why: UnreadDotLog.shared.PRIME_DONE, evenIfSame: true)
+                self.setGroupDots(self.currentGroupDots(groupUnread, since: primedStamp),
+                                  why: UnreadDotLog.shared.PRIME_DONE, evenIfSame: true)
                 self.setContactDots(self.unreadCounts, why: UnreadDotLog.shared.PRIME_DONE, evenIfSame: true)
             }
         })
@@ -5157,6 +5168,7 @@ final class AppState: ObservableObject {
                     gm.onRelayGroupUnreadPeeked = { [weak gm] in
                         // Called inside this task, on its thread: its cancellation is visible here.
                         guard let gm, !Task.isCancelled else { return }
+                        let peekedStamp = ReadStamps.shared.current()
                         let peeked = intMap(gm.groupUnreadCounts())
                         hopToMain {
                             // On the main queue there is no task, so Task.isCancelled says
@@ -5165,10 +5177,14 @@ final class AppState: ObservableObject {
                             // task left, and must not put the dots back.
                             guard self.controlPollTask?.isCancelled == false,
                                   self.isPollSessionCurrent(pollSession) else { return }
-                            self.setGroupDots(peeked, why: UnreadDotLog.shared.PEEK)
+                            self.setGroupDots(self.currentGroupDots(peeked, since: peekedStamp), why: UnreadDotLog.shared.PEEK)
                         }
                     }
                     let contactSweep = gm.contactUnreadSweep(blockedContactIds: BlockStore.blocked())
+                    // Stamped before the group map is computed; published through
+                    // currentGroupDots on main (ReadStamps; Android sibling:
+                    // RunViewModel.startControlPoll).
+                    let sweptStamp = ReadStamps.shared.current()
                     let groupUnread = intMap(gm.groupUnreadCounts())
                     await MainActor.run {
                         // Publish only on CHANGE. An unconditional
@@ -5180,12 +5196,13 @@ final class AppState: ObservableObject {
                         // conversation was opened during the sweep stays cleared
                         // (ContactUnreadSweep.applyTo, shared with Android's
                         // RunViewModel.startControlPoll). A peek that ANSWERED N > 0
-                        // before the conversation was opened still republishes that dot
-                        // until the next sweep (about one cycle).
+                        // before the conversation was read is dropped there too
+                        // (ReadStamps, checked here on main, where
+                        // markContactRead clears).
                         let shown = self.unreadCounts.mapValues { KotlinInt(int: Int32(clamping: $0)) }
                         let contactUnread = intMap(contactSweep.applyTo(current: shown))
                         self.setContactDots(contactUnread, why: UnreadDotLog.shared.SWEEP)
-                        self.setGroupDots(groupUnread, why: UnreadDotLog.shared.SWEEP)
+                        self.setGroupDots(self.currentGroupDots(groupUnread, since: sweptStamp), why: UnreadDotLog.shared.SWEEP)
                     }
                 }
                 // Event-driven cadence (MessageManager.controlPollDelayMs): a fast
@@ -5597,6 +5614,8 @@ final class AppState: ObservableObject {
         // The kept relay runestone theme (plain UserDefaults, not vault material, not in
         // IosUserDefaultsKeys.all): a wiped install starts on the built-in theme.
         RunestoneThemeStore.shared.forget()
+        // Plain mode (plain UserDefaults, also on IosUserDefaultsKeys.all): a wiped install is off again.
+        PlainModeStore.shared.forget()
         // Phase-3 (docs/RELAY_SPEC.md (push)): reset the Tier-2 opt-in on every wipe path
         // too — a wiped device must come back up at the Tier-0 default, same as
         // fresh install. (The actual server-side token cleanup, when reachable,

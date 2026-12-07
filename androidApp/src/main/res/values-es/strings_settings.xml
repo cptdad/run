@@ -5,6 +5,8 @@
          the platform in their own language, so they are not translated here). -->
     <string name="settings_language">Idioma</string>
     <string name="language_option_system">Predeterminado del sistema</string>
+    <string name="settings_plain_mode">Modo sencillo</string>
+    <string name="settings_plain_mode_description">Una fuente simple y sin imagen de piedra rúnica. Solo se muestra el texto de conexión.</string>
 
     <!-- Notification settings modal chrome -->
     <string name="notif_settings_carousel_back">‹ Atrás</string>

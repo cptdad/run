@@ -17,8 +17,13 @@ package com.vg.run
  * Why a stale dot cannot stick:
  *  - only a value STILL in [current] is carried, so a carried contact whose
  *    conversation the user opened (both platforms' `markContactRead` drop the key)
- *    is never brought back. (A peek that ANSWERED N > 0 before the open still
- *    republishes that dot until the next sweep, as before this rule.)
+ *    is never brought back;
+ *  - an ANSWERED count above 0 whose peek started before that contact was read
+ *    ([ReadStamps]: opened, or its conversation polled) is dropped and the
+ *    contact keeps what is shown now — so a peek that answered before the open can
+ *    no longer bring the dot back after it (2026-12-06). [peekStamps] is read per
+ *    contact just before its own peek, so a message that arrives after the read is
+ *    counted by a later peek and still lights the dot; a genuine 0 always clears;
  *  - a deleted or blocked contact is not swept, so it is never in [carry];
  *  - [carry] holds a contact for at most [GroupManager.MAX_UNKNOWN_UNREAD_CARRY]
  *    consecutive unknown sweeps (an inbox that never answers again stops holding a
@@ -28,15 +33,30 @@ package com.vg.run
 class ContactUnreadSweep internal constructor(
     val counts: Map<String, Int>,
     val carry: Set<String>,
+    /** Per contact, [ReadStamps.current] just before its text peek. */
+    private val peekStamps: Map<String, Long> = emptyMap(),
+    /** [ReadStamps.current] before the sweep's first peek: the stamp of a
+     *  count with no peek of its own. */
+    private val sweepStamp: Long = Long.MAX_VALUE,
 ) {
     /**
      * The contact-dot map to show after this sweep, given the one shown before it.
-     * A carried contact keeps the LARGER of its shown value and its fresh count (the
-     * fresh count of an unknown peek is at most its unseen-screenshot-notice term).
+     * Run where the platform writes its dots (Android inside the dot lock, iOS on the
+     * main thread), the same place `markContactRead` clears one, so a read is either
+     * already stamped here or clears the dot after this write.
+     * A count above 0 from a peek older than the contact's latest read is dropped
+     * (the shown value stays). A carried contact keeps the LARGER of its shown value
+     * and its fresh count (the fresh count of an unknown peek is at most its
+     * unseen-screenshot-notice term).
      */
     fun applyTo(current: Map<String, Int>): Map<String, Int> {
-        if (carry.isEmpty()) return counts
         val out = counts.toMutableMap()
+        for ((contactId, n) in counts) {
+            if (ReadStamps.answerStillCurrent(contactId, n, peekStamps[contactId] ?: sweepStamp)) continue
+            val shown = current[contactId]
+            if (shown != null) out[contactId] = shown else out.remove(contactId)
+        }
+        if (carry.isEmpty()) return out
         for (contactId in carry) {
             val shown = current[contactId] ?: continue
             if (shown > (out[contactId] ?: 0)) out[contactId] = shown

@@ -5,6 +5,8 @@
          the OS in their own language and are not translated here. -->
     <string name="settings_language">Sprache</string>
     <string name="language_option_system">Systemstandard</string>
+    <string name="settings_plain_mode">Schlichter Modus</string>
+    <string name="settings_plain_mode_description">Eine einfache Schrift und kein Runenstein-Bild. Es wird nur der Verbindungstext angezeigt.</string>
 
     <!-- Notification settings modal chrome -->
     <string name="notif_settings_carousel_back">‹ Zurück</string>

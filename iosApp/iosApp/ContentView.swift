@@ -17,6 +17,7 @@ import shared
 
 struct ContentView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var plainMode = PlainModeStore.shared   // plain mode: the whole tree re-draws on a flip
     @Environment(\.scenePhase) private var scenePhase
     // Guideline 1.2: the Terms of Use (with the zero-tolerance clause) must be
     // accepted before the user registers (PIN setup) OR logs in (PIN entry), so
@@ -419,6 +420,13 @@ struct ContentView: View {
                     GroupConversationView(groupId: route.groupId, onOpenGroup: { gid in
                         openGroupReplacingTop(gid)
                     })
+                }
+                // Back to the list from a conversation (back button, swipe-back,
+                // dismiss): the next unread sweep runs now (UnreadSweepWake; Android
+                // sibling: the conversation onBack in MainActivity). A lock empties the
+                // path AFTER the session ended, so this does nothing then.
+                .onChange(of: navPath.count) { count in
+                    if count == 0 { UnreadSweepWake.shared.backToList() }
                 }
                 .sheet(isPresented: $showAddContact) {
                     AddContactView(onDismiss: { showAddContact = false })

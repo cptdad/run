@@ -1115,6 +1115,21 @@ Tor (~0.9 s each) with a 100–400 ms jitter sleep between contacts.
   an empty inbox and its payloads tolerate latency — every control append carries `CONTROL_APPEND_TTL_SECONDS` (7 d)
   and membership control is redriven on this same sweep. **The FAST window is untouched**, so a join→roster→resolve
   chain still settles in seconds.
+- **Back to the contact list wakes the idle wait (2026-12-06).** Leaving a conversation (1:1 or group: Android's
+  conversation `onBack` in `MainActivity`, which the header arrow and system back both reach; iOS's `navPath` going
+  empty in `ContentView`, i.e. back button, swipe-back or `dismiss()`) calls `UnreadSweepWake.backToList()`;
+  `controlPollIdleWaitShouldEnd` then ends the IDLE wait within one 1 s slice and the ordinary cycle runs — no second
+  sweep path, no new wire call: the same per-inbox peeks over every non-blocked contact in CSPRNG order with the usual
+  jitter, published through `ContactUnreadSweep.applyTo` (carry rule and read-stamp guard unchanged), so the relay
+  learns nothing about which conversation was left. Coalesced to ONE pending Boolean (cleared when
+  `contactUnreadSweep` starts; a request made while a sweep runs is served by the next one, because the running one
+  may have peeked before the read); floored at `MIN_GAP_AFTER_SWEEP_MS` = 10 s after the previous sweep ENDED, so
+  repeated in-and-out cannot run sweeps back to back; only an IDLE wait is cut. Armed by the session's first sweep and
+  disarmed by `endProcessReceiveSession` (lock, wipe), so it does nothing during or after teardown; with no transport
+  Android has no `MessageManager` to ask and iOS's wait does not consult one; a move freeze cancels the loop and gates
+  every peek. The batch `POST /peek` was not used: it exists for the one-shot connect prime, and the steady sweep's
+  per-inbox shape is what the relay already sees every 60–90 s. Debug line: `sweep: early (back to list)`, nothing
+  else. Tests: `UnreadSweepWakeTest`, `UnreadSweepWakeSourceTest`.
 - **Only the PEEK fans out** (`CONTROL_PEEK_CONCURRENCY` = 3, `CONTROL_PEEK_JITTER_MS` = 400). The DRAIN stays strictly
   sequential: `pollControlMessages` reads rows, persists anti-replay counters, applies inbox announces and steps the
   ratchet, and `DatabaseManager`/`IosVaultDatabase` thread-safety under genuinely concurrent access is unproven on both
@@ -1339,11 +1354,28 @@ vault/relay code.
   not spend that bound; a move-frozen device keeps nothing. Before this, one failed peek blanked that contact's dot
   for a cycle, and on Android a Tor outage blanked every contact dot until reconnect. Why a carried dot cannot stick:
   only a value still in the shown map is carried, so `markContactRead` (both platforms, on opening the conversation)
-  wins for a carried contact (a peek that ANSWERED N > 0 before the conversation was opened still republishes that
-  dot until the next sweep — about one cycle, unchanged by this rule); a deleted or blocked contact is not swept and so not carried; and an inbox that never answers again lets go
+  wins for a carried contact; a deleted or blocked contact is not swept and so not carried; and an inbox that never answers again lets go
   after the bound. `UnreadPeek` carries `textAnswered` (every answered depth) and `swept` for this; the group dot
   already kept its last depth on an unknown peek. The connect-time prime stays merge-only. Tests:
   `UnreadSweepCarryTest`; the source guard also scans `contactUnreadSweep` and `ContactUnreadSweep.applyTo`.
+  **A peek older than the read cannot bring the dot back (2026-12-06).** The sweep publishes only after its last
+  check, so a peek that answered N > 0 BEFORE the user opened and read that conversation used to be written AFTER
+  `markContactRead` cleared the dot, and stayed until the next sweep (60–90 s; seen on a phone). `ReadStamps`
+  (commonMain, process-wide, RAM only, never persisted or logged, map emptied by `endProcessReceiveSession`; the
+  counter never goes back) stamps a contact on `markContactRead` (both platforms, before the clear) and at the start
+  and end of `GroupManager.pollDirectPending` / `pollDirectIntoBuffer` (a read without the list tap, and a peek in
+  flight during the drain). The sweep reads the counter just before EACH contact's text peek (`UnreadPeek.peekStamps`);
+  `applyTo` — which runs where the platform writes its dots (Android inside the dot lock, iOS on main), the same place
+  `markContactRead` clears — drops an answered count above 0 whose peek predates that contact's latest read, and the
+  contact keeps what is shown. A genuine 0 still clears; a message arriving after the read is counted by a later peek
+  (newer stamp) and still lights the dot; the carry rule is unchanged. The connect-time prime reads the counter once
+  before its pass and both platforms' per-contact writes pass `ReadStamps.answerStillCurrent`. Per-peek (not
+  per-sweep) stamps were chosen so a message arriving between the sweep's start and the read is not hidden for a
+  cycle. Group dots are not covered (their read path is `markGroupRead` + `pollGroup`; not changed here). Residual:
+  a peek that started after a conversation poll's end stamp but before the screen commits its drain sees the texts
+  still leased-hidden (0) — no dot — so nothing stale; a drain that fails still stamps, which can hold back one
+  sweep's dot for that contact while its conversation is open. Tests: `UnreadSweepCarryTest` (read-stamp cases, prime guard),
+  `UnreadReadStampWiringSourceTest`.
   `groupUnreadCounts` is `max(groupUnread[g], ownUntaken(g)) + unseenScreenshotNotices(g) + presenceBump(g)`
   — `max` not `+` because a buffered text and its own notice describe the SAME message. `ownUntaken(g)` counts only
   the OWN items left in group g's screen buffer (an orphaned poll); PRIVATE / GROUP_ECHO items never count.
@@ -1949,6 +1981,20 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   shown when the group is opened); a quiet blob that leaves the inbox while a loud one arrives inside one look can
   hide that arrival until the next sweep; the relay could already lie about the dot by withholding or forging
   blobs. Tests: `GroupV2LoudPeekTest`, `PeekLoudParserTest`.
+  **A peek older than the read cannot bring a group dot back (2026-12-06; the group sibling of the contact-dot
+  read-stamp guard above).** `ReadStamps` (renamed from `ContactReadStamps`: one counter, a separate group map) is
+  stamped by both platforms' `markGroupRead` BEFORE they clear the dot and by `GroupManager.markGroupRead`, which every
+  group poll calls after its drain. `refreshRelayGroupUnread` reads the counter before the round's peek;
+  `setRelayGroupUnread` and the look's `correctRelayGroupUnread` (under `v2UnreadLock`, where `markGroupRead` removes
+  the entry) do not write a sum above 0 for a group read after that stamp — the read's clear stands, a 0 still
+  writes, and the next round (peeked after the read) lights a message that arrived later. The arithmetic (loud count,
+  look floor, unsettled-look floor) is untouched: only an out-of-date answer is dropped. Both platforms' whole-map
+  group publishes (sweep, in-round peek, prime done, shown elsewhere) read the counter before computing
+  `groupUnreadCounts()` and write through `ReadStamps.keepCurrentGroupDots` (Android inside the dot lock, iOS on main
+  via `currentGroupDots`): a group read in between keeps what is shown (no dot). That map also holds LOCAL terms
+  (buffered own items, unseen screenshot notices, the v1 tally and presence bump); they are not swallowed, only
+  deferred: anything still unread is in the next map, computed after the read. Tests: `GroupV2UnreadDotSessionTest`
+  (read-stamp cases), `GroupReadStampWiringSourceTest`.
   Production report 2026-12-01: a lock clears every dot, so "keeps its last dot" meant no dot, and a prime cut inside
   the absorb published nothing and left a lease that hid the message from the next session's peek for the relay's
   lease time — a definite 0, and nothing on the phone remembered the lease (the manager and its lease ledger are per

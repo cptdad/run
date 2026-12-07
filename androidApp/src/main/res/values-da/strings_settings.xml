@@ -8,6 +8,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
     <string name="settings_language">Sprog</string>
     <string name="language_option_system">Systemets standard</string>
+    <string name="settings_plain_mode">Afskallet tilstand</string>
+    <string name="settings_plain_mode_description">En enkel skrifttype og intet runestensbillede. Kun forbindelsesteksten vises.</string>
 
     <!-- Notification settings modal chrome (NotificationSettingsModal.kt) -->
     <string name="notif_settings_carousel_back">‹ Tilbage</string>

@@ -4,6 +4,8 @@
     <!-- Språkvelger -->
     <string name="settings_language">Språk</string>
     <string name="language_option_system">Systemstandard</string>
+    <string name="settings_plain_mode">Avskalert modus</string>
+    <string name="settings_plain_mode_description">Enkel skrifttype og ingen runesteinbilde. Bare tilkoblingsteksten vises.</string>
 
     <!-- Karusell for varselinnstillinger -->
     <string name="notif_settings_carousel_back">‹ Tilbake</string>

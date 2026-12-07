@@ -1600,8 +1600,12 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     /** Clears [groupId]'s unread dot immediately when its conversation opens
      *  (pollGroup also clears it shared-side; this removes the poll-cycle lag). */
     fun markGroupRead(groupId: String) {
-        setGroupDots(UnreadDotLog.OPENED) { it - groupId }
+        // The shared count is cleared FIRST, then the stamp (ReadStamps, shared with iOS), then
+        // the dot: a group-dot map computed after the stamp has no unread for this group, and
+        // one computed before it can no longer put the dot back.
         groupManager?.markGroupRead(groupId)
+        ReadStamps.markGroupRead(groupId)
+        setGroupDots(UnreadDotLog.OPENED) { it - groupId }
     }
 
     /**
@@ -1615,8 +1619,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshGroupUnreadCounts() {
         val gm = groupManager ?: return
         viewModelScope.launch(Dispatchers.IO) {
+            val readStamp = ReadStamps.current()
             val counts = try { gm.groupUnreadCounts() } catch (_: Exception) { return@launch }
-            setGroupDots(UnreadDotLog.SHOWN_ELSEWHERE) { counts }
+            setGroupDots(UnreadDotLog.SHOWN_ELSEWHERE) { shown -> ReadStamps.keepCurrentGroupDots(counts, shown, readStamp) }
         }
     }
 
@@ -1625,8 +1630,11 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * conversation opens: the conversation poll drains the relay queue, so
      * the next /peek sweep would clear it regardless — this just makes the
      * badge vanish the instant the user taps in, not a poll cycle later.
+     * Stamped first ([ReadStamps], shared with iOS): a sweep or prime peek that
+     * answered before this read can then no longer put the dot back.
      */
     fun markContactRead(contactId: String) {
+        ReadStamps.markRead(contactId)
         setContactDots(UnreadDotLog.OPENED) { it - contactId }
     }
 
@@ -3869,10 +3877,17 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                         // iOS sibling: AppState.startControlPoll.
                         val relayGroups = it
                         relayGroups.onRelayGroupUnreadPeeked = {
+                            val peekedStamp = ReadStamps.current()
                             val peekedGroupCounts = relayGroups.groupUnreadCounts()
-                            if (sessionStillCurrent(pollEpoch)) setGroupDots(UnreadDotLog.PEEK) { peekedGroupCounts }
+                            if (sessionStillCurrent(pollEpoch)) setGroupDots(UnreadDotLog.PEEK) { shown ->
+                                ReadStamps.keepCurrentGroupDots(peekedGroupCounts, shown, peekedStamp)
+                            }
                         }
                         val contactSweep = it.contactUnreadSweep(onSweepFinished = { c -> peekComplete = c })
+                        // Every group-dot map is computed after a stamp and written through
+                        // ReadStamps.keepCurrentGroupDots inside the dot lock, where
+                        // markGroupRead clears: a group read in between keeps no dot.
+                        val sweptStamp = ReadStamps.current()
                         val sweptGroupCounts = it.groupUnreadCounts()
                         if (sessionStillCurrent(pollEpoch)) {
                             // Merged against what is shown NOW, not replaced: an unknown
@@ -3880,11 +3895,11 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                             // running) keeps a lit dot, and a CARRIED contact whose
                             // conversation was opened during the sweep stays cleared
                             // (ContactUnreadSweep). A peek that ANSWERED N > 0 before the
-                            // conversation was opened still republishes that dot until
-                            // the next sweep (about one cycle). iOS sibling:
-                            // AppState.startControlPoll.
+                            // conversation was read is dropped there too (ReadStamps,
+                            // checked inside this dot lock, where markContactRead clears).
+                            // iOS sibling: AppState.startControlPoll.
                             setContactDots(UnreadDotLog.SWEEP) { shown -> contactSweep.applyTo(shown) }
-                            setGroupDots(UnreadDotLog.SWEEP) { sweptGroupCounts }
+                            setGroupDots(UnreadDotLog.SWEEP) { shown -> ReadStamps.keepCurrentGroupDots(sweptGroupCounts, shown, sweptStamp) }
                         }
                         // Every text + group inbox answered its peek and the control
                         // pass ran: anything the relay pushed a wake for before this
@@ -3991,6 +4006,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // Same session gate as [startControlPoll]: the per-contact callback fires
         // from blocking peeks that a cancel at lock does not interrupt.
         val primeEpoch = TransportFailedSends.shared.sessionEpoch
+        // Before any of the prime's peeks: a count above 0 for a contact read after
+        // this is out of date (ReadStamps; iOS sibling: AppState.startUnreadPrime).
+        val primeReadStamp = ReadStamps.current()
         unreadPrimeJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 groupManager?.let { gm ->
@@ -3998,7 +4016,14 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                         if (!sessionStillCurrent(primeEpoch)) return@primeUnreadCounts
                         // Silent: one line per contact would count the contacts for the reader
                         // of the log. "prime done" below sums them up.
-                        setContactDots(why = null) { m -> if (n > 0) m + (id to n) else m - id }
+                        setContactDots(why = null) { m ->
+                            when {
+                                // Checked inside the dot lock, where markContactRead clears.
+                                !ReadStamps.answerStillCurrent(id, n, primeReadStamp) -> m
+                                n > 0 -> m + (id to n)
+                                else -> m - id
+                            }
+                        }
                         // The FIRST per-contact result releases the reveal —
                         // the visible list is already correct, and the peeks still
                         // in flight update their own rows in place (merge-only),
@@ -4015,11 +4040,14 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                     // current here — publish them now instead of waiting for the
                     // control loop's first cycle (3–7 s), so the GROUP dot lights in
                     // the same beat the contact dot is (correctly) withheld.
+                    val primedStamp = ReadStamps.current()
                     val primedGroupCounts = gm.groupUnreadCounts()
                     // Once per session the line is written also when no dot changed: a session
                     // with no other dot line then still says what the list showed.
                     if (sessionStillCurrent(primeEpoch)) {
-                        setGroupDots(UnreadDotLog.PRIME_DONE, evenIfSame = true) { primedGroupCounts }
+                        setGroupDots(UnreadDotLog.PRIME_DONE, evenIfSame = true) { shown ->
+                            ReadStamps.keepCurrentGroupDots(primedGroupCounts, shown, primedStamp)
+                        }
                         setContactDots(UnreadDotLog.PRIME_DONE, evenIfSame = true) { it }
                     }
                     // The same control pre-drain may have parked an invite or offer

@@ -49,9 +49,12 @@ object RunestoneThemeStore {
         _choice.value = RunestoneThemes.current(answer.stored, builtIn)
     }
 
-    /** A wipe: drops the kept relay theme and goes back to the built-in one. */
-    fun forget(context: Context) {
-        prefs(context.applicationContext).edit().remove(KEY_RELAY).commit()
+    /**
+     * A wipe: back to the built-in theme in this process. The wipe has already deleted the file
+     * (WipeRoutine.PREFS_FILES); nothing is written here, because a write would put an empty
+     * file back and a wiped phone must not differ from a fresh install.
+     */
+    fun forget() {
         _choice.value = builtIn
     }
 

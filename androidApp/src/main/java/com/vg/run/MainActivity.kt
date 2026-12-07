@@ -420,6 +420,7 @@ class MainActivity : ComponentActivity() {
         // orphaned-credential probe and the first ViewModel lookup.
         // The runestone theme is read before anything draws a runestone (the passphrase screen shows it).
         RunestoneThemeStore.load(this)
+        PlainModeStore.load(this)
         if (renderProcessWipeCoverIfArmed()) return
         runLaunchTestHooks()
 
@@ -539,12 +540,22 @@ class MainActivity : ComponentActivity() {
                 // BOTH to say "nothing here" is what keeps a bad store read from
                 // costing the user every contact they have. VaultSelector's
                 // provision guard is the backstop if anything still gets through.
-                val startDestination = if (
-                    viewModel.vaultSelector.isConfigured() || viewModel.vaultSelector.vaultFileExists()
-                ) {
-                    Routes.PIN
-                } else {
-                    Routes.SETUP
+                //
+                // Decided ONCE per composition (`remember`): this content recomposes for
+                // unrelated reasons (the typography flips with plain mode, the lock
+                // countdown ticks), and after a fresh set-up the same expression turns
+                // from SETUP into PIN. A changed startDestination makes NavHost rebuild
+                // its graph and reset the back stack to PIN, i.e. a session that is
+                // already unlocked is thrown to the PIN screen. Every later change of
+                // route is an explicit resetTo / navigateClearing, never this value.
+                val startDestination = remember {
+                    if (
+                        viewModel.vaultSelector.isConfigured() || viewModel.vaultSelector.vaultFileExists()
+                    ) {
+                        Routes.PIN
+                    } else {
+                        Routes.SETUP
+                    }
                 }
 
                 RunNavHost(
@@ -1225,7 +1236,11 @@ private fun NavGraphBuilder.sessionRoutes(
                 // Only while this entry is still the top one. The info drawn over it can pop
                 // to the contact list first (left or removed); a bare pop after that would take
                 // the contact list away too and leave an empty screen.
-                if (navController.currentBackStackEntry?.id == backStackEntry.id) navController.popBackStack()
+                if (navController.currentBackStackEntry?.id == backStackEntry.id) {
+                    navController.popBackStack()
+                    // Back to the list: the next unread sweep runs now (UnreadSweepWake).
+                    UnreadSweepWake.backToList()
+                }
             },
             onOpenInfo = {
                 focusManager.clearFocus()   // the keyboard must not stay up under the info
@@ -1308,6 +1323,9 @@ private fun NavGraphBuilder.sessionRoutes(
             contactId = contactId,
             onBack = {
                 navController.popBackStack()
+                // Back to the list: the next unread sweep runs now (UnreadSweepWake;
+                // iOS sibling: ContentView's navPath onChange).
+                UnreadSweepWake.backToList()
             },
             // NO-PARK: a GROUP_ECHO bubble's "Open group" REPLACES this
             // conversation (back then returns to the contact list).

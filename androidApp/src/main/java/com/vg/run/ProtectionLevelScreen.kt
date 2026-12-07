@@ -203,9 +203,11 @@ fun ProtectionLevelScreen(
             // Hero: the selected level's runestone — bare (Decent) → shielded (Secure)
             // → chained + locked (Maximum). MORPHS by cross-fading between the two
             // runestones the thumb currently straddles as it slides.
-            LevelRunestone(pos = pos)
-
-            Spacer(Modifier.height(18.dp))
+            // Plain mode: no picture, so no empty frame either (the level is named by the title).
+            if (runestoneShown()) {
+                LevelRunestone(pos = pos)
+                Spacer(Modifier.height(18.dp))
+            }
 
             LevelSlider(
                 pos = pos,

@@ -242,13 +242,14 @@ extension AppState {
     func refreshGroupUnreadCounts() {
         guard let gm = controller.groupManager else { return }
         Task.detached(priority: .utility) { [weak self] in
+            let readStamp = ReadStamps.shared.current()
             var counts: [String: Int] = [:]
             for (k, v) in gm.groupUnreadCounts() {
                 counts[k] = (v as? Int) ?? ((v as? NSNumber)?.intValue ?? 0)
             }
             await MainActor.run {
                 guard let self, self.isUnlocked else { return }
-                self.setGroupDots(counts, why: UnreadDotLog.shared.SHOWN_ELSEWHERE)
+                self.setGroupDots(self.currentGroupDots(counts, since: readStamp), why: UnreadDotLog.shared.SHOWN_ELSEWHERE)
             }
         }
     }
@@ -404,8 +405,11 @@ extension AppState {
     /// Clears a contact's unread badge the instant its conversation opens.
     /// The conversation poll drains the relay queue, so the next /peek sweep
     /// would clear it anyway — this just removes the poll-cycle lag.
+    /// Stamped first (ReadStamps, shared with Android): a sweep or prime peek
+    /// that answered before this read can then no longer put the dot back.
     @MainActor
     func markContactRead(_ contactId: String) {
+        ReadStamps.shared.markRead(contactId: contactId)
         var dots = unreadCounts
         dots.removeValue(forKey: contactId)
         setContactDots(dots, why: UnreadDotLog.shared.OPENED)
@@ -415,10 +419,28 @@ extension AppState {
     /// also clears it shared-side; this removes the poll-cycle lag in the UI.
     @MainActor
     func markGroupRead(_ groupId: String) {
+        // The shared count is cleared FIRST, then the stamp (ReadStamps, shared with Android),
+        // then the dot: a group-dot map computed after the stamp has no unread for this group,
+        // and one computed before it can no longer put the dot back.
+        controller.groupManager?.markGroupRead(groupId: groupId)
+        ReadStamps.shared.markGroupRead(groupId: groupId)
         var dots = groupUnreadCounts
         dots.removeValue(forKey: groupId)
         setGroupDots(dots, why: UnreadDotLog.shared.OPENED)
-        controller.groupManager?.markGroupRead(groupId: groupId)
+    }
+
+    /// Every whole-map group-dot publish goes through this, on main, where markGroupRead
+    /// clears: [fresh] was computed after [stamp] was read, and a group read since keeps
+    /// what is shown (no dot) — ReadStamps.keepCurrentGroupDots, the rule Android runs
+    /// inside its dot lock.
+    @MainActor
+    func currentGroupDots(_ fresh: [String: Int], since stamp: Int64) -> [String: Int] {
+        let kept = ReadStamps.shared.keepCurrentGroupDots(
+            fresh: fresh.mapValues { KotlinInt(int: Int32(clamping: $0)) },
+            shown: groupUnreadCounts.mapValues { KotlinInt(int: Int32(clamping: $0)) },
+            stamp: stamp
+        )
+        return kept.mapValues { $0.intValue }
     }
 
     func leaveGroup(groupId: String) async {

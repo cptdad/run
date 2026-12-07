@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -37,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Switch
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -50,6 +52,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -67,7 +70,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -77,12 +84,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import com.vg.run.ui.theme.avatarColor
 import com.vg.run.ui.theme.RunBlack
 import com.vg.run.ui.theme.RunGrey
-import com.vg.run.ui.theme.MetamorphousFamily
+import com.vg.run.ui.theme.runeFontFamily
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.vg.run.ui.theme.RunSurface
 import com.vg.run.ui.theme.RunWhite
@@ -1118,6 +1127,37 @@ fun ContactListScreen(
                         dialog = ContactListDialog.Language
                     },
                     modifier = Modifier.testTag("menu_language")
+                )
+                // Plain mode (PlainModeStore): a local switch, applied at once, never relay-gated.
+                // iOS sibling: the settings_plain_mode row in ContactListView's settings sheet.
+                val plainMode = PlainModeStore.enabled.collectAsState().value
+                val plainModeScope = rememberCoroutineScope()
+                DropdownMenuItem(
+                    text = {
+                        Column(modifier = Modifier.widthIn(max = 240.dp)) {
+                            Text(stringResource(R.string.settings_plain_mode), color = RunWhite)
+                            Text(
+                                stringResource(R.string.settings_plain_mode_description),
+                                color = RunGrey,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    },
+                    trailingIcon = {
+                        Switch(
+                            checked = plainMode,
+                            onCheckedChange = null,
+                        )
+                    },
+                    onClick = { plainModeScope.launch(Dispatchers.IO) { PlainModeStore.set(context, !plainMode) } },
+                    // Switch semantics on the row node (the inner Switch has no handler, so it
+                    // carries none): UiAutomator reads checkable + checked, TalkBack says on/off.
+                    modifier = Modifier
+                        .testTag("settings_plain_mode")
+                        .semantics {
+                            role = Role.Switch
+                            toggleableState = ToggleableState(plainMode)
+                        }
                 )
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.contact_list_how_it_works), color = RunWhite) },
@@ -2668,7 +2708,7 @@ private fun ListHeadingRow(
             )
             Text(
                 text = name,
-                fontFamily = MetamorphousFamily,
+                fontFamily = runeFontFamily(),
                 fontSize = 16.sp,
                 // Read against the night sky of the picture: near the contact names' white,
                 // a step smaller, so a heading is seen at once but does not shout.

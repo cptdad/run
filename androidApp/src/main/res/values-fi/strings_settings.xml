@@ -4,6 +4,8 @@
     <!-- Language picker chrome -->
     <string name="settings_language">Kieli</string>
     <string name="language_option_system">Järjestelmän oletus</string>
+    <string name="settings_plain_mode">Yksinkertainen tila</string>
+    <string name="settings_plain_mode_description">Yksinkertainen fontti eikä riimukivikuvaa. Vain yhteysteksti näytetään.</string>
 
     <!-- Notification settings modal chrome -->
     <string name="notif_settings_carousel_back">‹ Takaisin</string>

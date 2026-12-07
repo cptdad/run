@@ -201,6 +201,7 @@ class RunPushService : PushService() {
         // Activity does) — wrap explicitly so a wake that never touches
         // MainActivity still localizes the channel/title. Identity on 33+.
         NotificationHelper.showNewMessages(AppLocale.wrap(ctx))
+        LogBuffer.append("D", "RunPushService", "onMessage: banner posted")
     }
 
     /**

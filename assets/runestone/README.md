@@ -113,3 +113,17 @@ between the background picture and the screen's content:
 
 With animations switched off in the phone's settings (Android "Remove animations", iOS
 "Reduce Motion") everything stands still.
+
+### Plain mode draws none of this
+
+Plain mode (settings menu, the row right under Language, id `settings_plain_mode`; Swedish
+"Avskalat läge") is one Boolean, default off, kept in plain app storage (`PlainModeStore`:
+`plain_mode` preferences on Android, the `plain_mode_on` UserDefaults key on iOS, on
+`IosUserDefaultsKeys.all`; a wipe resets it). It is not vault state, never travels with a device
+move and is never sent anywhere. On, it stops the DRAWING only: no runestone picture is decoded
+or drawn (every call goes through `runestonePainter` / `RunestonePictures.image`) and
+`RunestoneEffects` draws nothing, while the relay's theme is still read and kept as before. The
+system font replaces Metamorphous (`runeFamily` in `ui/theme/Type.kt`, `RuneFace` in
+`UIComponents.swift`). The connection text carries the state; in a chat, while the relay cannot
+be reached, a small "Connecting to Relay" line (`plain_mode_relay_line`) stands where the
+stone's dim state was the signal. `PlainModeWiringParitySourceTest` holds both platforms together.

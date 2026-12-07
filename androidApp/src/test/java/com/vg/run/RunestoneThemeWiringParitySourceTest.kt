@@ -51,12 +51,14 @@ class RunestoneThemeWiringParitySourceTest {
 
     @Test
     fun bothForgetBackToTheBuiltInChoice_inTheWipePath() {
-        assertTrue(androidStore.contains("fun forget(context: Context)"))
-        assertTrue(androidStore.contains("_choice.value = builtIn"))
+        // In memory only: the wipe has deleted the file, and a prefs write would put an empty one back.
+        val forget = androidStore.substringAfter("fun forget()").substringBefore("private fun prefs(")
+        assertTrue(forget.contains("_choice.value = builtIn"))
+        assertFalse(forget.contains("prefs(") || forget.contains("edit()") || forget.contains("commit()"))
         assertTrue(iosStore.contains("func forget()"))
         assertTrue(iosStore.contains("choice = builtIn"))
         val wipe = SourcePins.stripped(SourcePins.WIPE_ROUTINE)
-        assertTrue(wipe.contains("RunestoneThemeStore.forget(context)"))
+        assertTrue(wipe.contains("RunestoneThemeStore.forget()"))
         assertTrue(wipe.contains("RunestoneThemeStore.PREFS_NAME,"))
         assertTrue(iosState.substringAfter("private func clearWipeResidue()").contains("RunestoneThemeStore.shared.forget()"))
     }

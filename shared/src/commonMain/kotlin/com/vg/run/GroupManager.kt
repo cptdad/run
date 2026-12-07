@@ -1467,6 +1467,9 @@ class GroupManager private constructor(
         // the transport check: the user is looking at the conversation whether or not
         // Tor is up, and marking seen only clears a dot — it never drops a notice.
         // Cheap in the steady state (one key scan, zero writes once all are seen).
+        // The same reason stamps the read for the contact dot ([ReadStamps]):
+        // an unread peek that started before this poll must not light it again.
+        ReadStamps.markRead(contactId)
         screenshotStore.markSeen(contactId)
         val mgr = transport("pollDirect") ?: return
         // GRP-DRAIN-1: the 1:1 conversation drains this contact's TEXT inbox and —
@@ -1486,6 +1489,9 @@ class GroupManager private constructor(
         // this screen) — nothing of theirs is left on the
         // relay, so their group-pending tally is authoritatively zero.
         tally.textInboxDrained(contactId)
+        // Again once the drain has returned: a peek that started while it was in
+        // flight may have counted the texts this drain just took.
+        ReadStamps.markRead(contactId)
     }
 
     /** Poll for a group conversation: drains every resolved member's inbox
@@ -1644,6 +1650,9 @@ class GroupManager private constructor(
     fun pollDirectPending(contactId: String): PendingDrain<DirectItem> {
         pruneExpiredPending()   // RÚN-05: also here, not only on the control sweep
         replayHeldForPresence()
+        // The conversation is open: an unread peek that started before this poll must
+        // not light its contact dot again ([ReadStamps], see pollDirectIntoBuffer).
+        ReadStamps.markRead(contactId)
         screenshotStore.markSeen(contactId)
         val mgr = transport("pollDirect") ?: return buffers.parkedDirectOnly(contactId, null)
         val drainGroup = Any()
@@ -1663,6 +1672,9 @@ class GroupManager private constructor(
         }
         collectDirectScreenshotNotices()
         tally.textInboxDrained(contactId)
+        // Again once the drains have returned (a peek in flight meanwhile may have
+        // counted the texts they took).
+        ReadStamps.markRead(contactId)
         return buffers.parkedDirectOnly(contactId, mgr, items, parts)
     }
 
@@ -4754,7 +4766,9 @@ class GroupManager private constructor(
      * function, so the contact-dot invariant is checkable by reading one body); the
      * peeking is [sweepUnreadInboxes]. Cleared by [pollDirect] — i.e. by opening the
      * conversation, which drains the inbox — and at once by the platforms'
-     * `markContactRead`.
+     * `markContactRead`. Each text peek carries [ReadStamps.current] from just
+     * before it, so the publish drops a count above 0 that predates the contact's
+     * latest read ([ContactUnreadSweep.applyTo]).
      *
      * **Unknown is not zero (2026-11-18).** The platforms used to REPLACE their whole
      * map with the counts, so one failed peek blanked that contact's lit dot for a
@@ -4784,28 +4798,39 @@ class GroupManager private constructor(
         blockedContactIds: Set<String> = emptySet(),
         onSweepFinished: ((complete: Boolean) -> Unit)? = null,
     ): ContactUnreadSweep {
-        val sweepGeneration = tally.legacyGeneration()
-        val leaseGeneration = TextLeaseLedger.generation()
-        val peeked = sweepUnreadInboxes(blockedContactIds)
-        if (peeked == null) {
-            onSweepFinished?.invoke(false)
-            return ContactUnreadSweep(emptyMap(), carryWithoutTransport(blockedContactIds))
+        // Serves every back-to-list request made so far ([UnreadSweepWake]); one made
+        // while this runs stays pending for the next sweep. [UnreadSweepWake.sweepEnded]
+        // runs on every exit (the floor counts from it).
+        UnreadSweepWake.sweepStarted()
+        try {
+            // For a count with no per-peek stamp (a contact the walk did not reach): the
+            // stamp of the whole sweep, read before its first peek.
+            val sweepReadStamp = ReadStamps.current()
+            val sweepGeneration = tally.legacyGeneration()
+            val leaseGeneration = TextLeaseLedger.generation()
+            val peeked = sweepUnreadInboxes(blockedContactIds)
+            if (peeked == null) {
+                onSweepFinished?.invoke(false)
+                return ContactUnreadSweep(emptyMap(), carryWithoutTransport(blockedContactIds))
+            }
+            val unseen = screenshotStore.unseenCounts(isGroup = false)
+            val answeredZero = peeked.textAnswered.filterValues { it <= 0 }.keys
+            // A peek is not proof while our own drain holds a lease on that inbox (its
+            // blobs are hidden from /peek and can come back): no heal for those contacts.
+            val healBlocked = peeked.textAnswered.keys.filterTo(mutableSetOf()) {
+                TextLeaseLedger.blocksHeal(it, leaseGeneration)
+            }
+            val counts = tally.contactCountsFrom(
+                peeked.text, unseen, blockedContactIds, answeredZero, sweepGeneration, healBlocked,
+            )
+            val carry = noteUnknownTextPeeks(peeked.swept, peeked.textAnswered.keys)
+            // Relay groups (v2): one peek round over the delivery inboxes, same cadence.
+            transport("relay group unread")?.let { refreshRelayGroupUnread(it) }
+            onSweepFinished?.invoke(peeked.complete)
+            return ContactUnreadSweep(counts, carry, peeked.peekStamps, sweepReadStamp)
+        } finally {
+            UnreadSweepWake.sweepEnded()
         }
-        val unseen = screenshotStore.unseenCounts(isGroup = false)
-        val answeredZero = peeked.textAnswered.filterValues { it <= 0 }.keys
-        // A peek is not proof while our own drain holds a lease on that inbox (its
-        // blobs are hidden from /peek and can come back): no heal for those contacts.
-        val healBlocked = peeked.textAnswered.keys.filterTo(mutableSetOf()) {
-            TextLeaseLedger.blocksHeal(it, leaseGeneration)
-        }
-        val counts = tally.contactCountsFrom(
-            peeked.text, unseen, blockedContactIds, answeredZero, sweepGeneration, healBlocked,
-        )
-        val carry = noteUnknownTextPeeks(peeked.swept, peeked.textAnswered.keys)
-        // Relay groups (v2): one peek round over the delivery inboxes, same cadence.
-        transport("relay group unread")?.let { refreshRelayGroupUnread(it) }
-        onSweepFinished?.invoke(peeked.complete)
-        return ContactUnreadSweep(counts, carry)
     }
 
     // Consecutive UNKNOWN text-peek sweeps per contact — see [contactUnreadSweep].
@@ -5458,6 +5483,9 @@ class GroupManager private constructor(
      *  (both platforms call it on the main thread); the vault mirror follows on the
      *  group poll that the open starts ([pollGroupIntoBuffer] / [pollGroupPending]). */
     fun markGroupRead(groupId: String) {
+        // First: a relay-group peek or look that started before this read can then no
+        // longer write the dot back ([ReadStamps]; checked under [v2UnreadLock]).
+        ReadStamps.markGroupRead(groupId)
         tally.markGroupRead(groupId)
         v2UnreadLock.withLock { v2Unread.remove(groupId) }
     }
@@ -6143,6 +6171,8 @@ class GroupManager private constructor(
         val live = inboxes.mapNotNullTo(HashSet()) { it.groupId }
         if (inboxes.isEmpty()) { v2UnreadLock.withLock { v2Unread.clear() }; forgetLooksExcept(emptySet()); return }
         forgetLooksExcept(inboxes.mapTo(HashSet()) { it.inboxId })
+        // Before the peek: a group read after this keeps its cleared dot ([ReadStamps]).
+        val peekStamp = ReadStamps.current()
         val counts: Map<String, Int?>
         // Delivery inbox id → how many of its pending blobs were posted WITH a wake (RELAY_SPEC
         // 3.5 / 3.6 `"loud"`); no entry = not known (an older relay, a malformed value).
@@ -6202,7 +6232,7 @@ class GroupManager private constructor(
             }
             counted[ib.inboxId] = n
         }
-        val unknown = setRelayGroupUnread(live, inboxes, counted)
+        val unknown = setRelayGroupUnread(live, inboxes, counted, peekStamp)
         if (toLookAt.isEmpty()) return
         publishRelayGroupUnread()
         for (ib in toLookAt) {
@@ -6223,7 +6253,7 @@ class GroupManager private constructor(
             // A corrected dot goes to the screen now, not when the round has returned: the next
             // group's look may stall for the transport's timeout, and a dot the peek lit for a
             // group that held only silent blobs would stay on screen that long.
-            if (correctRelayGroupUnread(gid, inboxes, counted, setFromPeek = gid !in unknown)) publishRelayGroupUnread()
+            if (correctRelayGroupUnread(gid, inboxes, counted, setFromPeek = gid !in unknown, peekStamp = peekStamp)) publishRelayGroupUnread()
         }
     }
 
@@ -6283,9 +6313,10 @@ class GroupManager private constructor(
 
     /**
      * Writes the relay-group dots of one round's peek: a group with an inbox missing from [counted]
-     * keeps its last dot. Returns those groups (not known this round).
+     * keeps its last dot. Returns those groups (not known this round). A count above 0 for a
+     * group read after [peekStamp] is not written (the read's clear stands; [ReadStamps]).
      */
-    private fun setRelayGroupUnread(live: Set<String>, inboxes: List<GroupV2Inbox>, counted: Map<String, Int>): Set<String> {
+    private fun setRelayGroupUnread(live: Set<String>, inboxes: List<GroupV2Inbox>, counted: Map<String, Int>, peekStamp: Long): Set<String> {
         val per = HashMap<String, Int>()
         val unknown = HashSet<String>()
         for (ib in inboxes) {
@@ -6295,7 +6326,11 @@ class GroupManager private constructor(
         }
         v2UnreadLock.withLock {
             v2Unread.keys.retainAll(live)
-            for (gid in live) if (gid !in unknown) v2Unread[gid] = per[gid] ?: 0
+            for (gid in live) {
+                if (gid in unknown) continue
+                val n = per[gid] ?: 0
+                if (ReadStamps.groupAnswerStillCurrent(gid, n, peekStamp)) v2Unread[gid] = n
+            }
         }
         return unknown
     }
@@ -6304,13 +6339,16 @@ class GroupManager private constructor(
      * A look at an inbox of [groupId] answered: that group's dot, and no other, is written from
      * [counted]. With [setFromPeek] (this round's peek had set the dot) a group that has no entry
      * any more was read, left or scrubbed while the looks ran, and stays as it is; the next round's
-     * peek speaks for it. Nothing is written while another inbox of the group is still unknown.
+     * peek speaks for it. Nothing is written while another inbox of the group is still unknown,
+     * nor a count above 0 when the group was read after the round's [peekStamp] (the sum
+     * still holds that peek's answers for the group's other inboxes; [ReadStamps]).
      */
-    private fun correctRelayGroupUnread(groupId: String, inboxes: List<GroupV2Inbox>, counted: Map<String, Int>, setFromPeek: Boolean): Boolean {
+    private fun correctRelayGroupUnread(groupId: String, inboxes: List<GroupV2Inbox>, counted: Map<String, Int>, setFromPeek: Boolean, peekStamp: Long): Boolean {
         var sum = 0
         for (ib in inboxes) if (ib.groupId == groupId) sum += counted[ib.inboxId] ?: return false
         return v2UnreadLock.withLock {
-            if (!setFromPeek || groupId in v2Unread) {
+            if (!ReadStamps.groupAnswerStillCurrent(groupId, sum, peekStamp)) false
+            else if (!setFromPeek || groupId in v2Unread) {
                 val changed = v2Unread[groupId] != sum
                 v2Unread[groupId] = sum
                 changed

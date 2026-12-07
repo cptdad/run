@@ -196,18 +196,21 @@ private fun AboutPageContent(page: AboutPage, isCurrent: Boolean) {
             AboutPageKind.FORCEFIELD -> {
                 // The full blue forcefield around the lit runestone — the visual
                 // for the Forensic-safe page (static image, sized like the runestone pages).
-                Box(
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1.4f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = runestonePainter("runestone_bright_and_lit_forcefield"),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                // Plain mode: no picture, so no empty frame either.
+                if (runestoneShown()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().aspectRatio(1.4f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = runestonePainter("runestone_bright_and_lit_forcefield"),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Spacer(Modifier.height(24.dp))
                 }
-                Spacer(Modifier.height(24.dp))
             }
         }
 
@@ -239,6 +242,8 @@ private fun AboutPageContent(page: AboutPage, isCurrent: Boolean) {
  */
 @Composable
 private fun RunestonePages(brightAlpha: Float, litAlpha: Float) {
+    // Plain mode: no picture, so no empty frame either (the page keeps its title and text).
+    if (!runestoneShown()) return
     Box(
         modifier = Modifier
             .fillMaxWidth()

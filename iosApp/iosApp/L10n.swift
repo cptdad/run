@@ -1214,6 +1214,10 @@ enum L10n {
     static func settingsLanguageRestartMessage(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("settings_language_restart_message", value: "Rún needs to restart to switch the app's language to %1$@. Continue?", comment: ""), p1) }
     /// en: "Restart to Apply"
     static var settingsLanguageRestartTitle: String { NSLocalizedString("settings_language_restart_title", value: "Restart to Apply", comment: "") }
+    /// en: "Plain mode"
+    static var settingsPlainMode: String { NSLocalizedString("settings_plain_mode", value: "Plain mode", comment: "") }
+    /// en: "A simple font and no runestone picture. Only the connection text is shown."
+    static var settingsPlainModeDescription: String { NSLocalizedString("settings_plain_mode_description", value: "A simple font and no runestone picture. Only the connection text is shown.", comment: "") }
     /// en: "Report bug"
     static var settingsReportBug: String { NSLocalizedString("settings_report_bug", value: "Report bug", comment: "") }
     /// en: "Already using Rún on another phone? Move it here and your contacts, groups and conversations come with you."

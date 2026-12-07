@@ -8,6 +8,9 @@
          this file only needs the chrome strings below in every locale. -->
     <string name="settings_language">Language</string>
     <string name="language_option_system">System default</string>
+    <!-- Plain mode switch (ContactListScreen settings menu / ContactListView settings sheet): PlainModeStore. -->
+    <string name="settings_plain_mode">Plain mode</string>
+    <string name="settings_plain_mode_description">A simple font and no runestone picture. Only the connection text is shown.</string>
 
     <!-- Notification settings modal chrome (NotificationSettingsModal.kt) —
          carousel navigation shared by BOTH the FCM (shared commonMain copy)

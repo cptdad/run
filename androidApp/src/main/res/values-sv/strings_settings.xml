@@ -8,6 +8,8 @@
          så filen behöver bara ramtexterna nedan i varje språk. -->
     <string name="settings_language">Språk</string>
     <string name="language_option_system">Systemets standard</string>
+    <string name="settings_plain_mode">Avskalat läge</string>
+    <string name="settings_plain_mode_description">Enkelt typsnitt och ingen runstensbild. Bara anslutningstexten visas.</string>
 
     <!-- Ram för notisinställningarnas modal (NotificationSettingsModal.kt) —
          karusellnavigering som delas av BÅDA utbildningssidorna, FCM (delad

@@ -196,6 +196,7 @@ struct CreateGroupView: View {
 struct GroupConversationView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var theme = RunestoneThemeStore.shared
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: re-draw on a flip
     let groupId: String
     /// NO-PARK (2026-10-06): another group's GROUP_ECHO "Open group".
     var onOpenGroup: (String) -> Void = { _ in }
@@ -307,8 +308,26 @@ struct GroupConversationView: View {
         .ignoresSafeArea()
     }
 
+    /// Plain mode: the stone's dim/lit state was the only sign that the relay cannot be reached
+    /// right now, so say it in the existing words. Nothing when connected.
+    /// Android sibling: the plain_mode_relay_line Text in GroupConversationScreen.kt.
+    @ViewBuilder
+    private var plainRelayLine: some View {
+        if plain.enabled && !appState.isRelayReachable {
+            Text(L10n.connectRelayPhase)
+                .font(.runeCaption)
+                .foregroundColor(Color.runTextSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+                .accessibilityIdentifier("plain_mode_relay_line")
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            plainRelayLine
             messageList
             statusBanner
             Divider().background(Color.runDivider)

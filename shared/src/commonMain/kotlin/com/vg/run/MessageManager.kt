@@ -3553,11 +3553,13 @@ class MessageManager(
      */
     // Also true ONCE per newly marked sealed-control catch-up (see
     // [sealedControlCatchUp]) — same IDLE-only rule, so a FAST wait is never cut.
+    // Also true when the user went back from a conversation to the contact list
+    // ([UnreadSweepWake], coalesced and floored there) — same IDLE-only rule.
     fun controlPollIdleWaitShouldEnd(chosenDelayMs: Long, fastWantedNow: Boolean = false): Boolean =
         chosenDelayMs >= CONTROL_POLL_IDLE_BASE_MS &&
             // A sealed-control catch-up wake is consumed LAST and only when
             // nothing else already ends the wait, so it fires at most once per mark.
-            (fastWantedNow || isControlConverging() || consumeSealedControlWake())
+            (fastWantedNow || isControlConverging() || UnreadSweepWake.due() || consumeSealedControlWake())
 
     private fun armControlConvergence(progress: Boolean) {
         val now = controlConvergenceClockMs()
@@ -4179,6 +4181,10 @@ class MessageManager(
      * ([GroupManager.contactUnreadSweep] — an unknown peek keeps the dot already
      * on screen) and the legacy compensator's heal (only an answered 0 proves the
      * text inbox is empty). A move-frozen sweep walks nothing, so both are empty.
+     *
+     * [peekStamps] (2026-12-06) is, per swept contact, [ReadStamps.current]
+     * read just before that contact's text peek: the publish drops an answer above 0
+     * whose contact was read after it ([ContactUnreadSweep.applyTo]).
      */
     internal class UnreadPeek(
         val text: Map<String, Int>,
@@ -4186,6 +4192,7 @@ class MessageManager(
         val complete: Boolean = false,
         val textAnswered: Map<String, Int> = emptyMap(),
         val swept: Set<String> = emptySet(),
+        val peekStamps: Map<String, Long> = emptyMap(),
     )
 
     /**
@@ -4220,10 +4227,13 @@ class MessageManager(
         val counts = mutableMapOf<String, Int>()
         val answered = mutableMapOf<String, Int>()
         val groupCounts = mutableMapOf<String, Int>()
+        val peekStamps = mutableMapOf<String, Long>()
         var requests = 0
         var complete = true
         for (c in contacts) {
             jitterBeforeRequest(requests); requests++
+            // Before the request, so a read that lands while it is in flight is newer.
+            peekStamps[c.contactId] = ReadStamps.current()
             val n = peekInbox(c.contactId)
             if (n == null) complete = false
             // Unknown (null) is NOT zero: absent from [answered] too.
@@ -4237,7 +4247,7 @@ class MessageManager(
             if (g == null) complete = false
             if (g != null) groupCounts[c.contactId] = g
         }
-        return UnreadPeek(counts, groupCounts, complete, answered, contacts.mapTo(mutableSetOf()) { it.contactId })
+        return UnreadPeek(counts, groupCounts, complete, answered, contacts.mapTo(mutableSetOf()) { it.contactId }, peekStamps)
     }
 
     /** The sweep's inter-request traffic discipline, single-sourced so the text
@@ -8381,6 +8391,9 @@ class MessageManager(
 
         fun endProcessReceiveSession() {
             try { TextLeaseLedger.scrub() } catch (_: Exception) {}
+            // The unread-dot read stamps and the back-to-list wake die with the session too.
+            try { ReadStamps.clear() } catch (_: Exception) {}
+            try { UnreadSweepWake.clear() } catch (_: Exception) {}
             try {
                 PendingLegacyRegistry.lock.withLock {
                     for (part in PendingLegacyRegistry.map.values) { part.legacyDiscarded = true; part.settled = true }

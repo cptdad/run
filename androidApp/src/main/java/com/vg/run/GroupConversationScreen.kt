@@ -84,7 +84,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import com.vg.run.ui.theme.MetamorphousFamily
+import com.vg.run.ui.theme.runeFontFamily
 import com.vg.run.ui.theme.RunError
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
@@ -636,6 +636,22 @@ fun GroupConversationScreen(
                 }
             }
 
+            // Plain mode: the stone's dim/lit state was the only sign that the relay cannot be
+            // reached right now, so say it in the existing words. Nothing when connected.
+            // iOS sibling: GroupViews.swift plainRelayLine.
+            if (!runestoneShown() && !isRelayReachable) {
+                Text(
+                    text = stringResource(R.string.connect_relay_phase),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = RunGrey,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("plain_mode_relay_line"),
+                )
+            }
+
             // Message area: the list plus the lower-third rune whisper, OVERLAID
             // (not in-flow) so it sits below the rune and never reflows the list.
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -712,7 +728,7 @@ fun GroupConversationScreen(
                         Text(
                             text = ConversationRunes.label(whisper),
                             color = Color(0xB0DBB575),
-                            fontFamily = MetamorphousFamily,
+                            fontFamily = runeFontFamily(),
                             fontStyle = FontStyle.Italic,
                             fontWeight = FontWeight.Light,
                             fontSize = 15.sp,

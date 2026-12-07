@@ -56,6 +56,45 @@ final class RunestoneThemeStore: ObservableObject {
     }
 }
 
+/// Plain mode: one switch, default off. On = the system font instead of Metamorphous and no
+/// runestone picture or picture effect anywhere (only the connection text tells the state).
+///
+/// Kept in plain app storage (UserDefaults) OUTSIDE the vault, like the relay theme: the
+/// passphrase screen is drawn before anything is unlocked. It is not vault state, never travels
+/// with a device move and is never sent anywhere; the relay's theme is still read and kept as
+/// before, plain mode only stops the drawing. Never logged. A wipe resets it to off
+/// (`clearWipeResidue()`; the key is on `IosUserDefaultsKeys.all`).
+/// Android sibling: PlainModeStore.kt.
+final class PlainModeStore: ObservableObject {
+    static let shared = PlainModeStore()
+
+    private static let storageKey = "plain_mode_on"
+    @Published private(set) var enabled: Bool
+
+    private init() {
+        enabled = UserDefaults.standard.bool(forKey: Self.storageKey)
+    }
+
+    /// Applies the choice at once and keeps it.
+    @MainActor
+    func set(_ on: Bool) {
+        guard on != enabled else { return }
+        if on {
+            UserDefaults.standard.set(true, forKey: Self.storageKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.storageKey)
+        }
+        enabled = on
+    }
+
+    /// A wipe: drops the kept choice; plain mode is off again.
+    @MainActor
+    func forget() {
+        UserDefaults.standard.removeObject(forKey: Self.storageKey)
+        enabled = false
+    }
+}
+
 /// Where each snowflake is at a given time. Pure arithmetic on the flake's number and the
 /// time, so there is no state to keep and the same time always gives the same picture.
 /// Android draws the same snowfall from the same numbers
@@ -188,7 +227,7 @@ enum LuciaCandles {
 /// screen's content: gently falling snow (`RunestoneChoice.snowfall`), the flicker of the
 /// candle in the snow lantern (`RunestoneChoice.flame`) and the flames of the Lucia crown
 /// (`RunestoneChoice.candles`), all from `RunestoneThemeStore`. Draws nothing unless the theme
-/// asks for it.
+/// asks for it, and nothing at all in plain mode.
 ///
 /// Redrawn 30 times a second while the screen is shown. With Reduce Motion on, everything
 /// stands still.
@@ -201,11 +240,13 @@ enum LuciaCandles {
 struct RunestoneEffects: View {
     var inPictureFrame = false
     @ObservedObject private var theme = RunestoneThemeStore.shared
+    @ObservedObject private var plain = PlainModeStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
 
     var body: some View {
-        if theme.choice.snowfall || theme.choice.flame || theme.choice.candles {
+        // Plain mode: no snow, no candle light, no crown flames.
+        if !plain.enabled && (theme.choice.snowfall || theme.choice.flame || theme.choice.candles) {
             let screen = UIScreen.main.bounds.size
             Group {
                 if reduceMotion {

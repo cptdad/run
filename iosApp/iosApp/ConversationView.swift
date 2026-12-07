@@ -59,6 +59,7 @@ final class HeldSentBubbles: ObservableObject {
 struct ConversationView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var theme = RunestoneThemeStore.shared
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: re-draw on a flip
     @Environment(\.dismiss) private var dismiss
     let contactId: String
     /// NO-PARK (2026-10-06): a GROUP_ECHO bubble's "Open group" — navigates to the
@@ -138,9 +139,27 @@ struct ConversationView: View {
 
     // MARK: - Body
 
+    /// Plain mode: the stone's dim/lit state was the only sign that the relay cannot be reached
+    /// right now, so say it in the existing words. Nothing when connected.
+    /// Android sibling: the plain_mode_relay_line Text in ConversationScreen.kt.
+    @ViewBuilder
+    private var plainRelayLine: some View {
+        if plain.enabled && !appState.isRelayReachable {
+            Text(L10n.connectRelayPhase)
+                .font(.runeCaption)
+                .foregroundColor(Color.runTextSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+                .accessibilityIdentifier("plain_mode_relay_line")
+        }
+    }
+
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
+                plainRelayLine
                 // Forward-secrecy-stalled notice — a SIGNAL,
                 // never a send gate (MessageManager.forwardSecrecyStalled's KDoc).
                 // Non-modal, at the top of the message list; same muted-row visual

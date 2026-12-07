@@ -8,9 +8,11 @@ import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 
@@ -77,10 +79,19 @@ object RunestonePictures {
     }
 }
 
-/** The runestone picture [tile] of the theme being shown; follows a theme change. */
+/** False in plain mode (PlainModeStore): no runestone picture is decoded or drawn; follows the switch. */
+@Composable
+fun runestoneShown(): Boolean = !PlainModeStore.enabled.collectAsState().value
+
+/**
+ * The runestone picture [tile] of the theme being shown; follows a theme change. EVERY screen
+ * draws a runestone through this: in plain mode it is an empty painter and nothing is decoded.
+ * (A call site that sizes itself by the picture, not a fixed frame, checks [runestoneShown].)
+ */
 @Composable
 fun runestonePainter(tile: String): Painter {
     val context = LocalContext.current
     val choice = RunestoneThemeStore.choice.collectAsState().value
+    if (!runestoneShown()) return remember { ColorPainter(Color.Transparent) }
     return remember(choice.pictureKey, tile) { BitmapPainter(RunestonePictures.bitmap(context, choice, tile)) }
 }

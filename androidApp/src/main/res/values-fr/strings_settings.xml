@@ -4,6 +4,8 @@
     <!-- Language picker -->
     <string name="settings_language">Langue</string>
     <string name="language_option_system">Langue du système</string>
+    <string name="settings_plain_mode">Mode épuré</string>
+    <string name="settings_plain_mode_description">Une police simple et aucune image de pierre runique. Seul le texte de connexion s’affiche.</string>
 
     <!-- Notification settings modal chrome -->
     <string name="notif_settings_carousel_back">‹ Retour</string>

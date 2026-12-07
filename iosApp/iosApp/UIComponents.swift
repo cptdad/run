@@ -14,27 +14,68 @@ extension Notification.Name {
 // App-wide typeface — Metamorphous (bundled, OFL — assets/fonts/), the
 // carved-stone face matching the runestone art. Single Regular weight; the
 // rune* statics mirror the semantic styles they replace, sized to the system
-// defaults and scaling with Dynamic Type via relativeTo. Deliberately NOT
+// defaults and scaling with Dynamic Type via relativeTo (plain mode: system font, see
+// RuneFace below). Deliberately NOT
 // applied: `.system(...)` call sites (SF Symbol / icon sizing, the forensic
 // panel's terminal look), `design: .monospaced` (log viewer, codes), and
 // `design: .serif` (the runic "ᚱ" / "Rún" wordmark).
 // ---------------------------------------------------------------------------
 
+/// The app face. Plain mode (PlainModeStore) swaps Metamorphous for the system font; this is the
+/// ONE place that names the bundled face and decides, for SwiftUI (`Font.rune`) and UIKit
+/// (`RuneFace.uiFont`) alike. Android sibling: runeFamily in ui/theme/Type.kt.
+enum RuneFace {
+    private static let name = "Metamorphous"
+
+    /// The UIKit font of `size` points (not scaled by Dynamic Type; the caller scales it).
+    static func uiFont(_ size: CGFloat) -> UIFont {
+        if PlainModeStore.shared.enabled { return UIFont.systemFont(ofSize: size) }
+        return UIFont(name: name, size: size) ?? UIFont.systemFont(ofSize: size)
+    }
+
+    /// The SwiftUI font of `size` points scaling like text style `style`.
+    static func font(_ size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
+        if PlainModeStore.shared.enabled {
+            // `.system(size:)` does not scale by itself: scale it the way `relativeTo` would.
+            return .system(size: UIFontMetrics(forTextStyle: uiStyle(style)).scaledValue(for: size))
+        }
+        return .custom(name, size: size, relativeTo: style)
+    }
+
+    private static func uiStyle(_ style: Font.TextStyle) -> UIFont.TextStyle {
+        switch style {
+        case .largeTitle: return .largeTitle
+        case .title: return .title1
+        case .title2: return .title2
+        case .title3: return .title3
+        case .headline: return .headline
+        case .subheadline: return .subheadline
+        case .callout: return .callout
+        case .footnote: return .footnote
+        case .caption: return .caption1
+        case .caption2: return .caption2
+        default: return .body
+        }
+    }
+}
+
 extension Font {
     static func rune(_ size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
-        .custom("Metamorphous", size: size, relativeTo: style)
+        RuneFace.font(size, relativeTo: style)
     }
-    static let runeLargeTitle  = rune(34, relativeTo: .largeTitle)
-    static let runeTitle       = rune(28, relativeTo: .title)
-    static let runeTitle2      = rune(22, relativeTo: .title2)
-    static let runeTitle3      = rune(20, relativeTo: .title3)
-    static let runeHeadline    = rune(17, relativeTo: .headline)
-    static let runeBody        = rune(17, relativeTo: .body)
-    static let runeCallout     = rune(16, relativeTo: .callout)
-    static let runeSubheadline = rune(15, relativeTo: .subheadline)
-    static let runeFootnote    = rune(13, relativeTo: .footnote)
-    static let runeCaption     = rune(12, relativeTo: .caption)
-    static let runeCaption2    = rune(11, relativeTo: .caption2)
+    // Computed, not stored: a stored static would keep the face of the first read, and the
+    // plain-mode switch must apply at once.
+    static var runeLargeTitle: Font  { rune(34, relativeTo: .largeTitle) }
+    static var runeTitle: Font       { rune(28, relativeTo: .title) }
+    static var runeTitle2: Font      { rune(22, relativeTo: .title2) }
+    static var runeTitle3: Font      { rune(20, relativeTo: .title3) }
+    static var runeHeadline: Font    { rune(17, relativeTo: .headline) }
+    static var runeBody: Font        { rune(17, relativeTo: .body) }
+    static var runeCallout: Font     { rune(16, relativeTo: .callout) }
+    static var runeSubheadline: Font { rune(15, relativeTo: .subheadline) }
+    static var runeFootnote: Font    { rune(13, relativeTo: .footnote) }
+    static var runeCaption: Font     { rune(12, relativeTo: .caption) }
+    static var runeCaption2: Font    { rune(11, relativeTo: .caption2) }
 }
 
 // ---------------------------------------------------------------------------
@@ -654,7 +695,7 @@ struct RuneActionRow: View {
     /// The floor size (14pt), scaled the same way `.rune(_, relativeTo: .headline)`
     /// scales with Dynamic Type, so the fit check matches what will actually render.
     private func scaledFloorFont() -> UIFont {
-        let base = UIFont(name: "Metamorphous", size: minFontSize) ?? UIFont.systemFont(ofSize: minFontSize)
+        let base = RuneFace.uiFont(minFontSize)
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(sizeCategory))
         let metrics = UIFontMetrics(forTextStyle: .headline)
         return metrics.scaledFont(for: base, compatibleWith: traits)

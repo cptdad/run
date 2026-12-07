@@ -1649,6 +1649,101 @@ class UnreadSweepCarryTest {
         h.relay.throwOnPeekOf = setOf(h.txtToB)
         assertEquals(mapOf("a" to 3), publish(shown, h.gm.contactUnreadSweep()))
     }
+
+    // --- The read-stamp guard (2026-12-06): a peek older than the read never relights ---
+
+    @Test
+    fun aPeekAnsweredBeforeTheRead_doesNotRelightTheDotAfterIt() {
+        // The A13 film: the sweep peeked "1", the user opened and read the chat
+        // (markContactRead cleared the dot), THEN the sweep published.
+        if (!aeadUp()) return
+        val h = GtHarness()
+        assertTrue(h.sendDirect("hi"))
+        val sweep = h.gm.contactUnreadSweep()
+        ReadStamps.markRead("a")          // markContactRead, both platforms
+        assertEquals(emptyMap(), publish(emptyMap(), sweep), "the read must win over an older peek")
+    }
+
+    @Test
+    fun aConversationPollAfterThePeek_alsoVoidsIt() {
+        // A read without the list tap (the conversation's own poll).
+        if (!aeadUp()) return
+        val h = GtHarness()
+        assertTrue(h.sendDirect("hi"))
+        val sweep = h.gm.contactUnreadSweep()
+        assertEquals(listOf("hi"), h.gm.pollDirect("a").map { it.text })
+        assertEquals(emptyMap(), publish(emptyMap(), sweep))
+        assertTrue(h.sendDirect("again"))
+        val sweep2 = h.gm.contactUnreadSweep()
+        h.gm.pollDirectPending("a").abandon()
+        assertEquals(emptyMap(), publish(emptyMap(), sweep2), "the uncommitted screen poll stamps too")
+    }
+
+    @Test
+    fun aMessageThatArrivesAfterTheRead_stillLightsTheDot() {
+        if (!aeadUp()) return
+        val h = GtHarness()
+        ReadStamps.markRead("a")
+        assertTrue(h.sendDirect("new"))
+        assertEquals(mapOf("a" to 1), publish(emptyMap(), h.gm.contactUnreadSweep()))
+    }
+
+    @Test
+    fun anAnsweredZero_stillClears_evenWhenTheReadCameAfterThePeek() {
+        if (!aeadUp()) return
+        val h = GtHarness()
+        assertTrue(h.sendDirect("hi"))
+        val shown = publish(emptyMap(), h.gm.contactUnreadSweep())
+        assertEquals(listOf("hi"), h.gm.pollDirect("a").map { it.text })
+        val sweep = h.gm.contactUnreadSweep()
+        ReadStamps.markRead("a")
+        assertEquals(emptyMap(), publish(shown, sweep))
+    }
+
+    @Test
+    fun aVoidedAnswer_keepsWhatIsShown_andTheCarryRuleIsUnchanged() {
+        if (!aeadUp()) return
+        val h = GtHarness()
+        assertTrue(h.sendDirect("hi"))
+        val sweep = h.gm.contactUnreadSweep()
+        ReadStamps.markRead("a")
+        // The guard drops the stale answer; it never invents or erases a shown value.
+        assertEquals(mapOf("a" to 7), publish(mapOf("a" to 7), sweep))
+        // Carry: an unknown peek keeps a shown dot (no read in between)…
+        val shown = mapOf("a" to 1)
+        h.relay.throwOnPeekOf = setOf(h.txtToB)
+        assertEquals(shown, publish(shown, h.gm.contactUnreadSweep()))
+        // …and an opened conversation is never brought back by one.
+        val unknown = h.gm.contactUnreadSweep()
+        ReadStamps.markRead("a")
+        assertEquals(emptyMap(), publish(shown - "a", unknown))
+    }
+
+    @Test
+    fun thePrimeGuard_dropsOnlyAnOlderNonZeroAnswer() {
+        val stamp = ReadStamps.current()
+        assertTrue(ReadStamps.answerStillCurrent("p", 2, stamp))
+        ReadStamps.markRead("p")
+        assertFalse(ReadStamps.answerStillCurrent("p", 2, stamp), "read after the prime began")
+        assertTrue(ReadStamps.answerStillCurrent("p", 0, stamp), "a 0 always clears")
+        assertTrue(ReadStamps.answerStillCurrent("q", 2, stamp), "another contact is untouched")
+        assertTrue(ReadStamps.answerStillCurrent("p", 2, ReadStamps.current()), "a newer peek stands")
+    }
+
+    @Test
+    fun theGroupGuard_dropsOnlyAnOlderNonZeroValue_andKeepsTheOtherGroups() {
+        // Pure (runs on every target; the relay-group integration cases need X25519).
+        val stamp = ReadStamps.current()
+        val fresh = mapOf("g-read" to 2, "g-other" to 1, "g-zero" to 0)
+        ReadStamps.markGroupRead("g-read")
+        ReadStamps.markGroupRead("g-zero")
+        assertEquals(mapOf("g-other" to 1, "g-zero" to 0), ReadStamps.keepCurrentGroupDots(fresh, mapOf("g-other" to 1), stamp))
+        assertEquals(mapOf("g-read" to 5, "g-other" to 1, "g-zero" to 0),
+            ReadStamps.keepCurrentGroupDots(fresh, mapOf("g-read" to 5), stamp), "a dropped value keeps what is shown")
+        assertEquals(fresh, ReadStamps.keepCurrentGroupDots(fresh, emptyMap(), ReadStamps.current()), "a map computed after the read stands")
+        // Contacts and groups never share a stamp.
+        assertTrue(ReadStamps.answerStillCurrent("g-read", 2, stamp))
+    }
 }
 
 // ---------------------------------------------------------------------------

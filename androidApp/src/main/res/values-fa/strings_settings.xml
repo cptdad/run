@@ -5,6 +5,8 @@
          the OS in their own language and are not translated here. -->
     <string name="settings_language">زبان</string>
     <string name="language_option_system">پیش‌فرض سیستم</string>
+    <string name="settings_plain_mode">حالت ساده</string>
+    <string name="settings_plain_mode_description">قلم ساده و بدون تصویر سنگ رونی. فقط متن اتصال نمایش داده می‌شود.</string>
 
     <!-- Notification settings modal chrome -->
     <string name="notif_settings_carousel_back">› بازگشت</string>

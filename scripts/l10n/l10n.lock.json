@@ -60,7 +60,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• Put contacts and groups under headings in the list that fold out and in. Heading names come from Norse mythology, never typed, and stay in your encrypted vault.\n• New contacts can also be named after the Aesir, the Norse gods.\n• \"Pair again\" now says when the old contact is still in the list.\n• Messages are resent sooner after a lost connection. Small fixes in group chats.",
+      "en": "• New in the settings: Plain mode. A simple font, no runestone picture, and only the connection text while connecting. The setting stays on this phone, and a wipe turns it off.\n• A chat or group you have read no longer gets its unread dot back.\n• Going back to the list checks again for unread messages.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },
@@ -2495,6 +2495,14 @@
     },
     "settings_language_restart_title": {
       "en": "Restart to Apply",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "settings_plain_mode": {
+      "en": "Plain mode",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "settings_plain_mode_description": {
+      "en": "A simple font and no runestone picture. Only the connection text is shown.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "settings_report_bug": {

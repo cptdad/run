@@ -32,7 +32,7 @@ func runestoneAsset(_ base: String, level: String) -> String {
 /// The runestone pictures of a theme: the look's file from the app bundle's `Runestone` folder with
 /// each of the choice's picture layers drawn over it (same size, plain source-over). A look file
 /// that is missing or cannot be decoded falls back to the default look; a missing layer file is
-/// skipped. Android sibling: RunestonePictures in RunestoneArt.kt.
+/// skipped. In plain mode there is no picture at all. Android sibling: RunestonePictures in RunestoneArt.kt.
 enum RunestonePictures {
     private static let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
@@ -41,6 +41,9 @@ enum RunestonePictures {
     }()
 
     static func image(_ tile: String, choice: RunestoneChoice) -> UIImage {
+        // Plain mode (PlainModeStore): EVERY runestone picture goes through here and none is
+        // decoded; an empty image draws nothing. Views that observe the store re-ask on a flip.
+        if PlainModeStore.shared.enabled { return UIImage() }
         let key = "\(choice.pictureKey)/\(tile)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
         guard let base = load(RunestoneThemes.shared.lookPath(look: choice.look, tile: tile))

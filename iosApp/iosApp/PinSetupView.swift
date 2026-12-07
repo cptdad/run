@@ -18,6 +18,7 @@ private enum SetupPhase {
 struct PinSetupView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var theme = RunestoneThemeStore.shared
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: re-draw on a flip
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var phase: SetupPhase = .chooseLevel
@@ -154,7 +155,8 @@ struct PinSetupView: View {
                     // (a sibling of the screen's height would push the content when the keyboard opens).
                     .overlay(RunestoneEffects(inPictureFrame: true))
             }.ignoresSafeArea()
-            Color.black.opacity(0.7).ignoresSafeArea()
+            // (plain mode: no picture under it, so the app's normal background colour)
+            (plain.enabled ? Color.runBackground : Color.black.opacity(0.7)).ignoresSafeArea()
 
             VStack(spacing: 0) {
                 Spacer().frame(height: 80)

@@ -171,7 +171,8 @@ class GroupInboxAndroidWiringTest {
         )
         assertTrue(
             "the per-contact prime answers and the end of a session write no line",
-            viewModel.contains("setContactDots(why = null) { m -> if (n > 0) m + (id to n) else m - id }") &&
+            // The prime's write runs the read-stamp guard first (UnreadReadStampWiringSourceTest).
+            viewModel.contains("setContactDots(why = null) { m ->") &&
                 viewModel.contains("setContactDots(why = null) { emptyMap() }") &&
                 viewModel.contains("setGroupDots(why = null) { emptyMap() }"),
         )

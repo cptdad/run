@@ -532,6 +532,14 @@ export const Ids = {
      *  Android opens the in-app picker; iOS hands off to Apple's per-app
      *  language row in Settings (no in-app picker on iOS by design). */
     menuLanguage: 'menu_language',
+
+    // ---- Plain mode (PlainModeStore): a simple font and no runestone picture ----
+    /** The "Plain mode" switch row in the settings dropdown (Android) / settings sheet (iOS).
+     *  Local, never relay-gated; applies at once. */
+    settingsPlainMode: 'settings_plain_mode',
+    /** Plain mode only: the small "Connecting to Relay" line at the top of a 1:1 / group chat
+     *  while the relay is unreachable (the stone's dim state is not drawn). Absent when connected. */
+    plainModeRelayLine: 'plain_mode_relay_line',
     /** Root of the Android language picker dialog. */
     languagePicker: 'language_picker',
     /** "System default" row of the Android language picker. */

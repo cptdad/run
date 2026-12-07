@@ -5,6 +5,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
     <string name="settings_language">Язык</string>
     <string name="language_option_system">Язык системы</string>
+    <string name="settings_plain_mode">Простой режим</string>
+    <string name="settings_plain_mode_description">Обычный шрифт и никаких изображений рунического камня. Показывается только текст подключения.</string>
     <string name="notif_settings_carousel_back">‹ Назад</string>
     <string name="notif_settings_carousel_next">Далее ›</string>
     <string name="notif_settings_technical_details">Технические подробности</string>

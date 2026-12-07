@@ -307,10 +307,10 @@ private struct NoLearningTextEditor: UIViewRepresentable {
         }
     }
 
-    /// `Font.rune(13, relativeTo: .body)`'s UIKit twin, with the system face as
-    /// the fallback if the bundled Metamorphous is ever missing.
+    /// `Font.rune(13, relativeTo: .body)`'s UIKit twin (RuneFace: the system face in
+    /// plain mode, and the fallback if the bundled Metamorphous is ever missing).
     private static func runeBodyFont() -> UIFont {
-        let base = UIFont(name: "Metamorphous", size: 13) ?? UIFont.systemFont(ofSize: 13)
+        let base = RuneFace.uiFont(13)
         return UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
     }
 }
@@ -491,6 +491,7 @@ private struct PairAgainKeptDialog: ViewModifier {
 struct ContactListView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var theme = RunestoneThemeStore.shared
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: re-draw on a flip
     // In-app update nudge's store button (StoreInstall.appStoreURL) — same
     // openURL idiom AboutInfoView uses.
     @Environment(\.openURL) private var openURL
@@ -1737,6 +1738,9 @@ struct ContactListView: View {
                     // effectively undiscoverable for most users. See
                     // runPendingSettingsAction for the deferred-open.
                     settingsRow(L10n.settingsLanguage, "globe", "menu_language") { pick(.language) }
+                    // Plain mode (PlainModeStore): a local switch applied at once, never relay-gated.
+                    // Android sibling: the settings_plain_mode DropdownMenuItem in ContactListScreen.
+                    plainModeRow
                     settingsRow(L10n.contactListHowItWorks, "info.circle", "menu_about") { pick(.about) }
                     // Guideline 1.2 bullet 8: re-readable Terms of Use + our
                     // contact address, at any time, not just at first launch.
@@ -1812,6 +1816,31 @@ struct ContactListView: View {
         // available by dragging down.
         .presentationDetents([.medium, .large], selection: $settingsSheetDetent)
         .privacyCovered()
+    }
+
+    private var plainModeRow: some View {
+        // The Toggle keeps the native switch semantics (one element, value "1"/"0", the id below).
+        // A tap on its label did nothing, so the label area toggles too: the whole row is the hit area.
+        Toggle(isOn: Binding(get: { plain.enabled }, set: { PlainModeStore.shared.set($0) })) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.settingsPlainMode)
+                        .foregroundColor(Color.runTextPrimary)
+                    Text(L10n.settingsPlainModeDescription)
+                        .font(.runeCaption)
+                        .foregroundColor(Color.runTextSecondary)
+                }
+            } icon: {
+                Image(systemName: "textformat")
+                    .foregroundColor(Color.runTextPrimary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { PlainModeStore.shared.set(!plain.enabled) }
+        }
+        .tint(Color.runAccent)
+        .listRowBackground(Color.runSurface)
+        .accessibilityIdentifier("settings_plain_mode")
     }
 
     private func settingsRow(
@@ -3391,6 +3420,7 @@ struct ContactListView: View {
 /// but adds no extra padding of its own, since the banner box already pads
 /// itself) rather than unifying them — neither was reported as a visual bug.
 private struct RelayConnectingCaption: View {
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
     let statusLine: String
     var captionCentered: Bool = false
     var wrapInHorizontalPadding: Bool = false
@@ -3481,6 +3511,7 @@ private struct RelayConnectingCaption: View {
 // MARK: - Contact row
 
 private struct ContactRow: View {
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
     let contact: ContactListView.ContactItem
     var unreadCount: Int = 0
 
@@ -3584,6 +3615,7 @@ private struct ContactRow: View {
 /// primary title and a "Tap to answer" hint, so it reads as "not yet a group" yet
 /// is noticed as tappable. Android sibling: GroupInviteRow in ContactListScreen.kt.
 private struct GroupInviteListRow: View {
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
     let invite: GroupInviteItem
 
     var body: some View {
@@ -3594,6 +3626,7 @@ private struct GroupInviteListRow: View {
 /// A pending introduction row (closed with "Later"): same look as GroupInviteListRow.
 /// Android sibling: ReferralOfferRow in ContactListScreen.kt.
 private struct ReferralOfferListRow: View {
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
     let offer: RefOffer
 
     var body: some View {
@@ -3605,6 +3638,7 @@ private struct ReferralOfferListRow: View {
 /// `group_invite_row_` / `referral_offer_row_` identifier) is the single a11y element.
 /// Android sibling: PendingAnswerRow.
 private struct PendingAnswerRowBody: View {
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
     let title: String
 
     var body: some View {
@@ -3638,6 +3672,7 @@ private struct PendingAnswerRowBody: View {
 }
 
 private struct GroupListRow: View {
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
     let group: ContactListView.GroupItem
     var unreadCount: Int = 0
 
@@ -3694,6 +3729,7 @@ private struct GroupListRow: View {
 // MARK: - Re-pair banner
 
 private struct RepairBanner: View {
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
     let staleCount: Int
     let onTap: () -> Void
 
@@ -3719,6 +3755,7 @@ private struct RepairBanner: View {
 /// Shown while at least one contact uses an older pairing, until closed. Tap opens the
 /// "How to pair again" guide. Android sibling: OlderPairingBannerRow (ContactListScreen.kt).
 private struct OlderPairingBannerRow: View {
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
     let count: Int
     let onTap: () -> Void
     let onClose: () -> Void
@@ -3755,6 +3792,7 @@ private struct OlderPairingBannerRow: View {
 // MARK: - Edit Mnemonic Sheet
 
 private struct EditMnemonicView: View {
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
     @Binding var mnemonic: String
     let onSave: () -> Void
     let onCancel: () -> Void
@@ -4310,6 +4348,7 @@ private struct PushSwitchPageView: View {
 // when swiped back to).
 private struct AboutPageView: View {
     @ObservedObject private var theme = RunestoneThemeStore.shared
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: re-draw on a flip
     let page: AboutPage
     let isActive: Bool
 
@@ -4346,7 +4385,10 @@ private struct AboutPageView: View {
 
     @ViewBuilder
     private var header: some View {
-        if page.kind == AboutPageKind.runestoneTor {
+        if plain.enabled && page.kind != AboutPageKind.text {
+            // Plain mode: no picture, so no empty frame either (the page keeps its title and text).
+            EmptyView()
+        } else if page.kind == AboutPageKind.runestoneTor {
             // Dark → red: crossfade runestone_dim into runestone_bright.
             runestoneStack(litCentre: false)
         } else if page.kind == AboutPageKind.runestoneRelay {

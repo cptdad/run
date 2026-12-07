@@ -48,6 +48,7 @@ func honestPersistedLevel(_ chosen: String, leverBEnabled: Bool) -> String {
 struct ProtectionLevelView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var theme = RunestoneThemeStore.shared
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: re-draw on a flip
     let hardwareSupported: Bool
     let currentLevel: String?          // nil = onboarding (bare-forced); non-nil = Settings
     let confirmLabel: String
@@ -149,6 +150,8 @@ struct ProtectionLevelView: View {
                     // (Maximum). Two stacked runestones, the upper at opacity=frac, so
                     // sliding cross-fade-MORPHS the ring/forcefield in — opaque, aligned
                     // PNGs make a whole-frame dissolve read as a morph.
+                    // Plain mode: no picture, so no empty frame either (the level is named by the title).
+                    if !plain.enabled {
                     ZStack {
                         let last = levelCards.count - 1
                         let p = min(max(pos, 0), Double(last))
@@ -168,6 +171,7 @@ struct ProtectionLevelView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 18))
                     .accessibilityIdentifier("protection_level_runestone")
                     .accessibilityLabel(L10n.protectionLevelAccessibilityLabel(ProtectionLevelContent.shared.displayName(storageValue: levelCards[min(max(Int(pos.rounded()), 0), levelCards.count - 1)].id)))
+                    }
 
                     LevelSlider(pos: $pos, dragging: $dragging, displayIndex: liveDisplayIndex,
                                 disabled: disabled,

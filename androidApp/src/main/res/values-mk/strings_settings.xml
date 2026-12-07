@@ -5,6 +5,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
     <string name="settings_language">Јазик</string>
     <string name="language_option_system">Стандардно на системот</string>
+    <string name="settings_plain_mode">Едноставен режим</string>
+    <string name="settings_plain_mode_description">Едноставен фонт и без слика од рунски камен. Се прикажува само текстот за поврзување.</string>
     <string name="notif_settings_carousel_back">‹ Назад</string>
     <string name="notif_settings_carousel_next">Следно ›</string>
     <string name="notif_settings_technical_details">Технички детали</string>

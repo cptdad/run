@@ -78,6 +78,8 @@ object WipeRoutine {
         // The kept relay runestone theme (RunestoneThemeStore): not vault material, one line
         // that is the same on every phone, but a wiped install starts on the built-in theme.
         RunestoneThemeStore.PREFS_NAME,
+        // Plain mode (PlainModeStore): one plain-storage switch, not vault material; a wiped install is off again.
+        PlainModeStore.PREFS_NAME,
     )
 
     /**
@@ -320,9 +322,11 @@ object WipeRoutine {
             } catch (_: Exception) { /* best-effort residue removal, never gates the wipe */ }
         }
 
-        // The file is gone with PREFS_FILES; this puts the theme being shown back to the
-        // built-in one in this process too (a wipe can fall through to setup without a relaunch).
-        RunestoneThemeStore.forget(context)
+        // The files are gone with PREFS_FILES; these put the theme and the plain-mode switch back
+        // to their defaults in this process too (a wipe can fall through to setup without a
+        // relaunch). In memory only: a prefs write here would re-create the deleted file.
+        RunestoneThemeStore.forget()
+        PlainModeStore.forget()
 
         // Clear the in-memory log buffer so a RAM capture taken
         // after a panic wipe can't recover buffered id prefixes / lengths /

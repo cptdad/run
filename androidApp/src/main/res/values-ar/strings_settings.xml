@@ -5,6 +5,8 @@
          the OS in their own language and are not translated here. -->
     <string name="settings_language">اللغة</string>
     <string name="language_option_system">لغة النظام</string>
+    <string name="settings_plain_mode">الوضع المبسّط</string>
+    <string name="settings_plain_mode_description">خط بسيط ولا صورة لحجر الرونات. يظهر نص الاتصال فقط.</string>
 
     <!-- Notification settings modal chrome. The carousel chevrons are mirrored
          for RTL: back points right (›), next points left (‹). -->

@@ -129,6 +129,16 @@ object IosUserDefaultsKeys {
      */
     const val RUNESTONE_THEME = "runestone_theme_relay"
 
+    /**
+     * Plain mode (`PlainModeStore`, RunestoneEffects.swift): one Boolean, default off, that
+     * swaps the font for the system font and stops every runestone picture. Plain storage
+     * by design: the passphrase screen is drawn before anything is unlocked. It is not vault
+     * state and says nothing about the user, but a wiped install must look like a new one, so
+     * every sweep removes it (Swift's `clearWipeResidue()` does too). Never read through
+     * `KeyValueStore`, so being on this list opens no fallback for it.
+     */
+    const val PLAIN_MODE = "plain_mode_on"
+
     val all: List<String> = listOf(
         CREDENTIAL_VERIFIER,
         PIN_FAILED_ATTEMPTS_LEGACY,
@@ -197,6 +207,7 @@ object IosUserDefaultsKeys {
         VaultStoreKeys.REMOVED_LEGACY_DECOY_CREDENTIAL,
         VaultStoreKeys.REMOVED_LEGACY_DECOY_DBKEY,
         RUNESTONE_THEME,
+        PLAIN_MODE,
     )
 
     private val allSet: Set<String> = all.toSet()

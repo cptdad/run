@@ -156,7 +156,7 @@ private const val FRAME_SLACK_NANOS = 1_000_000L
  * screen's content: gently falling snow (`RunestoneChoice.snowfall`), the flicker of the
  * candle in the snow lantern (`RunestoneChoice.flame`) and the flames of the Lucia crown
  * (`RunestoneChoice.candles`), all from [RunestoneThemeStore]. Draws nothing unless the theme
- * asks for it.
+ * asks for it, and nothing at all in plain mode.
  *
  * Redrawn 30 times a second while the screen is shown; the time is read only while
  * drawing, so a frame never recomposes anything. With animations switched off in the
@@ -165,6 +165,8 @@ private const val FRAME_SLACK_NANOS = 1_000_000L
  */
 @Composable
 internal fun RunestoneEffects(modifier: Modifier = Modifier) {
+    // Plain mode (PlainModeStore): no snow, no candle light, no crown flames.
+    if (!runestoneShown()) return
     val choice = RunestoneThemeStore.choice.collectAsState().value
     val snowfall = choice.snowfall
     val flame = choice.flame

@@ -41,6 +41,7 @@ struct ChangePinView: View {
 struct ChangeCredentialView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var theme = RunestoneThemeStore.shared
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: re-draw on a flip
     @Environment(\.scenePhase) private var scenePhase
     let target: CredentialChangeTarget
     let onDone:   () -> Void
@@ -107,7 +108,8 @@ struct ChangeCredentialView: View {
             }
             .ignoresSafeArea()
 
-            Color.black.opacity(0.7)
+            // (plain mode: no picture under it, so the app's normal background colour)
+            (plain.enabled ? Color.runBackground : Color.black.opacity(0.7))
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {

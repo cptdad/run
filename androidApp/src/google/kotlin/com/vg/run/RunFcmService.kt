@@ -149,6 +149,7 @@ class RunFcmService : FirebaseMessagingService() {
             // Activity does) — wrap explicitly so a wake that never touches
             // MainActivity still localizes the channel/title. Identity on 33+.
             NotificationHelper.showNewMessages(AppLocale.wrap(applicationContext))
+            LogBuffer.append("D", "RunFcmService", "onMessageReceived: banner posted")
         }
     }
 

@@ -80,7 +80,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import com.vg.run.ui.theme.MetamorphousFamily
+import com.vg.run.ui.theme.runeFontFamily
 import com.vg.run.ui.theme.RuneDanger
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
@@ -718,6 +718,22 @@ fun ConversationScreen(
             }
         }
 
+        // Plain mode: the stone's dim/lit state was the only sign that the relay cannot be
+        // reached right now, so say it in the existing words. Nothing when connected.
+        // iOS sibling: ConversationView.plainRelayLine.
+        if (!runestoneShown() && !isRelayReachable) {
+            Text(
+                text = stringResource(R.string.connect_relay_phase),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                color = RunGrey,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("plain_mode_relay_line"),
+            )
+        }
+
         // Forward-secrecy-stalled notice — a SIGNAL, never
         // a send gate (MessageManager.forwardSecrecyStalled's KDoc). Non-modal, at
         // the top of the message list; same muted-row visual family as
@@ -813,7 +829,7 @@ fun ConversationScreen(
                         Text(
                             text = ConversationRunes.label(whisper),
                             color = Color(0xB0DBB575),
-                            fontFamily = MetamorphousFamily,
+                            fontFamily = runeFontFamily(),
                             fontStyle = FontStyle.Italic,
                             fontWeight = FontWeight.Light,
                             fontSize = 15.sp,

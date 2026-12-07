@@ -4,9 +4,12 @@ import android.app.Activity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.vg.run.PlainModeStore
 
 // ---------------------------------------------------------------------------
 // RunTheme — dark-only Material 3 theme for Rún.
@@ -47,9 +50,11 @@ fun RunTheme(content: @Composable () -> Unit) {
         }
     }
 
+    // Plain mode swaps the face for the system font; the switch applies at once.
+    val plain = PlainModeStore.enabled.collectAsState().value
     MaterialTheme(
         colorScheme = RunColorScheme,
-        typography = Typography,
+        typography = remember(plain) { runTypography(plain) },
         content = content
     )
 }

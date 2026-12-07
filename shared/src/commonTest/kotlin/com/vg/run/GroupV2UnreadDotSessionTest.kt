@@ -697,6 +697,68 @@ class GroupV2UnreadDotSessionTest {
 
     private fun notes(p: HookPhone): List<String> = p.vault.metaKeys().filter { it.startsWith(NOTE) }
 
+    // --------------------------------------------- the read-stamp guard (2026-12-06)
+
+    /** The group is opened and read WHILE the round's peek is in flight: the answer predates the read. */
+    @Test
+    fun aGroupReadWhileTheRoundsPeekIsInFlight_keepsNoDot() {
+        if (!up()) return
+        val d = duo()
+        assertEquals(1, d.b.gm.sendGroupMessage(d.gid, "one").delivered)
+        d.w.groupRelay.faults = { r ->
+            val ofA = r.body.decodeToString().contains(d.ibA) || r.path.contains(d.ibA)
+            if ((r.op == "POST batch peek" || r.op == "GET peek") && ofA) d.a.gm.markGroupRead(d.gid)
+            null
+        }
+        d.a.gm.contactUnreadSweep()
+        d.w.groupRelay.faults = { null }
+        assertEquals(0, dot(d.a, d.gid), "a peek older than the read never writes the dot back")
+    }
+
+    @Test
+    fun aMessageThatArrivesAfterTheRead_stillLightsTheGroupDot() {
+        if (!up()) return
+        val d = duo()
+        d.a.gm.markGroupRead(d.gid)
+        assertEquals(1, d.b.gm.sendGroupMessage(d.gid, "after").delivered)
+        d.a.gm.contactUnreadSweep()
+        assertEquals(1, dot(d.a, d.gid))
+    }
+
+    @Test
+    fun anAnsweredZero_stillClearsTheGroupDot() {
+        if (!up()) return
+        val d = duo()
+        assertEquals(1, d.b.gm.sendGroupMessage(d.gid, "one").delivered)
+        d.a.gm.contactUnreadSweep()
+        assertEquals(1, dot(d.a, d.gid))
+        assertEquals(listOf("one"), d.a.poll(d.gid).map { it.text })
+        d.a.gm.contactUnreadSweep()
+        assertEquals(0, dot(d.a, d.gid))
+        val stamp = ReadStamps.current()
+        ReadStamps.markGroupRead(d.gid)
+        assertTrue(ReadStamps.groupAnswerStillCurrent(d.gid, 0, stamp), "a 0 always stands")
+    }
+
+    /** The platforms' whole-map publish (computed before the read, written after it). */
+    @Test
+    fun theWholeMapPublish_doesNotBringBackAReadGroup_andKeepsTheOthers() {
+        if (!up()) return
+        val d = duo()
+        assertEquals(1, d.b.gm.sendGroupMessage(d.gid, "one").delivered)
+        d.a.gm.contactUnreadSweep()
+        val stamp = ReadStamps.current()
+        val fresh = d.a.gm.groupUnreadCounts() + ("other" to 2)
+        assertEquals(1, fresh[d.gid])
+        // markGroupRead on the platform: stamp, then the key leaves the shown map.
+        ReadStamps.markGroupRead(d.gid)
+        val shown = fresh - d.gid
+        assertEquals(mapOf("other" to 2), ReadStamps.keepCurrentGroupDots(fresh, shown, stamp))
+        // A map computed after the read is written as it is.
+        val later = ReadStamps.current()
+        assertEquals(fresh, ReadStamps.keepCurrentGroupDots(fresh, shown, later))
+    }
+
     private companion object {
         /** GroupV2MetaKeys.UNSETTLED_LOOK_PREFIX. */
         const val NOTE = "grp_v2ul:"

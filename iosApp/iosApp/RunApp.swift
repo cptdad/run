@@ -171,6 +171,8 @@ struct RunApp: App {
 
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var appState = AppState()
+    // Plain mode: the app-wide default face below follows the switch at once.
+    @ObservedObject private var plainMode = PlainModeStore.shared
 
     init() {
         // FIRST: the Kotlin→Swift bridge holders. Everything below that touches
