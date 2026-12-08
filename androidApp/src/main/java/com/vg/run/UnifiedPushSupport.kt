@@ -377,6 +377,55 @@ object UnifiedPushSupport {
     }
 
     /**
+     * WIPE PATH ONLY, called by `WipeRoutine` right BEFORE
+     * [destroyLocalPushIdentity]: when the connector has no store open in this
+     * process, opens one ourselves, so the connector's own getter does not.
+     *
+     * WHY (found on a Samsung A20e, 2026-12-07: an empty
+     * `shared_prefs/unifiedpush.connector.xml` on every wiped phone, none on a
+     * fresh install). The connector's getter (`DBStore.Companion.get`,
+     * connector-3.3.6 bytecode) does two things when its `instance` is null: it
+     * constructs the `DBStore`, and it submits `migrateFromLegacy` to a
+     * background executor. That migration opens the LEGACY prefs and ends in
+     * `edit().remove(..).remove(..).apply()`. An `apply()` with nothing changed
+     * still WRITES the file when the file does not exist (the rule in
+     * `docs/vault-relay-internals.md`, "No Android prefs write may use
+     * apply()"), and it does so later, on its own thread: after
+     * [sweepLocalArtifacts] has deleted that file. So the wipe's own teardown
+     * put the file back, and on a phone that never used UnifiedPush that file
+     * could only come from a wipe.
+     *
+     * With `instance` already set, the getter returns it and submits nothing:
+     * no migration, no prefs write. Skipping the migration loses nothing here.
+     * It moves data of a 2.x connector into the database, no Rún version ever
+     * shipped a 2.x connector, and the sweep deletes the legacy prefs by name
+     * right after.
+     *
+     * A store the connector opened EARLIER in this process is left as it is:
+     * its migration ran when it was opened.
+     *
+     * REFLECTION, like [closeConnectorDbHandle] and over the same class: the
+     * public `DBStore(Context)` constructor and the `instance` field, both
+     * kept for release builds in `androidApp/proguard-rules.pro` and pinned by
+     * `UnifiedPushWipeWedgeSourceTest`. Constructing the helper creates no
+     * file (an `SQLiteOpenHelper` opens its database on first use).
+     *
+     * FAIL DIRECTION: best-effort, never throws. On any failure the wipe goes
+     * on exactly as before this function existed (the connector opens its own
+     * store, and the empty legacy prefs file may come back).
+     */
+    fun openConnectorStoreWithoutLegacyMigration(context: Context) {
+        try {
+            val cls = Class.forName("org.unifiedpush.android.connector.internal.DBStore")
+            val field = cls.getDeclaredField("instance")
+            field.isAccessible = true
+            if (field.get(null) == null) {
+                field.set(null, cls.getConstructor(Context::class.java).newInstance(context.applicationContext))
+            }
+        } catch (_: Throwable) { /* best-effort — see kdoc */ }
+    }
+
+    /**
      * Closes and drops the connector's cached database handle — the private
      * static `DBStore.instance` singleton (an `SQLiteOpenHelper` the library
      * never closes) — so [sweepLocalArtifacts]'s unlink never happens under an

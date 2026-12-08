@@ -169,6 +169,72 @@ class UnifiedPushWipeWedgeSourceTest {
     }
 
     // -----------------------------------------------------------------------
+    // (2b) the wipe opens the connector's store itself (2026-12-07)
+    // -----------------------------------------------------------------------
+
+    /**
+     * A wiped phone carried an empty `shared_prefs/unifiedpush.connector.xml`
+     * that a fresh install does not have: the connector's getter, called by
+     * the wipe's own `destroyLocalPushIdentity`, starts a background legacy
+     * migration whose `apply()` lands after the sweep. The wipe therefore
+     * opens the store itself FIRST, so the getter finds it and starts nothing.
+     * The behaviour is proven on a device by
+     * `UnifiedPushArtifactSweepTest.wipeOrder_leavesNoLegacyPrefsFile`.
+     *
+     * Non-vacuousness: removing the call, or moving it after the teardown,
+     * fails this.
+     */
+    @Test
+    fun wipe_opensTheConnectorStoreItself_beforeTheTeardown() {
+        val wipe = stripComments(SourcePins.text(SourcePins.WIPE_ROUTINE))
+        val openAt = wipe.indexOf("UnifiedPushSupport.openConnectorStoreWithoutLegacyMigration(context)")
+        val teardownAt = wipe.indexOf("UnifiedPushSupport.destroyLocalPushIdentity(context)")
+        assertTrue("WipeRoutine must open the connector's store itself", openAt >= 0)
+        assertTrue("WipeRoutine must still run the connector teardown", teardownAt >= 0)
+        assertTrue(
+            "the store must be opened BEFORE destroyLocalPushIdentity: opened by the connector " +
+                "inside it, the background migration is already on its way",
+            openAt < teardownAt,
+        )
+    }
+
+    /** The open is reflective too: same names, plus the constructor R8 must keep; never throws. */
+    @Test
+    fun openConnectorStore_namesMatchTheR8KeepRules_andItNeverThrows() {
+        val helper = fileFunctionBody(
+            SourcePins.UNIFIED_PUSH_SUPPORT,
+            "fun openConnectorStoreWithoutLegacyMigration(",
+        )
+        assertTrue(
+            "must resolve the connector's DBStore class by its verified name. Body was:\n$helper",
+            helper.contains("\"org.unifiedpush.android.connector.internal.DBStore\""),
+        )
+        assertTrue("must resolve the singleton field by its verified name", helper.contains("\"instance\""))
+        assertTrue(
+            "must construct through the public DBStore(Context) constructor",
+            helper.contains("getConstructor(Context::class.java)"),
+        )
+        assertTrue(
+            "must only fill an EMPTY slot: a store the connector opened is left alone",
+            helper.contains("field.get(null) == null"),
+        )
+        assertTrue("a wipe path may never throw", helper.contains("catch (_: Throwable)"))
+        assertFalse(
+            "must not open the database itself (constructing the helper creates no file)",
+            helper.contains("getWritableDatabase") || helper.contains("getReadableDatabase"),
+        )
+
+        val rules = File(repoRoot(), "androidApp/proguard-rules.pro").readText()
+        assertTrue(
+            "proguard-rules.pro must keep the DBStore(Context) constructor: it is looked up by " +
+                "its parameter type at runtime, in release builds too",
+            Regex(
+                """-keepclassmembers\s+class\s+org\.unifiedpush\.android\.connector\.internal\.DBStore\s*\{[^}]*<init>\(android\.content\.Context\)[^}]*\}"""
+            ).containsMatchIn(rules),
+        )
+    }
+
+    // -----------------------------------------------------------------------
     // (3) the honest selection-failure classification
     // -----------------------------------------------------------------------
 

@@ -189,6 +189,14 @@ object WipeRoutine {
         // adds nothing eraseKeySurface + the row deletes don't already cover)
         // and call sweepInSessionArtifacts instead;
         // VendorPushOptOutTeardownSourceTest pins that split at source level.
+        //
+        // FIRST, the connector's store is opened by us when it is not open yet:
+        // opened by the connector itself (inside destroyLocalPushIdentity), it
+        // starts a background migration whose prefs write lands AFTER the sweep
+        // and puts an empty `unifiedpush.connector.xml` back, on a phone where a
+        // fresh install has none (UnifiedPushSupport
+        // .openConnectorStoreWithoutLegacyMigration; 2026-12-07).
+        UnifiedPushSupport.openConnectorStoreWithoutLegacyMigration(context)
         UnifiedPushSupport.destroyLocalPushIdentity(context)
         UnifiedPushSupport.sweepLocalArtifacts(context)
 

@@ -371,7 +371,7 @@ object VendorPush {
             // synchronously, unconditionally.
             if (!FisTeardownGate.isPending()) {
                 context.filesDir?.listFiles(persistedInstallationFilter)?.forEach { it.delete() }
-                context.noBackupFilesDir?.listFiles(persistedInstallationFilter)?.forEach { it.delete() }
+                noBackupDirIfPresent(context)?.listFiles(persistedInstallationFilter)?.forEach { it.delete() }
             }
             // Not just residue — this marker is the SDK's own token-cache
             // invalidator, and deleting it is the only lever we have over a
@@ -383,7 +383,7 @@ object VendorPush {
             // line away as a duplicate of the deleteSharedPreferences above:
             // that one only removes the file, this one removes the SDK's reason
             // to trust whatever the file says.
-            java.io.File(context.noBackupFilesDir, "com.google.android.gms.appid-no-backup").delete()
+            noBackupDirIfPresent(context)?.let { java.io.File(it, "com.google.android.gms.appid-no-backup").delete() }
             // 2C-2 sibling: FirebaseInstallations' multi-process-safe prefs
             // helper (`getMultiProcessSafePrefs()`, invoked from both
             // `deleteFirebaseInstallationId()` above and the SDK's own
@@ -403,6 +403,19 @@ object VendorPush {
             deleteHeartbeatStore(context)
         } catch (_: Exception) { /* best-effort */ }
     }
+
+    /**
+     * The app's no-backup folder, or null when there is none, WITHOUT creating
+     * it. `Context.getNoBackupFilesDir()` makes the folder when it is missing,
+     * so a sweep that asked for it left an empty `no_backup/` on a phone that
+     * never had one: a wiped phone then differed from a fresh install (found on
+     * a Samsung A20e, 2026-12-07). The folder is `<data dir>/no_backup` on
+     * every supported Android version (`ContextImpl.getNoBackupFilesDir`).
+     * Only the lookup changed: a folder the Firebase SDK made is left in place,
+     * because the SDK keeps the file paths under it for the life of the process.
+     */
+    private fun noBackupDirIfPresent(context: Context): java.io.File? =
+        java.io.File(context.dataDir, "no_backup").takeIf { it.isDirectory }
 
     /**
      * The 2C-1 artifact on its own, so the reasoning about it can live in one

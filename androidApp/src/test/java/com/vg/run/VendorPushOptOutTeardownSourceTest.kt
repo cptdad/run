@@ -992,6 +992,27 @@ class VendorPushOptOutTeardownSourceTest {
     }
 
     /**
+     * The sweep may not ask the Context for the no-backup folder: that call CREATES the
+     * folder, and an empty `no_backup/` after a wipe is something a fresh install does not
+     * have (2026-12-07). It is looked up through `noBackupDirIfPresent`. The behaviour is
+     * proven on a device by `VendorPushArtifactSweepTest
+     * .sweepLocalArtifacts_doesNotCreateTheNoBackupFolder`.
+     */
+    @Test
+    fun sweep_neverCreatesTheNoBackupFolder() {
+        val src = SourcePins.stripped(SourcePins.VENDOR_PUSH)
+        assertFalse(
+            "VendorPush must not call Context.getNoBackupFilesDir(): it creates the folder",
+            src.contains("noBackupFilesDir") || src.contains("getNoBackupFilesDir"),
+        )
+        assertTrue(
+            "the folder must be looked up without creating it",
+            src.contains("fun noBackupDirIfPresent(") &&
+                src.contains("java.io.File(context.dataDir, \"no_backup\").takeIf { it.isDirectory }"),
+        )
+    }
+
+    /**
      * The other half of the same fix: the gate has to be ARMED before the chain
      * can start (i.e. before the caller's synchronous sweep can run) and RELEASED
      * when it settles, or the deferral is either never applied or never lifted —

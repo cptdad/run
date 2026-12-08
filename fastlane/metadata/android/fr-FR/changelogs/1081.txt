@@ -1,0 +1,3 @@
+• Nouveau dans les Paramètres : le Mode épuré. Une police simple, aucune image de pierre runique et seul le texte de connexion pendant la connexion. Le réglage reste sur ce téléphone, et un effacement le désactive.
+• Une discussion ou un groupe que vous avez lu ne retrouve plus son point non lu.
+• En revenant à la liste, les messages non lus sont vérifiés à nouveau.

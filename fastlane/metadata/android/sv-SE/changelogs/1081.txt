@@ -1,0 +1,3 @@
+• Nytt i Inställningar: Avskalat läge. Enkelt typsnitt, ingen runstensbild och bara anslutningstexten medan appen ansluter. Inställningen stannar på den här telefonen, och en radering stänger av den.
+• En chatt eller grupp du har läst får inte tillbaka sin olästa-prick.
+• När du går tillbaka till listan letas det efter olästa meddelanden igen.

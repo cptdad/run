@@ -514,6 +514,66 @@ class UnifiedPushArtifactSweepTest {
     }
 
     /**
+     * A wiped phone must not differ from a fresh install (found on a Samsung
+     * A20e, 2026-12-07): the wipe left an EMPTY `unifiedpush.connector.xml`
+     * behind, because the connector's getter, called by the wipe's own
+     * teardown, starts a background legacy migration whose `apply()` writes the
+     * file after the sweep deleted it. `WipeRoutine` now opens the store itself
+     * first ([UnifiedPushSupport.openConnectorStoreWithoutLegacyMigration]), so
+     * the getter starts nothing.
+     *
+     * WipeRoutine's exact order, in a process where the connector has no store
+     * open (setUp resets it): the state of every launch-time wipe.
+     */
+    @Test
+    fun wipeOrder_leavesNoLegacyPrefsFile() {
+        letEarlierPrefsWritesLand()
+        ctx.deleteSharedPreferences("unifiedpush.connector")
+        assertFalse("precondition: no legacy prefs file before the wipe", legacyPrefs.exists())
+
+        UnifiedPushSupport.eraseKeySurface(ctx)
+        UnifiedPushSupport.openConnectorStoreWithoutLegacyMigration(ctx)
+        UnifiedPushSupport.destroyLocalPushIdentity(ctx)
+        UnifiedPushSupport.sweepLocalArtifacts(ctx)
+
+        // An apply() reaches the disk about 100 ms after it is issued; wait well past that.
+        Thread.sleep(3_000)
+        assertFalse(
+            "the wipe must not leave the connector's legacy prefs file behind: a fresh install " +
+                "has none",
+            legacyPrefs.exists(),
+        )
+        assertFalse("the wipe must still unlink the connector database", connectorDb.exists())
+    }
+
+    /**
+     * The library behaviour the open exists for, as an executable fact: the
+     * connector's own getter (any connector call with no store open) puts an
+     * empty legacy prefs file on disk by itself. If a connector upgrade stops
+     * doing that, this fails, and the open in `WipeRoutine` is no longer
+     * needed.
+     */
+    @Test
+    fun connectorGetter_mintsTheLegacyPrefsFileByItself() {
+        letEarlierPrefsWritesLand()
+        ctx.deleteSharedPreferences("unifiedpush.connector")
+        assertFalse("precondition: no legacy prefs file", legacyPrefs.exists())
+
+        UnifiedPush.getSavedDistributor(ctx)
+
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!legacyPrefs.exists() && System.currentTimeMillis() < deadline) Thread.sleep(100)
+        assertTrue(
+            "the connector's getter is expected to start the legacy migration, whose apply() " +
+                "writes an empty unifiedpush.connector.xml",
+            legacyPrefs.exists(),
+        )
+    }
+
+    /** A migration started by an EARLIER test may still have its prefs write queued. */
+    private fun letEarlierPrefsWritesLand() = Thread.sleep(1_000)
+
+    /**
      * The narrow file-level contract of the in-session sweep, stated separately
      * from the behavioural test above so a regression names itself: prefs gone,
      * database kept.

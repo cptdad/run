@@ -142,4 +142,31 @@ class VendorPushArtifactSweepTest {
             noBackup.delete()
         }
     }
+
+    /**
+     * A wiped phone must not differ from a fresh install (found on a Samsung
+     * A20e, 2026-12-07): the sweep asked for `Context.getNoBackupFilesDir()`,
+     * which CREATES the folder, so every wipe left an empty `no_backup/` on a
+     * phone that never had one. The sweep now looks the folder up without
+     * creating it.
+     *
+     * Non-vacuousness: putting `context.noBackupFilesDir` back into
+     * `VendorPush.sweepLocalArtifacts` fails this test.
+     */
+    @Test
+    fun sweepLocalArtifacts_doesNotCreateTheNoBackupFolder() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        VendorPush.awaitLateSweepsForTest(20_000)   // see the sibling test above
+
+        val folder = File(ctx.dataDir, "no_backup")
+        folder.deleteRecursively()
+        assertFalse("precondition: no no_backup folder before the sweep", folder.exists())
+
+        VendorPush.sweepLocalArtifacts(ctx)
+
+        assertFalse(
+            "the sweep must not create the no_backup folder: a fresh install has none",
+            folder.exists(),
+        )
+    }
 }

@@ -1,0 +1,3 @@
+• Nytt i Innstillinger: Avskalert modus. Enkel skrifttype, ingen runesteinbilde og bare tilkoblingsteksten mens appen kobler til. Innstillingen blir på denne telefonen, og en sletting slår den av.
+• En chat eller gruppe du har lest, får ikke tilbake ulest-prikken sin.
+• Når du går tilbake til listen, sjekkes det på nytt etter uleste meldinger.

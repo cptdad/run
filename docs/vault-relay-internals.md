@@ -221,6 +221,34 @@ supported route — so gating them would give Android the silent-write-failure m
 writes commit synchronously, and `NSUserDefaults` mutates one shared domain dict (no per-write
 snapshot), so a later `removeObject` + `synchronize` always wins.
 
+**A LIBRARY's `apply()` has the same effect, and the wipe itself can start it (2026-12-07).** The
+UnifiedPush connector's store getter (`DBStore.Companion.get`, connector 3.3.6), when no store is
+open in the process, submits a legacy migration to a background executor; that migration ends in a
+no-change `apply()` on `unifiedpush.connector`, which writes an EMPTY file when the file is absent.
+The wipe's own `UnifiedPushSupport.destroyLocalPushIdentity` was the first connector call of a
+launch-time wipe, so the file came back after the sweep: an empty `unifiedpush.connector.xml` on
+every wiped phone, none on a fresh install (found on a Samsung A20e). `WipeRoutine` now calls
+`UnifiedPushSupport.openConnectorStoreWithoutLegacyMigration` first: it fills the connector's
+singleton itself (reflection: the public `DBStore(Context)` constructor and the `instance` field,
+both kept by `proguard-rules.pro`), so the getter starts no migration. Nothing is lost: no Rún
+version shipped a 2.x connector, and the sweep deletes the legacy prefs by name. Pinned by
+`UnifiedPushWipeWedgeSourceTest` (order + names + keep rule) and on a device by
+`UnifiedPushArtifactSweepTest.wipeOrder_leavesNoLegacyPrefsFile` plus the control
+`connectorGetter_mintsTheLegacyPrefsFileByItself`. Not covered: a store the connector opened itself
+moments before the wipe in the same process (its migration is already on its way).
+
+**Still open (2026-12-07, `google` flavour): an empty `no_backup/` folder after a wipe.** A fresh
+install has none at its first screen. `VendorPush.sweepLocalArtifacts` no longer creates it (it
+looked the folder up through `Context.getNoBackupFilesDir()`, which makes it; now
+`noBackupDirIfPresent`), but the Firebase SDK still does, inside the wipe's own
+`VendorPush.destroyLocalPushIdentity`: `deleteToken()` builds the SDK's token store, which writes
+its restore marker there, and `FirebaseInstallations.delete()` resolves its state file there, also
+on an install that never registered for push. The folder must NOT be deleted afterwards: the SDK
+keeps file paths under it for the life of the process, and four wipe paths go on to setup in the
+same process. The way to close it is to not call the SDK when there is nothing to revoke (no
+`com.google.android.gms.appid` prefs, no `PersistedInstallation.*.json`, no earlier teardown in
+this process): an owner decision, because it changes the wipe's push teardown.
+
 ### Argon2id cost is pinned PER VAULT, not read from the constants
 
 A v3 credential blob stores its own Argon2 cost (`m ‖ t ‖ p`, appended after the verifier — the 58-byte layout) and **re-derives with that pinned cost on every future unlock**. The `ARGON2_*` constants govern what a *new* blob pins, not what an existing vault uses; that is what makes a cost change a per-vault migration instead of a brick-everyone.

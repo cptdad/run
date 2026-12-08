@@ -180,6 +180,15 @@
 -keepclassmembernames class org.unifiedpush.android.connector.internal.DBStore {
     org.unifiedpush.android.connector.internal.DBStore instance;
 }
+# The wipe also OPENS that store itself, through the public constructor, so the
+# connector's getter does not start its background legacy migration (whose
+# prefs write would land after the wipe's sweep and leave an empty
+# unifiedpush.connector.xml behind): UnifiedPushSupport
+# .openConnectorStoreWithoutLegacyMigration. The constructor is looked up by
+# its parameter type at runtime, so R8 must keep that signature.
+-keepclassmembers class org.unifiedpush.android.connector.internal.DBStore {
+    public <init>(android.content.Context);
+}
 
 # -------------------------------------------------------------------------
 # R8 full-mode compatibility

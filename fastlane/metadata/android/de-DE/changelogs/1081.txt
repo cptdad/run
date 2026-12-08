@@ -1,0 +1,3 @@
+• Neu in den Einstellungen: Schlichter Modus. Eine einfache Schrift, kein Runenstein-Bild und beim Verbinden nur der Verbindungstext. Die Einstellung bleibt auf diesem Telefon, eine Löschung schaltet sie aus.
+• Ein gelesener Chat oder eine gelesene Gruppe bekommt den Ungelesen-Punkt nicht mehr zurück.
+• Beim Zurückgehen zur Liste wird erneut nach ungelesenen Nachrichten gesucht.
