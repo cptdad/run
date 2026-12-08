@@ -35,12 +35,15 @@ object RunestoneThemeStore {
         appContext = app
         val text = try { app.assets.open(BUILT_IN_FILE).use { it.readBytes().decodeToString() } } catch (_: Exception) { null }
         builtIn = RunestoneThemes.builtIn(text)
-        _choice.value = RunestoneThemes.current(prefs(app).getString(KEY_RELAY, null), builtIn)
+        _choice.value = RunestoneThemes.current(if (ignoreRelay()) null else prefs(app).getString(KEY_RELAY, null), builtIn)
     }
+
+    /** Debug builds only: an e2e run that ignores the relay theme (TestHooks); always false in release. */
+    private fun ignoreRelay(): Boolean = BuildConfig.DEBUG && TestHooks.ignoreRelayTheme
 
     /** Keeps what the relay answered, if it changed anything, and shows it. Writes with commit(): call off the main thread. */
     fun apply(answer: RelayTheme.Answer) {
-        if (!answer.changed) return
+        if (!answer.changed || ignoreRelay()) return
         val app = appContext ?: return
         if (prefs(app).getString(KEY_RELAY, null) == answer.stored) return
         val edit = prefs(app).edit()

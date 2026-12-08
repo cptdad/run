@@ -234,6 +234,57 @@ class PlainModeWiringParitySourceTest {
         }
     }
 
+    @Test
+    fun theConnectionTextIsCentred_inPlainMode_onBothPlatforms() {
+        // Android: the pre-connect / empty column drops the stone-foot spacers and centres its group.
+        val list = SourcePins.stripped(SourcePins.CONTACT_LIST_SCREEN)
+        val col = list.substringAfter("val plainCentred = !runestoneShown()").substringBefore("// Contacts-present case")
+        assertTrue(col.contains("verticalArrangement = if (plainCentred) Arrangement.Center else Arrangement.Top"))
+        assertTrue(col.contains("if (!plainCentred) Spacer(\n                        Modifier.height(\n                            (stoneBottom"))
+        assertTrue(col.contains("if (plainCentred) RunestoneGeometry.BELOW_RING_GAP.dp"))
+        assertTrue(col.contains("if (!plainCentred) Spacer(Modifier.weight(1f))"))
+        // The ids stay.
+        for (tag in listOf("empty_add_contact_button", "tor_progress_caption", "relay_reconnect_button", "tor_stalled_hint")) {
+            assertTrue(tag, col.contains("testTag(\"$tag\")"))
+        }
+        // iOS: a flexible spacer replaces the fixed one above, the ring gap is dropped, the trailing spacer stays.
+        val ios = SourcePins.stripped("iosApp/iosApp/ContactListView.swift").substringAfter("private var emptyState: some View {")
+            .substringBefore("// MARK: - Relay trouble banner")
+        assertTrue(ios.contains("if plain.enabled { Spacer() } else { Spacer().frame(height: Self.belowStoneSpacer) }"))
+        assertTrue(ios.contains("plain.enabled ? 0 : Self.belowRingSpacer(buttonShown: listRevealed)"))
+        assertTrue(ios.contains("            Spacer()\n        }\n        .frame(maxWidth: .infinity, maxHeight: .infinity)"))
+        // No other screen places text with the stone geometry.
+        for (f in sources("androidApp/src/main/java", "kt") + sources("iosApp/iosApp", "swift")) {
+            if (f.name == "ContactListScreen.kt" || f.name == "ContactListView.swift") continue
+            assertFalse("${f.name} uses the stone geometry", SourcePins.stripped(f.relativeTo(repoRoot()).path).contains("RunestoneGeometry"))
+        }
+    }
+
+    @Test
+    fun theAndroidPlainModeRow_isAOneLineLabel_theIosRowKeepsItsDescription() {
+        val list = SourcePins.stripped(SourcePins.CONTACT_LIST_SCREEN)
+        assertFalse(list.contains("settings_plain_mode_description"))
+        assertTrue(list.contains("text = { Text(stringResource(R.string.settings_plain_mode), color = RunWhite) },"))
+        assertTrue(SourcePins.stripped("iosApp/iosApp/ContactListView.swift").contains("L10n.settingsPlainModeDescription"))
+    }
+
+    @Test
+    fun theHowRunWorksCarousel_leavesOutTheTwoRunestonePages_inPlainMode_onBothPlatforms() {
+        val common = SourcePins.stripped("shared/src/commonMain/kotlin/com/vg/run/AboutContent.kt")
+        assertTrue(common.contains("fun pagesFor(plainMode: Boolean): List<AboutPage>"))
+        val about = SourcePins.stripped("androidApp/src/main/java/com/vg/run/AboutModal.kt")
+        assertTrue(about.contains("AboutContent.pagesFor(plain)"))
+        assertTrue(about.contains("rememberPagerState(pageCount = { pages.size })"))
+        assertTrue(about.contains("pages.getOrNull(index) ?: return@HorizontalPager"))
+        assertTrue(about.contains("pages.indices.forEach"))
+        assertFalse("no direct read of the full list", Regex("""AboutContent\.pages\b""").containsMatchIn(about))
+        val ios = SourcePins.stripped("iosApp/iosApp/ContactListView.swift")
+        val view = ios.substringAfter("struct AboutView: View {").substringBefore("struct AboutInfoView")
+        assertTrue(view.contains("AboutContent.shared.pagesFor(plainMode: plain.enabled)"))
+        assertTrue(view.contains(".onChange(of: plain.enabled) { _ in selection = min(selection, pages.count - 1) }"))
+        assertFalse(view.contains("AboutContent.shared.pages\n"))
+    }
+
     /** The shared key, read through the real constant so a rename in commonMain fails here too. */
     private object IosKeyForPin {
         val PLAIN_MODE: String = IosUserDefaultsKeys.PLAIN_MODE

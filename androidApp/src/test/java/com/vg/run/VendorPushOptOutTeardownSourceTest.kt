@@ -1054,6 +1054,108 @@ class VendorPushOptOutTeardownSourceTest {
         )
     }
 
+    /**
+     * The wipe asks first whether there is a push identity to revoke, and calls the Firebase
+     * SDK only then (2026-12-08): on a phone that never registered, `deleteToken()` and the
+     * installation delete revoke nothing and still make the SDK create `no_backup/`, which a
+     * fresh install does not have. The delegation grant is revoked and the synchronous sweep
+     * runs on every wipe, in both branches.
+     *
+     * Non-vacuousness: calling `destroyLocalPushIdentity` outside the `if`, or dropping the
+     * `disableNotificationDelegation` or the `sweepLateWithoutTeardown` call from the other
+     * branch, fails this.
+     */
+    @Test
+    fun wipe_callsTheFirebaseSdkOnlyWhenThereIsAnIdentityToRevoke() {
+        val wipe = SourcePins.stripped(SourcePins.WIPE_ROUTINE)
+        val shape = Regex(
+            """if\s*\(VendorPush\.hasPushIdentityToRevoke\(app\)\)\s*\{\s*""" +
+                """VendorPush\.destroyLocalPushIdentity\(app\)\s*\{\s*VendorPush\.sweepLocalArtifacts\(app\)\s*\}\s*""" +
+                """\}\s*else\s*\{\s*VendorPush\.disableNotificationDelegation\(app\)\s*""" +
+                """VendorPush\.sweepLateWithoutTeardown\(app\)\s*\}\s*""" +
+                """VendorPush\.sweepLocalArtifacts\(app\)""",
+        )
+        assertTrue(
+            "WipeRoutine must guard the Firebase teardown with hasPushIdentityToRevoke, revoke the " +
+                "delegation grant and start the late passes in the other branch, and sweep after both",
+            shape.containsMatchIn(wipe),
+        )
+        assertEquals(
+            "the teardown may be called from the wipe in that one guarded place only",
+            1,
+            Regex("""VendorPush\.destroyLocalPushIdentity\(""").findAll(wipe).count(),
+        )
+    }
+
+    /**
+     * The question itself: every sign of an identity answers `true`, and so does every doubt
+     * (an exception). A needless teardown costs one empty folder; a skipped one would leave a
+     * live token behind.
+     *
+     * Non-vacuousness: removing any one of the five signs, or answering `false` in the catch,
+     * fails this. So does moving the `tokenAskedThisProcess = true` line below the SDK call in
+     * `currentToken`.
+     */
+    @Test
+    fun hasPushIdentityToRevoke_namesEverySign_andEveryDoubtRunsTheTeardown() {
+        val body = vendorPushFunctionBody("fun hasPushIdentityToRevoke(")
+        for (sign in listOf(
+            "if (tokenAskedThisProcess) return true",
+            "if (VendorPushIdentityEpoch.refreshRequired() || FisTeardownGate.isPending()) return true",
+            "\"shared_prefs/com.google.android.gms.appid.xml\").exists()) return true",
+            "\"PersistedInstallation.\"",
+            "\"no_backup\"",
+            "\"files\"",
+            "it.listFiles(installation)?.isNotEmpty() == true }) return true",
+            "FirebaseMessaging.getInstance().isAutoInitEnabled",
+        )) {
+            assertTrue("hasPushIdentityToRevoke must look at: $sign. Body was:\n$body", body.contains(sign))
+        }
+        assertTrue(
+            "a failure while looking must answer true (run the teardown)",
+            Regex("""catch\s*\(_: Exception\)\s*\{\s*true\s*\}""").containsMatchIn(body),
+        )
+        assertFalse("no sign may answer false: only the last line can", body.contains("return false"))
+        assertFalse(
+            "the look-up may not create the no-backup folder",
+            body.contains("noBackupFilesDir") || body.contains("filesDir"),
+        )
+        val fetch = vendorPushFunctionBody("suspend fun currentToken(")
+        val flagAt = fetch.indexOf("tokenAskedThisProcess = true")
+        val sdkAt = fetch.indexOf("FirebaseMessaging.getInstance()")
+        assertTrue(
+            "currentToken must note that it asks the SDK BEFORE it asks",
+            flagAt in 0 until sdkAt,
+        )
+    }
+
+    /**
+     * The late passes of a wipe that did not call the SDK delete the two files the SDK writes
+     * back on its own threads and NOTHING that belongs to an identity, and they stop once this
+     * process asks the SDK for a token.
+     *
+     * Non-vacuousness: calling `sweepLocalArtifacts` from these passes (it deletes the
+     * Installations state file), or dropping the `tokenAskedThisProcess` check, fails this.
+     */
+    @Test
+    fun latePassesWithoutTeardown_deleteOnlyWhatTheSdkWritesBack_andStopForANewSetUp() {
+        val body = vendorPushFunctionBody("fun sweepLateWithoutTeardown(")
+        assertTrue(body.contains("app.deleteSharedPreferences(FCM_PREFS_FILE)"))
+        assertTrue(body.contains("deleteHeartbeatStore(app)"))
+        assertTrue(body.contains("for (at in LATE_SWEEP_DELAYS_MS)"))
+        val stopAt = body.indexOf("if (tokenAskedThisProcess) return@Thread")
+        assertTrue("the passes must stop for a set-up that asked for a token", stopAt >= 0)
+        assertTrue(
+            "the stop must come before the deletes of a pass",
+            stopAt < body.indexOf("app.deleteSharedPreferences(FCM_PREFS_FILE)"),
+        )
+        assertFalse(
+            "these passes may not touch identity files: no sweepLocalArtifacts, no installation file",
+            body.contains("sweepLocalArtifacts(") || body.contains("PersistedInstallation") ||
+                body.contains("markIdentityDestroyed"),
+        )
+    }
+
     companion object {
         /** The toggle and both teardown branches live here (moved out of RunViewModel). */
         private const val COORDINATOR = SourcePins.PUSH_REGISTRATION_COORDINATOR

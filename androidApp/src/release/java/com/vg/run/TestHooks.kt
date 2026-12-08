@@ -44,4 +44,9 @@ object TestHooks {
     // (both setNoHedgeControl calls also refuse outside a debug build).
     @Suppress("UNUSED_PARAMETER")
     fun handleTestDescriptorHedge(activity: Activity, intent: Intent?) { /* no-op in release */ }
+
+    val ignoreRelayTheme: Boolean = false
+
+    @Suppress("UNUSED_PARAMETER")
+    fun handleTestIgnoreRelayTheme(activity: Activity, intent: Intent?) { /* no-op in release: the relay theme always applies */ }
 }

@@ -28,7 +28,9 @@ import kotlinx.coroutines.withContext
 internal class NetworkRestoreMonitor(
     private val app: Application,
     private val scope: CoroutineScope,
-    private val onRestore: suspend () -> Unit,
+    /** `toggle` = false when Tor already reconnected a guard by itself
+     *  ([NetworkRestoreKick.Decision.guardAlreadyUp]): no DisableNetwork toggle. */
+    private val onRestore: suspend (toggle: Boolean) -> Unit,
 ) {
     private val networkRestoreKick = NetworkRestoreKick()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -82,6 +84,7 @@ internal class NetworkRestoreMonitor(
     /** One timer, replaced on every restore event (that IS the debounce). */
     private fun scheduleNetworkRestoreCheck(waitMs: Long) {
         if (waitMs < 0) return
+        NetworkRestoreKick.logSeen()
         networkRestoreCheckJob?.cancel()
         networkRestoreCheckJob = scope.launch {
             var wait = waitMs
@@ -94,7 +97,7 @@ internal class NetworkRestoreMonitor(
                     // cancelling the kick between its SOCKS-port block and the
                     // readback would leave the port blocked. Bounded by the control
                     // socket's own read timeout.
-                    withContext(NonCancellable) { onRestore() }
+                    withContext(NonCancellable) { onRestore(!d.guardAlreadyUp) }
                     return@launch
                 }
                 if (d.waitMs < 0) return@launch

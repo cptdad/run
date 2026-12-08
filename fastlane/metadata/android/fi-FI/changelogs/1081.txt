@@ -1,3 +1,4 @@
-• Uutta Asetuksissa: Yksinkertainen tila. Yksinkertainen fontti, ei riimukivikuvaa ja yhdistettäessä vain yhteysteksti. Asetus pysyy tässä puhelimessa, ja pyyhintä kytkee sen pois.
+• Uutta Asetuksissa: Yksinkertainen tila. Yksinkertainen fontti, ei riimukivikuvaa ja yhdistettäessä vain yhteysteksti. Asetus pysyy tässä puhelimessa, pyyhintä kytkee sen pois, ja ”Näin Rún toimii” ohittaa riimukiveä koskevat sivut.
 • Luetun keskustelun tai ryhmän lukemattoman merkki ei enää palaa.
 • Kun palaat luetteloon, lukemattomat viestit tarkistetaan uudelleen.
+• Kun verkkoyhteys palaa, sovellus voi usein yhdistää uudelleen nopeammin.

@@ -39,7 +39,7 @@ class RunestoneThemeWiringParitySourceTest {
     @Test
     fun bothApplyOnlyAChangedAnswer_andRemoveTheKeyWhenItIsNull() {
         assertTrue(androidStore.contains("fun apply(answer: RelayTheme.Answer)"))
-        assertTrue(androidStore.contains("if (!answer.changed) return"))
+        assertTrue(androidStore.contains("if (!answer.changed || ignoreRelay()) return"))
         assertTrue(androidStore.contains("if (answer.stored == null) edit.remove(KEY_RELAY) else edit.putString(KEY_RELAY, answer.stored)"))
         assertTrue(androidStore.contains("RunestoneThemes.current(answer.stored, builtIn)"))
         assertTrue(iosStore.contains("func apply(_ answer: RelayTheme.Answer)"))

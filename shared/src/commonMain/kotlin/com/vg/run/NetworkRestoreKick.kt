@@ -35,16 +35,45 @@ import kotlin.time.TimeSource
  *    interval is DEFERRED to its end, never dropped (a flapping network's last
  *    restore is the one that matters).
  *  - NOTHING happens on a loss: no `DisableNetwork=1` — Tor notices by itself.
+ *  - NO TOGGLE WHEN TOR GOT THERE FIRST (2026-12-08): if Tor reported a guard
+ *    UP (`650 GUARD ENTRY … UP`, fed through [noteGuardUp] by both platforms'
+ *    control-event readers) since the loss was observed — or, for a switch
+ *    without a loss, since the switch — the restore is handled WITHOUT the
+ *    toggle ([Decision.guardAlreadyUp]; the owner still re-arms the stall watch
+ *    and wakes the ladder). Without a guard up the kick waits up to
+ *    [guardWaitMs] from the restore for one, then toggles as before. WHY
+ *    (iPhone 11, app unlocked in the foreground, Wi-Fi off ~100 s then on): Tor
+ *    reconnected its guards by itself within ~1.5 s of the restore in every run;
+ *    the toggle that followed closed those fresh connections, and introduction /
+ *    rendezvous / directory circuits then failed with TIMEOUT until Tor opened new
+ *    guard connections ~590 s later — first relay answer 641 s and 648 s after the
+ *    restore (2026-12-07), 595 s in a same-day control (2026-12-08). The same
+ *    phone with the toggle skipped (DEBUG `--test-network-restore-kick-off`):
+ *    56 s; with this rule (skip line logged): 310 s — Tor still held its primary
+ *    guards "not reachable" from the outage, so without the toggle it is faster,
+ *    not always fast. Case A above (no guard back for 10 min) still gets its
+ *    kick, 3 s later than before at most.
  *
  * The network KEY is an opaque per-network handle (Android's network handle,
  * iOS's preferred interface) used for equality only — it never reaches a log
  * line, the connection log or the wire. Thread-safe (lock-guarded): Android's
  * callbacks arrive on the ConnectivityManager thread.
  */
-class NetworkRestoreKick(
-    private val debounceMs: Long = DEBOUNCE_MS,
-    private val minIntervalMs: Long = MIN_INTERVAL_MS,
+class NetworkRestoreKick internal constructor(
+    private val debounceMs: Long,
+    private val minIntervalMs: Long,
+    private val guardWaitMs: Long,
+    /** When Tor last reported a guard UP, on the same clock as the *At times;
+     *  null = never. Production: the process-wide [noteGuardUp] clock. */
+    private val lastGuardUpAtMs: () -> Long?,
 ) {
+    /** Production constructor (also the one Swift sees: K/N exports no defaults
+     *  for the internal one). */
+    constructor(
+        debounceMs: Long = DEBOUNCE_MS,
+        minIntervalMs: Long = MIN_INTERVAL_MS,
+    ) : this(debounceMs, minIntervalMs, GUARD_WAIT_MS, { guardUpClockMs() })
+
     private val lock = SyncLock()
     private var baselineSeen = false
     /** The current default network's key; null = none usable. */
@@ -53,12 +82,23 @@ class NetworkRestoreKick(
     /** When the latest restore event arrived; null = no restore pending. */
     private var pendingSinceMs: Long? = null
     private var lastFireAtMs: Long? = null
+    /** Since when a guard UP proves Tor reconnected by itself: the observed loss,
+     *  or the switch for a switch without a loss. */
+    private var reconnectAnchorMs: Long? = null
 
     /** One [due] verdict: FIRE now, or re-check after [waitMs] (>= 0), or
      *  nothing pending ([waitMs] == [NO_RECHECK]). [rateLimited] = the wait is
-     *  the rate limit's, not the debounce's (the owner logs that once). */
-    class Decision internal constructor(val fire: Boolean, val waitMs: Long, val rateLimited: Boolean = false) {
-        override fun toString(): String = "Decision(fire=$fire, waitMs=$waitMs, rateLimited=$rateLimited)"
+     *  the rate limit's, not the debounce's (the owner logs that once).
+     *  [guardAlreadyUp] (only with [fire]): Tor reconnected a guard by itself —
+     *  handle the restore WITHOUT the `DisableNetwork` toggle. */
+    class Decision internal constructor(
+        val fire: Boolean,
+        val waitMs: Long,
+        val rateLimited: Boolean = false,
+        val guardAlreadyUp: Boolean = false,
+    ) {
+        override fun toString(): String =
+            "Decision(fire=$fire, waitMs=$waitMs, rateLimited=$rateLimited, guardAlreadyUp=$guardAlreadyUp)"
     }
 
     /** [observeAt] on the class's own monotonic clock. */
@@ -74,9 +114,11 @@ class NetworkRestoreKick(
             baselineSeen = true
             currentKey = networkKey
             lossObserved = networkKey == null
+            if (lossObserved) reconnectAnchorMs = nowMs
             return@withLock NO_RECHECK
         }
         if (networkKey == null) {
+            if (!lossObserved) reconnectAnchorMs = nowMs
             lossObserved = true
             currentKey = null
             pendingSinceMs = null
@@ -85,6 +127,7 @@ class NetworkRestoreKick(
         val switched = networkKey != currentKey
         currentKey = networkKey
         if (!lossObserved && !switched) return@withLock NO_RECHECK
+        if (!lossObserved) reconnectAnchorMs = nowMs
         lossObserved = false
         pendingSinceMs = nowMs
         debounceMs
@@ -126,9 +169,14 @@ class NetworkRestoreKick(
         if (last != null && nowMs - last < minIntervalMs) {
             return@withLock Decision(false, minIntervalMs - (nowMs - last), rateLimited = true)
         }
+        val anchor = reconnectAnchorMs ?: since
+        val guardUp = lastGuardUpAtMs()
+        val guardAlreadyUp = guardUp != null && guardUp >= anchor
+        // No guard back yet: give Tor's own reconnect until guardWaitMs.
+        if (!guardAlreadyUp && settled < guardWaitMs) return@withLock Decision(false, guardWaitMs - settled)
         pendingSinceMs = null
         lastFireAtMs = nowMs
-        Decision(true, NO_RECHECK)
+        Decision(true, NO_RECHECK, guardAlreadyUp = guardAlreadyUp)
     }
 
     /** Why a due kick did not reach Tor. Closed vocabulary — the [text] is the
@@ -141,6 +189,7 @@ class NetworkRestoreKick(
         CONTROL_DOWN("control channel down"),
         PORT_HANDOUT("SOCKS port hand-out in progress"),
         REFUSED("Tor refused the network toggle"),
+        GUARD_ALREADY_UP("Tor reconnected a guard by itself"),
     }
 
     companion object {
@@ -149,6 +198,9 @@ class NetworkRestoreKick(
         const val DEBOUNCE_MS: Long = 2_000L
         /** The kick's own minimum spacing — independent of every other rung's. */
         const val MIN_INTERVAL_MS: Long = 15_000L
+        /** Without a guard UP, the toggle waits this long from the restore for
+         *  Tor's own reconnect (measured on an iPhone: within ~1.5 s). */
+        const val GUARD_WAIT_MS: Long = 5_000L
         const val NO_RECHECK: Long = -1L
 
         // Fixed phrases — identical on both platforms (they call these helpers).
@@ -156,6 +208,11 @@ class NetworkRestoreKick(
         // stay in the panel / debug log and never travel.
         const val KICK_SENT_PHRASE = "network restored: tor kick sent"
         const val LOST_PHRASE = "network lost: waiting for it to return"
+        /** Logged by both owners the moment a restore becomes pending, before the
+         *  debounce: a restore with a loss line and without this one was never
+         *  reported to the app (Samsung A20e, 2026-12-08: Wi-Fi back after 84 s, no
+         *  restore line at all, recovery only through the Tor restart 137 s later). */
+        const val SEEN_PHRASE = "network back: checking Tor"
         const val SKIP_PREFIX = "network restore: skipped"
 
         fun skipLine(reason: SkipReason): String = "$SKIP_PREFIX (${reason.text})"
@@ -164,6 +221,7 @@ class NetworkRestoreKick(
 
         fun logKickSent() = log(KICK_SENT_PHRASE)
         fun logLost() = log(LOST_PHRASE)
+        fun logSeen() = log(SEEN_PHRASE)
         fun logSkip(reason: SkipReason) = log(skipLine(reason))
         fun logDeferred(waitMs: Long) = log(deferredLine(waitMs))
 
@@ -174,5 +232,17 @@ class NetworkRestoreKick(
 
         private val CLOCK_ORIGIN = TimeSource.Monotonic.markNow()
         private fun nowMs(): Long = CLOCK_ORIGIN.elapsedNow().inWholeMilliseconds
+
+        private val guardLock = SyncLock()
+        private var guardUpAtMs: Long? = null
+
+        /** Tor reported `GUARD ENTRY … UP` (any guard; nothing about it is kept).
+         *  Called from both control-event readers, on their own threads. */
+        fun noteGuardUp() {
+            val now = nowMs()
+            guardLock.withLock { guardUpAtMs = now }
+        }
+
+        private fun guardUpClockMs(): Long? = guardLock.withLock { guardUpAtMs }
     }
 }

@@ -536,6 +536,7 @@ fun ContactListScreen(
                 // probes key on that id), and a fresh vault must not flash "no
                 // contacts" before the relay answers. iOS sibling:
                 // ContactListView.swift's emptyState under containerA11yId.
+                val plainCentred = !runestoneShown()
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -546,6 +547,9 @@ fun ContactListScreen(
                             else "empty_contacts_state"
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    // Plain mode has no stone to anchor under: the pill and the caption block
+                    // are centred as one group.
+                    verticalArrangement = if (plainCentred) Arrangement.Center else Arrangement.Top,
                 ) {
                     // Anchor below the stone (RunestoneGeometry, shared with
                     // iOS): the art aspect-fills the WINDOW (centred, as on iOS), so
@@ -563,7 +567,7 @@ fun ContactListScreen(
                     // bottom edge (RunestoneGeometry.captionTopY), whatever sits above it.
                     val captionTop = RunestoneGeometry.captionTopY(screenWDp, screenHDp).dp
                     val addButtonComposed = surface != ContactListSurface.HiddenUntilConnected
-                    Spacer(
+                    if (!plainCentred) Spacer(
                         Modifier.height(
                             (stoneBottom - padding.calculateTopPadding() - 48.dp - RunestoneGeometry.BELOW_STONE_GAP.dp)
                                 .coerceAtLeast(0.dp)
@@ -594,7 +598,12 @@ fun ContactListScreen(
                         // button's ≈48 dp when it is not composed (pre-connect).
                         val columnYSoFar = stoneBottom - RunestoneGeometry.BELOW_STONE_GAP.dp -
                             (if (addButtonComposed) 0.dp else 48.dp)
-                        Spacer(Modifier.height((captionTop - columnYSoFar).coerceAtLeast(8.dp)))
+                        Spacer(
+                            Modifier.height(
+                                if (plainCentred) RunestoneGeometry.BELOW_RING_GAP.dp
+                                else (captionTop - columnYSoFar).coerceAtLeast(8.dp)
+                            )
+                        )
                         // External SOCKS proxy mode: say so (and whether the
                         // proxy answers) above the usual status — nothing when
                         // the mode is off.
@@ -696,7 +705,7 @@ fun ContactListScreen(
                             .padding(top = 8.dp)
                             .clickable { showConnectLog = false },
                     )
-                    Spacer(Modifier.weight(1f))
+                    if (!plainCentred) Spacer(Modifier.weight(1f))
                 }
             } else {
                 // Contacts-present case: the relay progress caption used to
@@ -1133,16 +1142,7 @@ fun ContactListScreen(
                 val plainMode = PlainModeStore.enabled.collectAsState().value
                 val plainModeScope = rememberCoroutineScope()
                 DropdownMenuItem(
-                    text = {
-                        Column(modifier = Modifier.widthIn(max = 240.dp)) {
-                            Text(stringResource(R.string.settings_plain_mode), color = RunWhite)
-                            Text(
-                                stringResource(R.string.settings_plain_mode_description),
-                                color = RunGrey,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    },
+                    text = { Text(stringResource(R.string.settings_plain_mode), color = RunWhite) },
                     trailingIcon = {
                         Switch(
                             checked = plainMode,

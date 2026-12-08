@@ -31,6 +31,12 @@ object VendorPush {
      */
     fun destroyLocalPushIdentity(context: Context, onSettled: () -> Unit) {}
 
+    /** Never: this build has no Firebase SDK, so there is no push identity for a wipe to revoke. */
+    fun hasPushIdentityToRevoke(context: Context): Boolean = false
+
+    /** No Firebase SDK, so nothing is written back after a wipe. */
+    fun sweepLateWithoutTeardown(context: Context) {}
+
     /** Nothing on disk to sweep: no Firebase state is ever written by this build. */
     fun sweepLocalArtifacts(context: Context) {}
 }

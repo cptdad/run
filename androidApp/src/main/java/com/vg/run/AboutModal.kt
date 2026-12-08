@@ -26,7 +26,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -84,7 +86,10 @@ fun AboutModal(onClose: () -> Unit) {
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun AboutModalContent(onClose: () -> Unit) {
-    val pagerState = rememberPagerState(pageCount = { AboutContent.pages.size })
+    // Plain mode leaves out the two runestone pages; a flip while open re-reads the list.
+    val plain by PlainModeStore.enabled.collectAsState()
+    val pages by rememberUpdatedState(AboutContent.pagesFor(plain))
+    val pagerState = rememberPagerState(pageCount = { pages.size })
 
     Box(
             modifier = Modifier
@@ -118,7 +123,7 @@ fun AboutModalContent(onClose: () -> Unit) {
                         .testTag("about_pager")
                 ) { index ->
                     AboutPageContent(
-                        page = AboutContent.pages[index],
+                        page = pages.getOrNull(index) ?: return@HorizontalPager,
                         isCurrent = pagerState.currentPage == index
                     )
                 }
@@ -130,7 +135,7 @@ fun AboutModalContent(onClose: () -> Unit) {
                         .padding(vertical = 20.dp),
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    AboutContent.pages.indices.forEach { i ->
+                    pages.indices.forEach { i ->
                         val selected = pagerState.currentPage == i
                         Box(
                             modifier = Modifier

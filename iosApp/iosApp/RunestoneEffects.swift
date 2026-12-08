@@ -12,8 +12,18 @@ final class RunestoneThemeStore: ObservableObject {
     static let shared = RunestoneThemeStore()
 
     private static let storageKey = "runestone_theme_relay"
+    /// Debug builds only: an e2e run that ignores the relay theme (set by RunApp from a launch argument).
+    static let ignoreRelayKey = "e2e_ignore_relay_theme"
     private let builtIn: RunestoneChoice
     @Published private(set) var choice: RunestoneChoice
+
+    /// The kept relay theme; nothing while an e2e run ignores it. Always the kept value in release.
+    private static func storedRelay() -> String? {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: ignoreRelayKey) { return nil }
+        #endif
+        return UserDefaults.standard.string(forKey: storageKey)
+    }
 
     private init() {
         let text = Bundle.main.resourceURL.flatMap {
@@ -22,7 +32,7 @@ final class RunestoneThemeStore: ObservableObject {
         let builtIn = RunestoneThemes.shared.builtIn(themeFileText: text)
         self.builtIn = builtIn
         self.choice = RunestoneThemes.shared.current(
-            stored: UserDefaults.standard.string(forKey: Self.storageKey), builtIn: builtIn)
+            stored: Self.storedRelay(), builtIn: builtIn)
         // A new day can change what is shown (a layer of one day, a theme's end date) while the
         // app has been in the background: looked at again every time the app comes to the front.
         NotificationCenter.default.addObserver(
@@ -30,7 +40,7 @@ final class RunestoneThemeStore: ObservableObject {
         ) { [weak self] _ in
             guard let self else { return }
             let now = RunestoneThemes.shared.current(
-                stored: UserDefaults.standard.string(forKey: Self.storageKey), builtIn: self.builtIn)
+                stored: Self.storedRelay(), builtIn: self.builtIn)
             if now != self.choice { self.choice = now }
         }
     }
@@ -39,6 +49,9 @@ final class RunestoneThemeStore: ObservableObject {
     @MainActor
     func apply(_ answer: RelayTheme.Answer) {
         guard answer.changed else { return }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: Self.ignoreRelayKey) { return }
+        #endif
         if UserDefaults.standard.string(forKey: Self.storageKey) == answer.stored { return }
         if let stored = answer.stored {
             UserDefaults.standard.set(stored, forKey: Self.storageKey)

@@ -83,6 +83,9 @@ final class TorControlEventTap: @unchecked Sendable {
             hopToMain { TorManager.shared.scheduleHsCircuitCheck(afterMs: ms) }
         }
         guard let line = TorControlEventParser.parse(replyLine) else { return }
+        // Before emit's dedupe: the network-restore decision needs every guard UP,
+        // not just the ones the panel shows (Android sibling: TorControlEvents.kt).
+        if line.code == .guardUp { NetworkRestoreKick.companion.noteGuardUp() }
         emit(line)
     }
 

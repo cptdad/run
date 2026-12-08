@@ -259,8 +259,21 @@ object WipeRoutine {
         // while `deleteToken()` is re-reading it makes the Installations SDK ask
         // FIS for an auth token under a NULL fid, and that 400 locks the SDK out
         // of every registration for 24 hours. See [FisTeardownGate].
+        //
+        // 2026-12-08: the SDK calls are made only when there is, or may be, a push identity
+        // to revoke. On a phone that never registered they revoke nothing and still leave an
+        // empty `no_backup/` folder, which a fresh install does not have (see
+        // VendorPush.hasPushIdentityToRevoke; every doubt runs the teardown). The
+        // notification-delegation grant is revoked on every wipe either way, the synchronous
+        // sweep runs either way, and the two files the SDK writes back on its own threads
+        // (auto-init prefs, heartbeat dates) get their bounded late passes in both branches.
         val app = context.applicationContext
-        VendorPush.destroyLocalPushIdentity(app) { VendorPush.sweepLocalArtifacts(app) }
+        if (VendorPush.hasPushIdentityToRevoke(app)) {
+            VendorPush.destroyLocalPushIdentity(app) { VendorPush.sweepLocalArtifacts(app) }
+        } else {
+            VendorPush.disableNotificationDelegation(app)
+            VendorPush.sweepLateWithoutTeardown(app)
+        }
         VendorPush.sweepLocalArtifacts(app)
 
         // Bounded Tor keep-alive (TorKeepAlive.kt): a Tor child KEPT from an

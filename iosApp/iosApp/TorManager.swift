@@ -311,13 +311,6 @@ final class TorManager: ObservableObject {
         torLog("torDir=\(torDir) socksPort=auto (read back from control port once bootstrapped)")
         torLog("controlSocket=\(controlSocketURL.path)")
 
-        // NOTE: the Tor daemon-log callback is installed AFTER the control
-        // channel authenticates (see connectControlChannel), never here: the
-        // vendored TORInstallTorLoggingCallback calls Tor's add_callback_log
-        // directly, which asserts the log mutex that only init_logging() inside
-        // tor_main creates — calling it before the thread runs is a SIGABRT at
-        // every launch (crash report 2026-09-14, all three test iPhones).
-
         // Create controller BEFORE starting thread (SwiftTor pattern)
         controller = TorController(socketURL: controlSocketURL)
         torLog("TorController created")
@@ -538,60 +531,14 @@ final class TorManager: ObservableObject {
 
     // MARK: - Tor's own daemon log
 
-    /// One-shot guard: `add_callback_log` (inside TORInstallTorLoggingCallback)
-    /// APPENDS a log target, so a second install would double every line.
-    private static var torDaemonLogInstalled = false
-
-    /// Routes Tor's own log lines (`NOTICE` and worse) into the existing in-app
-    /// [LogBuffer]. Until now they went to Tor's default stdout target, which on
-    /// an iOS device goes nowhere at all — so a daemon that said exactly why it
-    /// was stuck said it into the void.
-    ///
-    /// THREE GATES, deliberately:
-    ///  1. `#if DEBUG` — the whole install. This is now a PRIVACY CONTROL, not a
-    ///     cost optimisation: the old rationale ("LoggingState is only ever
-    ///     flipped on in DEBUG") no longer holds — user-consented Debug mode can
-    ///     flip `LoggingState` on in a RELEASE build too, and Tor's raw daemon
-    ///     stream carries content [TorLogRedaction] does not handle, namely relay
-    ///     NICKNAMES and NOTICE-line LOCAL-time timestamps (vs. this buffer's UTC
-    ///     prefix elsewhere, which would leak the device's timezone). Removing
-    ///     this gate requires adding nickname + local-time redaction to
-    ///     [TorLogRedaction] FIRST — do not remove it to "just get more detail"
-    ///     without that.
-    ///  2. `LoggingState.enabled` — the same kill switch every other LogBuffer
-    ///     write has, checked FIRST so a disabled buffer costs one boolean read.
-    ///  3. Severity — the vendored installer registers the callback at DEBUG
-    ///     severity (not ours to change), and Tor's debug stream is a firehose.
-    ///
-    /// These lines are Tor's, not ours, so unlike every ConnectionLog producer
-    /// they are not fixed phrases by construction: `SafeLogging 1` scrubs the
-    /// sensitive ones daemon-side and [TorLogRedaction] is the second line of
-    /// defence. They go to the DEBUG-gated buffer ONLY — never to ConnectionLog
-    /// (which is live in release builds) and never to the unified system log
-    /// (on-disk, outside the sandbox, survives the panic wipe).
-    private static func installTorDaemonLogCallback() {
-        #if DEBUG
-        guard !torDaemonLogInstalled else { return }
-        torDaemonLogInstalled = true
-        // Non-capturing: it is converted to a C function pointer and called from
-        // Tor's own threads.
-        TORInstallTorLoggingCallback { severity, msg in
-            guard LoggingState.shared.enabled else { return }
-            guard severity != OSLogType.debug else { return }
-            let level: String
-            switch severity {
-            case OSLogType.fault: level = "E"   // Tor LOG_ERR
-            case OSLogType.error: level = "W"   // Tor LOG_WARN
-            default:              level = "D"   // Tor LOG_NOTICE / LOG_INFO
-            }
-            LogBuffer.shared.append(
-                level: level,
-                tag: "TorD",
-                message: TorLogRedaction.redact(String(cString: msg))
-            )
-        }
-        #endif
-    }
+    // Tor's own log lines are NOT routed into the app's LogBuffer (removed 2026-12-08).
+    // A DEBUG-only callback used to do that. Tor drops such a callback at the first
+    // SETCONF after it is installed, which the start-up `SETCONF DisableNetwork=0` always
+    // was, so it carried nothing for months; on a start without that SETCONF it stayed and
+    // put Tor's INFO lines (the vendored installer hands NOTICE and INFO over as one level)
+    // into the buffer: guard nicknames, relay addresses and keys, which debug mode then
+    // uploads. What Tor does is narrated by the control-event tap as fixed phrases instead
+    // (TorControlEventTap -> ConnectionLog). Do not bring the callback back.
 
     // MARK: - Stuck-bootstrap self-heal
 
@@ -2164,12 +2111,6 @@ final class TorManager: ObservableObject {
                 return
             }
             torLog("authenticated successfully, observing bootstrap progress...")
-            // Tor has answered on its control port, so tor_main has long since run
-            // init_logging(): add_callback_log's mutex assert cannot fire now, and
-            // the call is thread-safe under that same mutex from this callback
-            // queue. Only the pre-authentication bootstrap lines are missed (the
-            // control-event tap covers those as coded ConnectionLog lines).
-            TorManager.installTorDaemonLogCallback()
             hopToMain {
                 self.observeProgress()
             }

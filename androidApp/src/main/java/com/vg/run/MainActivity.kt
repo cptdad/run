@@ -419,6 +419,8 @@ class MainActivity : ComponentActivity() {
         // the test hooks before the inactivity check, and both before the
         // orphaned-credential probe and the first ViewModel lookup.
         // The runestone theme is read before anything draws a runestone (the passphrase screen shows it).
+        // e2e only (debug builds; a no-op stub in release): test runs ignore the relay theme. First, so load() sees it.
+        TestHooks.handleTestIgnoreRelayTheme(this, intent)
         RunestoneThemeStore.load(this)
         PlainModeStore.load(this)
         if (renderProcessWipeCoverIfArmed()) return

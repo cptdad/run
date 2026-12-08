@@ -237,17 +237,26 @@ version shipped a 2.x connector, and the sweep deletes the legacy prefs by name.
 `connectorGetter_mintsTheLegacyPrefsFileByItself`. Not covered: a store the connector opened itself
 moments before the wipe in the same process (its migration is already on its way).
 
-**Still open (2026-12-07, `google` flavour): an empty `no_backup/` folder after a wipe.** A fresh
-install has none at its first screen. `VendorPush.sweepLocalArtifacts` no longer creates it (it
-looked the folder up through `Context.getNoBackupFilesDir()`, which makes it; now
-`noBackupDirIfPresent`), but the Firebase SDK still does, inside the wipe's own
+**An empty `no_backup/` folder after a wipe (`google` flavour; found 2026-12-07, closed
+2026-12-08).** A fresh install has none at its first screen. Two things made it.
+`VendorPush.sweepLocalArtifacts` looked the folder up through `Context.getNoBackupFilesDir()`,
+which creates it (now `noBackupDirIfPresent`). And the Firebase SDK creates it inside
 `VendorPush.destroyLocalPushIdentity`: `deleteToken()` builds the SDK's token store, which writes
 its restore marker there, and `FirebaseInstallations.delete()` resolves its state file there, also
 on an install that never registered for push. The folder must NOT be deleted afterwards: the SDK
-keeps file paths under it for the life of the process, and four wipe paths go on to setup in the
-same process. The way to close it is to not call the SDK when there is nothing to revoke (no
-`com.google.android.gms.appid` prefs, no `PersistedInstallation.*.json`, no earlier teardown in
-this process): an owner decision, because it changes the wipe's push teardown.
+keeps file paths under it for the life of the process, and most wipe paths go on to set-up in the
+same process (the Installations lockout class, `FisTeardownGate`). So the wipe asks first:
+`VendorPush.hasPushIdentityToRevoke` is true when `currentToken` asked the SDK for a token in this
+process, when a teardown ran earlier in this process, when the token store
+(`com.google.android.gms.appid` prefs) or a `PersistedInstallation.*.json` is on disk, when the
+SDK's auto-init is on, and on every doubt. Only then does `WipeRoutine` call
+`destroyLocalPushIdentity`. Otherwise it revokes the notification-delegation grant, runs the same
+synchronous sweep, and starts `VendorPush.sweepLateWithoutTeardown`: the bounded delete-only
+passes for the two files the SDK writes back on its own threads (auto-init prefs, heartbeat
+dates), which a launch-time wipe races. Those passes touch no identity file and stop once the
+process asks the SDK for a token. The push opt-out paths are unchanged: they always run the
+teardown. Proven on a Samsung A20e: fresh install against test wipe, 30 s each, no `no_backup/`
+and no Firebase file after the wipe.
 
 ### Argon2id cost is pinned PER VAULT, not read from the constants
 
@@ -3117,11 +3126,31 @@ Shared decision `NetworkRestoreKick` (commonMain, `NetworkRestoreKickTest`): the
 the baseline (the registration's own initial callback never kicks; a no-network baseline is an
 observed loss), a restore = usable network after an observed loss or a switch to a different default
 network, 2 s debounce, 15 s own minimum interval (a restore inside it is deferred, never dropped),
-nothing on a loss. Embedded Tor only (external proxy / direct → skipped). After the toggle: the stall
+nothing on a loss. **No toggle when Tor got there first (2026-12-08):** both control-event readers
+feed every `GUARD ENTRY … UP` to `NetworkRestoreKick.noteGuardUp()` (before the panel dedupe; nothing
+about the guard is kept); if one arrived since the observed loss (for a switch without a loss: since
+the switch), the due restore is handled WITHOUT the toggle ("network restore: skipped (Tor reconnected
+a guard by itself)"), and without one the toggle waits up to `GUARD_WAIT_MS` = 5 s from the restore
+for it, then fires as before. Measured on an iPhone 11 (unlocked, foreground, Wi-Fi off ~100 s): Tor
+reconnected its guards within ~1.5 s of the restore by itself; the toggle 2 s after the restore closed
+those connections and the first relay answer came 641 s / 648 s after the restore (intro, rendezvous
+and directory circuits TIMEOUT until new guard connections ~590 s later; 595 s in a same-day control),
+against 56 s with the toggle skipped (DEBUG `--test-network-restore-kick-off`) and 310 s with this rule
+(the skip line logged; Tor still reported its primary guards not reachable ~3 min after the restore and
+held circuits "waiting for better guard" — faster without the toggle, not always fast). Measured on a
+Samsung A20e the same day (chat open, Wi-Fi off 84 s, five rounds each; seconds from the phone's new
+default network to the first relay answer): with this rule 5, 100, 132, 133 and 80 s (two rounds
+ended by the stall watch's Tor restart); with a control build that always toggled 134, 134, 133, 5 and
+133 s (four rounds ended by the Tor restart). On Android the restart bounds the recovery at about
+130 s and a fresh Tor process answered about 6 s after it started in every round; on iOS there is no
+in-process restart. In the slow rounds the descriptor was fetched within seconds of the restore while
+the probes kept timing out, with or without the toggle. Both owners log "network back: checking Tor"
+the moment a restore becomes pending, before the debounce (one A20e restore had a loss line and no
+restore line at all; not reproduced in ten later rounds). Embedded Tor only (external proxy / direct → skipped). After the toggle: the stall
 watch is re-armed from the restore (Android: full first window; iOS: the miss-streak run reset,
 `.stalled` → `.connecting`, never `.relaunchRequired`) and the push opt-out ladder's backoff ends early.
 Phrases (identical on both): "network restored: tor kick sent", "network lost: waiting for it to
-return", "network restore: skipped (<reason>)" with a closed reason list, "network restore: kick
+return", "network back: checking Tor", "network restore: skipped (<reason>)" with a closed reason list, "network restore: kick
 deferred N s (rate limit)". The network key (Android network handle / iOS interface) is equality-only
 and never logged. Tor semantics (0.4.9 / main source): the toggle closes every non-control connection
 (no guard blame while `DisableNetwork` is set) and re-binds the listeners, but does NOT clear a guard's

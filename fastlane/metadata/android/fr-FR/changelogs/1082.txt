@@ -1,0 +1,4 @@
+• Nouveau dans les Paramètres : le Mode épuré. Une police simple, aucune image de pierre runique et seul le texte de connexion pendant la connexion. Il reste sur ce téléphone, un effacement le désactive, et « Comment fonctionne Rún » saute les pages sur la pierre runique.
+• Une discussion ou un groupe que vous avez lu ne retrouve plus son point non lu.
+• En revenant à la liste, les messages non lus sont vérifiés à nouveau.
+• Au retour du réseau, l'app peut souvent se reconnecter plus vite.

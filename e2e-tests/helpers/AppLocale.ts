@@ -42,6 +42,8 @@
  * specific UDIDs, which made the label/text selectors across Device.ts fragile.
  */
 
+import { androidRelayThemeIntentArgs, iosRelayThemeArgs } from './RelayTheme'
+
 const REGION: Record<string, string> = {
     en: 'en-US', sv: 'sv-SE', de: 'de-DE', fr: 'fr-FR',
     es: 'es-ES', nb: 'nb-NO', da: 'da-DK', fi: 'fi-FI',
@@ -80,14 +82,15 @@ export function appLocaleTag(): string {
     return REGION[appLanguageTag()]
 }
 
-/** iOS launch arguments that pin the app language (see header).
+/** iOS launch arguments that pin the app language (see header), plus the relay-theme flag
+ *  (helpers/RelayTheme.ts), so every launch site that pins the language carries it.
  *  `WDIO_IOS_APP_LANG` overrides for iOS ONLY (e.g. a Swedish iPhone receiver
  *  in the push suite while the Android peer stays English for its dumpsys
  *  text asserts); otherwise `WDIO_APP_LANG`, otherwise `en`. */
 export function iosLanguageArgs(deviceTag?: string): string[] {
     const ios = (process.env.WDIO_IOS_APP_LANG ?? '').trim()
     const t = REGION[ios] ? ios : (deviceTag ?? appLanguageTag())
-    return [`--test-language=${t}`, '-AppleLanguages', `(${t})`]
+    return [`--test-language=${t}`, '-AppleLanguages', `(${t})`, ...iosRelayThemeArgs()]
 }
 
 /** The intent-extra key MainActivity/TestHooks.handleTestLanguage reads.
@@ -113,7 +116,7 @@ export function androidLocaleTagFor(deviceTag?: string): string {
  * installs the debug APK.
  */
 export function androidLanguageIntentArgs(deviceTag?: string): string[] {
-    return ['--es', ANDROID_LANG_EXTRA, androidLocaleTagFor(deviceTag)]
+    return ['--es', ANDROID_LANG_EXTRA, androidLocaleTagFor(deviceTag), ...androidRelayThemeIntentArgs()]
 }
 
 /** Same extras as one string, for `appium:optionalIntentArguments` (the

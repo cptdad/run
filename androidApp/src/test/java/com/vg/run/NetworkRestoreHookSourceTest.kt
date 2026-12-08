@@ -79,23 +79,46 @@ class NetworkRestoreHookSourceTest {
 
     @Test
     fun action_isEmbeddedTorOnly_andTheKickIsNonCancellable() {
-        val body = vm.functionBody("    private suspend fun performNetworkRestoreKick() {")
+        val body = vm.functionBody("    private suspend fun performNetworkRestoreKick(toggle: Boolean) {")
         val scope = body.indexOf("if (externalProxyMode || !RelayConfig.isTorRequired)")
         val kick = body.indexOf("tor.kickForNetworkRestore()")
         assertTrue("scope gate must exist. Body:\n$body", scope >= 0)
         assertTrue("the kick must exist", kick >= 0)
         assertTrue("the scope gate must run BEFORE the kick", scope < kick)
         assertTrue("the ladder wake must be bumped", body.contains("networkRestoreEpoch.update { it + 1 }"))
+        // 2026-12-08: Tor already reconnected a guard → no toggle (it would close
+        // those fresh connections), decided BEFORE the kick call.
+        val guardSkip = body.indexOf("if (!toggle) NetworkRestoreKick.SkipReason.GUARD_ALREADY_UP")
+        assertTrue("the guard-already-up skip must exist", guardSkip >= 0)
+        assertTrue("the guard-already-up skip must win over the kick", guardSkip < kick)
         val schedule = monitor.functionBody("    private fun scheduleNetworkRestoreCheck(waitMs: Long) {")
         assertTrue(
             "the kick must run NonCancellable (a replaced timer must not cut a SOCKS-port move short)",
-            schedule.contains("withContext(NonCancellable) { onRestore() }"),
+            schedule.contains("withContext(NonCancellable) { onRestore(!d.guardAlreadyUp) }"),
         )
         assertTrue(
             "the monitor's onRestore must be the ViewModel's performNetworkRestoreKick",
-            Regex("""private val networkRestore = NetworkRestoreMonitor\([^)]*\)\s*\{\s*performNetworkRestoreKick\(\)\s*\}""")
+            Regex("""private val networkRestore = NetworkRestoreMonitor\([^)]*\)\s*\{\s*toggle\s*->\s*performNetworkRestoreKick\(toggle\)\s*\}""")
                 .containsMatchIn(vm),
         )
+    }
+
+    /** A restore that becomes pending is logged at once, before the debounce, on both
+     *  platforms: without the line a silent restore cannot be told from one the system
+     *  never reported (Samsung A20e, 2026-12-08). */
+    @Test
+    fun aPendingRestore_isLoggedBeforeTheDebounce_onBothPlatforms() {
+        val schedule = monitor.functionBody("    private fun scheduleNetworkRestoreCheck(waitMs: Long) {")
+        val seen = schedule.indexOf("NetworkRestoreKick.logSeen()")
+        assertTrue("Android must log the pending restore", seen >= 0)
+        assertTrue("... after the not-a-restore return", schedule.indexOf("if (waitMs < 0) return") in 0 until seen)
+        assertTrue("... and before the timer", seen < schedule.indexOf("delay(wait)"))
+        val ios = read("iosApp/iosApp/AppState.swift")
+        val iosSchedule = ios.functionBody("    private func scheduleNetworkRestoreCheck(afterMs ms: Int64) {")
+        val iosSeen = iosSchedule.indexOf("NetworkRestoreKick.companion.logSeen()")
+        assertTrue("iOS must log the pending restore", iosSeen >= 0)
+        assertTrue("... after the not-a-restore return", iosSchedule.indexOf("guard ms >= 0 else { return }") in 0 until iosSeen)
+        assertTrue("... and before the timer", iosSeen < iosSchedule.indexOf("DispatchWorkItem"))
     }
 
     @Test

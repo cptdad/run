@@ -133,6 +133,9 @@ object VendorPush {
             return null
         }
         return try {
+            // Before the SDK is asked for anything: from here on this process may hold a
+            // push identity that is not on disk yet. See [hasPushIdentityToRevoke].
+            tokenAskedThisProcess = true
             val fcm = FirebaseMessaging.getInstance()
             fcm.isAutoInitEnabled = true
             if (VendorPushIdentityEpoch.refreshRequired()) {
@@ -573,6 +576,88 @@ object VendorPush {
                 .addOnCompleteListener(DIRECT_EXECUTOR) { onSettled() }
         } catch (_: Exception) {
             onSettled()
+        }
+    }
+
+    /** RAM-only: [currentToken] asked the SDK for a token in this process. Never cleared. */
+    @Volatile
+    private var tokenAskedThisProcess = false
+
+    /**
+     * Whether this install has, or may have, a Firebase push identity for the WIPE to revoke.
+     *
+     * Why the wipe asks (2026-12-08): [destroyLocalPushIdentity] calls `deleteToken()` and
+     * `FirebaseInstallations.delete()`, and both make the SDK create `<data dir>/no_backup/`
+     * (the token store writes its restore marker there, the Installations SDK resolves its
+     * state file there), also on a phone that never registered for push. A fresh install has
+     * no such folder, so a wiped phone differed from a fresh one, and the folder cannot be
+     * deleted afterwards (the SDK keeps file paths under it for the life of the process, and
+     * most wipe paths go on to set-up in the same process). So when there is provably nothing
+     * to revoke, the wipe does not call the SDK at all.
+     *
+     * "Nothing to revoke" needs ALL of:
+     *  - [currentToken] never asked the SDK for a token in this process (an identity that is
+     *    being made right now may not be on disk yet);
+     *  - no teardown ran earlier in this process ([VendorPushIdentityEpoch],
+     *    [FisTeardownGate]): its chain may still be writing;
+     *  - no token store (`com.google.android.gms.appid` prefs) on disk;
+     *  - no `PersistedInstallation.*.json` in either folder the SDK has used;
+     *  - the SDK's auto-init is off (it is switched on only by [currentToken], and it
+     *    persists across restarts).
+     * Every doubt answers `true`: the cost of a needless teardown is one empty folder, the
+     * cost of a skipped one is a live token.
+     */
+    fun hasPushIdentityToRevoke(context: Context): Boolean {
+        if (tokenAskedThisProcess) return true
+        if (VendorPushIdentityEpoch.refreshRequired() || FisTeardownGate.isPending()) return true
+        return try {
+            val dataDir = context.dataDir
+            if (java.io.File(dataDir, "shared_prefs/com.google.android.gms.appid.xml").exists()) return true
+            val installation = java.io.FileFilter { f ->
+                f.name.startsWith("PersistedInstallation.") && f.name.endsWith(".json")
+            }
+            val folders = listOf(java.io.File(dataDir, "no_backup"), java.io.File(dataDir, "files"))
+            if (folders.any { it.listFiles(installation)?.isNotEmpty() == true }) return true
+            isAvailable(context) && FirebaseMessaging.getInstance().isAutoInitEnabled
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /**
+     * The late passes of a wipe that did NOT call the SDK ([hasPushIdentityToRevoke] said no).
+     *
+     * [scheduleLateArtifactSweeps] exists because the SDK writes two files out of band, on its
+     * own threads: the auto-init prefs (`apply()`) and the heartbeat record (dates the SDK was
+     * active). A wipe that runs at launch races those start-up writes: its synchronous sweep
+     * deletes the files and the SDK puts them back a moment later, the heartbeat one with the
+     * dates it had already read from the old file (seen on a Samsung A20e, 2026-12-08: both
+     * files back 30 s after a launch-time wipe). So this wipe gets the same bounded,
+     * delete-only passes, for those two files only: there is no identity on disk to remove
+     * (that is why the SDK was not called), and deleting the Installations state file from a
+     * late pass is the lockout race [FisTeardownGate] documents.
+     *
+     * The passes stop as soon as this process asks the SDK for a token: a set-up that follows
+     * the wipe in the same process owns these files from then on.
+     */
+    fun sweepLateWithoutTeardown(context: Context) {
+        val app = context.applicationContext
+        try {
+            val t = Thread({
+                var waited = 0L
+                for (at in LATE_SWEEP_DELAYS_MS) {
+                    try { Thread.sleep(at - waited) } catch (_: InterruptedException) { return@Thread }
+                    waited = at
+                    if (tokenAskedThisProcess) return@Thread
+                    try { app.deleteSharedPreferences(FCM_PREFS_FILE) } catch (_: Exception) { /* best-effort */ }
+                    deleteHeartbeatStore(app)
+                }
+            }, "push-artifact-sweep")
+            t.isDaemon = true
+            lateSweepThread = t
+            t.start()
+        } catch (_: Throwable) {
+            // Best-effort; the synchronous sweep already ran.
         }
     }
 

@@ -2359,7 +2359,9 @@ struct ContactListView: View {
             // shared with Android) so the button sits on it, not the old 2:1
             // weighted guess (2026-09-11). The trailing Spacer
             // below still centres the content on very tall screens.
-            Spacer().frame(height: Self.belowStoneSpacer)
+            // Plain mode has no stone to sit under: this spacer and the trailing one share the
+            // height, so the button and the caption block are centred as one group.
+            if plain.enabled { Spacer() } else { Spacer().frame(height: Self.belowStoneSpacer) }
             // Not rendered at all until the relay has answered once (2026-09-11)
             // — the pre-connect placeholder shows only the
             // runestone + caption. After the first reveal a reachability flap
@@ -2386,7 +2388,7 @@ struct ContactListView: View {
                 .accessibilityIdentifier("empty_add_contact_button")
             }
             if !litVisible {
-                Spacer().frame(height: Self.belowRingSpacer(buttonShown: listRevealed))
+                Spacer().frame(height: plain.enabled ? 0 : Self.belowRingSpacer(buttonShown: listRevealed))
                 switch appState.relayConnectPhase {
                 case .relaunchRequired:
                     // Tor is dead for this process (once-per-process tor_main) —
@@ -3863,8 +3865,10 @@ private struct EditMnemonicView: View {
 struct AboutView: View {
     let onClose: () -> Void
 
-    // Kotlin `object` → Swift singleton; pages are bridged as [AboutPage].
-    private let pages: [AboutPage] = AboutContent.shared.pages
+    // Kotlin `object` → Swift singleton; pages are bridged as [AboutPage]. Plain mode leaves
+    // out the two runestone pages; a flip while open re-reads the list.
+    @ObservedObject private var plain = PlainModeStore.shared
+    private var pages: [AboutPage] { AboutContent.shared.pagesFor(plainMode: plain.enabled) }
     @State private var selection = 0
 
     var body: some View {
@@ -3881,6 +3885,7 @@ struct AboutView: View {
             .tabViewStyle(.page(indexDisplayMode: .always))
             .indexViewStyle(.page(backgroundDisplayMode: .always))
             .accessibilityIdentifier("about_pager")
+            .onChange(of: plain.enabled) { _ in selection = min(selection, pages.count - 1) }
 
             Button(action: onClose) {
                 Image(systemName: "xmark")

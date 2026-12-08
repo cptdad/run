@@ -245,10 +245,11 @@ struct RunApp: App {
         }
         #endif
         // Flip the master logging kill switch BEFORE any log call. In DEBUG
-        // builds this lets LogBuffer capture lines for the in-app log viewer;
-        // it stays on-device only (the off-device Loki telemetry sink was
-        // removed). Release builds leave it false, so LogBuffer.append is a
-        // no-op: nothing is held in memory at all.
+        // builds this lets LogBuffer capture lines for the in-app log viewer.
+        // It leaves the device only through debug mode's upload to the relay,
+        // so every producer must keep identifiers out of its lines. Release
+        // builds leave it false until debug mode is switched on, so
+        // LogBuffer.append is a no-op: nothing is held in memory at all.
         #if DEBUG
         LoggingState.shared.enabled = true
         LogBuffer.shared.append(level: "I", tag: "DiagSwift", message: "RunApp.init")
@@ -276,6 +277,16 @@ struct RunApp: App {
         if ProcessInfo.processInfo.arguments.contains("--test-force-store-install") {
             StoreInstall.debugForceStoreInstall = true
             LogBuffer.shared.append(level: "W", tag: "DiagSwift", message: "test-force-store-install armed")
+        }
+        // e2e-only: test runs ignore the relay's runestone theme so the screenshot checks see the
+        // built-in look. `--test-ignore-relay-theme` sets it, `--test-use-relay-theme` clears it;
+        // the value stays in UserDefaults because later launches (activateApp) carry no arguments,
+        // and a wipe leaves it alone. Read by RunestoneThemeStore, which is not touched before here.
+        // Android sibling: TestHooks.handleTestIgnoreRelayTheme (`--ez TEST_IGNORE_RELAY_THEME`).
+        if ProcessInfo.processInfo.arguments.contains("--test-ignore-relay-theme") {
+            UserDefaults.standard.set(true, forKey: RunestoneThemeStore.ignoreRelayKey)
+        } else if ProcessInfo.processInfo.arguments.contains("--test-use-relay-theme") {
+            UserDefaults.standard.removeObject(forKey: RunestoneThemeStore.ignoreRelayKey)
         }
         // e2e-only: the physical-phone A/B's NO-HEDGE CONTROL ARM for the descriptor hedge
         // (shared DescriptorHedge). XCUITest re-applies the launch arguments on
@@ -313,6 +324,13 @@ struct RunApp: App {
         if ProcessInfo.processInfo.arguments.contains("--test-network-kick-before-unlock") {
             AppState.testNetworkKickBeforeUnlock = true
             LogBuffer.shared.append(level: "W", tag: "DiagSwift", message: "test-network-kick-before-unlock armed")
+        }
+        // e2e-only MEASUREMENT (tests/adhoc/net-restore-foreground.spec.ts): a network
+        // restore skips the Tor toggle (DisableNetwork 1 -> 0) and nothing else, to
+        // separate the kick's own effect from Tor's recovery. DEBUG only.
+        if ProcessInfo.processInfo.arguments.contains("--test-network-restore-kick-off") {
+            AppState.testNetworkRestoreKickOff = true
+            LogBuffer.shared.append(level: "W", tag: "DiagSwift", message: "test-network-restore-kick-off armed")
         }
         // Same reproduction, field timeline: the single kick fires when the unlock is
         // SUBMITTED; `--test-network-kick-at-unlock-lead-ms=N` (alone or alongside)

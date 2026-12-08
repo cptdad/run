@@ -82,6 +82,14 @@ object AboutContent {
     )
 
     /**
+     * The pages to show. Plain mode draws no runestone picture, so the two pages that teach the
+     * picture (Tor red, relay white) are left out; every other page keeps its order.
+     */
+    fun pagesFor(plainMode: Boolean): List<AboutPage> =
+        if (!plainMode) pages
+        else pages.filter { it.kind != AboutPageKind.RUNESTONE_TOR && it.kind != AboutPageKind.RUNESTONE_RELAY }
+
+    /**
      * The Tor version THIS platform bundles ([bundledTorVersion]) — iOS builds Tor from
      * source through the iCepa recipe (iosApp/SwiftTor-VERIFICATION.md), Android takes
      * info.guardianproject:tor-android, and the two can be one release apart (the source

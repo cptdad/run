@@ -16,7 +16,15 @@ private const val CELL = "cell-handle"
 
 class NetworkRestoreKickTest {
 
-    private fun kick() = NetworkRestoreKick(debounceMs = 2_000, minIntervalMs = 15_000)
+    /** Tor's last GUARD UP on the test clock; null = none. */
+    private var guardUpAt: Long? = null
+
+    /** The pre-2026-12-08 tests: guard wait == debounce, no guard up → unchanged timing. */
+    private fun kick() = NetworkRestoreKick(2_000, 15_000, 2_000) { guardUpAt }
+
+    /** The production timing: 2 s debounce, 5 s guard wait. */
+    private fun kickWithGuardWait() =
+        NetworkRestoreKick(2_000, 15_000, NetworkRestoreKick.GUARD_WAIT_MS) { guardUpAt }
 
     // ---- the initial callback is never a restore -------------------------------
 
@@ -165,11 +173,105 @@ class NetworkRestoreKickTest {
         }
     }
 
+    // ---- Tor got there first: no toggle (2026-12-08) -------------------------------
+
+    @Test
+    fun guardUpAfterTheLoss_restoreFiresWithoutTheToggle_atTheDebounce() {
+        val k = kickWithGuardWait()
+        k.observeAt(WIFI, 0)
+        k.observeAt(null, 10_000)                 // Wi-Fi off
+        k.observeAt(WIFI, 110_000)                // back
+        guardUpAt = 111_400                       // Tor reconnected by itself ~1.4 s later
+        val d = k.dueAt(112_000)
+        assertTrue(d.fire)
+        assertTrue(d.guardAlreadyUp)
+        assertFalse(k.dueAt(112_001).fire)        // one restore, one decision
+    }
+
+    @Test
+    fun guardUpJustBeforeThePathMonitorSawTheRestore_stillCounts() {
+        // Tor can reconnect a moment before the platform reports the network back:
+        // the anchor is the LOSS, not the restore event.
+        val k = kickWithGuardWait()
+        k.observeAt(WIFI, 0)
+        k.observeAt(null, 10_000)
+        guardUpAt = 109_800
+        k.observeAt(WIFI, 110_000)
+        val d = k.dueAt(112_000)
+        assertTrue(d.fire && d.guardAlreadyUp)
+    }
+
+    @Test
+    fun guardUpBeforeTheLoss_doesNotCount_andTheToggleWaitsForTheGuardWindow() {
+        val k = kickWithGuardWait()
+        k.observeAt(WIFI, 0)
+        guardUpAt = 5_000                         // from the session before the outage
+        k.observeAt(null, 10_000)
+        k.observeAt(WIFI, 110_000)
+        val early = k.dueAt(112_000)              // debounced, no fresh guard yet
+        assertFalse(early.fire)
+        assertEquals(3_000L, early.waitMs)        // until 5 s after the restore
+        assertFalse(early.rateLimited)
+        val d = k.dueAt(115_000)
+        assertTrue(d.fire)
+        assertFalse(d.guardAlreadyUp)             // Case A: Tor did not come back → toggle
+    }
+
+    @Test
+    fun guardUpInsideTheGuardWindow_firesAtOnceWithoutTheToggle() {
+        val k = kickWithGuardWait()
+        k.observeAt(WIFI, 0)
+        k.observeAt(null, 10_000)
+        k.observeAt(WIFI, 110_000)
+        assertFalse(k.dueAt(112_000).fire)
+        guardUpAt = 113_000
+        val d = k.dueAt(113_000)
+        assertTrue(d.fire && d.guardAlreadyUp)
+    }
+
+    @Test
+    fun switchWithoutALoss_anchorsOnTheSwitch() {
+        val k = kickWithGuardWait()
+        k.observeAt(WIFI, 0)
+        guardUpAt = 500                           // before the switch: does not count
+        k.observeAt(CELL, 1_000)
+        assertFalse(k.dueAt(3_000).fire)
+        guardUpAt = 3_500
+        val d = k.dueAt(3_500)
+        assertTrue(d.fire && d.guardAlreadyUp)
+    }
+
+    @Test
+    fun guardAlreadyUp_stillBooksTheRateLimit() {
+        val k = kickWithGuardWait()
+        k.observeAt(null, 0)
+        k.observeAt(WIFI, 1_000)
+        guardUpAt = 1_500
+        assertTrue(k.dueAt(3_000).guardAlreadyUp)
+        k.observeAt(null, 4_000)
+        k.observeAt(WIFI, 5_000)
+        assertTrue(k.dueAt(10_000).rateLimited)   // until t = 18 s
+    }
+
+    @Test
+    fun productionConstructor_usesTheProcessGuardClock() {
+        // The public constructor reads NetworkRestoreKick.noteGuardUp's clock; a
+        // guard noted now lies after a loss observed earlier on that same clock.
+        val k = NetworkRestoreKick()
+        k.observe(WIFI)
+        k.observe(null)
+        NetworkRestoreKick.noteGuardUp()
+        k.observe(WIFI)
+        // Not yet debounced, so no verdict yet — but never a crash or a fire.
+        assertFalse(k.due().fire)
+    }
+
     // ---- phrases: fixed text, nothing variable but a number ----------------------
 
     @Test
     fun phrases_areFixed_andCarryNoKey() {
         assertEquals("network restored: tor kick sent", NetworkRestoreKick.KICK_SENT_PHRASE)
+        assertEquals("network back: checking Tor", NetworkRestoreKick.SEEN_PHRASE)
         assertEquals(
             "network restore: skipped (not embedded Tor)",
             NetworkRestoreKick.skipLine(NetworkRestoreKick.SkipReason.NOT_EMBEDDED_TOR),
@@ -180,5 +282,9 @@ class NetworkRestoreKickTest {
             assertFalse(line.contains(WIFI) || line.contains(CELL), line)
         }
         assertEquals("network restore: kick deferred 10 s (rate limit)", NetworkRestoreKick.deferredLine(9_001))
+        assertEquals(
+            "network restore: skipped (Tor reconnected a guard by itself)",
+            NetworkRestoreKick.skipLine(NetworkRestoreKick.SkipReason.GUARD_ALREADY_UP),
+        )
     }
 }

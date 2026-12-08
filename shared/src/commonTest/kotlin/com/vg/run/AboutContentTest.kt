@@ -29,6 +29,18 @@ class AboutContentTest {
     }
 
     @Test
+    fun about_plainModeList_dropsTheTwoRunestonePages_keepsTheRestInOrder() {
+        val plain = AboutContent.pagesFor(true)
+        assertEquals(13, plain.size)
+        assertTrue(plain.none { it.kind == AboutPageKind.RUNESTONE_TOR || it.kind == AboutPageKind.RUNESTONE_RELAY })
+        assertEquals(
+            AboutContent.pages.filter { it.kind != AboutPageKind.RUNESTONE_TOR && it.kind != AboutPageKind.RUNESTONE_RELAY },
+            plain,
+        )
+        assertEquals(AboutContent.pages, AboutContent.pagesFor(false))
+    }
+
+    @Test
     fun about_forensicPage_usesForcefieldKind_andNoHighRiskCopy() {
         val forensic = AboutContent.pages.first { it.titleKey == "about_forensic_title" }
         assertEquals(AboutPageKind.FORCEFIELD, forensic.kind)

@@ -169,4 +169,49 @@ class VendorPushArtifactSweepTest {
             folder.exists(),
         )
     }
+
+    /**
+     * The wipe's question "is there a push identity to revoke?" (2026-12-08). On an install
+     * that never registered the answer is no, so the wipe does not call the Firebase SDK and
+     * the SDK does not create `no_backup/`. Each sign of an identity on disk turns it to yes.
+     *
+     * Runs in the test process, where nothing has asked the SDK for a token.
+     *
+     * Non-vacuousness: dropping the token-store check or the installation-file check from
+     * `VendorPush.hasPushIdentityToRevoke` fails this.
+     */
+    @Test
+    fun hasPushIdentityToRevoke_followsWhatIsOnDisk() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        VendorPush.awaitLateSweepsForTest(20_000)
+        org.junit.Assume.assumeFalse(
+            "an earlier test in this process ran a teardown: the answer is then always yes",
+            VendorPushIdentityEpoch.refreshRequired() || FisTeardownGate.isPending(),
+        )
+        VendorPush.sweepLocalArtifacts(ctx)
+        val noBackup = File(ctx.dataDir, "no_backup")
+        noBackup.deleteRecursively()
+
+        assertFalse("nothing on disk: nothing to revoke", VendorPush.hasPushIdentityToRevoke(ctx))
+        assertFalse("asking must not create the no_backup folder", noBackup.exists())
+
+        val tokenStore = File(ctx.dataDir, "shared_prefs/com.google.android.gms.appid.xml")
+        tokenStore.parentFile?.mkdirs()
+        tokenStore.writeText("<map />")
+        try {
+            assertTrue("a token store on disk is an identity", VendorPush.hasPushIdentityToRevoke(ctx))
+        } finally {
+            tokenStore.delete()
+        }
+
+        val installation = File(ctx.filesDir, "PersistedInstallation.test.json")
+        installation.writeText("{}")
+        try {
+            assertTrue("an installation file on disk is an identity", VendorPush.hasPushIdentityToRevoke(ctx))
+        } finally {
+            installation.delete()
+        }
+
+        assertFalse("clean again: nothing to revoke", VendorPush.hasPushIdentityToRevoke(ctx))
+    }
 }

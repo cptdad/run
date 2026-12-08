@@ -1210,8 +1210,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * the callback, and Kotlin runs property initializers and init blocks in
      * textual order.
      */
-    private val networkRestore = NetworkRestoreMonitor(application, viewModelScope) {
-        performNetworkRestoreKick()
+    private val networkRestore = NetworkRestoreMonitor(application, viewModelScope) { toggle ->
+        performNetworkRestoreKick(toggle)
     }
 
     init {
@@ -3032,14 +3032,18 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * has no Tor of ours to tell. The ladder wake and the stall-watch re-arm run
      * whether or not the toggle reached Tor — a Tor that is down or restarting
      * still benefits from a fresh watch, and the ladder waits for its transport.
+     * [toggle] = false: Tor already reconnected a guard by itself since the loss
+     * (shared [NetworkRestoreKick] rule, 2026-12-08) — no DisableNetwork toggle,
+     * which would close those fresh connections; the rest runs unchanged.
      */
-    private suspend fun performNetworkRestoreKick() {
+    private suspend fun performNetworkRestoreKick(toggle: Boolean) {
         if (externalProxyMode || !RelayConfig.isTorRequired) {
             NetworkRestoreKick.logSkip(NetworkRestoreKick.SkipReason.NOT_EMBEDDED_TOR)
             return
         }
         val tor = torManager
-        val skip = if (tor == null) NetworkRestoreKick.SkipReason.TOR_NOT_RUNNING
+        val skip = if (!toggle) NetworkRestoreKick.SkipReason.GUARD_ALREADY_UP
+                   else if (tor == null) NetworkRestoreKick.SkipReason.TOR_NOT_RUNNING
                    else tor.kickForNetworkRestore()
         if (skip != null) NetworkRestoreKick.logSkip(skip)
         // Only for an open session: pre-unlock there is no watch and no ladder.

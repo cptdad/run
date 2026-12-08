@@ -424,6 +424,12 @@ final class AppState: ObservableObject {
     /// later (default 0) — mirrors the field timeline (move still in flight when
     /// startTorOrDirect runs). nil = not armed. Compiled out of release.
     static var testNetworkKickAtUnlockLeadMs: Int?
+    /// e2e-only MEASUREMENT switch (`--test-network-restore-kick-off`, set by
+    /// RunApp.init inside its `#if DEBUG` block; tests/adhoc/net-restore-foreground):
+    /// performNetworkRestoreKick skips ONLY the Tor toggle
+    /// (TorManager.kickForNetworkRestore); the stall-watch re-arm and the ladder
+    /// wake still run. Compiled out of release.
+    static var testNetworkRestoreKickOff = false
     static var testNetworkKickArmed: Bool {
         testNetworkKickBeforeUnlock || testNetworkKickAtUnlockLeadMs != nil
     }
@@ -1377,6 +1383,7 @@ final class AppState: ObservableObject {
     /// One timer, replaced on every restore event (that IS the debounce).
     private func scheduleNetworkRestoreCheck(afterMs ms: Int64) {
         guard ms >= 0 else { return }
+        NetworkRestoreKick.companion.logSeen()
         networkRestoreCheckItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
@@ -1385,7 +1392,7 @@ final class AppState: ObservableObject {
                 let d = self.networkRestoreKick.due()
                 if d.fire {
                     self.networkRestoreDeferralLogged = false
-                    self.performNetworkRestoreKick()
+                    self.performNetworkRestoreKick(toggle: !d.guardAlreadyUp)
                     return
                 }
                 guard d.waitMs >= 0 else { return }
@@ -1403,13 +1410,25 @@ final class AppState: ObservableObject {
     /// The action. Embedded Tor only: an external proxy or the debug direct path
     /// has no Tor of ours to tell. The ladder wake and the stall-watch re-arm run
     /// whether or not the toggle reached Tor (the ladder waits for its transport).
-    private func performNetworkRestoreKick() {
+    /// `toggle` = false: Tor already reconnected a guard by itself since the loss
+    /// (shared NetworkRestoreKick rule, 2026-12-08) — no DisableNetwork toggle,
+    /// which would close those fresh connections; the rest runs unchanged.
+    private func performNetworkRestoreKick(toggle: Bool) {
         if ExternalProxyMode.shared.isExternalThisProcess || ExternalProxyMode.shared.endpoint != nil
             || extProxyStatus.isExternal || !RelayConfig.shared.isTorRequired {
             NetworkRestoreKick.companion.logSkip(reason: .notEmbeddedTor)
             return
         }
-        if let skip = TorManager.shared.kickForNetworkRestore() {
+        #if DEBUG
+        let testKickOff = AppState.testNetworkRestoreKickOff
+        #else
+        let testKickOff = false
+        #endif
+        if testKickOff {
+            LogBuffer.shared.append(level: "W", tag: "NetRestore", message: "network restore: tor kick skipped (test switch)")
+        } else if !toggle {
+            NetworkRestoreKick.companion.logSkip(reason: .guardAlreadyUp)
+        } else if let skip = TorManager.shared.kickForNetworkRestore() {
             NetworkRestoreKick.companion.logSkip(reason: skip)
         }
         // Only for an open session: pre-unlock there is no watch and no ladder.

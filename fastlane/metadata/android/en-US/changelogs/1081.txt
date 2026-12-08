@@ -1,3 +1,4 @@
-• New in the settings: Plain mode. A simple font, no runestone picture, and only the connection text while connecting. The setting stays on this phone, and a wipe turns it off.
+• New in the settings: Plain mode. A simple font, no runestone picture, and only the connection text while connecting. It stays on this phone, a wipe turns it off, and “How Rún works” skips the runestone pages.
 • A chat or group you have read no longer gets its unread dot back.
 • Going back to the list checks again for unread messages.
+• After the network comes back, the app can often reconnect sooner.

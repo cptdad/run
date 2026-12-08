@@ -1108,6 +1108,9 @@ internal class TorControlEventReader(
             }
         }
         val event = parseTorControlEvent(raw) ?: return
+        // Before the dedupe: the network-restore decision needs every guard UP,
+        // not just the ones the panel shows (iOS sibling: TorControlEventTap).
+        if (event.code == ConnectionLog.Code.GUARD_UP) NetworkRestoreKick.noteGuardUp()
         if (!dedupe.allow(event.code, SystemClock.elapsedRealtime())) return
         ConnectionLog.append(event.kind, event.text, event.code, event.streamKey)
     }

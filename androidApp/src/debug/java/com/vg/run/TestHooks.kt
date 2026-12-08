@@ -185,10 +185,30 @@ object TestHooks {
         if (rendOff) LogBuffer.append("W", "MainActivity", "TEST_REND_HEDGE_OFF — rendezvous hedge control arm (no hedge)")
     }
 
+    /**
+     * Test runs ignore the relay's runestone theme, so the screenshot checks see the built-in
+     * look: `--ez TEST_IGNORE_RELAY_THEME true` on a launch intent. The value is kept in the
+     * debug-only prefs file, because later launches (activateApp, am start, the fall-through
+     * to set-up after a wipe) carry no extras; an explicit `false` clears it. A wipe does not
+     * touch it: it holds for the whole test run. Must run BEFORE [RunestoneThemeStore.load].
+     * iOS sibling: RunApp.swift's `--test-ignore-relay-theme` / `--test-use-relay-theme`.
+     */
+    @Volatile var ignoreRelayTheme: Boolean = false
+        private set
+
+    fun handleTestIgnoreRelayTheme(activity: Activity, intent: Intent?) {
+        val prefs = activity.applicationContext.getSharedPreferences(E2E_PREFS, Activity.MODE_PRIVATE)
+        if (intent?.hasExtra("TEST_IGNORE_RELAY_THEME") == true) {
+            prefs.edit().putBoolean(KEY_IGNORE_RELAY_THEME, intent.getBooleanExtra("TEST_IGNORE_RELAY_THEME", false)).commit()
+        }
+        ignoreRelayTheme = prefs.getBoolean(KEY_IGNORE_RELAY_THEME, false)
+    }
+
     /** handleTestWipe consumes the TEST_WIPE extra, so it leaves this mark for
      *  [handleTestDescriptorHedge] (same onCreate, later). */
     private var wipedThisLaunch = false
     private const val E2E_PREFS = "e2e_test_hooks"
     private const val KEY_HEDGE_OFF = "descriptor_hedge_off"
     private const val KEY_REND_HEDGE_OFF = "rend_hedge_off"
+    private const val KEY_IGNORE_RELAY_THEME = "ignore_relay_theme"
 }

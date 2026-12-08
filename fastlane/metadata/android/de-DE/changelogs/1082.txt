@@ -1,0 +1,4 @@
+• Neu in den Einstellungen: Schlichter Modus. Einfache Schrift, kein Runenstein-Bild, beim Verbinden nur der Verbindungstext. Er bleibt auf diesem Telefon, eine Löschung schaltet ihn aus, und „So funktioniert Rún“ lässt die Runenstein-Seiten weg.
+• Ein gelesener Chat oder eine gelesene Gruppe bekommt den Ungelesen-Punkt nicht mehr zurück.
+• Beim Zurückgehen zur Liste wird erneut nach ungelesenen Nachrichten gesucht.
+• Ist das Netzwerk zurück, kann sich die App oft schneller neu verbinden.
