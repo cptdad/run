@@ -720,6 +720,8 @@ final class TorManager: ObservableObject {
         TorControlEventTap.shared.reset()
         disarmDescriptorHedge()
         disarmBootStall()
+        // A stopped Tor has nothing left to switch back on (TorNetworkHold).
+        networkHold.clear()
         // Score this run into the cross-launch breadcrumb before anything else in
         // the teardown can change the state it reads. One-shot; a no-op for a
         // process that never started Tor, for a run that already connected, and
@@ -1154,6 +1156,7 @@ final class TorManager: ObservableObject {
         // suspended hours between the last foreground moment and this detection
         // must not count as the user waiting.
         settleBootstrapAttempt(reason: "markThreadDead")
+        networkHold.clear()
         state = .disconnected
         noteRelaunchRequired()
         // `socksPort` is CURRENT-VALUE state: consumers read it synchronously to
@@ -1627,7 +1630,10 @@ final class TorManager: ObservableObject {
     private func toggleNetworkWhileConnected(forNetworkRestore: Bool) -> Bool {
         guard started, !relaunchRequired else { return false }
         let oldPort = Int32(socksPort)
-        guard oldPort > 0, let controller, controller.isConnected else {
+        // The watchdog's kick never undoes OUR no-network hold (its `=0` would put
+        // Tor back on a network that is not there); the restore owns the end of it.
+        guard oldPort > 0, let controller, controller.isConnected,
+              !(!forNetworkRestore && networkHold.isHeld) else {
             if !forNetworkRestore {
                 HsCircuitWatchdog.companion.logKick(phrase: HsCircuitWatchdog.companion.CHANNEL_KICK_SKIP_PHRASE)
             }
@@ -1697,6 +1703,106 @@ final class TorManager: ObservableObject {
         }
         NetworkRestoreKick.companion.logKickSent()
         return nil
+    }
+
+    // MARK: - Tor's network access follows the phone's network (2026-12-09)
+    //
+    // Decision: the shared `TorNetworkHold` (Android sibling: TorManager.kt
+    // followPhoneNetwork). With no usable network left AppState asks for
+    // `SETCONF DisableNetwork=1`, so Tor launches nothing and records no guard
+    // failure (the cause of the ~10-minute wait after an outage); when a network
+    // is back, `=0` and then the same SOCKS readback as the guard-channel kick,
+    // because the re-enable re-binds `SocksPort auto` on a NEW port. The port is
+    // blocked from the `=1` on (SocksPortRedirect.beginMove), so a request in the
+    // gap fails fast and the unlock-time check reads MOVING, never "no listener".
+    // Connected only: before the readback the bootstrap-stall rung toggles the
+    // same option. The state is booked at decision time (TorNetworkHold), and the
+    // controller sends commands in order, so a quick off/on reaches Tor in order
+    // even while a reply is outstanding; a reply that never comes leaves the
+    // decided state. Process-lifetime like tor_main; stop() / markThreadDead()
+    // forget the hold.
+
+    let networkHold = TorNetworkHold()
+
+    /// True while OUR `DisableNetwork=1` stands.
+    var isNetworkHeldOff: Bool { networkHold.isHeld }
+
+    /// The published port when the hold began (the readback re-points it).
+    private var networkHoldPort: Int32 = 0
+
+    /// One `TorNetworkHold` decision and its command. `onSwitchingOn` runs when
+    /// `=0` is decided (AppState tells its NetworkRestoreKick); `viaCheck` = the
+    /// re-check or the foreground hook found the network (phrase only).
+    func followPhoneNetwork(networkUp: Bool, onSwitchingOn: () -> Void, viaCheck: Bool) {
+        var connected = false
+        if started, !relaunchRequired, case .connected = state, socksPort > 0,
+           let controller, controller.isConnected {
+            connected = true
+        }
+        let step = networkHold.next(networkUp: networkUp, torConnected: connected)
+        if step == TorNetworkHold.Step.switchOff {
+            switchNetworkOff()
+        } else if step == TorNetworkHold.Step.switchOn {
+            onSwitchingOn()
+            switchNetworkOn(viaCheck: viaCheck)
+        }
+    }
+
+    private func switchNetworkOff() {
+        guard let controller, controller.isConnected, socksPort > 0 else {
+            networkHold.offNotApplied()
+            TorNetworkHold.companion.logOffFailed()
+            return
+        }
+        let port = Int32(socksPort)
+        networkHoldPort = port
+        // Streams in flight die with their channels: abort them now, and block the
+        // port Tor is about to close.
+        onNewCircuitAccepted?()
+        SocksPortRedirect.shared.beginMove(oldPort: port)
+        controller.sendCommand("SETCONF", arguments: ["DisableNetwork=1"], data: nil) { codes, lines, stop in
+            guard let code = codes.first?.intValue, code != 650, lines.count == 1 else { return false }
+            stop.pointee = true
+            hopToMain { [weak self] in
+                torLog("network access off: SETCONF DisableNetwork=1 -> \(code == 250 ? "250 OK" : "rejected")")
+                if code == 250 {
+                    TorNetworkHold.companion.logOff()
+                } else {
+                    // Refused: nothing was closed. Drop the hold (unless a newer
+                    // decision already ended it) and unblock the port.
+                    if self?.networkHold.isHeld == true { self?.networkHold.offNotApplied() }
+                    _ = SocksPortRedirect.shared.completeMove(oldPort: port, newPort: port)
+                    TorNetworkHold.companion.logOffFailed()
+                }
+            }
+            return true
+        }
+    }
+
+    private func switchNetworkOn(viaCheck: Bool) {
+        guard started, !relaunchRequired, let controller, controller.isConnected else {
+            if networkHold.onNotApplied() { TorNetworkHold.companion.logOnFailed() }
+            return
+        }
+        let port = networkHoldPort
+        controller.sendCommand("SETCONF", arguments: ["DisableNetwork=0"], data: nil) { codes, lines, stop in
+            guard let code = codes.first?.intValue, code != 650, lines.count == 1 else { return false }
+            stop.pointee = true
+            hopToMain { [weak self] in
+                guard let self else { return }
+                torLog("network access on: SETCONF DisableNetwork=0 -> \(code == 250 ? "250 OK" : "rejected")")
+                if code == 250 {
+                    TorNetworkHold.companion.logOn(viaCheck: viaCheck)
+                    // The guard-channel kick's readback: re-points (or fails closed)
+                    // the blocked port, renews the close budget, aborts a request
+                    // that slipped into the gap.
+                    if port > 0 { self.readBackMovedSocksPort(oldPort: port, attempt: 1) }
+                } else if self.networkHold.onNotApplied() {
+                    TorNetworkHold.companion.logOnFailed()
+                }
+            }
+            return true
+        }
     }
 
     /// `SETCONF DisableNetwork=1` then `=0` from one main-actor turn, with the

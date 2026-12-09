@@ -49,4 +49,11 @@ object TestHooks {
 
     @Suppress("UNUSED_PARAMETER")
     fun handleTestIgnoreRelayTheme(activity: Activity, intent: Intent?) { /* no-op in release: the relay theme always applies */ }
+
+    // Phone proof of the no-network hold's fallback (`--ez TEST_MISS_NETWORK_RESTORE
+    // true`): release stub — a shipped APK always takes the restore callback.
+    val missNetworkRestoreCallback: Boolean = false
+
+    @Suppress("UNUSED_PARAMETER")
+    fun handleTestMissNetworkRestore(intent: Intent?) { /* no-op in release */ }
 }

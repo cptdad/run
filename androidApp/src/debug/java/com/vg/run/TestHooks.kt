@@ -204,6 +204,20 @@ object TestHooks {
         ignoreRelayTheme = prefs.getBoolean(KEY_IGNORE_RELAY_THEME, false)
     }
 
+    /**
+     * Phone proof of the no-network hold's fallback (TorNetworkHold, 2026-12-09):
+     * `--ez TEST_MISS_NETWORK_RESTORE true` on the launch intent makes
+     * NetworkRestoreMonitor ignore every restore callback while it sees no network,
+     * so only its slow re-check of the OS network state can switch Tor back on —
+     * the case of a restore the system never reported. This launch only (not kept).
+     */
+    @Volatile var missNetworkRestoreCallback: Boolean = false
+        private set
+
+    fun handleTestMissNetworkRestore(intent: Intent?) {
+        missNetworkRestoreCallback = intent?.getBooleanExtra("TEST_MISS_NETWORK_RESTORE", false) == true
+    }
+
     /** handleTestWipe consumes the TEST_WIPE extra, so it leaves this mark for
      *  [handleTestDescriptorHedge] (same onCreate, later). */
     private var wipedThisLaunch = false

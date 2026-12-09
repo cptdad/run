@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.IOException
 import java.io.InterruptedIOException
 
 // ---------------------------------------------------------------------------
@@ -783,6 +784,9 @@ internal class TorControlEventReader(
     }
 
     @Volatile private var socket: LocalSocket? = null
+    /** The read timeout last set on the event socket (ms); read by [readLoop] to
+     *  tell an idle timeout from a broken stream. Reader coroutine only. */
+    private var readTimeoutMs: Int = 0
     @Volatile private var job: Job? = null
     @Volatile private var closed = false
 
@@ -904,7 +908,7 @@ internal class TorControlEventReader(
                         ),
                     )
                     setSoTimeout(HANDSHAKE_TIMEOUT_MS)
-                }
+                }.also { readTimeoutMs = HANDSHAKE_TIMEOUT_MS }
             } catch (_: Exception) {
                 cookie.fill(0)
                 delay(CONNECT_RETRY_MS)
@@ -1008,11 +1012,11 @@ internal class TorControlEventReader(
 
     /** Short idle reads while the consensus retry is pending, long ones after. */
     private fun settleReadTimeout(sock: LocalSocket) {
+        val ms = if (consensusReported && pendingReply == null) EVENT_READ_TIMEOUT_MS
+                 else CONSENSUS_POLL_TIMEOUT_MS
         try {
-            sock.setSoTimeout(
-                if (consensusReported && pendingReply == null) EVENT_READ_TIMEOUT_MS
-                else CONSENSUS_POLL_TIMEOUT_MS,
-            )
+            sock.setSoTimeout(ms)
+            readTimeoutMs = ms
         } catch (_: Exception) { /* best-effort: only affects wake granularity */ }
     }
 
@@ -1020,10 +1024,17 @@ internal class TorControlEventReader(
         val input = sock.inputStream
         while (!closed && torAlive()) {
             maybeRetryConsensus(sock)
+            val waitingSince = SystemClock.elapsedRealtime()
             val line = try {
                 readLine(input) ?: return          // EOF: the daemon closed it
-            } catch (_: InterruptedIOException) {
+            } catch (e: IOException) {
                 // Idle-read timeout: re-check the loop conditions and keep waiting.
+                // A LocalSocket reports its read timeout as a plain IOException
+                // ("Try again"), not as InterruptedIOException, so the time decides
+                // (shared [TorEventIdleRead]): a quiet Tor — its network access held
+                // off for minutes, TorNetworkHold — must not end the event stream.
+                val waited = SystemClock.elapsedRealtime() - waitingSince
+                if (!TorEventIdleRead.isIdleTimeout(e is InterruptedIOException, waited, readTimeoutMs.toLong())) throw e
                 continue
             }
             if (consumeReplyLine(sock, line)) continue

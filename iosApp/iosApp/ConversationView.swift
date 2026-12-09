@@ -153,6 +153,18 @@ struct ConversationView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("plain_mode_relay_line")
+            // No relay answer 90 s after a network restore (AppState.networkRestoreReopenHint):
+            // the existing close-and-reopen text, gone with the first relay answer.
+            if appState.networkRestoreReopenHint {
+                Text(L10n.connectTorStalledLongHint)
+                    .font(.runeCaption)
+                    .foregroundColor(Color.runTextSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 4)
+                    .accessibilityIdentifier("network_restore_reopen_hint")
+            }
         }
     }
 

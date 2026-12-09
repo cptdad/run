@@ -623,6 +623,9 @@ struct ContentView: View {
             // session's TOR_REUSED anchor; the "app foregrounded" line below
             // then lands in the new session's ring instead of being cleared.
             appState.endTorKeepAliveOnForeground()
+            // Tor's network access held off for lack of network: re-read the
+            // network now (an update the path monitor never delivered).
+            appState.recheckNetworkForTor()
             // Live connection-log panel (ConnectionLog.kt). Deliberately only
             // `.active` / `.background` — NEVER the transient `.inactive`
             // (Face ID / Control Center; the Lever-B re-lock lesson), which

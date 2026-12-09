@@ -2437,6 +2437,7 @@ struct ContactListView: View {
                         RelayConnectingCaption(
                             statusLine: connectStatusLine,
                             wrapInHorizontalPadding: true,
+                            networkRestoreReopen: appState.networkRestoreReopenHint,
                             onTripleTap: { showConnectLog.toggle() }
                         )
                     }
@@ -2566,6 +2567,7 @@ struct ContactListView: View {
                         RelayConnectingCaption(
                             statusLine: connectStatusLine,
                             captionCentered: true,
+                            networkRestoreReopen: appState.networkRestoreReopenHint,
                             onTripleTap: { showConnectLog.toggle() }
                         )
                     }
@@ -2574,6 +2576,15 @@ struct ContactListView: View {
                         .font(.runeCaption)
                         .foregroundColor(Color.runTextSecondary)
                         .multilineTextAlignment(.center)
+                    // `.stalled` after a network restore: the reopen text stays up
+                    // (the empty-state sibling already says "Reopen Rún").
+                    if appState.networkRestoreReopenHint {
+                        Text(L10n.connectTorStalledLongHint)
+                            .font(.runeCaption)
+                            .foregroundColor(Color.runTextSecondary)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("network_restore_reopen_hint")
+                    }
                     Button { appState.reconnectRelay() } label: {
                         Text(L10n.connectReconnectButton)
                             .font(.runeCallout)
@@ -3426,6 +3437,11 @@ private struct RelayConnectingCaption: View {
     let statusLine: String
     var captionCentered: Bool = false
     var wrapInHorizontalPadding: Bool = false
+    /// AppState.networkRestoreReopenHint (2026-12-08): no relay answer 90 s after a
+    /// network restore → the EXISTING close-and-reopen text replaces the timed hint
+    /// below, until the first relay answer clears the flag. Not a phase: nothing
+    /// is latched and `.relaunchRequired` never renders this caption.
+    var networkRestoreReopen: Bool = false
     let onTripleTap: () -> Void
 
     /// 0, 1, or 2 opaque dots out of the fixed 3-glyph slot; steps every
@@ -3473,7 +3489,15 @@ private struct RelayConnectingCaption: View {
                 // `tor_progress_caption`) and had no tap behaviour of its
                 // own to interfere with.
                 .tripleTapToggle { onTripleTap() }
-            if hintStage > 0 {
+            if networkRestoreReopen {
+                Text(L10n.connectTorStalledLongHint)
+                    .font(.runeCaption)
+                    .foregroundColor(Color.runTextSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("network_restore_reopen_hint")
+            } else if hintStage > 0 {
                 Text(hintStage == 1 ? L10n.connectRelayFirstTimeHint : L10n.connectRelaySlowHint)
                     .font(.runeCaption)
                     .foregroundColor(Color.runTextSecondary)

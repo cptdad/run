@@ -1200,6 +1200,23 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     /** One-shot: the next [startRelayStallWatch] uses the full first window. Main thread. */
     private var relayStallWatchFullFirstWindow = false
 
+    /**
+     * The latest network restore that found the session open and the embedded Tor
+     * Connected ([SystemClock.elapsedRealtime]); null = none. Read by
+     * [startRelayStallWatch] through the shared
+     * [NetworkRestoreRecovery.quickRestartWaitMs]: no relay answer
+     * [NetworkRestoreRecovery.QUICK_RESTART_MS] after it → restart Tor, no NEWNYM
+     * rungs. It belongs to that restore only: the window expires 20 s after it, a
+     * relay answer after it kills it, a newer restore replaces it, and any Tor
+     * restart or lock clears it. Main thread.
+     */
+    private var networkRestoreQuickAtMs: Long? = null
+
+    /** When a relay health probe last answered ([SystemClock.elapsedRealtime]);
+     *  null = never. Written by [startRelayCheck] BEFORE it publishes the verdict,
+     *  so a stall-watch pass that wakes up sees it. Main thread. */
+    private var lastRelayAnswerElapsedMs: Long? = null
+
     /** Bumped after every network-restore kick attempt; the opt-out ladder's
      *  backoff ends early when it moves ([PushRegistration.awaitBackoffOrWake]). */
     private val networkRestoreEpoch = MutableStateFlow(0L)
@@ -1210,8 +1227,12 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * the callback, and Kotlin runs property initializers and init blocks in
      * textual order.
      */
-    private val networkRestore = NetworkRestoreMonitor(application, viewModelScope) { toggle ->
-        performNetworkRestoreKick(toggle)
+    private val networkRestore = NetworkRestoreMonitor(
+        application,
+        viewModelScope,
+        currentTor = { if (externalProxyMode || !RelayConfig.isTorRequired) null else torManager },
+    ) { noToggle ->
+        performNetworkRestoreKick(noToggle)
     }
 
     init {
@@ -3023,8 +3044,13 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     // [NetworkRestoreKick]. On a restore:
     //   1. TorManager.kickForNetworkRestore (DisableNetwork 1 -> 0; it aborts the
     //      in-flight probe/peek through the new-circuit hook when Connected),
-    //   2. the stall watch re-armed with a FULL first window,
+    //   2. the stall watch re-armed with a FULL first window — or, when Tor was
+    //      Connected at the restore, the 20 s restart window anchored to it
+    //      ([networkRestoreQuickAtMs], shared rule [NetworkRestoreRecovery]),
     //   3. the opt-out ladder's backoff woken ([networkRestoreEpoch]).
+    // Before all that, the monitor itself keeps Tor's network access off while the
+    // phone has no network and switches it back on at the restore (shared
+    // [TorNetworkHold]); step 1 is then skipped (TOR_NETWORK_ON).
     // -----------------------------------------------------------------------
 
     /**
@@ -3032,17 +3058,23 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * has no Tor of ours to tell. The ladder wake and the stall-watch re-arm run
      * whether or not the toggle reached Tor — a Tor that is down or restarting
      * still benefits from a fresh watch, and the ladder waits for its transport.
-     * [toggle] = false: Tor already reconnected a guard by itself since the loss
-     * (shared [NetworkRestoreKick] rule, 2026-12-08) — no DisableNetwork toggle,
-     * which would close those fresh connections; the rest runs unchanged.
+     * [noToggle] non-null: no DisableNetwork toggle, which would close fresh
+     * connections — Tor already reconnected a guard by itself since the loss
+     * (2026-12-08), or the monitor already switched Tor's network access back on
+     * after its no-network hold (2026-12-09, [TorNetworkHold]); the rest runs
+     * unchanged (shared [NetworkRestoreKick] rule).
      */
-    private suspend fun performNetworkRestoreKick(toggle: Boolean) {
+    private suspend fun performNetworkRestoreKick(noToggle: NetworkRestoreKick.SkipReason?) {
         if (externalProxyMode || !RelayConfig.isTorRequired) {
             NetworkRestoreKick.logSkip(NetworkRestoreKick.SkipReason.NOT_EMBEDDED_TOR)
             return
         }
         val tor = torManager
-        val skip = if (!toggle) NetworkRestoreKick.SkipReason.GUARD_ALREADY_UP
+        // Read BEFORE the toggle: was Tor's bootstrap done at the restore? (A Tor
+        // still bootstrapping keeps the stall watch's full first window.)
+        val torConnectedAtRestore = tor != null &&
+            tor.state.value is TorManager.ConnectionState.Connected && !tor.isMidInternalRetry
+        val skip = if (noToggle != null) noToggle
                    else if (tor == null) NetworkRestoreKick.SkipReason.TOR_NOT_RUNNING
                    else tor.kickForNetworkRestore()
         if (skip != null) NetworkRestoreKick.logSkip(skip)
@@ -3052,6 +3084,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 _relayConnectPhase.value = RelayConnectPhase.Connecting
             }
             relayStallWatchFullFirstWindow = true
+            // 2026-12-08: a Connected Tor gets the SHORT window, anchored to THIS
+            // restore (each restore re-anchors; a bootstrapping one drops it).
+            networkRestoreQuickAtMs = if (torConnectedAtRestore) SystemClock.elapsedRealtime() else null
             startRelayStallWatch()
             LogBuffer.append("D", "NetRestore", "network restore: stall watch re-armed")
         }
@@ -3531,16 +3566,39 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         relayStallWatchFullFirstWindow = false
         relayStallJob = viewModelScope.launch {
             isRelayReachable.collectLatest { reachable ->
+                // NETWORK-RESTORE SHORT WINDOW (2026-12-08, shared rule
+                // NetworkRestoreRecovery): a restore that found Tor Connected and
+                // the session open restarts Tor after 20 s without a relay answer,
+                // counted from the restore — NOT from this pass, so a reachability
+                // flip inside the window does not extend it. null = the window does
+                // not apply (none anchored, already expired, or the relay answered).
+                val quickRestoreAt = networkRestoreQuickAtMs
+                val quickWaitMs = NetworkRestoreRecovery.quickRestartWaitMs(
+                    quickRestoreAt, lastRelayAnswerElapsedMs, SystemClock.elapsedRealtime(),
+                )
                 if (reachable) {
                     _relayConnectPhase.value = RelayConnectPhase.Connecting
-                    return@collectLatest
+                    // A short outage: `isRelayReachable` may still read true (the
+                    // 3-miss hysteresis has not flipped it) though nothing answered
+                    // since the restore. The window still runs; the answer check
+                    // after the delay ends it if the relay answers meanwhile.
+                    if (quickWaitMs == null) return@collectLatest
                 }
                 // Just past Tor's ~90s bootstrap timeout, minus whatever of that
                 // bootstrap already elapsed before the vault opened.
-                var waitMs = if (firstPassFull) RELAY_SELF_HEAL_RESTART_MS else reanchoredDelayMs(RELAY_SELF_HEAL_RESTART_MS)
+                var waitMs = quickWaitMs
+                    ?: if (firstPassFull) RELAY_SELF_HEAL_RESTART_MS else reanchoredDelayMs(RELAY_SELF_HEAL_RESTART_MS)
                 firstPassFull = false
+                // Non-null = this pass is the restore's short window.
+                val quickAnchor: Long? = if (quickWaitMs != null) quickRestoreAt else null
                 while (true) {
                     delay(waitMs)
+                    // The relay answered inside the short window while the flag
+                    // never changed (it stayed true): nothing to restart.
+                    if (quickAnchor != null && NetworkRestoreRecovery.answeredSince(quickAnchor, lastRelayAnswerElapsedMs)) {
+                        if (networkRestoreQuickAtMs == quickAnchor) networkRestoreQuickAtMs = null
+                        return@collectLatest
+                    }
                     // RESCHEDULE, never drop. Tearing Tor down here would
                     // cancel the very recovery this restart is trying to cause,
                     // and would do it at the worst moment — over freshly
@@ -3549,6 +3607,19 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                     // survives: we wait another FULL window and re-check.
                     // Bounded by TorManager's own timeout on that second attempt
                     // (~90s), so this loop turns at most a couple of times.
+                    // NO NETWORK, TOR HELD OFF ON PURPOSE (2026-12-09, TorNetworkHold):
+                    // nothing a NEWNYM or a restart could fix — a fresh Tor would only
+                    // record the guard failures the hold exists to prevent. Wait another
+                    // full window; the restore re-arms this watch anyway. A hold with a
+                    // network up (its `=0` failing) is not deferred.
+                    if (torManager?.isNetworkHeldOff == true && !networkRestore.isNetworkUp()) {
+                        ConnectionLog.append(
+                            ConnectionLog.Kind.STALL,
+                            "auto-restart rescheduled - no network, Tor network access is off",
+                        )
+                        waitMs = RELAY_SELF_HEAL_RESTART_MS
+                        continue
+                    }
                     if (torManager?.isMidInternalRetry != true) break
                     LogBuffer.append("W", "Relay",
                         "relay unreachable, but Tor is inside its own corrupt-state retry — rescheduling the auto-restart one full window")
@@ -3581,53 +3652,64 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 // CAVEAT: NEWNYM's benefit for the reachability-flake class is
                 // UNVALIDATED on-device — see RELAY_NEWNYM_MAX_TRIES. Do not
                 // oversell it; the full restart is the real fix.
-                var newnymTries = 0
-                while (newnymTries < RELAY_NEWNYM_MAX_TRIES) {
-                    // Never NEWNYM into a daemon that is already re-bootstrapping
-                    // (an internal corrupt-state retry that started during our
-                    // probe) — that circuit set is being rebuilt from scratch.
-                    if (torManager?.isMidInternalRetry == true) break
-                    val fired = torManager?.requestNewCircuit() == true
-                    if (!fired) {
+                if (quickAnchor != null) {
+                    // The restore's short window ran out with no relay answer: restart
+                    // Tor NOW, no NEWNYM rungs for this pass (2026-12-08, A20e: the
+                    // stall watch's NEWNYMs changed nothing after a restore, a fresh Tor
+                    // answered ~6 s after it started). Reached only past the
+                    // isMidInternalRetry deferral above; the "Stalled" tail below is shared.
+                    if (networkRestoreQuickAtMs == quickAnchor) networkRestoreQuickAtMs = null
+                    LogBuffer.append("W", "Relay", "relay still unreachable after the network restore — restarting Tor (no NEWNYM)")
+                    NetworkRestoreRecovery.logQuickRestart()
+                } else {
+                    var newnymTries = 0
+                    while (newnymTries < RELAY_NEWNYM_MAX_TRIES) {
+                        // Never NEWNYM into a daemon that is already re-bootstrapping
+                        // (an internal corrupt-state retry that started during our
+                        // probe) — that circuit set is being rebuilt from scratch.
+                        if (torManager?.isMidInternalRetry == true) break
+                        val fired = torManager?.requestNewCircuit() == true
+                        if (!fired) {
+                            LogBuffer.append("W", "Relay",
+                                "NEWNYM unavailable (control channel down) — escalating straight to Tor restart")
+                            ConnectionLog.append(
+                                ConnectionLog.Kind.STALL,
+                                "NEWNYM unavailable (control channel down) - escalating to Tor restart",
+                                ConnectionLog.Code.NEWNYM,
+                            )
+                            break
+                        }
+                        newnymTries++
                         LogBuffer.append("W", "Relay",
-                            "NEWNYM unavailable (control channel down) — escalating straight to Tor restart")
+                            "relay unreachable — requested fresh Tor circuits (NEWNYM $newnymTries/$RELAY_NEWNYM_MAX_TRIES), probing before restart")
+                        // NAMES ITS RUNG. The cold rung
+                        // ([maybeFireEarlyNewnym]) renders `(NEWNYM n/2)` and this one
+                        // `(NEWNYM n, stall watch)`: both carry the same
+                        // ConnectionLog.Code.NEWNYM — the wire vocabulary is unchanged and
+                        // gains no token — but the two lines used to be BYTE-IDENTICAL
+                        // (RELAY_NEWNYM_MAX_TRIES is also 2), so a panel or a debug log
+                        // could not tell the cheap connect-time rung from this stall-watch
+                        // escalation. `n` is this outage's own fire count. iOS emits the
+                        // identical phrase.
                         ConnectionLog.append(
                             ConnectionLog.Kind.STALL,
-                            "NEWNYM unavailable (control channel down) - escalating to Tor restart",
+                            "relay unreachable - requesting fresh circuits (NEWNYM $newnymTries, stall watch)",
                             ConnectionLog.Code.NEWNYM,
                         )
-                        break
+                        // collectLatest cancels HERE if NEWNYM restored reachability.
+                        delay(RELAY_NEWNYM_PROBE_MS)
                     }
-                    newnymTries++
-                    LogBuffer.append("W", "Relay",
-                        "relay unreachable — requested fresh Tor circuits (NEWNYM $newnymTries/$RELAY_NEWNYM_MAX_TRIES), probing before restart")
-                    // NAMES ITS RUNG. The cold rung
-                    // ([maybeFireEarlyNewnym]) renders `(NEWNYM n/2)` and this one
-                    // `(NEWNYM n, stall watch)`: both carry the same
-                    // ConnectionLog.Code.NEWNYM — the wire vocabulary is unchanged and
-                    // gains no token — but the two lines used to be BYTE-IDENTICAL
-                    // (RELAY_NEWNYM_MAX_TRIES is also 2), so a panel or a debug log
-                    // could not tell the cheap connect-time rung from this stall-watch
-                    // escalation. `n` is this outage's own fire count. iOS emits the
-                    // identical phrase.
+                    LogBuffer.append("W", "Relay", "relay still unreachable after NEWNYM — auto-restarting Tor (self-heal)")
+                    // TOR_RESTART marks an actual restart. The two "deferred" /
+                    // "rescheduled" lines above are deliberately left uncoded: they
+                    // are restarts that did NOT happen, and a consumer counting
+                    // TOR_RESTART must not see them.
                     ConnectionLog.append(
                         ConnectionLog.Kind.STALL,
-                        "relay unreachable - requesting fresh circuits (NEWNYM $newnymTries, stall watch)",
-                        ConnectionLog.Code.NEWNYM,
+                        "still unreachable after NEWNYM - restarting Tor",
+                        ConnectionLog.Code.TOR_RESTART,
                     )
-                    // collectLatest cancels HERE if NEWNYM restored reachability.
-                    delay(RELAY_NEWNYM_PROBE_MS)
                 }
-                LogBuffer.append("W", "Relay", "relay still unreachable after NEWNYM — auto-restarting Tor (self-heal)")
-                // TOR_RESTART marks an actual restart. The two "deferred" /
-                // "rescheduled" lines above are deliberately left uncoded: they
-                // are restarts that did NOT happen, and a consumer counting
-                // TOR_RESTART must not see them.
-                ConnectionLog.append(
-                    ConnectionLog.Kind.STALL,
-                    "still unreachable after NEWNYM - restarting Tor",
-                    ConnectionLog.Code.TOR_RESTART,
-                )
                 restartTor()
                 delay(RELAY_SELF_HEAL_STALL_MS)  // let the fresh session bootstrap
                 LogBuffer.append("W", "Relay", "relay still unreachable after auto-restart — offering manual reconnect")
@@ -3683,6 +3765,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // the switch hook can still abort its stuck probe. iOS sibling:
         // AppState.maybeLatchStalled / reconnectRelay.
         if (!externalProxyMode) RelayEndpoints.demoteUnansweredWinner()
+        // A restore's short window belongs to the Tor it found Connected; the
+        // fresh one starts from its own bootstrap (stall watch, full window).
+        networkRestoreQuickAtMs = null
         relayCheckJob?.cancel()
         debugLogPeriodicJob?.cancel()
         controlPollJob?.cancel()
@@ -4237,6 +4322,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 val effective = if (probe) {
                     unreachableStreak = 0
                     lastStreakBumpAtMs = 0L   // next outage's first miss counts immediately
+                    // Before the verdict is published: the network-restore short
+                    // window (startRelayStallWatch) ends on any answer after the
+                    // restore, also one that leaves the flag unchanged (true → true).
+                    lastRelayAnswerElapsedMs = SystemClock.elapsedRealtime()
                     true
                 } else {
                     val nowMs = System.currentTimeMillis()
@@ -5198,6 +5287,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // Preparing -> Idle collapse in scrubInMemory. iOS sibling:
         // IosAppController.lock()'s `moveScope.coroutineContext.cancelChildren()`.
         sessionJobs.cancelAll()
+        // The restore's short window dies with the session (the stall watch it
+        // drives was cancelled just above).
+        networkRestoreQuickAtMs = null
         telemetry.cancelConnectJobs()
         telemetry.cancelBootStamp()
         // Debug mode (Settings → Debug mode): snapshot BEFORE messageManager is
@@ -5410,7 +5502,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         if (stopTor) {
             val tor = torManager
             if (tor != null) {
-                val connected = tor.state.value is TorManager.ConnectionState.Connected && !tor.isMidInternalRetry
+                // A Tor held off for lack of network (TorNetworkHold) is not kept warm:
+                // stopping it is the simplest way to never leave it off behind us.
+                val connected = tor.state.value is TorManager.ConnectionState.Connected &&
+                    !tor.isMidInternalRetry && !tor.isNetworkHeldOff
                 if (!TorKeepAliveHolder.parkOnTeardown(tor, connected)) tor.stop()
             }
             torManager = null

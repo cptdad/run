@@ -1,4 +1,4 @@
 • Nuevo en Ajustes: Modo sencillo. Una fuente simple, sin imagen de piedra rúnica y solo el texto de conexión mientras se conecta. Se queda en este teléfono, un borrado lo desactiva y “Cómo funciona Rún” omite las páginas sobre la piedra rúnica.
-• Un chat o grupo que ya has leído ya no recupera su punto de no leído.
+• Un chat o grupo ya no muestra un punto de no leído si no hay nada nuevo.
 • Al volver a la lista se comprueban de nuevo los mensajes sin leer.
-• Cuando vuelve la red, la app a menudo puede reconectarse antes.
+• Cuando vuelve la red, la app suele reconectarse mucho antes.

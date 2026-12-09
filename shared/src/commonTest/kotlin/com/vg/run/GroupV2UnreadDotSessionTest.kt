@@ -253,24 +253,27 @@ class GroupV2UnreadDotSessionTest {
 
     /**
      * Dynamic device run 2026-12-02 (three phones of five on one day): the app was closed a few
-     * seconds after a join, inside a look that had leased contact tags only. The relay got the
-     * acknowledgement, the phone never saw the answer, so the note stayed, and with the relay's
-     * LONGEST lease as its time every session of the next 61 minutes showed a dot on a group
-     * that had nothing to read. The note now runs for a request's timeout plus the relay's
-     * default lease plus margin.
+     * seconds after a join, inside a look that had leased contact tags only, and with the relay's
+     * LONGEST lease as the note's time every session of the next 61 minutes showed a dot on a
+     * group that had nothing to read. The note now runs for a request's timeout plus the relay's
+     * default lease plus margin. Here the cut comes before the lease ANSWER, the one place where
+     * the phone still cannot tell hidden tags from a hidden message (a cut after the answer:
+     * [aLookCutWhileItsAcknowledgementOfQuietBlobsIsUnderWay_leavesNoDot]); the relay leases for
+     * an hour, so nothing but the note decides the dot.
      */
     @Test
     fun aCutLookThatHeldOnlyAnAsk_keepsItsDotForARequestAndTheDefaultLease_notForAnHour() = runTest {
         if (!up()) return@runTest
         val d = duo()
+        d.w.groupRelay.leaseMs = 3_600_000L
         val a2 = newSession(d.w, d.a)
         assertTrue(d.b.v2.postSilentForTest(d.gid, GroupV2Wire.KIND_ASK_TAGS, ByteArray(0)))
         d.w.groupRelay.faults = { r ->
-            if (r.op == "POST ack" && r.body.decodeToString().contains(d.ibA)) { a2.gm.scrubInMemory(); FakeFault.DROP_RESPONSE } else null
+            if (r.op == "GET lease" && r.path.contains(d.ibA)) { a2.gm.scrubInMemory(); FakeFault.DROP_RESPONSE } else null
         }
         a2.gm.contactUnreadSweep()
         d.w.groupRelay.faults = { null }
-        assertEquals(0, d.w.groupRelay.queued(d.ibA), "precondition: the relay took the acknowledgement, nothing waits")
+        assertEquals(1, leasedNow(d), "precondition: the relay leased the ask, a peek answers 0")
         // Inside the window the phone cannot tell hidden tags from a hidden message: the dot stays.
         var a = newSession(d.w, a2)
         a.gm.primeUnreadCounts(emptySet()) { _, _ -> }
@@ -290,6 +293,72 @@ class GroupV2UnreadDotSessionTest {
         a.gm.primeUnreadCounts(emptySet()) { _, _ -> }
         assertEquals(0, dot(a, d.gid), "and the next session shows none")
         assertTrue(notes(a).isEmpty(), "unlock drops the lapsed note")
+    }
+
+    /**
+     * Production report 2026-12-08: the app was closed while a look that had taken quiet blobs
+     * only had its acknowledgement under way. The relay took it, the answer came 0.16 s after the
+     * session had ended, the note stayed, and the unlock 55 s later lit a dot on a group with
+     * nothing to read. The lease answer had already said that this lease hides nothing that is
+     * ever shown, so the note is settled before the acknowledgement goes out, whether or not the
+     * relay then gets it.
+     */
+    @Test
+    fun aLookCutWhileItsAcknowledgementOfQuietBlobsIsUnderWay_leavesNoDot() = runTest {
+        if (!up()) return@runTest
+        for (relayGotIt in listOf(true, false)) {
+            val d = duo()
+            val a2 = newSession(d.w, d.a)
+            assertTrue(d.b.v2.postSilentForTest(d.gid, GroupV2Wire.KIND_ASK_TAGS, ByteArray(0)))
+            d.w.groupRelay.faults = { r ->
+                if (r.op == "POST ack" && r.body.decodeToString().contains(d.ibA)) {
+                    a2.gm.scrubInMemory()
+                    if (relayGotIt) FakeFault.DROP_RESPONSE else FakeFault.FAIL_BEFORE
+                } else null
+            }
+            a2.gm.contactUnreadSweep()
+            d.w.groupRelay.faults = { null }
+            assertEquals(if (relayGotIt) 0 else 1, d.w.groupRelay.queued(d.ibA), "precondition (relayGotIt=$relayGotIt)")
+            assertEquals(if (relayGotIt) 0 else 1, leasedNow(d), "precondition: the lost acknowledgement leaves the ask leased")
+            assertTrue(notes(a2).isEmpty(), "the lease answer settled the note (relayGotIt=$relayGotIt)")
+            val a3 = newSession(d.w, a2)
+            a3.gm.primeUnreadCounts(emptySet()) { _, _ -> }
+            assertEquals(0, dot(a3, d.gid), "the next unlock shows no dot (relayGotIt=$relayGotIt)")
+            a3.gm.contactUnreadSweep()
+            assertEquals(0, dot(a3, d.gid), "and its sweep raises none (relayGotIt=$relayGotIt)")
+            // The ask a lost acknowledgement left behind comes back with the lease's end: taken again, never shown.
+            d.w.groupRelay.expireLeases()
+            a3.gm.contactUnreadSweep()
+            assertEquals(0, dot(a3, d.gid), "nor after the lease has lapsed (relayGotIt=$relayGotIt)")
+            assertEquals(0, d.w.groupRelay.queued(d.ibA), "the ask is gone (relayGotIt=$relayGotIt)")
+            assertTrue(a3.texts(d.gid).isEmpty(), "and nothing was shown (relayGotIt=$relayGotIt)")
+        }
+    }
+
+    /**
+     * The limit of that rule: a look that took an ask and LEFT a message queued does not settle its
+     * note early. Its lease hides the message until the relay releases it, so a cut before the
+     * relay got the settlement keeps the dot in the next session.
+     */
+    @Test
+    fun aLookCutWhileItsAcknowledgementIsUnderWay_keepsTheDotOfAMessageItLeftQueued() = runTest {
+        if (!up()) return@runTest
+        val d = duo()
+        val a2 = newSession(d.w, d.a)
+        assertTrue(d.b.v2.postSilentForTest(d.gid, GroupV2Wire.KIND_ASK_TAGS, ByteArray(0)))
+        assertEquals(1, d.b.gm.sendGroupMessage(d.gid, "left queued behind an ask").delivered)
+        d.w.groupRelay.faults = { r ->
+            if (r.op == "POST ack" && r.body.decodeToString().contains(d.ibA)) { a2.gm.scrubInMemory(); FakeFault.FAIL_BEFORE } else null
+        }
+        a2.gm.contactUnreadSweep()
+        d.w.groupRelay.faults = { null }
+        assertEquals(2, leasedNow(d), "precondition: the relay holds the lease on both, a peek answers 0")
+        assertEquals(1, notes(a2).size, "the note stands")
+        val a3 = newSession(d.w, a2)
+        a3.gm.primeUnreadCounts(emptySet()) { _, _ -> }
+        assertEquals(1, dot(a3, d.gid), "the session after the cut shows the dot")
+        d.w.groupRelay.expireLeases()
+        assertEquals(listOf("left queued behind an ask"), a3.texts(d.gid))
     }
 
     /**

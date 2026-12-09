@@ -4311,6 +4311,17 @@ internal class GroupV2Manager(
         if (changed && !commit(ctx, ep)) { settleAbsorbLease(ctx, ep, inbox, rc, token, emptyList(), look, earlier); return null }
         if (!alive(ep)) return null
         val queued = lb.blobs.size - take.size
+        // Production report 2026-12-08: the app was closed while this look's acknowledgement was
+        // under way. The relay took it, the answer came 0.16 s after the session had ended, the
+        // note stayed, and the next unlock (55 s later) showed a dot on a group with nothing to
+        // read. The lease ANSWER already says what this look's lease can hide: when every blob it
+        // served was taken (a tag, an ask, a next key, a drop), nothing of it is ever shown,
+        // whether or not the relay gets the acknowledgement (blobs that come back after a lost
+        // one are quiet and are taken again). So the note is settled here, before the request,
+        // exactly as the relay's answer would settle it. Not after a lost answer ([look] is null
+        // then), and not with a blob left queued: that lease hides something this look did not
+        // take, and the note waits for the relay's answer as before.
+        if (queued == 0 && look != null) noteLookSettled(look, inbox, ep, earlier)
         settleAbsorbLease(ctx, ep, inbox, rc, token, take.map { ids[it] }, look, if (queued == 0 || held.isEmpty()) earlier else 0L)
         noteUnreadableLeft(ctx, active, queued, unopenable)
         return GroupV2Left(queued, queued - unopenable, active, inbox, taken = take.size, opened = held.isNotEmpty())

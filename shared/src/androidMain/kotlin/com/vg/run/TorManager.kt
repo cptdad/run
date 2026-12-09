@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -140,8 +141,11 @@ class TorManager(
         /** Disable + re-enable the network in ONE write (one control-connection
          *  read, so the network is never left off across a main-loop turn). */
         private const val CMD_TOGGLE_NETWORK = "SETCONF DisableNetwork=1\r\nSETCONF DisableNetwork=0\r\n"
-        /** Re-enable alone: the toggles' one retry and the startup kick. */
+        /** Re-enable alone: the toggles' one retry, the startup kick and the end
+         *  of a no-network hold ([followPhoneNetwork]). */
         private const val CMD_ENABLE_NETWORK = "SETCONF DisableNetwork=0\r\n"
+        /** Disable alone: the start of a no-network hold ([followPhoneNetwork]). */
+        private const val CMD_DISABLE_NETWORK = "SETCONF DisableNetwork=1\r\n"
         /** Fresh circuits ([requestNewCircuit]). */
         private const val CMD_NEWNYM = "SIGNAL NEWNYM\r\n"
         /** Read back the SOCKS listener a guard-channel kick re-bound. */
@@ -1675,7 +1679,9 @@ class TorManager(
     private suspend fun toggleNetworkWhileConnected(forNetworkRestore: Boolean): Boolean {
         if (stopped || midInternalRetry) return false
         val oldPort = (_state.value as? ConnectionState.Connected)?.socksPort
-        if (oldPort == null || controlSocket == null) {
+        // The watchdog's kick never undoes OUR no-network hold (its `=0` would put
+        // Tor back on a network that is not there); the restore owns the end of it.
+        if (oldPort == null || controlSocket == null || (!forNetworkRestore && networkHold.isHeld)) {
             if (!forNetworkRestore) HsCircuitWatchdog.logKick(HsCircuitWatchdog.CHANNEL_KICK_SKIP_PHRASE)
             return false
         }
@@ -1779,6 +1785,136 @@ class TorManager(
         }
     }
 
+    // ---------------------------------------------------------------------
+    // Tor's network access follows the phone's network (2026-12-09; decision:
+    // the shared [TorNetworkHold]; iOS sibling TorManager.swift
+    // followPhoneNetwork). With no usable network left the owner
+    // (NetworkRestoreMonitor) asks for `SETCONF DisableNetwork=1` so Tor launches
+    // nothing and records no guard failure; when a network is back, `=0` followed
+    // by `GETINFO net/listeners/socks`, because the re-enable re-binds
+    // `SocksPort auto` on a NEW port. The old port is blocked from the `=1` on
+    // ([SocksPortRedirect.beginMove]) and re-pointed after the readback, exactly
+    // like the guard-channel kick; a lost readback fails closed. Per instance: a
+    // Tor restart starts with the network on and no hold.
+    // ---------------------------------------------------------------------
+
+    private val networkHold = TorNetworkHold()
+
+    /** True while OUR `DisableNetwork=1` stands on this Tor. */
+    val isNetworkHeldOff: Boolean get() = networkHold.isHeld
+
+    /**
+     * One [TorNetworkHold] decision and its command. [networkUp] = the OS reports a
+     * usable network; [onSwitchingOn] runs when `=0` is decided, before it is
+     * written (the owner tells its [NetworkRestoreKick] so the restore that follows
+     * does not toggle again); [viaCheck] = the re-check found the network, not the
+     * callback (phrase only). Call from the owner's main-thread coroutine: the
+     * decision is booked before the control mutex is taken, so commands reach Tor
+     * in decision order (the mutex is FIFO).
+     *
+     * A decided step runs to its end even when the caller's job is cancelled
+     * (NonCancellable). Samsung A20e, 2026-12-09: the owner's re-check decided the
+     * switch-on, the restore callback's job then saw the hold over and cancelled
+     * the re-check while it waited for the control reply; Tor answered `250 OK`,
+     * but the code after the reply never ran, so the SOCKS port stayed blocked
+     * and every request was refused until the 20 s Tor restart. Bounded by the
+     * control socket's own read timeout.
+     */
+    suspend fun followPhoneNetwork(networkUp: Boolean, onSwitchingOn: () -> Unit, viaCheck: Boolean) {
+        val connected = !stopped && !midInternalRetry && controlSocket != null &&
+            _state.value is ConnectionState.Connected
+        val step = networkHold.next(networkUp, connected)
+        if (step == TorNetworkHold.Step.STAY) return
+        withContext(NonCancellable) {
+            if (step == TorNetworkHold.Step.SWITCH_OFF) {
+                if (switchNetworkOff()) TorNetworkHold.logOff() else TorNetworkHold.logOffFailed()
+            } else {
+                onSwitchingOn()
+                if (switchNetworkOn()) {
+                    TorNetworkHold.logOn(viaCheck)
+                } else if (networkHold.onNotApplied()) {
+                    TorNetworkHold.logOnFailed()
+                }
+            }
+        }
+    }
+
+    /** `SETCONF DisableNetwork=1`. False = refused or never written (the hold is
+     *  dropped and the port unblocked). A lost reply keeps the hold — Tor may be off
+     *  — and the port blocked (fail closed); the caller logs the failure phrase. */
+    private suspend fun switchNetworkOff(): Boolean {
+        val port = (_state.value as? ConnectionState.Connected)?.socksPort
+        if (port == null) {
+            networkHold.offNotApplied()
+            return false
+        }
+        // Streams in flight die with their channels: abort them now (booked like a
+        // NEWNYM abort), and block the port Tor is about to close.
+        notifyNewCircuits()
+        SocksPortRedirect.beginMove(port)
+        // true = applied, false = refused / not written, null = reply lost.
+        val applied: Boolean? = controlMutex.withLock {
+            val sock = controlSocket ?: return@withLock false
+            withContext(Dispatchers.IO) {
+                try {
+                    sock.writeCommand(CMD_DISABLE_NETWORK)
+                    val ok = readControlReplyOk(sock)
+                    platformLog("TorManager", "network access off: DisableNetwork=1 -> ${if (ok) "250 OK" else "rejected"}")
+                    ok
+                } catch (e: Exception) {
+                    platformLogWarn("TorManager", "network access off failed (${e.javaClass.simpleName}) — dropping the control socket")
+                    try { sock.close() } catch (_: Exception) {}
+                    controlSocket = null
+                    null
+                }
+            }
+        }
+        if (applied == true) return true
+        if (applied == false) {
+            networkHold.offNotApplied()
+            SocksPortRedirect.completeMove(port, port)
+        }
+        return false
+    }
+
+    /** `SETCONF DisableNetwork=0` + the SOCKS readback. True = Tor applied `=0`
+     *  (whatever the readback found). */
+    private suspend fun switchNetworkOn(): Boolean {
+        val port = (_state.value as? ConnectionState.Connected)?.socksPort
+        // null = not applied; otherwise the readback's port (null inside = lost).
+        val result: Pair<Boolean, Int?> = controlMutex.withLock {
+            val sock = controlSocket ?: return@withLock Pair(false, null)
+            withContext(Dispatchers.IO) {
+                try {
+                    sock.writeCommand(CMD_ENABLE_NETWORK)
+                    val ok = readControlReplyOk(sock)
+                    platformLog("TorManager", "network access on: DisableNetwork=0 -> ${if (ok) "250 OK" else "rejected"}")
+                    if (!ok) return@withContext Pair(false, null)
+                    sock.writeCommand(CMD_GETINFO_SOCKS_LISTENERS)
+                    Pair(true, SocksPortRedirect.parseGetinfoSocksPort(readControlReplyLines(sock)))
+                } catch (e: Exception) {
+                    platformLogWarn("TorManager", "network access on failed (${e.javaClass.simpleName}) — dropping the control socket")
+                    try { sock.close() } catch (_: Exception) {}
+                    controlSocket = null
+                    Pair(false, null)
+                }
+            }
+        }
+        if (!result.first) return false
+        val newPort = result.second
+        if (port != null && newPort != null && SocksPortRedirect.completeMove(port, newPort)) {
+            if (newPort != port) HsCircuitWatchdog.logKick(HsCircuitWatchdog.SOCKS_MOVED_PHRASE)
+        } else {
+            // Fail CLOSED: the old port stays blocked; the stall watch's restart recovers.
+            HsCircuitWatchdog.logKick(HsCircuitWatchdog.SOCKS_LOST_PHRASE)
+        }
+        // Every channel was closed and reopened: a new channel epoch, as after a kick.
+        if (hsCircuitWatchdog.noteChannelKick()) HsCircuitWatchdog.logBudgetRenewed()
+        // A request that slipped into the gap is abandoned, then re-probed on the new port.
+        notifyNewCircuits()
+        return true
+    }
+
     /** The session owner's NEWNYM-abort hook (aborts in-flight probe/peek, new
      *  epoch) WITHOUT touching the NEWNYM ledgers — no NEWNYM ran. */
     private fun notifyNewCircuits() {
@@ -1826,6 +1962,8 @@ class TorManager(
         eventReader = null
         disarmDescriptorHedge()
         disarmBootStall()
+        // A stopped Tor has nothing left to switch back on.
+        networkHold.clear()
         val p = torProcess
         var childGone = false
         try {

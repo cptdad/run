@@ -19,7 +19,9 @@ import kotlin.time.TimeSource
  * Tor marked its guards unreachable and only retried them on its own ~10-minute
  * schedule. Nothing in the app told Tor the network was back; the toggle makes
  * it reopen every OR connection now (guards, consensus, descriptors and
- * identity are kept).
+ * identity are kept). The toggle does NOT clear a guard's failure stamp, so it
+ * does not end Tor's 10-minute primary-guard retry wait; [TorNetworkHold]
+ * prevents the stamps instead.
  *
  * RULES (all here, unit-tested — NetworkRestoreKickTest):
  *  - The FIRST observation is the BASELINE, never a restore — the callback a
@@ -34,7 +36,14 @@ import kotlin.time.TimeSource
  *  - RATE-LIMITED: never two fires within [minIntervalMs]; a restore inside that
  *    interval is DEFERRED to its end, never dropped (a flapping network's last
  *    restore is the one that matters).
- *  - NOTHING happens on a loss: no `DisableNetwork=1` — Tor notices by itself.
+ *  - A LOSS is handled by the owner through [TorNetworkHold] (2026-12-09): with no
+ *    usable network left, Tor's network access is switched off until a network is
+ *    back. This class only records the loss.
+ *  - NO TOGGLE AFTER OUR OWN RE-ENABLE (2026-12-09): if the owner switched Tor's
+ *    network access back on since the loss ([noteTorNetworkOn], called when the
+ *    `DisableNetwork=0` is decided), the restore is handled WITHOUT the toggle
+ *    ([Decision.torNetworkOn]) and without the guard wait: the re-enable already
+ *    reopened every connection, and a second toggle would close them again.
  *  - NO TOGGLE WHEN TOR GOT THERE FIRST (2026-12-08): if Tor reported a guard
  *    UP (`650 GUARD ENTRY … UP`, fed through [noteGuardUp] by both platforms'
  *    control-event readers) since the loss was observed — or, for a switch
@@ -52,7 +61,15 @@ import kotlin.time.TimeSource
  *    56 s; with this rule (skip line logged): 310 s — Tor still held its primary
  *    guards "not reachable" from the outage, so without the toggle it is faster,
  *    not always fast. Case A above (no guard back for 10 min) still gets its
- *    kick, 3 s later than before at most.
+ *    kick, 3 s later than before at most. CORRECTION (same evening, iPhone 12,
+ *    this rule in force, skip line logged): 574 s and 554 s. The toggle is not
+ *    the cause of the ~10-minute wait. ROOT CAUSE (2026-12-08 night, A20e with
+ *    Tor's info log): during the outage Tor's failed circuit attempts stamp its
+ *    primary guards as failed, and Tor retries a failed primary guard only after
+ *    a fixed 10 minutes; circuits through other guards wait for a better guard.
+ *    The cure is [TorNetworkHold] (no network → Tor's network access off, so no
+ *    failure is recorded). What follows a restore without a relay answer is in
+ *    [NetworkRestoreRecovery].
  *
  * The network KEY is an opaque per-network handle (Android's network handle,
  * iOS's preferred interface) used for equality only — it never reaches a log
@@ -85,21 +102,41 @@ class NetworkRestoreKick internal constructor(
     /** Since when a guard UP proves Tor reconnected by itself: the observed loss,
      *  or the switch for a switch without a loss. */
     private var reconnectAnchorMs: Long? = null
+    /** When the owner last switched Tor's network access back on ([noteTorNetworkOn]). */
+    private var torNetworkOnAtMs: Long? = null
 
     /** One [due] verdict: FIRE now, or re-check after [waitMs] (>= 0), or
      *  nothing pending ([waitMs] == [NO_RECHECK]). [rateLimited] = the wait is
      *  the rate limit's, not the debounce's (the owner logs that once).
      *  [guardAlreadyUp] (only with [fire]): Tor reconnected a guard by itself —
-     *  handle the restore WITHOUT the `DisableNetwork` toggle. */
+     *  handle the restore WITHOUT the `DisableNetwork` toggle. [torNetworkOn]
+     *  (only with [fire]): the owner switched Tor's network access back on since
+     *  the loss ([TorNetworkHold]) — no toggle either. */
     class Decision internal constructor(
         val fire: Boolean,
         val waitMs: Long,
         val rateLimited: Boolean = false,
         val guardAlreadyUp: Boolean = false,
+        val torNetworkOn: Boolean = false,
     ) {
+        /** Why the restore is handled without the toggle; null = toggle. */
+        val noToggleReason: SkipReason?
+            get() = when {
+                torNetworkOn -> SkipReason.TOR_NETWORK_ON
+                guardAlreadyUp -> SkipReason.GUARD_ALREADY_UP
+                else -> null
+            }
+
         override fun toString(): String =
-            "Decision(fire=$fire, waitMs=$waitMs, rateLimited=$rateLimited, guardAlreadyUp=$guardAlreadyUp)"
+            "Decision(fire=$fire, waitMs=$waitMs, rateLimited=$rateLimited, guardAlreadyUp=$guardAlreadyUp, torNetworkOn=$torNetworkOn)"
     }
+
+    /** [noteTorNetworkOnAt] on the class's own monotonic clock. */
+    fun noteTorNetworkOn() = noteTorNetworkOnAt(nowMs())
+
+    /** The owner decided to switch Tor's network access back on (its own
+     *  [TorNetworkHold]): a restore after the loss needs no toggle. */
+    internal fun noteTorNetworkOnAt(nowMs: Long) = lock.withLock { torNetworkOnAtMs = nowMs }
 
     /** [observeAt] on the class's own monotonic clock. */
     fun observe(networkKey: String?): Long = observeAt(networkKey, nowMs())
@@ -170,13 +207,18 @@ class NetworkRestoreKick internal constructor(
             return@withLock Decision(false, minIntervalMs - (nowMs - last), rateLimited = true)
         }
         val anchor = reconnectAnchorMs ?: since
+        val torOn = torNetworkOnAtMs
+        val torNetworkOn = torOn != null && torOn >= anchor
         val guardUp = lastGuardUpAtMs()
         val guardAlreadyUp = guardUp != null && guardUp >= anchor
-        // No guard back yet: give Tor's own reconnect until guardWaitMs.
-        if (!guardAlreadyUp && settled < guardWaitMs) return@withLock Decision(false, guardWaitMs - settled)
+        // No guard back yet: give Tor's own reconnect until guardWaitMs (not needed
+        // after our own re-enable — that already reopened every connection).
+        if (!torNetworkOn && !guardAlreadyUp && settled < guardWaitMs) {
+            return@withLock Decision(false, guardWaitMs - settled)
+        }
         pendingSinceMs = null
         lastFireAtMs = nowMs
-        Decision(true, NO_RECHECK, guardAlreadyUp = guardAlreadyUp)
+        Decision(true, NO_RECHECK, guardAlreadyUp = guardAlreadyUp, torNetworkOn = torNetworkOn)
     }
 
     /** Why a due kick did not reach Tor. Closed vocabulary — the [text] is the
@@ -190,6 +232,7 @@ class NetworkRestoreKick internal constructor(
         PORT_HANDOUT("SOCKS port hand-out in progress"),
         REFUSED("Tor refused the network toggle"),
         GUARD_ALREADY_UP("Tor reconnected a guard by itself"),
+        TOR_NETWORK_ON("Tor network access was switched back on"),
     }
 
     companion object {

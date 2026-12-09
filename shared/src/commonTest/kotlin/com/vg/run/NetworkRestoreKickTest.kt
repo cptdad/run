@@ -266,6 +266,59 @@ class NetworkRestoreKickTest {
         assertFalse(k.due().fire)
     }
 
+    // ---- our own re-enable: no toggle (2026-12-09, TorNetworkHold) -----------------
+
+    @Test
+    fun torNetworkOnAfterTheLoss_firesAtTheDebounce_withoutTheToggle_orTheGuardWait() {
+        val k = kickWithGuardWait()
+        k.observeAt(WIFI, 0)
+        k.observeAt(null, 10_000)                 // Wi-Fi off → the owner switched Tor off
+        k.observeAt(WIFI, 94_000)                 // back
+        k.noteTorNetworkOnAt(94_010)              // the owner's DisableNetwork=0, at once
+        val d = k.dueAt(96_000)                   // the debounce, not the 5 s guard wait
+        assertTrue(d.fire)
+        assertTrue(d.torNetworkOn)
+        assertFalse(d.guardAlreadyUp)
+        assertEquals(NetworkRestoreKick.SkipReason.TOR_NETWORK_ON, d.noToggleReason)
+    }
+
+    @Test
+    fun torNetworkOnBeforeTheLoss_doesNotCount() {
+        val k = kickWithGuardWait()
+        k.observeAt(WIFI, 0)
+        k.noteTorNetworkOnAt(5_000)               // an earlier outage's re-enable
+        k.observeAt(null, 10_000)
+        k.observeAt(WIFI, 94_000)
+        assertFalse(k.dueAt(96_000).fire)         // the guard wait applies again
+        val d = k.dueAt(99_000)
+        assertTrue(d.fire)
+        assertFalse(d.torNetworkOn)
+        assertEquals(null, d.noToggleReason)      // Case A: toggle
+    }
+
+    @Test
+    fun torNetworkOn_winsOverGuardUp_asTheReason() {
+        val k = kickWithGuardWait()
+        k.observeAt(WIFI, 0)
+        k.observeAt(null, 10_000)
+        k.observeAt(WIFI, 94_000)
+        k.noteTorNetworkOnAt(94_000)
+        guardUpAt = 95_000
+        val d = k.dueAt(96_000)
+        assertTrue(d.fire && d.torNetworkOn && d.guardAlreadyUp)
+        assertEquals(NetworkRestoreKick.SkipReason.TOR_NETWORK_ON, d.noToggleReason)
+    }
+
+    @Test
+    fun guardUpAlone_isTheGuardReason() {
+        val k = kickWithGuardWait()
+        k.observeAt(WIFI, 0)
+        k.observeAt(null, 10_000)
+        k.observeAt(WIFI, 94_000)
+        guardUpAt = 95_000
+        assertEquals(NetworkRestoreKick.SkipReason.GUARD_ALREADY_UP, k.dueAt(96_000).noToggleReason)
+    }
+
     // ---- phrases: fixed text, nothing variable but a number ----------------------
 
     @Test
@@ -285,6 +338,10 @@ class NetworkRestoreKickTest {
         assertEquals(
             "network restore: skipped (Tor reconnected a guard by itself)",
             NetworkRestoreKick.skipLine(NetworkRestoreKick.SkipReason.GUARD_ALREADY_UP),
+        )
+        assertEquals(
+            "network restore: skipped (Tor network access was switched back on)",
+            NetworkRestoreKick.skipLine(NetworkRestoreKick.SkipReason.TOR_NETWORK_ON),
         )
     }
 }

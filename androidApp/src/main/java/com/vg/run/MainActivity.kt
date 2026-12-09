@@ -421,6 +421,7 @@ class MainActivity : ComponentActivity() {
         // The runestone theme is read before anything draws a runestone (the passphrase screen shows it).
         // e2e only (debug builds; a no-op stub in release): test runs ignore the relay theme. First, so load() sees it.
         TestHooks.handleTestIgnoreRelayTheme(this, intent)
+        TestHooks.handleTestMissNetworkRestore(intent)
         RunestoneThemeStore.load(this)
         PlainModeStore.load(this)
         if (renderProcessWipeCoverIfArmed()) return

@@ -34,6 +34,9 @@ import java.io.File
  * PROCESS-scoped: `networkRestoreCheckJob` belongs to the network callback that
  * `init` registers and `onCleared` unregisters — a lock must NOT cancel it, or
  * the opt-out ladder's network-restore wake dies with the first re-auth lock.
+ * `torNetworkRecheckJob` (2026-12-09) is the same monitor's slow re-check while
+ * Tor's network access is held off for lack of network: a lock that cancelled it
+ * could leave the kept Tor off with a network up (a re-auth lock keeps Tor).
  * `lockPolicyBackstopJob` evaluates the lock deadlines for the ViewModel's whole
  * life; a lock that cancelled it would leave the NEXT session without its
  * Activity-independent re-auth / idle backstop.
@@ -229,7 +232,7 @@ class SessionJobsCoverageSourceTest {
          * `networkRestoreCheckJob` lives in NetworkRestoreMonitor (registered in
          * init, unregistered in onCleared); `lockPolicyBackstopJob` in RunViewModel.
          */
-        val PROCESS_SCOPED_JOBS = setOf("networkRestoreCheckJob", "lockPolicyBackstopJob")
+        val PROCESS_SCOPED_JOBS = setOf("networkRestoreCheckJob", "torNetworkRecheckJob", "lockPolicyBackstopJob")
 
         val TEARDOWNS = listOf(
             "lockSession" to "    private fun lockSession(stopTor: Boolean) {",

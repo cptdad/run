@@ -1,4 +1,4 @@
 • New in the settings: Plain mode. A simple font, no runestone picture, and only the connection text while connecting. It stays on this phone, a wipe turns it off, and “How Rún works” skips the runestone pages.
-• A chat or group you have read no longer gets its unread dot back.
+• A chat or group no longer shows an unread dot when there is nothing new in it.
 • Going back to the list checks again for unread messages.
-• After the network comes back, the app can often reconnect sooner.
+• When the network is back, the app usually reconnects much sooner.

@@ -1,4 +1,4 @@
 • Nytt i Inställningar: Avskalat läge. Enkelt typsnitt, ingen runstensbild och bara anslutningstexten medan appen ansluter. Det stannar på den här telefonen, en radering stänger av det, och ”Så fungerar Rún” hoppar över sidorna om runstenen.
-• En chatt eller grupp du har läst får inte tillbaka sin olästa-prick.
+• En chatt eller grupp visar inte längre en oläst-prick utan något nytt.
 • När du går tillbaka till listan letas det efter olästa meddelanden igen.
-• När nätverket kommer tillbaka kan appen ofta ansluta igen snabbare.
+• När nätverket är tillbaka ansluter appen oftast igen mycket snabbare.

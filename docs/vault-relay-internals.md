@@ -1824,7 +1824,7 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   | `grp_v2nick` | No longer written (revision 5 has no nicknames); a value left by a pre-release build is ignored |
   | `grp_v2tg` | "A contact was gained" (contract 6.3), a fresh random value per gain: the sweep turns it into a per-group owed tag re-send (`tagsOwed`, record format 5; format 4 still reads as not owed) and deletes it only when every group took it (a record that cannot be read just now has not) and only if it still holds the value it read (a gain written meanwhile stays) |
   | `grp_v2lf:<groupId>:<inboxId>` | Until when a lease this phone took on that delivery inbox of a group it is OUT of may still hide blobs at the relay (decimal ms, review 7baa237): a re-accept does not delete the inbox before. Written when the lease is taken, put back / dropped when it is settled, dropped at unlock once passed, purged with the group |
-  | `grp_v2ul:<groupId>:<inboxId>` | Until when a lease that an unread look (`absorbSilent`) took on that delivery inbox of a group this phone is IN may still hide blobs from a peek (decimal ms, 2026-12-01). Written BEFORE the leased retrieve (its answer and the release often come after a lock has closed the vault and dropped the transport). One note per inbox, not per look (review of 36a882e, 2026-12-02): a look that begins while an earlier look's note still runs remembers that deadline. Deleted when the relay answered the settlement of a look that left queued a message it opened as one that is shown (the peek, and its loud count, then show it by themselves); any other settled look (it took only tags / asks, was served nothing, or left only blobs it could not open yet, such as a quiet blob behind a newer roster, review of 7cb6f088) puts the earlier deadline back while it runs and deletes the note otherwise; so does a settlement after a failed commit, a failed chain copy or a fetch without blob ids. Kept when an attempt's answer was lost before a later attempt answered, and when blobs came without a usable token. Deleted when a screen drain of the group runs, at unlock once passed, purged with the group. Decides a dot only: while it runs, a peek of 0 on that inbox, and a look that left nothing showable, keep the group's dot |
+  | `grp_v2ul:<groupId>:<inboxId>` | Until when a lease that an unread look (`absorbSilent`) took on that delivery inbox of a group this phone is IN may still hide blobs from a peek (decimal ms, 2026-12-01). Written BEFORE the leased retrieve (its answer and the release often come after a lock has closed the vault and dropped the transport). One note per inbox, not per look (review of 36a882e, 2026-12-02): a look that begins while an earlier look's note still runs remembers that deadline. Deleted when the relay answered the settlement of a look that left queued a message it opened as one that is shown (the peek, and its loud count, then show it by themselves); any other settled look (it took only tags / asks, was served nothing, or left only blobs it could not open yet, such as a quiet blob behind a newer roster, review of 7cb6f088) puts the earlier deadline back while it runs and deletes the note otherwise; so does a settlement after a failed commit, a failed chain copy or a fetch without blob ids. A look whose lease answer served only blobs it took (tags / asks / next keys / drops, nothing left queued) settles the note in that same way BEFORE its acknowledgement goes out (2026-12-09): that lease hides nothing that is ever shown, whether or not the relay gets the acknowledgement. Kept when an attempt's answer was lost before a later attempt answered, and when blobs came without a usable token. Deleted when a screen drain of the group runs, at unlock once passed, purged with the group. Decides a dot only: while it runs, a peek of 0 on that inbox, and a look that left nothing showable, keep the group's dot |
   | `grp_v2tw` | End of the random 10–60 min gap between two spaced tag posts (contact-gain re-sends and answers to asks, decimal ms), written before the post; deleted once spent with nothing owed. Names no group or contact |
   | `mig_g2rot`, `mig_g2rot_done`, `mig_g2rc:<inboxId>` | Post-move read-capability rotation of the delivery inboxes (below) |
 
@@ -2041,8 +2041,15 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   keeps the dot in every following session, until a later look settles (the relay shows the blobs again) or a screen
   drain of the group runs (opening the group clears the dot; the hidden blobs come with a later poll or raise the dot
   again through the plain peek). Costs: a dot for a tag / ask the prime counted or a cut look hid, until the next look
-  or until the group is opened; up to 130 s when the relay did get a cut look's acknowledgement of tags only (a later
-  look that again takes only tags does not end that sooner). That last cost was 61 min while the note ran for the
+  or until the group is opened; up to 130 s when a look that held tags only was cut BEFORE its lease answer arrived (a later
+  look that again takes only tags does not end that sooner). Until 2026-12-09 a cut after the answer cost the same:
+  production report 2026-12-08, the app was closed while the acknowledgement of tags was under way, the relay's
+  answer came 0.16 s after the session had ended, and the unlock 55 s later lit a dot on a group with nothing to
+  read. The lease answer already says what the lease can hide, so a look that took every blob it was served now
+  settles its note before the acknowledgement is sent (`absorbSilentLocked`; a blob left queued, or an attempt whose
+  answer was lost, keeps the old rule). Tests: `GroupV2UnreadDotSessionTest`
+  (`aLookCutWhileItsAcknowledgementOfQuietBlobsIsUnderWay_leavesNoDot`,
+  `aLookCutWhileItsAcknowledgementIsUnderWay_keepsTheDotOfAMessageItLeftQueued`). That last cost was 61 min while the note ran for the
   longest lease, and the dynamic device run of 2026-12-02 met it on three phones of five in one day (the app closed a
   few seconds after a join, inside a look that held contact tags only): a dot that opened an empty group. The note
   decides a dot and nothing else, so it now runs for the default lease (60 s) plus the 60 s a request may be under
@@ -3126,7 +3133,7 @@ Shared decision `NetworkRestoreKick` (commonMain, `NetworkRestoreKickTest`): the
 the baseline (the registration's own initial callback never kicks; a no-network baseline is an
 observed loss), a restore = usable network after an observed loss or a switch to a different default
 network, 2 s debounce, 15 s own minimum interval (a restore inside it is deferred, never dropped),
-nothing on a loss. **No toggle when Tor got there first (2026-12-08):** both control-event readers
+no kick on a loss (since 2026-12-09 a loss with no network left drives "No network → Tor's network access off" below). **No toggle when Tor got there first (2026-12-08):** both control-event readers
 feed every `GUARD ENTRY … UP` to `NetworkRestoreKick.noteGuardUp()` (before the panel dedupe; nothing
 about the guard is kept); if one arrived since the observed loss (for a switch without a loss: since
 the switch), the due restore is handled WITHOUT the toggle ("network restore: skipped (Tor reconnected
@@ -3137,17 +3144,62 @@ those connections and the first relay answer came 641 s / 648 s after the restor
 and directory circuits TIMEOUT until new guard connections ~590 s later; 595 s in a same-day control),
 against 56 s with the toggle skipped (DEBUG `--test-network-restore-kick-off`) and 310 s with this rule
 (the skip line logged; Tor still reported its primary guards not reachable ~3 min after the restore and
-held circuits "waiting for better guard" — faster without the toggle, not always fast). Measured on a
+held circuits "waiting for better guard" — faster without the toggle, not always fast). CORRECTION
+(same evening, iPhone 12, toggle skipped and the skip line logged in both runs): first relay answer 574 s
+and 554 s after the restore. So the toggle is NOT what causes the ~10-minute wait on iPhone; the 56 s and
+310 s above were the spread of Tor's own recovery. The rule stays (it avoids closing connections Tor just
+reopened and is not worse on Android); the cause of the slow recovery is in "No network → Tor's network
+access off" below (root-caused 2026-12-08 night, cured 2026-12-09). Measured on a
 Samsung A20e the same day (chat open, Wi-Fi off 84 s, five rounds each; seconds from the phone's new
 default network to the first relay answer): with this rule 5, 100, 132, 133 and 80 s (two rounds
 ended by the stall watch's Tor restart); with a control build that always toggled 134, 134, 133, 5 and
 133 s (four rounds ended by the Tor restart). On Android the restart bounds the recovery at about
 130 s and a fresh Tor process answered about 6 s after it started in every round; on iOS there is no
 in-process restart. In the slow rounds the descriptor was fetched within seconds of the restore while
-the probes kept timing out, with or without the toggle. Both owners log "network back: checking Tor"
+the probes kept timing out, with or without the toggle; the stall-watch NEWNYMs in those rounds changed
+nothing. **What follows a restore without a relay answer (2026-12-08, owner-approved; measured on phones the
+same evening: Samsung A20e, chat open, Wi-Fi off 84 s, five rounds: 28, 4, 28, 6 and 29 s from the new
+default network to the first relay answer, the three slow rounds ended by this restart about 6 s after
+it, against 5, 100, 132, 133 and 80 s before; iPhone 12, plain-mode chat, two runs: the text showed 88 s
+and 91 s after the restore and was gone after the first answer, which came 574 s and 554 s after the
+restore):** shared rule `NetworkRestoreRecovery` (commonMain, `NetworkRestoreRecoveryTest`).
+*Android — Tor restart after 20 s:* a restore that finds the session open (vault, not move-frozen),
+embedded Tor and Tor `Connected` (bootstrap done, not inside its corrupt-state retry; read before the
+toggle) anchors `RunViewModel.networkRestoreQuickAtMs` to itself; the re-armed stall watch then restarts
+Tor when `QUICK_RESTART_MS` = 20 s after the restore pass without a relay answer, with NO NEWNYM rung for
+that pass (measured useless here, and each adds a 12 s probe window). Kept: the `isMidInternalRetry`
+deferral and the "still unreachable after the restart - offering manual reconnect" → Stalled tail. A Tor
+still bootstrapping at the restore gets no anchor (the full first window as before). Anchoring:
+`quickRestartWaitMs(restoreAt, lastAnswerAt, now)` counts from the restore, not from the stall-watch pass
+(a reachability flip inside the window does not extend it), returns null once the relay answered at or
+after the restore, and null more than 20 s after it — so an unrelated outage later never inherits it; a
+newer restore replaces the anchor, any Tor restart and a lock clear it. Cancel: a relay answer flips
+`isRelayReachable` true and `collectLatest` drops the pass; for a short outage where the 3-miss
+hysteresis never flipped the flag to false, the pass runs anyway and re-checks `answeredSince` (the probe
+loop stamps `lastRelayAnswerElapsedMs` before publishing) when the wait ends. Phrase "network restore: no
+relay answer 20 s after it - restarting Tor" with the existing code `TOR_RESTART` (no new wire
+vocabulary). Flapping: restores fire at most once per 15 s and each re-anchors the 20 s, so a network
+that keeps flapping faster than ~20 s never restarts Tor; the worst case is one restart per ~26 s (20 s
+window + ~6 s for the fresh Tor to be `Connected` again before the next restore can anchor), i.e. at most
+~2–3 restarts a minute, and only while the relay never answers. *iOS — the reopen text after 90 s:* iOS
+cannot restart Tor in-process, so when the relay has not answered `REOPEN_HINT_AFTER_MS` = 90 s after a
+restore in an open session (embedded Tor; nothing pre-unlock or with an external proxy), `AppState`
+publishes `networkRestoreReopenHint` and the contact list shows the EXISTING
+`connect_tor_stalled_long_hint` ("Still can't connect. Close Rún completely and open it again — that
+starts a fresh private connection.") under the connecting caption (both the empty state and the banner;
+under "Still can't reach the relay." in a `.stalled` banner) and in both plain-mode chat relay lines
+(a11y id `network_restore_reopen_hint`). Chosen over `connect_relay_relaunch_hint` because that one says
+the connection "can't recover in this session", which is false here (Tor recovered by itself after 310 s in
+one run). A flag next to `relayConnectPhase`, not a phase: `relaunchRequired` is not latched, the process
+is not recycled, Reconnect and polling stay, a real `.relaunchRequired` (checked first by every view)
+outranks it and clears it. The first relay answer (`noteRelayAnswered`), a lock or a wipe
+(`stopRelayCheck`) clears it at once; each restore re-arms the 90 s. Uncoded panel line "network restore:
+no relay answer 90 s after it - showing the reopen hint". Android shows no such text (it restarts Tor).
+Both owners log "network back: checking Tor"
 the moment a restore becomes pending, before the debounce (one A20e restore had a loss line and no
 restore line at all; not reproduced in ten later rounds). Embedded Tor only (external proxy / direct → skipped). After the toggle: the stall
-watch is re-armed from the restore (Android: full first window; iOS: the miss-streak run reset,
+watch is re-armed from the restore (Android: full first window, or the 20 s restart window above when
+Tor was Connected; iOS: the miss-streak run reset,
 `.stalled` → `.connecting`, never `.relaunchRequired`) and the push opt-out ladder's backoff ends early.
 Phrases (identical on both): "network restored: tor kick sent", "network lost: waiting for it to
 return", "network back: checking Tor", "network restore: skipped (<reason>)" with a closed reason list, "network restore: kick
@@ -3156,12 +3208,116 @@ and never logged. Tor semantics (0.4.9 / main source): the toggle closes every n
 (no guard blame while `DisableNetwork` is set) and re-binds the listeners, but does NOT clear a guard's
 `GUARD_REACHABLE_NO` — primaries marked down during the outage are retried on Tor's own 10-minute
 primary schedule (`get_retry_schedule`); recovery before that depends on Tor building through a
-non-primary guard. Measured 2026-10-25 (an Android phone, Case A): kick 8 s after the restore, relay DELETE
+non-primary guard. Since 2026-12-09 the stamps are prevented instead ("No network → Tor's network
+access off" below). Measured 2026-10-25 (an Android phone, Case A): kick 8 s after the restore, relay DELETE
 ~2m20s after it (was ~10 min). The 4-pass opt-out ladder had given up before that, so a ladder that
 has seen the restore epoch move keeps retrying past its normal passes (15 s backoff, 25 s per pass)
 until 240 s after the restore, at most 12 passes in all (`PushRegistration.continueDeregLadder`,
 `DEREG_RESTORE_GRACE_MS`, both platforms); those retries log "push dereg retry N (after network
 restore)".
+**No network → Tor's network access off (2026-12-09, owner order; uncoded — no telemetry change).**
+*Root cause of the ~10-minute wait after an outage* (Samsung A20e with Tor's info log, seven rounds,
+2026-12-08 night; Tor 0.4.9.17 Android / 0.4.9.18 iOS): while the phone has no network Tor keeps
+launching circuits, every guard connection fails, and its three PRIMARY guards get a failure stamp
+seconds before the restore. Tor retries a failed primary guard on a fixed 10-minute schedule
+(`entry_guard_consider_retry` / `get_retry_schedule`, entrynodes.c). After the restore Tor reaches
+non-primary guards within ~2 s (the `GUARD … UP` the apps see), but circuits through them wait in
+"waiting for better guard" and are almost never released (`entry_guards_upgrade_waiting_circuits`), then
+are abandoned after 45 s and rebuilt. A descriptor fetch needs one released circuit (it works); a relay
+request needs an introduction AND a rendezvous circuit at once (it does not). With the app's Tor restart
+switched off: 636, 26, 636, 641 and 622 s to the first relay answer; the primaries were retried exactly
+600 s after their last failure every time. NEWNYM, a `DisableNetwork` 1→0 toggle AFTER the restore and
+`NumPrimaryGuards` do not cure it (guard reachability is RAM only, so a fresh Tor process does).
+`DROPGUARDS` is refused: anyone who can cut the network could then force a guard rotation. Why some rounds
+get circuits released within seconds (26 s here, 56 s once on an iPhone) is not yet root-caused.
+iPhone: the same cause fits but is NOT proven at Tor-log level (no Tor info log is taken on iOS). App-level
+evidence (iPhone 12, 2026-12-09, ~90 s Wi-Fi cut): without the cure Tor reported guards down 3–4 times
+during each outage and the first relay answer came 119 and 29 s after the phone saw the network back
+(574 and 554 s on 2026-12-08); with the cure no guard went down during any hold.
+*The cure:* `SETCONF DisableNetwork=1` as soon as the phone has NO usable network, `=0` when one is back,
+so Tor launches nothing during the outage and records no guard failure. Shared decision `TorNetworkHold`
+(commonMain, `TorNetworkHoldTest`), one per Tor process (Android: per `TorManager`, so a Tor restart starts
+with the network on and no hold; iOS: `TorManager.shared`). Rules:
+- *Off* only when the OS reports no usable network at all — Android: the default network was lost and
+  `ConnectivityManager.activeNetwork` is null (`NetworkRestoreMonitor.isNetworkUp`; a Wi-Fi → mobile
+  switch never reads as "no network"); iOS: the `NWPathMonitor` path is not `.satisfied` — and only for
+  a Tor that is Connected (bootstrap done, SOCKS port handed out, control channel up). A Tor still
+  bootstrapping is left alone: the bootstrap-stall re-kick toggles the same option.
+- *On* at once from the restore callback (before the 2 s debounce). The restore that follows sees
+  `NetworkRestoreKick.noteTorNetworkOn` (called when the `=0` is decided) and is handled WITHOUT its own
+  toggle ("network restore: skipped (Tor network access was switched back on)", no 5 s guard wait), so
+  there is never a second `DisableNetwork` toggle after our own re-enable; the stall-watch re-arm, the
+  Android 20 s Tor restart window, the iPhone 90 s reopen text and the ladder wake run as before.
+- *Fallback* against a missed restore callback (one A20e restore on 2026-12-08 reached the app with no
+  callback at all): while the hold lasts, the OS network state is re-read every `RECHECK_MS` = 10 s
+  (Android: `activeNetwork`; iOS: `pathMonitor.currentPath`), and iOS also re-reads it on every return
+  to `.active` (`AppState.recheckNetworkForTor` from `ContentView.handleSceneBecameActive`). A network
+  found that way is handled as the callback would have handled it (restore pending, then on), with the
+  phrase "network check: a network is up but Tor was still off - switching it on". The timer exists only
+  while the hold lasts. Android needs no foreground hook: a background return is a new ViewModel and a
+  held Tor is never handed over (below).
+- *Only our own `=1` is undone.* The guard-channel kick stands down while the hold lasts (its `=0` would
+  put Tor back on a network that is not there); the network-restore kick and the bootstrap rungs are not
+  consulted or fought. A refused `=1` drops the hold and unblocks the port; a refused or unsent `=0`
+  keeps it (the re-check retries; the failure is logged once per hold). The state is booked when decided,
+  before the command is written: both platforms send control commands in decision order on one
+  connection (Android: the FIFO control mutex; iOS: the controller's single queue), so a flapping
+  network's off/on reaches Tor in order even while a reply is outstanding.
+- *Teardown:* `TorManager.stop()` (both) and iOS `markThreadDead()` forget the hold. A held Tor is never
+  kept warm (Android `lockSession` stops it instead of parking it; iOS `armTorKeepAliveOnBackground`
+  refuses), so it can never stay off behind us. Android's stall watch does not NEWNYM or restart a Tor we
+  hold while there is no network (uncoded line "auto-restart rescheduled - no network, Tor network access
+  is off"; a fresh Tor would only record the failures the hold prevents); a hold with a network up (its
+  `=0` failing) is not deferred.
+- *SOCKS port:* the `=1` closes the SOCKS listener, the `=0` re-binds `SocksPort auto` on a NEW port. The
+  port is blocked from the `=1` on (`SocksPortRedirect.beginMove`; requests fail fast, never reach a
+  squatter) and re-pointed by the guard-channel kick's readback after the `=0` (Android
+  `GETINFO net/listeners/socks` in `switchNetworkOn`; iOS `readBackMovedSocksPort`), which also renews the
+  close budget and aborts a request that slipped into the gap; a lost readback fails closed. On iOS an
+  unlock during the hold reads MOVING (the published port resolves to the blocked port), never the
+  "no listener for the whole wait" relaunch latch.
+Phrases (identical on both, tag `NetRestore`): "network lost: Tor network access off", "network back: Tor
+network access on", "network check: a network is up but Tor was still off - switching it on", "network
+lost: Tor network access could not be switched off", "network back: Tor network access could not be
+switched on - trying again". No address, network name or guard ever reaches a line. DEBUG phone proof of
+the fallback (Android only): `--ez TEST_MISS_NETWORK_RESTORE true` makes the monitor ignore every restore
+callback while it sees no network (`TestHooks`, release stub `false`).
+*Measured 2026-12-09 (dev relay; seconds from the phone seeing the network back to the first relay
+answer):* Samsung A20e, 84 s Wi-Fi cut: 2.7, 2.0, 3.2, 2.5, 2.6 s, no Tor restart (was 28, 4, 28, 6, 29 s
+with the 20 s restart, 636/26/636/641/622 s without it); `=1` 33–170 ms after the loss, `=0` 0.1–0.5 s
+after the restore. Fallback (restore callback ignored by the DEBUG switch): 6.8 and 6.5 s, the re-check
+switched Tor on 4.1 s after the restore, no Tor restart. iPhone 12, ~90 s cut: 2.4, 3.0 and 99 s.
+*Slow rounds on 2026-12-09 (two different causes, one fixed):*
+(1) *A cancelled switch-on (Android only, fixed the same day).* The re-check job and the restore
+callback's job can both see the network back. When the re-check decided the `=0` first, the callback's job
+found the hold over and cancelled the re-check while it was waiting for the control reply: Tor answered
+`250 OK`, the code after the reply never ran, the SOCKS port stayed blocked, every request was refused
+(`ConnectException`; Tor's log: no SOCKS connection at all) until the 20 s Tor restart. Seen once on the
+A20e (hold of 320 s, which ends on a re-check tick). `TorManager.followPhoneNetwork` now runs a decided
+step under `NonCancellable` (pinned in `NetworkRestoreHookSourceTest`). iOS runs the step from a dispatch
+block that a cancel cannot interrupt.
+(2) *Requests accepted but not answered, not root-caused.* A20e, three rounds after holds of 253, 253 and
+304 s (of 12 rounds with holds of 240 s or more), and the iPhone's third round (99 s after a ~90 s cut):
+the `=0` and the port re-point went through, Tor reported a circuit established within ~1 s and accepted
+the requests on the new port, but the first relay probe got no answer inside its 10 s budget, and the
+20 s Tor restart ended the round at 27–28 s. No guard went down during those holds. Not the hold length
+(eight other rounds of 240–320 s answered in 2.5–11 s, the introduction and rendezvous circuits launched
+within 1 s of the `=0`, the cached descriptor used every time). Not one bad relay address either: in
+the third round the fresh Tor picked the same address again and was answered in 3.4 s. No such round was
+caught with Tor's info log kept, so the stalled onion step is not known. The app sends nothing to the
+control port during a hold.
+*Android event reader (found by that measurement, fixed 2026-12-09):* a `LocalSocket` reports its read
+timeout as a plain `IOException` ("Try again"), not as `InterruptedIOException`, so every quiet 65 s on
+the event socket was taken for a broken stream; the reader reconnects once, and the second quiet timeout
+ended it for the rest of that Tor process (no descriptor / circuit watchdog input, no guard notes, no Tor
+lines in the connection log). A held Tor is silent, so every hold over ~130 s did that. The time now
+decides (shared `TorEventIdleRead`, `TorEventIdleReadTest`): a failed read that waited its whole timeout
+is the timeout, one that comes back at once is a broken stream. iOS has no such socket (the controller's
+event tap).
+*Known residual:* guard failures recorded in the fraction of a second between the network going and the
+`=1` landing (and any outage that starts while Tor is still bootstrapping); that restore then behaves as
+before — the Android 20 s Tor restart and the iPhone 90 s reopen text stay as the safety nets (they
+also cover the unanswered rounds of (2) above).
 **SOCKS listener move vs the iOS unlock-time check (2026-11-15):** a Connected toggle (guard-channel
 or network-restore kick) re-binds `SocksPort auto` at once; `SocksPortRedirect` blocks the old port,
 then re-points it after the readback (~1–3 s). iOS ALSO re-publishes `TorManager.socksPort` and

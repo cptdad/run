@@ -771,6 +771,8 @@ final class AppState: ObservableObject {
                 guard required, let self else { return }
                 LogBuffer.shared.append(level: "W", tag: "AppState", message: "Tor relaunch required — surfacing close-and-reopen hint")
                 self.relayConnectPhase = .relaunchRequired
+                // The real latch outranks the softer network-restore text.
+                self.clearNetworkRestoreReopenHint()
                 #if DEBUG
                 // Suspend-survival probe (measurement mode): reflect the latch.
                 self.publishTorSuspendProbe()
@@ -1334,7 +1336,13 @@ final class AppState: ObservableObject {
     //      in-flight probe/peek through onNewCircuitAccepted when connected),
     //   2. the stall watch re-armed (the miss-streak run starts over from now),
     //   3. the opt-out ladder's backoff woken (networkRestoreEpoch).
-    // Nothing on a loss. The interface key is an equality key only — never logged.
+    // TOR'S NETWORK ACCESS FOLLOWS THE PHONE'S (2026-12-09, shared TorNetworkHold):
+    // an unsatisfied path (no usable network at all) switches the embedded Tor's
+    // network access off so it records no guard failures; a satisfied one switches
+    // it back on at once (before the debounce — step 1 is then skipped). While the
+    // hold lasts the current path is re-read every RECHECK_MS and on every return
+    // to `.active` (the fallback for an update the monitor never delivered).
+    // The interface key is an equality key only — never logged.
 
     private var pathMonitor: NWPathMonitor?
     private let networkRestoreKick = NetworkRestoreKick(
@@ -1361,7 +1369,7 @@ final class AppState: ObservableObject {
         monitor.start(queue: .main)
     }
 
-    private func onNetworkPath(_ path: NWPath) {
+    private func onNetworkPath(_ path: NWPath, viaCheck: Bool = false) {
         // Opaque equality key: the preferred interface's type + BSD name. A switch
         // Wi-Fi -> cellular changes it; never logged.
         let key: String? = path.status == .satisfied
@@ -1374,10 +1382,72 @@ final class AppState: ObservableObject {
                 networkRestoreCheckItem?.cancel()
                 networkRestoreCheckItem = nil
                 NetworkRestoreKick.companion.logLost()
+                // No usable network at all (an unsatisfied path): Tor's network off.
+                followTorNetwork(viaCheck: viaCheck, networkUp: false)
             }
             return
         }
         scheduleNetworkRestoreCheck(afterMs: wait)
+        // Tor back on at once, not after the debounce; the restore that becomes due
+        // then sees noteTorNetworkOn and does not toggle again.
+        followTorNetwork(viaCheck: viaCheck, networkUp: true)
+    }
+
+    // MARK: - Tor's network access follows the phone's (2026-12-09)
+
+    private var torNetworkRecheckItem: DispatchWorkItem?
+
+    /// Embedded Tor only (an external proxy or the direct path has no Tor of ours).
+    private var embeddedTorForNetworkHold: Bool {
+        !(ExternalProxyMode.shared.isExternalThisProcess || ExternalProxyMode.shared.endpoint != nil
+          || extProxyStatus.isExternal || !RelayConfig.shared.isTorRequired)
+    }
+
+    /// One TorNetworkHold step, then the re-check armed while the hold lasts.
+    /// `networkUp`: the path the monitor just delivered (its handler), or — for the
+    /// re-check — the monitor's current path.
+    private func followTorNetwork(viaCheck: Bool, networkUp: Bool) {
+        if embeddedTorForNetworkHold {
+            TorManager.shared.followPhoneNetwork(
+                networkUp: networkUp,
+                onSwitchingOn: { [weak self] in self?.networkRestoreKick.noteTorNetworkOn() },
+                viaCheck: viaCheck
+            )
+        }
+        if TorManager.shared.isNetworkHeldOff {
+            armTorNetworkRecheck()
+        } else {
+            torNetworkRecheckItem?.cancel()
+            torNetworkRecheckItem = nil
+        }
+    }
+
+    /// While the hold lasts: re-read the current path every RECHECK_MS.
+    private func armTorNetworkRecheck() {
+        guard torNetworkRecheckItem == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.torNetworkRecheckItem = nil
+                self.recheckNetworkForTor()
+            }
+        }
+        torNetworkRecheckItem = item
+        let afterSec = Double(TorNetworkHold.companion.RECHECK_MS) / 1000.0
+        DispatchQueue.main.asyncAfter(deadline: .now() + afterSec, execute: item)
+    }
+
+    /// The re-check (timer) and the foreground hook (ContentView, `.active`): only
+    /// while Tor is held off. A satisfied path the monitor never reported is handled
+    /// as its update would have been; otherwise one hold step.
+    func recheckNetworkForTor() {
+        guard TorManager.shared.isNetworkHeldOff else { return }
+        guard let path = pathMonitor?.currentPath else { return }
+        if path.status == .satisfied, !networkRestoreKick.isNetworkUp() {
+            onNetworkPath(path, viaCheck: true)
+        } else {
+            followTorNetwork(viaCheck: true, networkUp: path.status == .satisfied)
+        }
     }
 
     /// One timer, replaced on every restore event (that IS the debounce).
@@ -1392,7 +1462,7 @@ final class AppState: ObservableObject {
                 let d = self.networkRestoreKick.due()
                 if d.fire {
                     self.networkRestoreDeferralLogged = false
-                    self.performNetworkRestoreKick(toggle: !d.guardAlreadyUp)
+                    self.performNetworkRestoreKick(noToggle: d.noToggleReason)
                     return
                 }
                 guard d.waitMs >= 0 else { return }
@@ -1410,10 +1480,11 @@ final class AppState: ObservableObject {
     /// The action. Embedded Tor only: an external proxy or the debug direct path
     /// has no Tor of ours to tell. The ladder wake and the stall-watch re-arm run
     /// whether or not the toggle reached Tor (the ladder waits for its transport).
-    /// `toggle` = false: Tor already reconnected a guard by itself since the loss
-    /// (shared NetworkRestoreKick rule, 2026-12-08) — no DisableNetwork toggle,
-    /// which would close those fresh connections; the rest runs unchanged.
-    private func performNetworkRestoreKick(toggle: Bool) {
+    /// `noToggle` non-nil: no DisableNetwork toggle, which would close fresh
+    /// connections — Tor already reconnected a guard by itself since the loss
+    /// (2026-12-08), or Tor's network access was just switched back on after the
+    /// no-network hold (2026-12-09, TorNetworkHold); the rest runs unchanged.
+    private func performNetworkRestoreKick(noToggle: NetworkRestoreKick.SkipReason?) {
         if ExternalProxyMode.shared.isExternalThisProcess || ExternalProxyMode.shared.endpoint != nil
             || extProxyStatus.isExternal || !RelayConfig.shared.isTorRequired {
             NetworkRestoreKick.companion.logSkip(reason: .notEmbeddedTor)
@@ -1426,16 +1497,64 @@ final class AppState: ObservableObject {
         #endif
         if testKickOff {
             LogBuffer.shared.append(level: "W", tag: "NetRestore", message: "network restore: tor kick skipped (test switch)")
-        } else if !toggle {
-            NetworkRestoreKick.companion.logSkip(reason: .guardAlreadyUp)
+        } else if let noToggle {
+            NetworkRestoreKick.companion.logSkip(reason: noToggle)
         } else if let skip = TorManager.shared.kickForNetworkRestore() {
             NetworkRestoreKick.companion.logSkip(reason: skip)
         }
         // Only for an open session: pre-unlock there is no watch and no ladder.
         if isUnlocked && !isMoveFrozen {
             rearmRelayStallWatchForNetworkRestore()
+            armNetworkRestoreReopenHint()
         }
         networkRestoreEpoch += 1
+    }
+
+    // MARK: - Network-restore reopen text (2026-12-08)
+    //
+    // iOS cannot restart Tor in-process (Android restarts it 20 s after a restore
+    // without a relay answer — RunViewModel.startRelayStallWatch, shared rule
+    // NetworkRestoreRecovery). So when the relay has not answered
+    // REOPEN_HINT_AFTER_MS (90 s) after a restore in an open session, the contact
+    // list (and the plain-mode chat relay line) show the EXISTING
+    // close-and-reopen text (connect_tor_stalled_long_hint). A flag the views read
+    // NEXT TO relayConnectPhase, never a phase: nothing is latched, the process is
+    // not recycled, Reconnect and polling stay, `.relaunchRequired` (which the
+    // views check first) is never touched — Tor may still recover by itself (one
+    // iPhone 11 run: 310 s), and the first relay answer clears the text at once.
+
+    /// The close-and-reopen text after a network restore. Main actor only.
+    @Published private(set) var networkRestoreReopenHint = false
+    private var networkRestoreReopenHintItem: DispatchWorkItem?
+
+    /// performNetworkRestoreKick step (open session, embedded Tor). Each restore
+    /// re-arms the 90 s from itself; a text already showing stays until an answer.
+    private func armNetworkRestoreReopenHint() {
+        networkRestoreReopenHintItem?.cancel()
+        let session = sessionGeneration
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.networkRestoreReopenHintItem = nil
+                guard self.isUnlocked, self.sessionGeneration == session, !self.isMoveFrozen,
+                      !TorManager.shared.relaunchRequired, self.relayConnectPhase != .relaunchRequired,
+                      !ExternalProxyMode.shared.isExternalThisProcess else { return }
+                guard !self.networkRestoreReopenHint else { return }
+                self.networkRestoreReopenHint = true
+                NetworkRestoreRecovery.shared.logReopenHint()
+            }
+        }
+        networkRestoreReopenHintItem = item
+        let afterSec = Double(NetworkRestoreRecovery.shared.REOPEN_HINT_AFTER_MS) / 1000.0
+        DispatchQueue.main.asyncAfter(deadline: .now() + afterSec, execute: item)
+    }
+
+    /// A relay answer, a lock or a wipe: the pending text is dropped and a shown
+    /// one goes away.
+    private func clearNetworkRestoreReopenHint() {
+        networkRestoreReopenHintItem?.cancel()
+        networkRestoreReopenHintItem = nil
+        if networkRestoreReopenHint { networkRestoreReopenHint = false }
     }
 
     /// iOS's stall watch is the miss-streak state in checkRelayReachability: the
@@ -4292,6 +4411,8 @@ final class AppState: ObservableObject {
         sustainedNewnymsFired = 0
         // Never downgrade .relaunchRequired (a process-lifetime latch).
         if relayConnectPhase != .relaunchRequired { relayConnectPhase = .connecting }
+        // The relay answered: the network-restore reopen text (pending or shown) goes.
+        clearNetworkRestoreReopenHint()
         return true
     }
 
@@ -5381,6 +5502,8 @@ final class AppState: ObservableObject {
     private func stopRelayCheck() {
         relayCheckTask?.cancel()
         relayCheckTask = nil
+        // Lock / wipe: the network-restore reopen text belongs to this session.
+        clearNetworkRestoreReopenHint()
         controlPollTask?.cancel()
         controlPollTask = nil
         stopDebugLogLoop()
@@ -6003,7 +6126,9 @@ final class AppState: ObservableObject {
     func armTorKeepAliveOnBackground() -> Bool {
         let tor = TorManager.shared
         var torConnected = false
-        if case .connected = tor.state, tor.socksPort > 0 { torConnected = true }
+        // A Tor held off for lack of network (TorNetworkHold) is not kept warm —
+        // the same rule as Android's lockSession.
+        if case .connected = tor.state, tor.socksPort > 0, !tor.isNetworkHeldOff { torConnected = true }
         let isWipe = wipedThisSession
         let relaunch = tor.relaunchRequired
         let external = ExternalProxyMode.shared.isExternalThisProcess

@@ -1,4 +1,4 @@
 • Nyt i Indstillinger: Afskallet tilstand. En enkel skrifttype, intet runestensbillede og kun forbindelsesteksten, mens appen forbinder. Den bliver på denne telefon, en sletning slår den fra, og “Sådan virker Rún” springer siderne om runestenen over.
-• En chat eller gruppe, du har læst, får ikke længere sin ulæst-prik tilbage.
+• En chat eller gruppe viser ikke længere ulæst-prik uden noget nyt.
 • Når du går tilbage til listen, tjekkes der igen for ulæste beskeder.
-• Når netværket kommer tilbage, kan appen ofte oprette forbindelse igen hurtigere.
+• Når netværket er tilbage, forbinder appen oftest igen meget hurtigere.

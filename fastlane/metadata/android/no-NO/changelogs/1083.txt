@@ -1,0 +1,4 @@
+• Nytt i Innstillinger: Avskalert modus. Enkel skrifttype, ingen runesteinbilde og bare tilkoblingsteksten mens appen kobler til. Den blir på denne telefonen, en sletting slår den av, og «Slik virker Rún» hopper over sidene om runesteinen.
+• En chat eller gruppe viser ikke lenger ulest-prikk uten noe nytt.
+• Når du går tilbake til listen, sjekkes det på nytt etter uleste meldinger.
+• Når nettverket er tilbake, kobler appen seg som regel til igjen mye raskere.
