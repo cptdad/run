@@ -89,7 +89,7 @@
     <string name="group_notice_left">غادر %1$s المجموعة</string>
     <string name="group_notice_removed">تمت إزالة %1$s من المجموعة</string>
     <string name="group_notice_member_fallback">أحد الأعضاء</string>
-    <string name="group_notice_send_not_delivered">لم تُسلَّم رسالة أرسلتها.</string>
+    <string name="group_notice_send_not_delivered">ربما لم تُسلَّم رسالة أرسلتها.</string>
     <string name="group_member_unnamed">عضو %1$d</string>
     <string name="group_member_you">أنت</string>
     <string name="group_notice_joined">%1$s الآن في المجموعة.</string>

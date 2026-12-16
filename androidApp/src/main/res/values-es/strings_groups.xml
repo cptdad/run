@@ -30,6 +30,7 @@
 
     <!-- Group info -->
     <string name="group_info_add_member">Añadir miembro</string>
+    <string name="group_info_member_being_removed">Se está quitando</string>
     <string name="group_info_you">Tú</string>
     <string name="group_info_not_reachable">Aún no accesible</string>
     <string name="group_info_no_verified_pairing">Todavía no hay un emparejamiento verificado con este miembro</string>

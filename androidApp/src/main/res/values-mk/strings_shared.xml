@@ -77,7 +77,7 @@
     <string name="group_notice_left">%1$s ја напушти групата</string>
     <string name="group_notice_removed">%1$s беше отстранет/а од групата</string>
     <string name="group_notice_member_fallback">Член</string>
-    <string name="group_notice_send_not_delivered">Порака што ја испративте не беше доставена.</string>
+    <string name="group_notice_send_not_delivered">Порака што ја испративте можеби не била доставена.</string>
     <string name="group_member_unnamed">Член %1$d</string>
     <string name="group_member_you">Вие</string>
     <string name="group_notice_joined">%1$s се приклучи на групата.</string>

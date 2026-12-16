@@ -584,8 +584,8 @@ class RatchetRoleBindingTest {
         for (v in listOf(bobVault, carolVault)) {
             v.insertContact(ContactRecord("alice", generateSecureRandom(32), 0, "Alice", 0L))
         }
-        val bobRm = ReferralManager(bobVault) { null }
-        val carolRm = ReferralManager(carolVault) { null }
+        val bobRm = preSunsetReferralManager(bobVault) { null }
+        val carolRm = preSunsetReferralManager(carolVault) { null }
         // This case pins the LEGACY referral bootstrap's role rule (rv:2 over the two
         // public keys), which is what two introducees run when either of them predates
         // the one-time ratchet bootstrap. Both stage like such a build; the v3 roles are
@@ -663,7 +663,7 @@ class RatchetRoleBindingTest {
 
         val vault = InMemoryVault()
         vault.insertContact(ContactRecord("alice", generateSecureRandom(32), 0, "Alice", 0L))
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         rm.handleControl(
             "alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER,
             """{"ii":${jsonEscapeString(introId)},"pa":${jsonEscapeString("Running Fox")}}""",

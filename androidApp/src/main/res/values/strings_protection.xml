@@ -6,6 +6,14 @@
          shared ProtectionLevelContent and already keyed in strings_shared.xml. -->
     <string name="protection_pick_a_level">Pick a level to continue</string>
     <string name="protection_apply_button">Apply</string>
+    <!-- Persistent "The phone may pause Rún" row (Android only, UnusedAppPausePolicy); the button reuses unused_app_pause_open_settings. -->
+    <!-- Android's own names of the unused-apps switch, by Android version (15+, 13 and 14, 12). In every
+         language these are the SYSTEM's labels, not our translations; do not reword them. -->
+    <string name="unused_app_setting_name_a15">Manage app if unused</string>
+    <string name="unused_app_setting_name_a13">Pause app activity if unused</string>
+    <string name="unused_app_setting_name_a12">Remove permissions and free up space</string>
+    <string name="unused_app_pause_row_title">The phone may pause Rún</string>
+    <string name="unused_app_pause_row_body">While \"%1$s\" is on for Rún, the erase after long disuse may wait until Rún is next opened.</string>
     <string name="protection_level_accessibility_label">%1$s protection</string>
 
     <!-- Device base security panel (temporarily disabled behind a flag on both

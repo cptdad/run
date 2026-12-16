@@ -128,7 +128,7 @@ class GroupManager private constructor(
         const val NOTICE_LEFT_KEY = "group_notice_left"
         const val NOTICE_REMOVED_KEY = "group_notice_removed"
         const val NOTICE_MEMBER_FALLBACK_KEY = "group_notice_member_fallback"
-        /** Relay group: "a message you sent was not delivered" (no argument). */
+        /** Relay group: "a message you sent may not have been delivered" (no argument). */
         const val NOTICE_SEND_NOT_DELIVERED_KEY = "group_notice_send_not_delivered"
         /** Relay group: "%1$s joined the group." (the member's name as this phone draws it, contract 6.2). */
         const val NOTICE_JOINED_KEY = "group_notice_joined"
@@ -635,14 +635,22 @@ class GroupManager private constructor(
     // display), and any invite / referral-offer / inbox-announce that nonetheless
     // reaches ingest (e.g. via a shared group's member poll) from a blocked sender
     // is dropped before it can surface a modal or mutate the vault. Set by the
-    // platform layer to BlockStore.blocked(); a throwing provider is treated as
-    // "nothing blocked" so a transient Keychain read can't silently mass-unblock.
-    var blockedContacts: (() -> Set<String>) = { emptySet() }
+    // platform layer to BlockStore.blockedOrUnknown().
+    //
+    // G-03: the provider answers NULL when the list could not be read (unknown), which is
+    // not the same as an empty list. The receive paths below keep their documented
+    // best-effort bound ([blockedContactsSafe]: unknown filters nothing, so a read failure
+    // cannot stop receiving). A SEND that the block set must keep away from a blocked
+    // co-member asks [blockedContactsKnown] and does not go out while the answer is unknown.
+    var blockedContacts: (() -> Set<String>?) = { emptySet() }
 
-    private fun blockedContactsSafe(): Set<String> =
+    /** The block set, or null when it could not be read (a throwing provider counts as unknown). */
+    private fun blockedContactsKnown(): Set<String>? =
         try { blockedContacts() } catch (e: Exception) {
-            platformLogWarn(TAG, "blockedContacts provider failed: ${e::class.simpleName}"); emptySet()
+            platformLogWarn(TAG, "blockedContacts provider failed: ${e::class.simpleName}"); null
         }
+
+    private fun blockedContactsSafe(): Set<String> = blockedContactsKnown() ?: emptySet()
 
     // Test seam for the unresolved-sender buffer's TTL (mirrors ReferralManager.clockMs).
     // Production reads the real clock; unit tests substitute it to drive
@@ -1268,7 +1276,9 @@ class GroupManager private constructor(
         }
         pendingInviteLock.withLock { relayInvites.clear() }
         v2UnreadLock.withLock { v2Unread.clear() }
-        presenceHoldLock.withLock { presenceHeld.clear() }
+        // K-04: sealed, not only cleared — a hold or a replay still running on this
+        // instance after the session ended must not put a text back.
+        presenceHoldLock.withLock { presenceSealed = true; presenceHeld.clear() }
         v2Presence.scrub()
     }
 
@@ -2693,10 +2703,18 @@ class GroupManager private constructor(
         // pollAllControls, ingest) already honors the block set; this SEND fan-out
         // didn't, so a blocked co-member kept receiving the victim's group texts
         // even though block's stated purpose is severing the polling relationship.
-        // blockedContactsSafe() fails open to the empty set on an unreadable
-        // Keychain (documented trade-off: a best-effort bound), so this can't brick a
-        // send — it can only fail to filter, same as before this fix.
-        val blocked = blockedContactsSafe()
+        // G-03: an UNKNOWN block list (the read failed) is not an empty one. The text is
+        // not sent to anyone while the list cannot be read: every addressable member is
+        // reported as not delivered, and the user's next send reads the list again.
+        val blocked = blockedContactsKnown()
+        if (blocked == null) {
+            platformLogWarn(TAG, "group send held: the block list could not be read")
+            return GroupSendResult(
+                0,
+                members.count { it.contactId != null && it.memberId != g.myMemberId },
+                members.count { it.contactId == null && it.memberId != g.myMemberId },
+            )
+        }
         val targets = members
             .filter { it.contactId != null && it.memberId != g.myMemberId && it.contactId !in blocked }
             .secureShuffled()
@@ -2824,10 +2842,17 @@ class GroupManager private constructor(
             }
             return ScreenshotNoticeOutcome(v1.conversations + planned, v1.reached + reached)
         }
+        // G-03: a notice is a send too. While the block list cannot be read, none goes out
+        // (it would tell a blocked contact that this phone is in the conversation right now).
+        val blockedNow = blockedContactsKnown()
+        if (blockedNow == null) {
+            platformLogWarn(TAG, "screenshot notices held: the block list could not be read")
+            return ScreenshotNoticeOutcome(0, 0)
+        }
         val plan = try {
             planScreenshotNotices(
                 origins,
-                blocked = blockedContactsSafe(),
+                blocked = blockedNow,
                 contactExists = { vault.getContact(it) != null },
                 localGroup = { gid ->
                     vault.getGroup(gid)?.let { g ->
@@ -5544,22 +5569,26 @@ class GroupManager private constructor(
     private class PresenceHeld(val contactId: String, val rm: ReceivedMessage, val heldAt: Long)
     private val presenceHoldLock = SyncLock()
     private val presenceHeld = ArrayList<PresenceHeld>()
+    /** K-04: set by [scrubInMemory] (session end), under [presenceHoldLock]; never cleared on this instance. */
+    private var presenceSealed = false
 
     /** The presence answer, asked twice before calling it unknown (one transient failure costs nothing). */
     private fun presenceSettled(groupId: String): Boolean? = v2Presence.state(groupId) ?: v2Presence.state(groupId)
 
     private fun holdForPresence(contactId: String, rm: ReceivedMessage) {
-        presenceHoldLock.withLock {
+        val held = presenceHoldLock.withLock {
+            if (presenceSealed) return@withLock false
             while (presenceHeld.size >= MAX_PRESENCE_HELD) presenceHeld.removeAt(0)
             presenceHeld.add(PresenceHeld(contactId, rm, clockMs()))
+            true
         }
-        platformLogWarn(TAG, "group item held: its group kind could not be read")
+        if (held) platformLogWarn(TAG, "group item held: its group kind could not be read")
     }
 
     /** Replays the held items whose group kind can now be read. Never throws. */
     internal fun replayHeldForPresence() {
         val items = presenceHoldLock.withLock {
-            if (presenceHeld.isEmpty()) return
+            if (presenceSealed || presenceHeld.isEmpty()) return
             presenceHeld.toList().also { presenceHeld.clear() }
         }
         val now = clockMs()
@@ -5568,10 +5597,17 @@ class GroupManager private constructor(
         for (h in items) {
             if (h.contactId in blocked) continue
             val gid = h.rm.groupId ?: continue
+            // K-04: the age limit holds on EVERY path, also when the group kind became
+            // readable in the meantime: an item past its time is dropped, not shown late.
+            if (now - h.heldAt >= PENDING_UNRESOLVED_GROUP_TEXT_TTL_MS) {
+                platformLogWarn(TAG, "held group item expired")
+                continue
+            }
+            // K-04: the session ended while this replay ran.
+            if (presenceHoldLock.withLock { presenceSealed }) return
             try {
                 when (presenceSettled(gid)) {
-                    null -> if (now - h.heldAt < PENDING_UNRESOLVED_GROUP_TEXT_TTL_MS) keep.add(h)
-                        else platformLogWarn(TAG, "held group item expired: its group kind never became readable")
+                    null -> keep.add(h)
                     true -> platformLogWarn(TAG, "drop: held old-style item for a relay group")
                     false -> {
                         val kind = h.rm.controlKind
@@ -5583,7 +5619,7 @@ class GroupManager private constructor(
                 platformLogWarn(TAG, "held group item replay failed: ${e::class.simpleName}")
             }
         }
-        if (keep.isNotEmpty()) presenceHoldLock.withLock { presenceHeld.addAll(0, keep) }
+        if (keep.isNotEmpty()) presenceHoldLock.withLock { if (!presenceSealed) presenceHeld.addAll(0, keep) }
     }
 
     internal fun presenceHeldCountForTest(): Int = presenceHoldLock.withLock { presenceHeld.size }
@@ -6013,6 +6049,9 @@ class GroupManager private constructor(
      * for the member, and the name to show (contact → offer alias → "Member N").
      */
     fun relayGroupMembers(groupId: String): List<GroupV2MemberInfo> = v2?.memberNames(groupId) ?: emptyList()
+
+    /** G-01: the members whose removal is still under way (admin only), for the group info screens. */
+    fun relayGroupMembersBeingRemoved(groupId: String): List<GroupV2MemberInfo> = v2?.membersBeingRemoved(groupId) ?: emptyList()
 
     /** Local status of a relay group (no relay call). */
     fun relayGroupStatus(groupId: String): GroupV2GroupStatus =

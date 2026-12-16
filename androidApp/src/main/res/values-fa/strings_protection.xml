@@ -5,6 +5,11 @@
     <!-- Protection level chooser -->
     <string name="protection_pick_a_level">برای ادامه، یک سطح انتخاب کنید</string>
     <string name="protection_apply_button">اعمال</string>
+    <string name="unused_app_setting_name_a15">مدیریت برنامه درصورت عدم استفاده</string>
+    <string name="unused_app_setting_name_a13">مکث فعالیت‌ها در برنامه درصورت عدم‌استفاده</string>
+    <string name="unused_app_setting_name_a12">برداشتن اجازه‌ها و آزاد کردن فضا</string>
+    <string name="unused_app_pause_row_title">گوشی ممکن است Rún را متوقف کند</string>
+    <string name="unused_app_pause_row_body">تا وقتی «%1$s» برای Rún روشن است، پاک‌سازی پس از مدت طولانی استفاده نشدن ممکن است تا دفعهٔ بعدی که Rún باز می‌شود منتظر بماند.</string>
     <string name="protection_level_accessibility_label">حفاظت %1$s</string>
 
     <!-- Device base security panel -->

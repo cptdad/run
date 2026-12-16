@@ -1,4 +1,6 @@
-• Nuevo en Ajustes: Modo sencillo. Una fuente simple, sin imagen de piedra rúnica y solo el texto de conexión mientras se conecta. Se queda en este teléfono, un borrado lo desactiva y “Cómo funciona Rún” omite las páginas sobre la piedra rúnica.
-• Un chat o grupo ya no muestra un punto de no leído si no hay nada nuevo.
-• Al volver a la lista se comprueban de nuevo los mensajes sin leer.
-• Cuando vuelve la red, la app suele reconectarse mucho antes.
+• La app ahora se cierra del todo poco después de salir de ella.
+• El recuento de intentos fallidos está mejor protegido frente a restaurar los archivos de la app.
+• Los mensajes fallidos ya no se reenvían solos.
+• Los contactos marcados «Emparejamiento antiguo» se eliminan a los 30 días si no vuelves a emparejar.
+• Cuando vuelve la red, la app se reconecta antes.
+• Correcciones de seguridad y del punto de no leído; un grupo al que te han invitado ya no muestra «0 miembros».

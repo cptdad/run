@@ -5313,85 +5313,85 @@
         }
       }
     },
-    "add_contact_older_pairing_note": {
+    "add_contact_pair_again_older_refused": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "إصدار Rún لديه أقدم، لذا هذا اقتران أقدم. اطلب منه تحديث Rún، ثم أعد الاقتران."
+            "value": "إصدار Rún لديه أقدم، لذا لم يتغير شيء. اطلب منه تحديث Rún، ثم أعد الاقتران."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deres version af Rún er ældre, så det er en ældre parring. Bed dem opdatere Rún, og par jer derefter igen."
+            "value": "Deres version af Rún er ældre, så intet blev ændret. Bed dem opdatere Rún, og par jer derefter igen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Seine Version von Rún ist älter, daher ist das eine ältere Kopplung. Bitte ihn, Rún zu aktualisieren, und koppelt euch dann erneut."
+            "value": "Seine Version von Rún ist älter, daher wurde nichts geändert. Bitte ihn, Rún zu aktualisieren, und koppelt euch dann erneut."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Their version of Rún is older, so this is an older pairing. Ask them to update Rún, then pair again."
+            "value": "Their version of Rún is older, so nothing was changed. Ask them to update Rún, then pair again."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Su versión de Rún es más antigua, así que este es un emparejamiento antiguo. Pídele que actualice Rún y volved a emparejaros."
+            "value": "Su versión de Rún es más antigua, así que no se ha cambiado nada. Pídele que actualice Rún y volved a emparejaros."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "نسخهٔ Rún او قدیمی‌تر است، پس این یک جفت‌سازی قدیمی‌تر است. از او بخواهید Rún را به‌روزرسانی کند، سپس دوباره جفت‌سازی کنید."
+            "value": "نسخهٔ Rún او قدیمی‌تر است، پس چیزی تغییر نکرد. از او بخواهید Rún را به‌روزرسانی کند، سپس دوباره جفت‌سازی کنید."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hänen Rún-versionsa on vanhempi, joten tämä on vanhempi paritus. Pyydä häntä päivittämään Rún ja tee sitten paritus uudelleen."
+            "value": "Hänen Rún-versionsa on vanhempi, joten mitään ei muutettu. Pyydä häntä päivittämään Rún ja tee sitten paritus uudelleen."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sa version de Rún est plus ancienne : il s'agit donc d'un ancien appairage. Demandez à ce contact de mettre à jour Rún, puis appairez-vous à nouveau."
+            "value": "Sa version de Rún est plus ancienne : rien n’a donc été modifié. Demandez à ce contact de mettre à jour Rún, puis appairez-vous à nouveau."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Нивната верзија на Rún е постара, па ова е постаро спарување. Замолете ги да го ажурираат Rún, а потоа спарете се повторно."
+            "value": "Нивната верзија на Rún е постара, па ништо не беше променето. Замолете ги да го ажурираат Rún, а потоа спарете се повторно."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Versjonen deres av Rún er eldre, så dette er en eldre parkobling. Be dem oppdatere Rún, og parkoble så på nytt."
+            "value": "Versjonen deres av Rún er eldre, så ingenting ble endret. Be dem oppdatere Rún, og parkoble så på nytt."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Версия Rún у этого контакта более старая, поэтому это старое сопряжение. Попросите его обновить Rún, а затем выполните сопряжение заново."
+            "value": "Версия Rún у этого контакта более старая, поэтому ничего не изменилось. Попросите его обновить Rún, а затем выполните сопряжение заново."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nooca Rún ee ay haystaan waa ka duugsan yahay, sidaas darteed tani waa lammaanaan hore. Weydii inay cusboonaysiiyaan Rún, kadibna lammaanaanta mar kale samee."
+            "value": "Nooca Rún ee ay haystaan waa ka duugsan yahay, sidaas darteed waxba lama beddelin. Weydii inay cusboonaysiiyaan Rún, kadibna lammaanaanta mar kale samee."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deras version av Rún är äldre, så det här är en äldre parkoppling. Be dem uppdatera Rún och parkoppla sedan på nytt."
+            "value": "Deras version av Rún är äldre, så ingenting ändrades. Be dem uppdatera Rún och parkoppla sedan på nytt."
           }
         }
       }
@@ -13871,37 +13871,37 @@
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld جهات اتصال تستخدم اقترانًا أقدم. اضغط لترى كيف تعيد الاقتران."
+                  "value": "ستُحذف جهات الاتصال ذات الاقتران الأقدم خلال %1$lld أيام ما لم تعد الاقتران."
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld جهة اتصال تستخدم اقترانًا أقدم. اضغط لترى كيف تعيد الاقتران."
+                  "value": "ستُحذف جهات الاتصال ذات الاقتران الأقدم خلال %1$lld يومًا ما لم تعد الاقتران."
                 }
               },
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "جهة اتصال واحدة تستخدم اقترانًا أقدم. اضغط لترى كيف تعيد الاقتران."
+                  "value": "ستُحذف جهات الاتصال ذات الاقتران الأقدم خلال يوم واحد ما لم تعد الاقتران."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld جهة اتصال تستخدم اقترانًا أقدم. اضغط لترى كيف تعيد الاقتران."
+                  "value": "ستُحذف جهات الاتصال ذات الاقتران الأقدم خلال %1$lld يوم ما لم تعد الاقتران."
                 }
               },
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "جهتا اتصال تستخدمان اقترانًا أقدم. اضغط لترى كيف تعيد الاقتران."
+                  "value": "ستُحذف جهات الاتصال ذات الاقتران الأقدم خلال يومين ما لم تعد الاقتران."
                 }
               },
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "لا توجد جهات اتصال تستخدم اقترانًا أقدم. اضغط لترى كيف تعيد الاقتران."
+                  "value": "ستُحذف جهات الاتصال ذات الاقتران الأقدم اليوم ما لم تعد الاقتران."
                 }
               }
             }
@@ -13913,13 +13913,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld kontakt bruger en ældre parring. Tryk for at se, hvordan I parrer igen."
+                  "value": "Kontakter med en ældre parring fjernes om %1$lld dag, medmindre I parrer igen."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld kontakter bruger en ældre parring. Tryk for at se, hvordan I parrer igen."
+                  "value": "Kontakter med en ældre parring fjernes om %1$lld dage, medmindre I parrer igen."
                 }
               }
             }
@@ -13931,13 +13931,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld Kontakt nutzt eine ältere Kopplung. Tippe, um zu sehen, wie ihr euch erneut koppelt."
+                  "value": "Kontakte mit einer älteren Kopplung werden in %1$lld Tag entfernt, wenn ihr euch nicht erneut koppelt."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld Kontakte nutzen eine ältere Kopplung. Tippe, um zu sehen, wie ihr euch erneut koppelt."
+                  "value": "Kontakte mit einer älteren Kopplung werden in %1$lld Tagen entfernt, wenn ihr euch nicht erneut koppelt."
                 }
               }
             }
@@ -13949,13 +13949,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld contact uses an older pairing. Tap to see how to pair again."
+                  "value": "Contacts with an older pairing are removed in %1$lld day unless you pair again."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld contacts use an older pairing. Tap to see how to pair again."
+                  "value": "Contacts with an older pairing are removed in %1$lld days unless you pair again."
                 }
               }
             }
@@ -13967,13 +13967,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld contacto usa un emparejamiento antiguo. Toca para ver cómo volver a emparejar."
+                  "value": "Los contactos con un emparejamiento antiguo se eliminarán dentro de %1$lld día si no vuelves a emparejar."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld contactos usan un emparejamiento antiguo. Toca para ver cómo volver a emparejar."
+                  "value": "Los contactos con un emparejamiento antiguo se eliminarán dentro de %1$lld días si no vuelves a emparejar."
                 }
               }
             }
@@ -13985,13 +13985,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld مخاطب از جفت‌سازی قدیمی‌تر استفاده می‌کند. برای دیدن نحوهٔ جفت‌سازی دوباره ضربه بزنید."
+                  "value": "اگر دوباره جفت‌سازی نکنید، مخاطبان دارای جفت‌سازی قدیمی‌تر تا %1$lld روز دیگر حذف می‌شوند."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld مخاطب از جفت‌سازی قدیمی‌تر استفاده می‌کنند. برای دیدن نحوهٔ جفت‌سازی دوباره ضربه بزنید."
+                  "value": "اگر دوباره جفت‌سازی نکنید، مخاطبان دارای جفت‌سازی قدیمی‌تر تا %1$lld روز دیگر حذف می‌شوند."
                 }
               }
             }
@@ -14003,13 +14003,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld kontakti käyttää vanhempaa paritusta. Napauta nähdäksesi, miten teet parituksen uudelleen."
+                  "value": "Vanhemman parituksen kontaktit poistetaan %1$lld päivän kuluttua, ellet tee paritusta uudelleen."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld kontaktia käyttää vanhempaa paritusta. Napauta nähdäksesi, miten teet parituksen uudelleen."
+                  "value": "Vanhemman parituksen kontaktit poistetaan %1$lld päivän kuluttua, ellet tee paritusta uudelleen."
                 }
               }
             }
@@ -14021,13 +14021,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld contact utilise un ancien appairage. Touchez pour voir comment s'appairer à nouveau."
+                  "value": "Les contacts avec un ancien appairage sont supprimés dans %1$lld jour si vous ne vous appairez pas à nouveau."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld contacts utilisent un ancien appairage. Touchez pour voir comment s'appairer à nouveau."
+                  "value": "Les contacts avec un ancien appairage sont supprimés dans %1$lld jours si vous ne vous appairez pas à nouveau."
                 }
               }
             }
@@ -14039,13 +14039,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld контакт користи постаро спарување. Допрете за да видите како да се спарите повторно."
+                  "value": "Контактите со постаро спарување ќе бидат отстранети за %1$lld ден ако не се спарите повторно."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld контакти користат постаро спарување. Допрете за да видите како да се спарите повторно."
+                  "value": "Контактите со постаро спарување ќе бидат отстранети за %1$lld дена ако не се спарите повторно."
                 }
               }
             }
@@ -14057,13 +14057,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld kontakt bruker en eldre parkobling. Trykk for å se hvordan du parkobler på nytt."
+                  "value": "Kontakter med en eldre parkobling fjernes om %1$lld dag hvis du ikke parkobler på nytt."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld kontakter bruker en eldre parkobling. Trykk for å se hvordan du parkobler på nytt."
+                  "value": "Kontakter med en eldre parkobling fjernes om %1$lld dager hvis du ikke parkobler på nytt."
                 }
               }
             }
@@ -14075,25 +14075,25 @@
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld контакта используют старое сопряжение. Нажмите, чтобы узнать, как выполнить сопряжение заново."
+                  "value": "Контакты со старым сопряжением будут удалены через %1$lld дня, если вы не выполните сопряжение заново."
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld контактов используют старое сопряжение. Нажмите, чтобы узнать, как выполнить сопряжение заново."
+                  "value": "Контакты со старым сопряжением будут удалены через %1$lld дней, если вы не выполните сопряжение заново."
                 }
               },
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld контакт использует старое сопряжение. Нажмите, чтобы узнать, как выполнить сопряжение заново."
+                  "value": "Контакты со старым сопряжением будут удалены через %1$lld день, если вы не выполните сопряжение заново."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld контактов используют старое сопряжение. Нажмите, чтобы узнать, как выполнить сопряжение заново."
+                  "value": "Контакты со старым сопряжением будут удалены через %1$lld дня, если вы не выполните сопряжение заново."
                 }
               }
             }
@@ -14105,13 +14105,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld xiriiriye ayaa isticmaala lammaanaan hore. Taabo si aad u aragto sida lammaanaanta mar kale loo sameeyo."
+                  "value": "Xiriiriyaasha leh lammaanaan hore waa la tirtiri doonaa %1$lld maalin gudaheed haddii aadan mar kale lammaanaan samayn."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld xiriiriye ayaa isticmaala lammaanaan hore. Taabo si aad u aragto sida lammaanaanta mar kale loo sameeyo."
+                  "value": "Xiriiriyaasha leh lammaanaan hore waa la tirtiri doonaa %1$lld maalmood gudahood haddii aadan mar kale lammaanaan samayn."
                 }
               }
             }
@@ -14123,16 +14123,457 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld kontakt använder en äldre parkoppling. Tryck för att se hur du parkopplar på nytt."
+                  "value": "Kontakter med en äldre parkoppling tas bort om %1$lld dag om du inte parkopplar på nytt."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%1$lld kontakter använder en äldre parkoppling. Tryck för att se hur du parkopplar på nytt."
+                  "value": "Kontakter med en äldre parkoppling tas bort om %1$lld dagar om du inte parkopplar på nytt."
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "contact_list_older_pairing_banner_soon": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ستُحذف جهات الاتصال ذات الاقتران الأقدم قريبًا. أعد الاقتران للاحتفاظ بها."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontakter med en ældre parring fjernes snart. Par jer igen for at beholde dem."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontakte mit einer älteren Kopplung werden bald entfernt. Koppelt euch erneut, um sie zu behalten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contacts with an older pairing are about to be removed. Pair again to keep them."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los contactos con un emparejamiento antiguo se eliminarán pronto. Vuelve a emparejar para conservarlos."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مخاطبان دارای جفت‌سازی قدیمی‌تر به‌زودی حذف می‌شوند. برای نگه داشتن آن‌ها دوباره جفت‌سازی کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vanhemman parituksen kontaktit poistetaan pian. Tee paritus uudelleen säilyttääksesi ne."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les contacts avec un ancien appairage vont bientôt être supprimés. Appairez-vous à nouveau pour les garder."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Контактите со постаро спарување наскоро ќе бидат отстранети. Спарете се повторно за да ги задржите."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontakter med en eldre parkobling fjernes snart. Parkoble på nytt for å beholde dem."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Контакты со старым сопряжением скоро будут удалены. Выполните сопряжение заново, чтобы сохранить их."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xiriiriyaasha leh lammaanaan hore dhawaan ayaa la tirtiri doonaa. Mar kale lammaanaan samee si aad u haysato."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontakter med en äldre parkoppling tas snart bort. Parkoppla på nytt för att behålla dem."
+          }
+        }
+      }
+    },
+    "contact_list_older_removed_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "variations": {
+            "plural": {
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "حُذفت %1$lld جهات اتصال ذات اقتران أقدم. أعد الاقتران معهم لتتحدث معهم."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "حُذفت %1$lld جهة اتصال ذات اقتران أقدم. أعد الاقتران معهم لتتحدث معهم."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "حُذفت جهة اتصال واحدة ذات اقتران أقدم. أعد الاقتران مع هذا الشخص لتتحدث معه."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "حُذفت %1$lld جهة اتصال ذات اقتران أقدم. أعد الاقتران معهم لتتحدث معهم."
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "حُذفت جهتا اتصال ذواتا اقتران أقدم. أعد الاقتران معهما لتتحدث معهما."
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "لم تُحذف جهات اتصال ذات اقتران أقدم."
+                }
+              }
+            }
+          }
+        },
+        "da": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld kontakt med en ældre parring blev fjernet. Par jer igen med vedkommende for at tale med vedkommende."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld kontakter med en ældre parring blev fjernet. Par jer igen med dem for at tale med dem."
+                }
+              }
+            }
+          }
+        },
+        "de": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld Kontakt mit einer älteren Kopplung wurde entfernt. Koppelt euch erneut mit dieser Person, um mit ihr zu schreiben."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld Kontakte mit einer älteren Kopplung wurden entfernt. Koppelt euch erneut mit ihnen, um mit ihnen zu schreiben."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld contact with an older pairing was removed. Pair again with that person to talk to them."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld contacts with an older pairing were removed. Pair again with them to talk to them."
+                }
+              }
+            }
+          }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Se eliminó %1$lld contacto con un emparejamiento antiguo. Vuelve a emparejar con esa persona para hablar con ella."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Se eliminaron %1$lld contactos con un emparejamiento antiguo. Vuelve a emparejar con ellos para hablar con ellos."
+                }
+              }
+            }
+          }
+        },
+        "fa": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld مخاطب دارای جفت‌سازی قدیمی‌تر حذف شد. برای گفتگو با او دوباره با او جفت‌سازی کنید."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld مخاطب دارای جفت‌سازی قدیمی‌تر حذف شدند. برای گفتگو با آن‌ها دوباره با آن‌ها جفت‌سازی کنید."
+                }
+              }
+            }
+          }
+        },
+        "fi": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld vanhemman parituksen kontakti poistettiin. Tee paritus uudelleen tämän henkilön kanssa, jotta voit keskustella hänen kanssaan."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld vanhemman parituksen kontaktia poistettiin. Tee paritus uudelleen heidän kanssaan, jotta voit keskustella heidän kanssaan."
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld contact avec un ancien appairage a été supprimé. Appairez-vous à nouveau avec cette personne pour lui parler."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld contacts avec un ancien appairage ont été supprimés. Appairez-vous à nouveau avec eux pour leur parler."
+                }
+              }
+            }
+          }
+        },
+        "mk": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Отстранет е %1$lld контакт со постаро спарување. Спарете се повторно со тоа лице за да разговарате со него."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Отстранети се %1$lld контакти со постаро спарување. Спарете се повторно со нив за да разговарате со нив."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld kontakt med en eldre parkobling ble fjernet. Parkoble på nytt med vedkommende for å snakke med vedkommende."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld kontakter med en eldre parkobling ble fjernet. Parkoble på nytt med dem for å snakke med dem."
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld контакта со старым сопряжением удалено. Выполните сопряжение заново с ними, чтобы общаться с ними."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld контактов со старым сопряжением удалено. Выполните сопряжение заново с ними, чтобы общаться с ними."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld контакт со старым сопряжением удалён. Выполните сопряжение заново с этим человеком, чтобы общаться с ним."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld контакта со старым сопряжением удалено. Выполните сопряжение заново с ними, чтобы общаться с ними."
+                }
+              }
+            }
+          }
+        },
+        "so": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld xiriiriye oo leh lammaanaan hore ayaa la tirtiray. Mar kale lammaanaan la samee qofkaas si aad ula hadashid."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld xiriiriye oo leh lammaanaan hore ayaa la tirtiray. Mar kale lammaanaan la samee iyaga si aad ula hadashaan."
+                }
+              }
+            }
+          }
+        },
+        "sv": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld kontakt med en äldre parkoppling har tagits bort. Parkoppla på nytt med personen för att prata med den."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld kontakter med en äldre parkoppling har tagits bort. Parkoppla på nytt med dem för att prata med dem."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "contact_list_older_removed_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حُذفت جهات اتصال"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontakter fjernet"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontakte entfernt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contacts removed"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contactos eliminados"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مخاطبان حذف شدند"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontaktit poistettu"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contacts supprimés"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Контактите се отстранети"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontakter fjernet"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Контакты удалены"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xiriiriyaal la tirtiray"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontakter borttagna"
           }
         }
       }
@@ -14807,79 +15248,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. حدِّثا Rún كلاكما.\n2. التقيا. يضغط كلٌّ منكما مطولًا على جهة اتصال الآخر ويختار «إعادة الاقتران».\n3. امسحا رمزي بعضكما، كما فعلتما عند اقترانكما أول مرة.\n4. تحتفظ جهة الاتصال باسمها وبملاحظة التذكير وتحصل على مفاتيح جديدة. تحقّقا من أنها تُظهر «حديث» في قائمتها وأن الرسائل تصل في الاتجاهين."
+            "value": "1. حدِّثا Rún كلاكما.\n2. التقيا. يضغط كلٌّ منكما مطولًا على جهة اتصال الآخر ويختار «إعادة الاقتران».\n3. امسحا رمزي بعضكما، كما فعلتما عند اقترانكما أول مرة.\n4. تحتفظ جهة الاتصال باسمها وبملاحظة التذكير وتحصل على مفاتيح جديدة. تحقّقا من أنها لم تعد تُظهر «اقتران أقدم» في قائمتها وأن الرسائل تصل في الاتجاهين."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. I opdaterer begge Rún.\n2. Mød hinanden. Hver af jer trykker og holder på den andens kontakt og vælger Par jer igen.\n3. Scan hinandens koder, som da I første gang parrede jer.\n4. Kontakten beholder sit navn og sin hukommelsesnote og får nye nøgler. Tjek, at den viser “Aktuel” i sin menu, og at beskeder kommer igennem begge veje."
+            "value": "1. I opdaterer begge Rún.\n2. Mød hinanden. Hver af jer trykker og holder på den andens kontakt og vælger Par jer igen.\n3. Scan hinandens koder, som da I første gang parrede jer.\n4. Kontakten beholder sit navn og sin hukommelsesnote og får nye nøgler. Tjek, at den ikke længere viser “Ældre parring” i sin menu, og at beskeder kommer igennem begge veje."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Ihr aktualisiert beide Rún.\n2. Trefft euch. Jeder hält den Kontakt des anderen gedrückt und wählt Erneut koppeln.\n3. Scannt gegenseitig eure Codes, wie bei der ersten Kopplung.\n4. Der Kontakt behält Namen und Gedächtnisstütze und erhält neue Schlüssel. Prüft, ob er in seinem Menü „Aktuell“ anzeigt und Nachrichten in beide Richtungen ankommen."
+            "value": "1. Ihr aktualisiert beide Rún.\n2. Trefft euch. Jeder hält den Kontakt des anderen gedrückt und wählt Erneut koppeln.\n3. Scannt gegenseitig eure Codes, wie bei der ersten Kopplung.\n4. Der Kontakt behält Namen und Gedächtnisstütze und erhält neue Schlüssel. Prüft, ob er in seinem Menü nicht mehr „Ältere Kopplung“ anzeigt und Nachrichten in beide Richtungen ankommen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it shows “Current” in its menu and that messages get through both ways."
+            "value": "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it no longer shows “Older pairing” in its menu and that messages get through both ways."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Los dos actualizáis Rún.\n2. Quedad. Cada uno mantiene pulsado el contacto del otro y elige Volver a emparejar.\n3. Escanead los códigos del otro, como cuando os emparejasteis por primera vez.\n4. El contacto conserva su nombre y su nota de recordatorio y recibe claves nuevas. Comprobad que muestra “Actual” en su menú y que los mensajes llegan en ambos sentidos."
+            "value": "1. Los dos actualizáis Rún.\n2. Quedad. Cada uno mantiene pulsado el contacto del otro y elige Volver a emparejar.\n3. Escanead los códigos del otro, como cuando os emparejasteis por primera vez.\n4. El contacto conserva su nombre y su nota de recordatorio y recibe claves nuevas. Comprobad que ya no muestra “Emparejamiento antiguo” en su menú y que los mensajes llegan en ambos sentidos."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "۱. هر دوی شما Rún را به‌روزرسانی کنید.\n۲. همدیگر را ببینید. هر کدام مخاطب دیگری را لمس کنید و نگه دارید و «جفت‌سازی دوباره» را بزنید.\n۳. کدهای همدیگر را اسکن کنید، مثل بار اول که جفت‌سازی کردید.\n۴. مخاطب نام و یادداشت یادآوری‌اش را نگه می‌دارد و کلیدهای تازه می‌گیرد. بررسی کنید که در منوی خود «به‌روز» را نشان دهد و پیام‌ها در هر دو جهت برسند."
+            "value": "۱. هر دوی شما Rún را به‌روزرسانی کنید.\n۲. همدیگر را ببینید. هر کدام مخاطب دیگری را لمس کنید و نگه دارید و «جفت‌سازی دوباره» را بزنید.\n۳. کدهای همدیگر را اسکن کنید، مثل بار اول که جفت‌سازی کردید.\n۴. مخاطب نام و یادداشت یادآوری‌اش را نگه می‌دارد و کلیدهای تازه می‌گیرد. بررسی کنید که در منوی خود دیگر «جفت‌سازی قدیمی‌تر» را نشان ندهد و پیام‌ها در هر دو جهت برسند."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Molemmat päivitätte Rún-sovelluksen.\n2. Tavatkaa. Kumpikin painaa pitkään toisen kontaktia ja valitsee Tee paritus uudelleen.\n3. Skannatkaa toistenne koodit, kuten ensimmäisessä parituksessa.\n4. Kontakti säilyttää nimensä ja muistilappunsa ja saa uudet avaimet. Tarkistakaa, että se näyttää valikossaan ”Nykyinen” ja että viestit kulkevat molempiin suuntiin."
+            "value": "1. Molemmat päivitätte Rún-sovelluksen.\n2. Tavatkaa. Kumpikin painaa pitkään toisen kontaktia ja valitsee Tee paritus uudelleen.\n3. Skannatkaa toistenne koodit, kuten ensimmäisessä parituksessa.\n4. Kontakti säilyttää nimensä ja muistilappunsa ja saa uudet avaimet. Tarkistakaa, että se ei enää näytä valikossaan ”Vanhempi paritus” ja että viestit kulkevat molempiin suuntiin."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Mettez tous les deux Rún à jour.\n2. Retrouvez-vous. Chacun maintient appuyé le contact de l'autre et choisit S'appairer à nouveau.\n3. Scannez les codes l'un de l'autre, comme lors de votre premier appairage.\n4. Le contact garde son nom et sa note de mémoire et reçoit de nouvelles clés. Vérifiez qu'il affiche « Actuel » dans son menu et que les messages passent dans les deux sens."
+            "value": "1. Mettez tous les deux Rún à jour.\n2. Retrouvez-vous. Chacun maintient appuyé le contact de l'autre et choisit S'appairer à nouveau.\n3. Scannez les codes l'un de l'autre, comme lors de votre premier appairage.\n4. Le contact garde son nom et sa note de mémoire et reçoit de nouvelles clés. Vérifiez qu'il n'affiche plus « Ancien appairage » dans son menu et que les messages passent dans les deux sens."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. И двајцата ажурирајте го Rún.\n2. Сретнете се. Секој од вас притиснува и држи на контактот на другиот и избира „Спарете се повторно“.\n3. Скенирајте ги кодовите еден на друг, како кога првпат се спаривте.\n4. Контактот го задржува името и личната белешка и добива нови клучеви. Проверете дали во менито покажува „Ажурно“ и дали пораките стигнуваат во двата правца."
+            "value": "1. И двајцата ажурирајте го Rún.\n2. Сретнете се. Секој од вас притиснува и држи на контактот на другиот и избира „Спарете се повторно“.\n3. Скенирајте ги кодовите еден на друг, како кога првпат се спаривте.\n4. Контактот го задржува името и личната белешка и добива нови клучеви. Проверете дали во менито повеќе не покажува „Постаро спарување“ и дали пораките стигнуваат во двата правца."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Dere oppdaterer begge Rún.\n2. Møtes. Hver av dere trykker og holder på den andres kontakt og velger Parkoble på nytt.\n3. Skann hverandres koder, som da dere først parkoblet.\n4. Kontakten beholder navnet og minnenotatet og får nye nøkler. Sjekk at den viser «Oppdatert» i menyen sin, og at meldinger kommer fram begge veier."
+            "value": "1. Dere oppdaterer begge Rún.\n2. Møtes. Hver av dere trykker og holder på den andres kontakt og velger Parkoble på nytt.\n3. Skann hverandres koder, som da dere først parkoblet.\n4. Kontakten beholder navnet og minnenotatet og får nye nøkler. Sjekk at den ikke lenger viser «Eldre parkobling» i menyen sin, og at meldinger kommer fram begge veier."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Вы оба обновляете Rún.\n2. Встретьтесь. Каждый нажимает и удерживает контакт другого и выбирает «Выполнить сопряжение заново».\n3. Отсканируйте коды друг друга, как при первом сопряжении.\n4. Контакт сохранит имя и заметку на память и получит новые ключи. Убедитесь, что в его меню указано «Актуальное» и что сообщения доходят в обе стороны."
+            "value": "1. Вы оба обновляете Rún.\n2. Встретьтесь. Каждый нажимает и удерживает контакт другого и выбирает «Выполнить сопряжение заново».\n3. Отсканируйте коды друг друга, как при первом сопряжении.\n4. Контакт сохранит имя и заметку на память и получит новые ключи. Убедитесь, что в его меню больше не указано «Старое сопряжение» и что сообщения доходят в обе стороны."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Labadiinuba cusboonaysiiya Rún.\n2. Kulma. Mid kasta wuxuu taabanayaa oo haynayaa xiriiriyaha kan kale, wuxuuna doortaa Lammaanaanta mar kale samee.\n3. Iskaaniya koodhadhka midba midka kale, sidii markii aad hore u lammaaneen.\n4. Xiriiriyuhu wuxuu haystaa magaciisa iyo xusuusinta, wuxuuna helaa furayaal cusub. Hubi in liiskiisa lagu muujinayo “Casri ah” iyo in fariimuhu labada dhinac u gudbayaan."
+            "value": "1. Labadiinuba cusboonaysiiya Rún.\n2. Kulma. Mid kasta wuxuu taabanayaa oo haynayaa xiriiriyaha kan kale, wuxuuna doortaa Lammaanaanta mar kale samee.\n3. Iskaaniya koodhadhka midba midka kale, sidii markii aad hore u lammaaneen.\n4. Xiriiriyuhu wuxuu haystaa magaciisa iyo xusuusinta, wuxuuna helaa furayaal cusub. Hubi in liiskiisa mar dambe aan lagu muujinayn “Lammaanaan hore” iyo in fariimuhu labada dhinac u gudbayaan."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "1. Ni uppdaterar båda Rún.\n2. Ses. Var och en håller in den andras kontakt och väljer Parkoppla på nytt.\n3. Skanna varandras koder, som när ni först parkopplade er.\n4. Kontakten behåller sitt namn och sin minnesanteckning och får nya nycklar. Kontrollera att den visar ”Aktuell” i sin meny och att meddelanden kommer fram åt båda håll."
+            "value": "1. Ni uppdaterar båda Rún.\n2. Ses. Var och en håller in den andras kontakt och väljer Parkoppla på nytt.\n3. Skanna varandras koder, som när ni först parkopplade er.\n4. Kontakten behåller sitt namn och sin minnesanteckning och får nya nycklar. Kontrollera att den inte längre visar ”Äldre parkoppling” i sin meny och att meddelanden kommer fram åt båda håll."
           }
         }
       }
@@ -14890,245 +15331,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "اضغط مطولًا على جهة اتصال لترى أي اقتران تستخدم.\n\nمع اقتران أقدم، فإن من سجّل رسائلك في طريقها ثم حصل لاحقًا على مفتاح هذا الاقتران — من أحد هاتفيكما أو، إذا اقترنتما شخصيًا، من صورة للرمزين معًا — قد يتمكن من قراءة رسائلكما الأولى المتبادلة (إلى أن يكون كلاكما قد كتب)، وبعض رسائل المجموعات والتقديم. الرسائل المسجّلة وحدها لا تكفي. أما الرسائل اللاحقة فمحمية بالطريقة نفسها كما في الاقتران الحديث.\n\nإعادة الاقتران لا تحمي إلا الرسائل المُرسَلة بعدها."
+            "value": "تُحذف جهات الاتصال ذات الاقتران الأقدم بعد 30 يومًا من أول فتح لهذا الإصدار من Rún، ما لم تعد الاقتران.\n\nاضغط مطولًا على جهة اتصال لترى أي اقتران تستخدم.\n\nمع اقتران أقدم، فإن من سجّل رسائلك في طريقها ثم حصل لاحقًا على مفتاح هذا الاقتران — من أحد هاتفيكما أو، إذا اقترنتما شخصيًا، من صورة للرمزين معًا — قد يتمكن من قراءة رسائلكما الأولى المتبادلة (إلى أن يكون كلاكما قد كتب)، وبعض رسائل المجموعات والتقديم. الرسائل المسجّلة وحدها لا تكفي. أما الرسائل اللاحقة فمحمية بالطريقة نفسها كما في الاقتران الحديث.\n\nإعادة الاقتران لا تحمي إلا الرسائل المُرسَلة بعدها."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tryk og hold på en kontakt for at se, hvilken parring den bruger.\n\nMed en ældre parring kan en person, der har optaget dine beskeder undervejs og senere får fat i denne parrings nøgle — fra en af jeres to telefoner eller, hvis I parrede ansigt til ansigt, fra et foto af begge koder — læse jeres første beskeder til hinanden (indtil I begge havde skrevet) og nogle gruppe- og introduktionsbeskeder. Optagede beskeder alene er ikke nok. Senere beskeder er beskyttet på samme måde som med en aktuel parring.\n\nEn ny parring beskytter kun de beskeder, der sendes efter den."
+            "value": "Kontakter med en ældre parring fjernes 30 dage efter, at denne version af Rún første gang blev åbnet, medmindre I parrer igen.\n\nTryk og hold på en kontakt for at se, hvilken parring den bruger.\n\nMed en ældre parring kan en person, der har optaget dine beskeder undervejs og senere får fat i denne parrings nøgle — fra en af jeres to telefoner eller, hvis I parrede ansigt til ansigt, fra et foto af begge koder — læse jeres første beskeder til hinanden (indtil I begge havde skrevet) og nogle gruppe- og introduktionsbeskeder. Optagede beskeder alene er ikke nok. Senere beskeder er beskyttet på samme måde som med en aktuel parring.\n\nEn ny parring beskytter kun de beskeder, der sendes efter den."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Halte einen Kontakt gedrückt, um zu sehen, welche Kopplung er nutzt.\n\nBei einer älteren Kopplung könnte jemand, der deine Nachrichten auf ihrem Weg aufgezeichnet hat und später den Schlüssel dieser Kopplung erhält — von einem eurer beiden Telefone oder, wenn ihr euch persönlich gekoppelt habt, von einem Foto beider Codes —, eure ersten Nachrichten aneinander lesen (bis ihr beide geschrieben hattet) sowie einige Gruppen- und Vorstellungsnachrichten. Aufgezeichnete Nachrichten allein reichen nicht aus. Spätere Nachrichten sind genauso geschützt wie bei einer aktuellen Kopplung.\n\nEine neue Kopplung schützt nur die Nachrichten, die danach gesendet werden."
+            "value": "Kontakte mit einer älteren Kopplung werden 30 Tage nach dem ersten Öffnen dieser Version von Rún entfernt, wenn ihr euch nicht erneut koppelt.\n\nHalte einen Kontakt gedrückt, um zu sehen, welche Kopplung er nutzt.\n\nBei einer älteren Kopplung könnte jemand, der deine Nachrichten auf ihrem Weg aufgezeichnet hat und später den Schlüssel dieser Kopplung erhält — von einem eurer beiden Telefone oder, wenn ihr euch persönlich gekoppelt habt, von einem Foto beider Codes —, eure ersten Nachrichten aneinander lesen (bis ihr beide geschrieben hattet) sowie einige Gruppen- und Vorstellungsnachrichten. Aufgezeichnete Nachrichten allein reichen nicht aus. Spätere Nachrichten sind genauso geschützt wie bei einer aktuellen Kopplung.\n\nEine neue Kopplung schützt nur die Nachrichten, die danach gesendet werden."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Press and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing's key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it."
+            "value": "Contacts with an older pairing are removed 30 days after this version of Rún was first opened, unless you pair again.\n\nPress and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing's key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mantén pulsado un contacto para ver qué emparejamiento usa.\n\nCon un emparejamiento antiguo, quien haya grabado tus mensajes por el camino y consiga después la clave de este emparejamiento (de uno de vuestros dos teléfonos o, si os emparejasteis en persona, de una foto de los dos códigos) podría leer vuestros primeros mensajes (hasta que los dos hubierais escrito) y algunos mensajes de grupo y de presentación. Los mensajes grabados por sí solos no bastan. Los mensajes posteriores están protegidos igual que con un emparejamiento actual.\n\nVolver a emparejar solo protege los mensajes enviados después."
+            "value": "Los contactos con un emparejamiento antiguo se eliminan 30 días después de abrir por primera vez esta versión de Rún, a menos que vuelvas a emparejar.\n\nMantén pulsado un contacto para ver qué emparejamiento usa.\n\nCon un emparejamiento antiguo, quien haya grabado tus mensajes por el camino y consiga después la clave de este emparejamiento (de uno de vuestros dos teléfonos o, si os emparejasteis en persona, de una foto de los dos códigos) podría leer vuestros primeros mensajes (hasta que los dos hubierais escrito) y algunos mensajes de grupo y de presentación. Los mensajes grabados por sí solos no bastan. Los mensajes posteriores están protegidos igual que con un emparejamiento actual.\n\nVolver a emparejar solo protege los mensajes enviados después."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "مخاطبی را لمس کنید و نگه دارید تا ببینید از کدام جفت‌سازی استفاده می‌کند.\n\nدر جفت‌سازی قدیمی‌تر، کسی که پیام‌های شما را در مسیرشان ضبط کرده و بعداً کلید این جفت‌سازی را به دست می‌آورد — از یکی از دو گوشی شما یا، اگر حضوری جفت‌سازی کرده‌اید، از عکسی از هر دو کد — می‌تواند نخستین پیام‌هایتان به یکدیگر (تا زمانی که هر دو پیامی نوشته باشید) و برخی پیام‌های گروهی و معرفی را بخواند. پیام‌های ضبط‌شده به‌تنهایی کافی نیستند. پیام‌های بعدی همان‌طور محافظت می‌شوند که در جفت‌سازی به‌روز.\n\nجفت‌سازی دوباره فقط از پیام‌هایی محافظت می‌کند که پس از آن فرستاده می‌شوند."
+            "value": "اگر دوباره جفت‌سازی نکنید، مخاطبان دارای جفت‌سازی قدیمی‌تر ۳۰ روز پس از نخستین باز شدن این نسخه از Rún حذف می‌شوند.\n\nمخاطبی را لمس کنید و نگه دارید تا ببینید از کدام جفت‌سازی استفاده می‌کند.\n\nدر جفت‌سازی قدیمی‌تر، کسی که پیام‌های شما را در مسیرشان ضبط کرده و بعداً کلید این جفت‌سازی را به دست می‌آورد — از یکی از دو گوشی شما یا، اگر حضوری جفت‌سازی کرده‌اید، از عکسی از هر دو کد — می‌تواند نخستین پیام‌هایتان به یکدیگر (تا زمانی که هر دو پیامی نوشته باشید) و برخی پیام‌های گروهی و معرفی را بخواند. پیام‌های ضبط‌شده به‌تنهایی کافی نیستند. پیام‌های بعدی همان‌طور محافظت می‌شوند که در جفت‌سازی به‌روز.\n\nجفت‌سازی دوباره فقط از پیام‌هایی محافظت می‌کند که پس از آن فرستاده می‌شوند."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paina kontaktia pitkään nähdäksesi, mitä paritusta se käyttää.\n\nVanhemmassa parituksessa joku, joka on tallentanut viestisi matkalla ja saa myöhemmin tämän parituksen avaimen — jommastakummasta puhelimestanne tai, jos teitte parituksen kasvokkain, kummankin koodin valokuvasta — voisi lukea ensimmäiset viestinne toisillenne (kunnes olitte molemmat kirjoittaneet) sekä joitakin ryhmä- ja esittelyviestejä. Pelkät tallennetut viestit eivät riitä. Myöhemmät viestit on suojattu samalla tavalla kuin nykyisessä parituksessa.\n\nUusi paritus suojaa vain sen jälkeen lähetetyt viestit."
+            "value": "Vanhemman parituksen kontaktit poistetaan 30 päivää sen jälkeen, kun tämä Rún-versio avattiin ensimmäisen kerran, ellet tee paritusta uudelleen.\n\nPaina kontaktia pitkään nähdäksesi, mitä paritusta se käyttää.\n\nVanhemmassa parituksessa joku, joka on tallentanut viestisi matkalla ja saa myöhemmin tämän parituksen avaimen — jommastakummasta puhelimestanne tai, jos teitte parituksen kasvokkain, kummankin koodin valokuvasta — voisi lukea ensimmäiset viestinne toisillenne (kunnes olitte molemmat kirjoittaneet) sekä joitakin ryhmä- ja esittelyviestejä. Pelkät tallennetut viestit eivät riitä. Myöhemmät viestit on suojattu samalla tavalla kuin nykyisessä parituksessa.\n\nUusi paritus suojaa vain sen jälkeen lähetetyt viestit."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Maintenez un contact appuyé pour voir quel appairage il utilise.\n\nAvec un ancien appairage, quelqu'un qui a enregistré vos messages pendant leur trajet et obtient plus tard la clé de cet appairage — depuis l'un de vos deux téléphones ou, si vous vous êtes appairés en personne, depuis une photo des deux codes — pourrait lire vos premiers messages échangés (jusqu'à ce que vous ayez tous deux écrit), ainsi que certains messages de groupe et de présentation. Des messages enregistrés ne suffisent pas à eux seuls. Les messages suivants sont protégés de la même façon qu'avec un appairage actuel.\n\nS'appairer à nouveau ne protège que les messages envoyés après."
+            "value": "Les contacts avec un ancien appairage sont supprimés 30 jours après la première ouverture de cette version de Rún, sauf si vous vous appairez à nouveau.\n\nMaintenez un contact appuyé pour voir quel appairage il utilise.\n\nAvec un ancien appairage, quelqu'un qui a enregistré vos messages pendant leur trajet et obtient plus tard la clé de cet appairage — depuis l'un de vos deux téléphones ou, si vous vous êtes appairés en personne, depuis une photo des deux codes — pourrait lire vos premiers messages échangés (jusqu'à ce que vous ayez tous deux écrit), ainsi que certains messages de groupe et de présentation. Des messages enregistrés ne suffisent pas à eux seuls. Les messages suivants sont protégés de la même façon qu'avec un appairage actuel.\n\nS'appairer à nouveau ne protège que les messages envoyés après."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Притиснете и задржете контакт за да видите кое спарување го користи.\n\nКај постаро спарување, некој што ги снимил вашите пораки на нивниот пат и подоцна ќе дојде до клучот на ова спарување — од еден од вашите два телефона или, ако сте се спариле лично, од фотографија на двата кода — би можел да ги прочита вашите први пораки еден до друг (додека и двајцата не сте напишале порака), како и некои групни пораки и пораки за претставување. Само снимените пораки не се доволни. Подоцнежните пораки се заштитени исто како и кај ажурно спарување.\n\nПовторното спарување ги штити само пораките испратени по него."
+            "value": "Контактите со постаро спарување се отстрануваат 30 дена по првото отворање на оваа верзија на Rún, ако не се спарите повторно.\n\nПритиснете и задржете контакт за да видите кое спарување го користи.\n\nКај постаро спарување, некој што ги снимил вашите пораки на нивниот пат и подоцна ќе дојде до клучот на ова спарување — од еден од вашите два телефона или, ако сте се спариле лично, од фотографија на двата кода — би можел да ги прочита вашите први пораки еден до друг (додека и двајцата не сте напишале порака), како и некои групни пораки и пораки за претставување. Само снимените пораки не се доволни. Подоцнежните пораки се заштитени исто како и кај ажурно спарување.\n\nПовторното спарување ги штити само пораките испратени по него."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trykk og hold på en kontakt for å se hvilken parkobling den bruker.\n\nMed en eldre parkobling kan noen som har tatt opp meldingene dine underveis og senere får tak i nøkkelen til denne parkoblingen – fra en av de to telefonene deres eller, hvis dere parkoblet ansikt til ansikt, fra et bilde av begge kodene – lese de første meldingene dere sendte hverandre (til dere begge hadde skrevet), og noen gruppemeldinger og introduksjonsmeldinger. Opptakene alene er ikke nok. Senere meldinger er beskyttet på samme måte som med en oppdatert parkobling.\n\nÅ parkoble på nytt beskytter bare meldingene som sendes etterpå."
+            "value": "Kontakter med en eldre parkobling fjernes 30 dager etter at denne versjonen av Rún ble åpnet første gang, hvis du ikke parkobler på nytt.\n\nTrykk og hold på en kontakt for å se hvilken parkobling den bruker.\n\nMed en eldre parkobling kan noen som har tatt opp meldingene dine underveis og senere får tak i nøkkelen til denne parkoblingen – fra en av de to telefonene deres eller, hvis dere parkoblet ansikt til ansikt, fra et bilde av begge kodene – lese de første meldingene dere sendte hverandre (til dere begge hadde skrevet), og noen gruppemeldinger og introduksjonsmeldinger. Opptakene alene er ikke nok. Senere meldinger er beskyttet på samme måte som med en oppdatert parkobling.\n\nÅ parkoble på nytt beskytter bare meldingene som sendes etterpå."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Нажмите на контакт и удерживайте, чтобы увидеть, какое у него сопряжение.\n\nПри старом сопряжении тот, кто записал ваши сообщения по пути и позже получил ключ этого сопряжения — с одного из ваших двух телефонов или, если вы выполняли сопряжение лично, по фотографии обоих кодов, — сможет прочитать ваши первые сообщения друг другу (пока вы оба не написали) и некоторые сообщения групп и знакомств. Одних записанных сообщений для этого недостаточно. Последующие сообщения защищены так же, как при актуальном сопряжении.\n\nПовторное сопряжение защищает только сообщения, отправленные после него."
+            "value": "Контакты со старым сопряжением удаляются через 30 дней после первого открытия этой версии Rún, если вы не выполните сопряжение заново.\n\nНажмите на контакт и удерживайте, чтобы увидеть, какое у него сопряжение.\n\nПри старом сопряжении тот, кто записал ваши сообщения по пути и позже получил ключ этого сопряжения — с одного из ваших двух телефонов или, если вы выполняли сопряжение лично, по фотографии обоих кодов, — сможет прочитать ваши первые сообщения друг другу (пока вы оба не написали) и некоторые сообщения групп и знакомств. Одних записанных сообщений для этого недостаточно. Последующие сообщения защищены так же, как при актуальном сопряжении.\n\nПовторное сопряжение защищает только сообщения, отправленные после него."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "Taabo oo hay xiriiriye si aad u aragto lammaanaanta uu isticmaalo.\n\nMarka lammaanaantu hore tahay, qof duubay fariimahaaga intay socdeen oo goor dambe hela furaha lammaanaantan — mid ka mid ah labadiinna taleefan ama, haddii aad si toos ah isu lammaaneen, sawir laga qaaday labada koodh — wuxuu akhrin karaa fariimihii ugu horreeyay ee aad isu dirteen (ilaa aad labadiinuba wax qorteen), iyo qaar ka mid ah fariimaha kooxda iyo isbarashada. Fariimaha la duubay oo keliya kuma filna. Fariimaha dambe waxaa loo ilaaliyaa si la mid ah lammaanaan casri ah.\n\nLammaanaanta mar kale la sameeyo waxay ilaalisaa oo keliya fariimaha la diro kadib."
+            "value": "Xiriiriyaasha leh lammaanaan hore waa la tirtiraa 30 maalmood ka dib markii nooca Rún la furay markii ugu horreysay, haddii aadan mar kale lammaanaan samayn.\n\nTaabo oo hay xiriiriye si aad u aragto lammaanaanta uu isticmaalo.\n\nMarka lammaanaantu hore tahay, qof duubay fariimahaaga intay socdeen oo goor dambe hela furaha lammaanaantan — mid ka mid ah labadiinna taleefan ama, haddii aad si toos ah isu lammaaneen, sawir laga qaaday labada koodh — wuxuu akhrin karaa fariimihii ugu horreeyay ee aad isu dirteen (ilaa aad labadiinuba wax qorteen), iyo qaar ka mid ah fariimaha kooxda iyo isbarashada. Fariimaha la duubay oo keliya kuma filna. Fariimaha dambe waxaa loo ilaaliyaa si la mid ah lammaanaan casri ah.\n\nLammaanaanta mar kale la sameeyo waxay ilaalisaa oo keliya fariimaha la diro kadib."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Håll in en kontakt för att se vilken parkoppling den använder.\n\nMed en äldre parkoppling kan någon som har spelat in dina meddelanden på vägen och senare får den här parkopplingens nyckel — från någon av dina två telefoner eller, om ni parkopplade er personligen, från ett foto av båda koderna — läsa era första meddelanden till varandra (tills ni båda hade skrivit) och en del grupp- och introduktionsmeddelanden. Inspelade meddelanden räcker inte ensamma. Senare meddelanden skyddas på samma sätt som med en aktuell parkoppling.\n\nAtt parkoppla på nytt skyddar bara de meddelanden som skickas efteråt."
-          }
-        }
-      }
-    },
-    "contact_list_pairing_current": {
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "حديث"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktuel"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktuell"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Current"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Actual"
-          }
-        },
-        "fa": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "به‌روز"
-          }
-        },
-        "fi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nykyinen"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Actuel"
-          }
-        },
-        "mk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ажурно"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oppdatert"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Актуальное"
-          }
-        },
-        "so": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Casri ah"
-          }
-        },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktuell"
-          }
-        }
-      }
-    },
-    "contact_list_pairing_current_note": {
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "أُنشئ والتطبيقان كلاهما محدَّثان. لا شيء عليك فعله."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oprettet, da begge apps var opdateret. Du skal ikke gøre noget."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mit beiden Apps auf dem neuesten Stand erstellt. Nichts zu tun."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Made with both apps up to date. Nothing to do."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hecho con las dos apps actualizadas. No hay nada que hacer."
-          }
-        },
-        "fa": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "وقتی هر دو برنامه به‌روز بودند انجام شده است. نیازی به کاری نیست."
-          }
-        },
-        "fi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tehty, kun molemmat sovellukset olivat ajan tasalla. Ei tehtävää."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Établi avec les deux applis à jour. Rien à faire."
-          }
-        },
-        "mk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Направено кога двете апликации беа ажурирани. Не треба ништо да правите."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Laget med begge appene oppdatert. Ingenting å gjøre."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Выполнено при обновлённых приложениях у обоих. Делать ничего не нужно."
-          }
-        },
-        "so": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waxaa la sameeyay iyadoo labada app-ba ay casri yihiin. Waxba lagama rabo."
-          }
-        },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gjord när båda apparna var uppdaterade. Inget att göra."
+            "value": "Kontakter med en äldre parkoppling tas bort 30 dagar efter att den här versionen av Rún först öppnades, om du inte parkopplar på nytt.\n\nHåll in en kontakt för att se vilken parkoppling den använder.\n\nMed en äldre parkoppling kan någon som har spelat in dina meddelanden på vägen och senare får den här parkopplingens nyckel — från någon av dina två telefoner eller, om ni parkopplade er personligen, från ett foto av båda koderna — läsa era första meddelanden till varandra (tills ni båda hade skrivit) och en del grupp- och introduktionsmeddelanden. Inspelade meddelanden räcker inte ensamma. Senare meddelanden skyddas på samma sätt som med en aktuell parkoppling.\n\nAtt parkoppla på nytt skyddar bara de meddelanden som skickas efteråt."
           }
         }
       }
@@ -15299,85 +15574,360 @@
         }
       }
     },
-    "contact_list_pairing_older_note": {
+    "contact_list_pairing_older_note_days": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "variations": {
+            "plural": {
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه خلال %1$lld أيام ما لم تعد الاقتران."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه خلال %1$lld يومًا ما لم تعد الاقتران."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه خلال يوم واحد ما لم تعد الاقتران."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه خلال %1$lld يوم ما لم تعد الاقتران."
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه خلال يومين ما لم تعد الاقتران."
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه اليوم ما لم تعد الاقتران."
+                }
+              }
+            }
+          }
+        },
+        "da": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Lavet med en ældre version af Rún. Denne kontakt fjernes om %1$lld dag, medmindre I parrer igen."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Lavet med en ældre version af Rún. Denne kontakt fjernes om %1$lld dage, medmindre I parrer igen."
+                }
+              }
+            }
+          }
+        },
+        "de": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Mit einer älteren Version von Rún hergestellt. Dieser Kontakt wird in %1$lld Tag entfernt, wenn ihr euch nicht erneut koppelt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Mit einer älteren Version von Rún hergestellt. Dieser Kontakt wird in %1$lld Tagen entfernt, wenn ihr euch nicht erneut koppelt."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Made with an older version of Rún. This contact is removed in %1$lld day unless you pair again."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Made with an older version of Rún. This contact is removed in %1$lld days unless you pair again."
+                }
+              }
+            }
+          }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Creado con una versión anterior de Rún. Este contacto se eliminará dentro de %1$lld día si no vuelves a emparejar."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Creado con una versión anterior de Rún. Este contacto se eliminará dentro de %1$lld días si no vuelves a emparejar."
+                }
+              }
+            }
+          }
+        },
+        "fa": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "با نسخهٔ قدیمی‌تر Rún ساخته شده است. اگر دوباره جفت‌سازی نکنید، این مخاطب تا %1$lld روز دیگر حذف می‌شود."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "با نسخهٔ قدیمی‌تر Rún ساخته شده است. اگر دوباره جفت‌سازی نکنید، این مخاطب تا %1$lld روز دیگر حذف می‌شود."
+                }
+              }
+            }
+          }
+        },
+        "fi": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Tehty Rún-sovelluksen vanhemmalla versiolla. Tämä kontakti poistetaan %1$lld päivän kuluttua, ellet tee paritusta uudelleen."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Tehty Rún-sovelluksen vanhemmalla versiolla. Tämä kontakti poistetaan %1$lld päivän kuluttua, ellet tee paritusta uudelleen."
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Créé avec une ancienne version de Rún. Ce contact sera supprimé dans %1$lld jour si vous ne vous appairez pas à nouveau."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Créé avec une ancienne version de Rún. Ce contact sera supprimé dans %1$lld jours si vous ne vous appairez pas à nouveau."
+                }
+              }
+            }
+          }
+        },
+        "mk": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Направено со постара верзија на Rún. Овој контакт ќе биде отстранет за %1$lld ден ако не се спарите повторно."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Направено со постара верзија на Rún. Овој контакт ќе биде отстранет за %1$lld дена ако не се спарите повторно."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Laget med en eldre versjon av Rún. Denne kontakten fjernes om %1$lld dag hvis du ikke parkobler på nytt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Laget med en eldre versjon av Rún. Denne kontakten fjernes om %1$lld dager hvis du ikke parkobler på nytt."
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Создано в старой версии Rún. Этот контакт будет удалён через %1$lld дня, если вы не выполните сопряжение заново."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Создано в старой версии Rún. Этот контакт будет удалён через %1$lld дней, если вы не выполните сопряжение заново."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Создано в старой версии Rún. Этот контакт будет удалён через %1$lld день, если вы не выполните сопряжение заново."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Создано в старой версии Rún. Этот контакт будет удалён через %1$lld дня, если вы не выполните сопряжение заново."
+                }
+              }
+            }
+          }
+        },
+        "so": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Lagu sameeyay nooc hore oo Rún ah. Xiriiriyahan waa la tirtiri doonaa %1$lld maalin gudaheed haddii aadan mar kale lammaanaan samayn."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Lagu sameeyay nooc hore oo Rún ah. Xiriiriyahan waa la tirtiri doonaa %1$lld maalmood gudahood haddii aadan mar kale lammaanaan samayn."
+                }
+              }
+            }
+          }
+        },
+        "sv": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gjord med en äldre version av Rún. Den här kontakten tas bort om %1$lld dag om du inte parkopplar på nytt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gjord med en äldre version av Rún. Den här kontakten tas bort om %1$lld dagar om du inte parkopplar på nytt."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "contact_list_pairing_older_note_soon": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أُنشئ بإصدار أقدم من Rún. تحديث التطبيق لا يغيّر ذلك، أما إعادة الاقتران فتغيّره."
+            "value": "صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه قريبًا ما لم تعد الاقتران."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oprettet med en ældre version af Rún. Det ændrer sig ikke, når du opdaterer appen; det gør en ny parring."
+            "value": "Lavet med en ældre version af Rún. Denne kontakt fjernes snart, medmindre I parrer igen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mit einer älteren Version von Rún erstellt. Eine Aktualisierung der App ändert daran nichts, eine neue Kopplung schon."
+            "value": "Mit einer älteren Version von Rún hergestellt. Dieser Kontakt wird bald entfernt, wenn ihr euch nicht erneut koppelt."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Made with an older version of Rún. Updating the app doesn't change this; pairing again does."
+            "value": "Made with an older version of Rún. This contact is about to be removed unless you pair again."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hecho con una versión anterior de Rún. Actualizar la app no lo cambia; volver a emparejaros, sí."
+            "value": "Creado con una versión anterior de Rún. Este contacto se eliminará pronto si no vuelves a emparejar."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "با نسخهٔ قدیمی‌تری از Rún انجام شده است. به‌روزرسانی برنامه این را تغییر نمی‌دهد؛ جفت‌سازی دوباره تغییرش می‌دهد."
+            "value": "با نسخهٔ قدیمی‌تر Rún ساخته شده است. اگر دوباره جفت‌سازی نکنید، این مخاطب به‌زودی حذف می‌شود."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tehty Rún-sovelluksen vanhemmalla versiolla. Sovelluksen päivittäminen ei muuta tätä, mutta uusi paritus muuttaa."
+            "value": "Tehty Rún-sovelluksen vanhemmalla versiolla. Tämä kontakti poistetaan pian, ellet tee paritusta uudelleen."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Établi avec une ancienne version de Rún. Mettre l'appli à jour n'y change rien ; s'appairer à nouveau, si."
+            "value": "Créé avec une ancienne version de Rún. Ce contact va bientôt être supprimé si vous ne vous appairez pas à nouveau."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Направено со постара верзија на Rún. Ажурирањето на апликацијата не го менува ова; повторното спарување го менува."
+            "value": "Направено со постара верзија на Rún. Овој контакт наскоро ќе биде отстранет ако не се спарите повторно."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Laget med en eldre versjon av Rún. Å oppdatere appen endrer ikke dette, men å parkoble på nytt gjør det."
+            "value": "Laget med en eldre versjon av Rún. Denne kontakten fjernes snart hvis du ikke parkobler på nytt."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Выполнено в более старой версии Rún. Обновление приложения этого не меняет, а повторное сопряжение меняет."
+            "value": "Создано в старой версии Rún. Этот контакт скоро будет удалён, если вы не выполните сопряжение заново."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waxaa lagu sameeyay nooc hore oo Rún ah. Cusboonaysiinta app-ku tan ma beddesho; lammaanaanta oo mar kale la sameeyo ayaa beddesha."
+            "value": "Lagu sameeyay nooc hore oo Rún ah. Xiriiriyahan dhawaan ayaa la tirtiri doonaa haddii aadan mar kale lammaanaan samayn."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gjord med en äldre version av Rún. Att uppdatera appen ändrar inte det; att parkoppla på nytt gör det."
+            "value": "Gjord med en äldre version av Rún. Den här kontakten tas snart bort om du inte parkopplar på nytt."
           }
         }
       }
@@ -17811,6 +18361,364 @@
           "stringUnit": {
             "state": "translated",
             "value": "Öppna gruppen"
+          }
+        }
+      }
+    },
+    "conversation_older_pairing_notice": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "variations": {
+            "plural": {
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "اقتران أقدم: ستُحذف جهة الاتصال هذه خلال %1$lld أيام ما لم تعد الاقتران."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "اقتران أقدم: ستُحذف جهة الاتصال هذه خلال %1$lld يومًا ما لم تعد الاقتران."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "اقتران أقدم: ستُحذف جهة الاتصال هذه خلال يوم واحد ما لم تعد الاقتران."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "اقتران أقدم: ستُحذف جهة الاتصال هذه خلال %1$lld يوم ما لم تعد الاقتران."
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "اقتران أقدم: ستُحذف جهة الاتصال هذه خلال يومين ما لم تعد الاقتران."
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "اقتران أقدم: ستُحذف جهة الاتصال هذه اليوم ما لم تعد الاقتران."
+                }
+              }
+            }
+          }
+        },
+        "da": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ældre parring: Denne kontakt fjernes om %1$lld dag, medmindre I parrer igen."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ældre parring: Denne kontakt fjernes om %1$lld dage, medmindre I parrer igen."
+                }
+              }
+            }
+          }
+        },
+        "de": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ältere Kopplung: Dieser Kontakt wird in %1$lld Tag entfernt, wenn ihr euch nicht erneut koppelt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ältere Kopplung: Dieser Kontakt wird in %1$lld Tagen entfernt, wenn ihr euch nicht erneut koppelt."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Older pairing: this contact is removed in %1$lld day unless you pair again."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Older pairing: this contact is removed in %1$lld days unless you pair again."
+                }
+              }
+            }
+          }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Emparejamiento antiguo: este contacto se eliminará dentro de %1$lld día si no vuelves a emparejar."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Emparejamiento antiguo: este contacto se eliminará dentro de %1$lld días si no vuelves a emparejar."
+                }
+              }
+            }
+          }
+        },
+        "fa": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "جفت‌سازی قدیمی‌تر: اگر دوباره جفت‌سازی نکنید، این مخاطب تا %1$lld روز دیگر حذف می‌شود."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "جفت‌سازی قدیمی‌تر: اگر دوباره جفت‌سازی نکنید، این مخاطب تا %1$lld روز دیگر حذف می‌شود."
+                }
+              }
+            }
+          }
+        },
+        "fi": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Vanhempi paritus: tämä kontakti poistetaan %1$lld päivän kuluttua, ellet tee paritusta uudelleen."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Vanhempi paritus: tämä kontakti poistetaan %1$lld päivän kuluttua, ellet tee paritusta uudelleen."
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ancien appairage : ce contact sera supprimé dans %1$lld jour si vous ne vous appairez pas à nouveau."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ancien appairage : ce contact sera supprimé dans %1$lld jours si vous ne vous appairez pas à nouveau."
+                }
+              }
+            }
+          }
+        },
+        "mk": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Постаро спарување: овој контакт ќе биде отстранет за %1$lld ден ако не се спарите повторно."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Постаро спарување: овој контакт ќе биде отстранет за %1$lld дена ако не се спарите повторно."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Eldre parkobling: Denne kontakten fjernes om %1$lld dag hvis du ikke parkobler på nytt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Eldre parkobling: Denne kontakten fjernes om %1$lld dager hvis du ikke parkobler på nytt."
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Старое сопряжение: этот контакт будет удалён через %1$lld дня, если вы не выполните сопряжение заново."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Старое сопряжение: этот контакт будет удалён через %1$lld дней, если вы не выполните сопряжение заново."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Старое сопряжение: этот контакт будет удалён через %1$lld день, если вы не выполните сопряжение заново."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Старое сопряжение: этот контакт будет удалён через %1$lld дня, если вы не выполните сопряжение заново."
+                }
+              }
+            }
+          }
+        },
+        "so": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Lammaanaan hore: xiriiriyahan waa la tirtiri doonaa %1$lld maalin gudaheed haddii aadan mar kale lammaanaan samayn."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Lammaanaan hore: xiriiriyahan waa la tirtiri doonaa %1$lld maalmood gudahood haddii aadan mar kale lammaanaan samayn."
+                }
+              }
+            }
+          }
+        },
+        "sv": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Äldre parkoppling: den här kontakten tas bort om %1$lld dag om du inte parkopplar på nytt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Äldre parkoppling: den här kontakten tas bort om %1$lld dagar om du inte parkopplar på nytt."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "conversation_older_pairing_notice_soon": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اقتران أقدم: ستُحذف جهة الاتصال هذه قريبًا ما لم تعد الاقتران."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ældre parring: Denne kontakt fjernes snart, medmindre I parrer igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ältere Kopplung: Dieser Kontakt wird bald entfernt, wenn ihr euch nicht erneut koppelt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Older pairing: this contact is about to be removed unless you pair again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Emparejamiento antiguo: este contacto se eliminará pronto si no vuelves a emparejar."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جفت‌سازی قدیمی‌تر: اگر دوباره جفت‌سازی نکنید، این مخاطب به‌زودی حذف می‌شود."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vanhempi paritus: tämä kontakti poistetaan pian, ellet tee paritusta uudelleen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ancien appairage : ce contact va bientôt être supprimé si vous ne vous appairez pas à nouveau."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Постаро спарување: овој контакт наскоро ќе биде отстранет ако не се спарите повторно."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eldre parkobling: Denne kontakten fjernes snart hvis du ikke parkobler på nytt."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Старое сопряжение: этот контакт скоро будет удалён, если вы не выполните сопряжение заново."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lammaanaan hore: xiriiriyahan dhawaan ayaa la tirtiri doonaa haddii aadan mar kale lammaanaan samayn."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Äldre parkoppling: den här kontakten tas snart bort om du inte parkopplar på nytt."
           }
         }
       }
@@ -24953,6 +25861,89 @@
         }
       }
     },
+    "group_info_member_being_removed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قيد الإزالة"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjernes"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird entfernt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Being removed"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se está quitando"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در حال حذف"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poistetaan"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retrait en cours"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Се отстранува"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjernes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удаляется"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waa la saarayaa"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tas bort"
+          }
+        }
+      }
+    },
     "group_info_members": {
       "extractionState": "manual",
       "localizations": {
@@ -28388,79 +29379,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لم تُسلَّم رسالة أرسلتها."
+            "value": "ربما لم تُسلَّم رسالة أرسلتها."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "En besked, du sendte, blev ikke leveret."
+            "value": "En besked, du sendte, er måske ikke blevet leveret."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eine Nachricht, die du gesendet hast, wurde nicht zugestellt."
+            "value": "Eine Nachricht, die du gesendet hast, wurde möglicherweise nicht zugestellt."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A message you sent was not delivered."
+            "value": "A message you sent may not have been delivered."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un mensaje que enviaste no se entregó."
+            "value": "Es posible que un mensaje que enviaste no se haya entregado."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "پیامی که فرستادید تحویل داده نشد."
+            "value": "ممکن است پیامی که فرستادید تحویل داده نشده باشد."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lähettämääsi viestiä ei toimitettu."
+            "value": "Lähettämääsi viestiä ei ehkä toimitettu."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un message que vous avez envoyé n'a pas été remis."
+            "value": "Un message que vous avez envoyé n'a peut-être pas été remis."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Порака што ја испративте не беше доставена."
+            "value": "Порака што ја испративте можеби не била доставена."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "En melding du sendte, ble ikke levert."
+            "value": "En melding du sendte, ble kanskje ikke levert."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Отправленное вами сообщение не было доставлено."
+            "value": "Отправленное вами сообщение, возможно, не было доставлено."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fariin aad dirtay lama gaarsiin."
+            "value": "Fariin aad dirtay waxaa laga yaabaa inaan la gaarsiin."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ett meddelande du skickade levererades inte."
+            "value": "Ett meddelande du skickade kanske inte levererades."
           }
         }
       }
@@ -50652,6 +51643,172 @@
         }
       }
     },
+    "send_interrupted_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "غادرت التطبيق قبل إرسال رسالة. لاحظ كيف تتحول فقاعة الرسالة من شفافة إلى معتمة بعد أن تُرسل الرسالة."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du forlod appen, før en besked blev sendt. Læg mærke til, hvordan beskedboblen skifter fra gennemsigtig til uigennemsigtig, når beskeden er sendt afsted."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du hast die App verlassen, bevor eine Nachricht gesendet wurde. Beachte, wie die Nachrichtenblase von durchsichtig zu undurchsichtig wechselt, sobald die Nachricht abgeschickt wurde."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You left the app before a message was sent. Note how the message bubble goes from transparent to opaque once the message has gone out."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saliste de la aplicación antes de que se enviara un mensaje. Fíjate en cómo la burbuja del mensaje pasa de transparente a opaca cuando el mensaje ha salido."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "پیش از ارسال یک پیام، از برنامه خارج شدید. به این توجه کنید که وقتی پیام فرستاده شد، حباب پیام از شفاف به مات تبدیل می‌شود."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poistuit sovelluksesta, ennen kuin viesti ehdittiin lähettää. Huomaa, miten viestikupla muuttuu läpinäkyvästä läpinäkymättömäksi, kun viesti on lähtenyt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous avez quitté l'application avant l'envoi d'un message. Remarquez comment la bulle du message passe de transparente à opaque une fois le message parti."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ја напуштивте апликацијата пред да биде испратена порака. Забележете како балончето на пораката од проѕирно станува непроѕирно откако пораката ќе замине."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du forlot appen før en melding ble sendt. Legg merke til hvordan meldingsboblen går fra gjennomsiktig til ugjennomsiktig når meldingen har gått av gårde."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вы закрыли приложение, прежде чем сообщение было отправлено. Обратите внимание: пузырёк сообщения из прозрачного становится непрозрачным, когда сообщение уходит."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waxaad ka baxday app-ka ka hor inta aan fariin la dirin. U fiirso sida sanduuqa fariinta uga beddelmo mid hufan una noqdo mid aan hufnayn marka fariinta la diro."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du lämnade appen innan ett meddelande hann skickas. Notera hur meddelandebubblan går från genomskinlig till opak när meddelandet lyckats gå iväg."
+          }
+        }
+      }
+    },
+    "send_interrupted_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مهم!"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vigtigt!"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wichtig!"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Important!"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¡Importante!"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مهم!"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tärkeää!"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Important !"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Важно!"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viktig!"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Важно!"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muhiim!"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viktigt!"
+          }
+        }
+      }
+    },
     "settings_debug_mode": {
       "extractionState": "manual",
       "localizations": {
@@ -53138,6 +54295,670 @@
           "stringUnit": {
             "state": "translated",
             "value": "Håller anslutningen redo"
+          }
+        }
+      }
+    },
+    "unused_app_pause_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يوقف هاتفك مؤقتًا التطبيقات التي لم تُستخدم منذ بضعة أشهر. والتطبيق الموقوف مؤقتًا لا يستطيع الاحتفاظ بمؤقّته، فلن يتمكن Rún من محو نفسه على هاتف مقفل عندما يقتضي مستوى الحماية لديك ذلك.\n\nأوقف تفعيل «%1$@» لتطبيق Rún من إعدادات الهاتف. في بعض الهواتف يكون اسم هذا الإعداد مختلفًا، مثل «%2$@»."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Din telefon sætter apps på pause, når de ikke har været brugt i nogle måneder. En app på pause kan ikke beholde sin timer, så Rún ville ikke kunne slette sig selv på en låst telefon, når dit beskyttelsesniveau siger, at det skal ske.\n\nSlå “%1$@” fra for Rún i telefonens indstillinger. På nogle telefoner hedder indstillingen noget andet, for eksempel “%2$@”."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Telefon pausiert Apps, die einige Monate nicht benutzt wurden. Eine pausierte App kann ihren Timer nicht behalten, deshalb könnte Rún sich auf einem gesperrten Telefon nicht selbst löschen, wenn deine Schutzstufe das vorsieht.\n\nSchalte „%1$@“ für Rún in den Einstellungen des Telefons aus. Auf manchen Telefonen heißt die Einstellung anders, zum Beispiel „%2$@“."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your phone pauses apps that have not been used for a few months. A paused app cannot keep its timer, so Rún could not erase itself on a locked phone when your protection level says it should.\n\nTurn off \"%1$@\" for Rún in the phone's settings. On some phones the setting has another name, such as \"%2$@\"."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu teléfono pausa las aplicaciones que llevan unos meses sin usarse. Una aplicación en pausa no puede conservar su temporizador, así que Rún no podría borrarse solo en un teléfono bloqueado cuando tu nivel de protección lo exija.\n\nDesactiva «%1$@» para Rún en los ajustes del teléfono. En algunos teléfonos el ajuste tiene otro nombre, como «%2$@»."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "گوشی شما برنامه‌هایی را که چند ماه استفاده نشده‌اند متوقف می‌کند. برنامهٔ متوقف‌شده نمی‌تواند زمان‌سنج خود را نگه دارد؛ به همین دلیل Rún نمی‌تواند وقتی سطح حفاظتی شما چنین می‌خواهد، روی گوشی قفل‌شده خودش را پاک کند.\n\n«%1$@» را برای Rún در تنظیمات گوشی خاموش کنید. در بعضی گوشی‌ها این تنظیم نام دیگری دارد، مثلاً «%2$@»."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puhelimesi keskeyttää sovellukset, joita ei ole käytetty muutamaan kuukauteen. Keskeytetty sovellus ei voi pitää ajastintaan, joten Rún ei pystyisi pyyhkimään itseään lukitussa puhelimessa, kun suojaustasosi niin vaatii.\n\nPoista puhelimen asetuksista käytöstä ”%1$@” sovellukselta Rún. Joissakin puhelimissa asetuksen nimi on eri, esimerkiksi ”%2$@”."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre téléphone met en pause les applis qui n'ont pas été utilisées depuis quelques mois. Une appli en pause ne peut pas garder son minuteur, si bien que Rún ne pourrait pas s'effacer tout seule sur un téléphone verrouillé quand votre niveau de protection l'exige.\n\nDésactivez « %1$@ » pour Rún dans les paramètres du téléphone. Sur certains téléphones, ce réglage porte un autre nom, par exemple « %2$@ »."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вашиот телефон ги паузира апликациите што не се користени неколку месеци. Паузирана апликација не може да го задржи својот тајмер, па Rún не би можел сам да се избрише на заклучен телефон кога тоа го бара вашето ниво на заштита.\n\nИсклучете „%1$@“ за Rún во поставките на телефонот. На некои телефони поставката се вика поинаку, на пример „%2$@“."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Telefonen din setter apper på pause når de ikke har vært brukt på noen måneder. En app på pause kan ikke beholde tidtakeren sin, så Rún ville ikke kunne slette seg selv på en låst telefon når beskyttelsesnivået ditt sier at det skal skje.\n\nSlå av «%1$@» for Rún i telefonens innstillinger. På noen telefoner har innstillingen et annet navn, for eksempel «%2$@»."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваш телефон приостанавливает приложения, которыми не пользовались несколько месяцев. Приостановленное приложение не может сохранить свой таймер, поэтому Rún не смог бы стереть себя на заблокированном телефоне, когда этого требует ваш уровень защиты.\n\nОтключите «%1$@» для Rún в настройках телефона. На некоторых телефонах эта настройка называется иначе, например «%2$@»."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taleefankaagu wuxuu hakiyaa app-yada la isticmaali waayay dhawr bilood. App la hakiyay ma ilaalin karo saacadiisa, sidaa darteed Rún isma tirtiri karo taleefan xidhan marka heerka ilaalintaadu sidaas leeyahay.\n\nDamiso “%1$@” ee Rún goobaha taleefanka. Taleefannada qaar, goobtu waxay leedahay magac kale, tusaale ahaan “%2$@”."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Din telefon pausar appar som inte har använts på några månader. En pausad app kan inte behålla sin timer, så Rún skulle inte kunna radera sig själv på en låst telefon när din skyddsnivå säger att det ska ske.\n\nStäng av ”%1$@” för Rún i telefonens inställningar. På vissa telefoner heter inställningen något annat, till exempel ”%2$@”."
+          }
+        }
+      }
+    },
+    "unused_app_pause_not_now": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ليس الآن"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke nu"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jetzt nicht"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ahora no"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فعلاً نه"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ei nyt"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pas maintenant"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не сега"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke nå"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не сейчас"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hadda maya"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inte nu"
+          }
+        }
+      }
+    },
+    "unused_app_pause_open_settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "افتح الإعدادات"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åbn indstillinger"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einstellungen öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open settings"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir ajustes"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "باز کردن تنظیمات"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avaa asetukset"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir les paramètres"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отвори поставки"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne innstillinger"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть настройки"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fur goobaha"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öppna inställningar"
+          }
+        }
+      }
+    },
+    "unused_app_pause_row_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ما دام «%1$@» مفعّلًا لـ Rún، فقد ينتظر المحو بعد طول انقطاع عن الاستخدام إلى أن يُفتح Rún في المرة التالية."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Så længe “%1$@” er slået til for Rún, kan sletningen efter lang tid uden brug vente, til Rún åbnes næste gang."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solange „%1$@“ für Rún aktiv ist, wartet das Löschen nach langer Nichtnutzung eventuell, bis Rún das nächste Mal geöffnet wird."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While \"%1$@\" is on for Rún, the erase after long disuse may wait until Rún is next opened."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mientras «%1$@» esté activado para Rún, el borrado tras mucho tiempo sin uso puede esperar hasta la próxima vez que se abra Rún."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تا وقتی «%1$@» برای Rún روشن است، پاک‌سازی پس از مدت طولانی استفاده نشدن ممکن است تا دفعهٔ بعدی که Rún باز می‌شود منتظر بماند."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun ”%1$@” on päällä sovellukselle Rún, pyyhkiminen pitkän käyttämättömyyden jälkeen voi odottaa, kunnes Rún avataan seuraavan kerran."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tant que « %1$@ » est activé pour Rún, l'effacement après une longue période sans utilisation peut attendre la prochaine ouverture de Rún."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Додека „%1$@“ е вклучено за Rún, бришењето по долго некористење може да почека додека Rún не се отвори следниот пат."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Så lenge «%1$@» er på for Rún, kan slettingen etter lang tid uten bruk vente til Rún åpnes neste gang."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока «%1$@» включено для Rún, стирание после долгого неиспользования может ждать, пока Rún не будет открыт в следующий раз."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inta “%1$@” uu shidan yahay ee Rún, tirtirka kadib isticmaal la'aan dheer wuu sugi karaa ilaa Rún la furo marka xigta."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medan ”%1$@” är på för Rún kan raderingen efter lång tid utan användning få vänta tills Rún öppnas nästa gång."
+          }
+        }
+      }
+    },
+    "unused_app_pause_row_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قد يوقف الهاتف Rún مؤقتًا"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Telefonen kan sætte Rún på pause"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Telefon kann Rún pausieren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The phone may pause Rún"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El teléfono puede pausar Rún"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "گوشی ممکن است Rún را متوقف کند"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puhelin voi keskeyttää sovelluksen Rún"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le téléphone peut mettre Rún en pause"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Телефонот може да го паузира Rún"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Telefonen kan sette Rún på pause"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Телефон может приостановить Rún"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taleefanku wuu hakin karaa Rún"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Telefonen kan pausa Rún"
+          }
+        }
+      }
+    },
+    "unused_app_setting_name_a12": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إزالة الأذونات وإخلاء مساحة"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern tilladelser, og frigør plads"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Berechtigungen löschen und Speicherplatz freigeben"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove permissions and free up space"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quitar permisos y liberar espacio"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "برداشتن اجازه‌ها و آزاد کردن فضا"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poista lupia ja vapauta tilaa"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer autorisations et libérer espace"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отстранувај дозволи и ослободувај простор"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern tillatelser og frigjør plass"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалять разрешения и освобождать место"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove permissions and free up space"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta bort behörigheter och frigör utrymme"
+          }
+        }
+      }
+    },
+    "unused_app_setting_name_a13": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إيقاف نشاط التطبيق مؤقتًا عند عدم استخدامه"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sæt appaktivitet på pause ved inaktivitet"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App-Aktivität bei Nichtnutzung stoppen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause app activity if unused"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pausar actividad de la aplicación si no se usa"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مکث فعالیت‌ها در برنامه درصورت عدم‌استفاده"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keskeytä sovellustoim. jos ei käytössä"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suspendre l'activité si inutilisée"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Паузирај некористени апликации"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett appaktivitet på pause hvis ubrukt"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приостановить работу в неактивный период"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause app activity if unused"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pausa appaktivitet om appen inte används"
+          }
+        }
+      }
+    },
+    "unused_app_setting_name_a15": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إدارة التطبيق في حال عدم استخدامه"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Administrer ubrugt app"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App-Verhalten bei Nichtnutzung verwalten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage app if unused"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gestionar la aplicación si no se usa"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مدیریت برنامه درصورت عدم استفاده"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hallinnoi sovellusta, jos käyttämätön"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gérer l'appli si inutilisée"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Управување со апликацијата при некористење"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Administrer appen hvis den ikke brukes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приостановить работу в неактивный период"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage app if unused"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hantera appen om den inte används"
           }
         }
       }

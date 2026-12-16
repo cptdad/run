@@ -5,6 +5,11 @@
     <!-- Protection level chooser -->
     <string name="protection_pick_a_level">Choisissez un niveau pour continuer</string>
     <string name="protection_apply_button">Appliquer</string>
+    <string name="unused_app_setting_name_a15">Gérer l\'appli si inutilisée</string>
+    <string name="unused_app_setting_name_a13">Suspendre l\'activité si inutilisée</string>
+    <string name="unused_app_setting_name_a12">Supprimer autorisations et libérer espace</string>
+    <string name="unused_app_pause_row_title">Le téléphone peut mettre Rún en pause</string>
+    <string name="unused_app_pause_row_body">Tant que « %1$s » est activé pour Rún, l\'effacement après une longue période sans utilisation peut attendre la prochaine ouverture de Rún.</string>
     <string name="protection_level_accessibility_label">Protection %1$s</string>
 
     <!-- Device base security panel -->

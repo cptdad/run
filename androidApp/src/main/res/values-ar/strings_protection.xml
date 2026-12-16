@@ -5,6 +5,11 @@
     <!-- Protection level chooser -->
     <string name="protection_pick_a_level">اختر مستوى للمتابعة</string>
     <string name="protection_apply_button">تطبيق</string>
+    <string name="unused_app_setting_name_a15">إدارة التطبيق في حال عدم استخدامه</string>
+    <string name="unused_app_setting_name_a13">إيقاف نشاط التطبيق مؤقتًا عند عدم استخدامه</string>
+    <string name="unused_app_setting_name_a12">إزالة الأذونات وإخلاء مساحة</string>
+    <string name="unused_app_pause_row_title">قد يوقف الهاتف Rún مؤقتًا</string>
+    <string name="unused_app_pause_row_body">ما دام «%1$s» مفعّلًا لـ Rún، فقد ينتظر المحو بعد طول انقطاع عن الاستخدام إلى أن يُفتح Rún في المرة التالية.</string>
     <string name="protection_level_accessibility_label">مستوى الحماية %1$s</string>
 
     <!-- Device base security panel -->

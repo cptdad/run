@@ -18,8 +18,11 @@ package com.vg.run
 //     phone's OWN blob, so no chain start is ever written ahead), hand-off (the
 //     new admin rotates the capability before any other admin call), leave,
 //     dissolve, admin self-heal. [resumePending] finishes each; it is idempotent.
-//   * Sending: the chain advance and the sealed blob are committed together
-//     before the post; a transport failure repeats the same bytes; a 409 fetches
+//   * Sending: the chain advance and an in-flight mark (no bytes: message content
+//     is never persisted, sealed or not) are committed together before the post;
+//     the sealed blob lives in RAM for that post call only and is never posted
+//     again by a later session; a transport failure repeats the same bytes within
+//     the call; a 409 fetches
 //     + accepts the roster and seals again (≤ 3 rounds); a generic 404 checks the
 //     group state and only then marks the group removed.
 //   * Receiving: decrypt, then persist, then acknowledge ([GroupV2PendingDrain]);
@@ -97,7 +100,7 @@ enum class GroupV2SendStatus { DELIVERED, NOT_MEMBER, WAITING_FOR_ADMIN, RETRY_L
 data class GroupV2SendOutcome(val result: GroupSendResult, val status: GroupV2SendStatus, val advanceDeferred: Boolean = false)
 
 /**
- * SEND_NOT_DELIVERED: a message written before the app was closed could not be posted after all (the roster moved on; only its ciphertext was kept).
+ * SEND_NOT_DELIVERED: a send whose outcome this phone never learned (the session ended between sealing and the answer; no bytes are kept, so it is never posted again), or an old build's written-ahead post dropped unposted: it may not have been delivered.
  * ADMIN_CHANGED: an accepted roster names a different admin ([GroupV2Event.name] is the new admin's name as this phone shows it).
  */
 enum class GroupV2EventKind { SCREENSHOT, LEAVING_NOTICE, MEMBER_JOINED, MEMBER_GONE, SEND_NOT_DELIVERED, ADMIN_CHANGED }
@@ -325,8 +328,6 @@ internal class GroupV2Manager(
         const val LOOK_NOTE_MS = 130_000L
         const val RENEW_MS = 7L * 24 * 60 * 60 * 1000
         const val RESERVATION_MS = 7L * 24 * 60 * 60 * 1000
-        /** A pending post older than this is not re-posted at resume (the user has long moved on). */
-        const val PENDING_POST_MAX_AGE_MS = 10L * 60 * 1000
         private const val MAX_EVENTS = 64
         private const val MAX_LANDED = 64
         private const val MAX_CONTROL_BODY = 4096
@@ -375,7 +376,7 @@ internal class GroupV2Manager(
     /** Diagnostics seam: the reason of every blob a drain dropped (counts only; never logged with an identifier). */
     internal var onDrop: (GroupV2DropReason) -> Unit = {}
 
-    /** Test seam: a written-ahead post that resume could not deliver (counted as not sent). */
+    /** Test seam: a post an older build wrote ahead with its bytes, dropped unposted (counted as not delivered) once the record was rewritten. */
     internal var onPendingPostLost: () -> Unit = {}
 
     /** Diagnostics seam: fixed phrases only (never an identifier). */
@@ -620,8 +621,12 @@ internal class GroupV2Manager(
         // Each value is (time noted + LEASE_UNKNOWN_MS): within [windowMs] of being noted?
         else m.values.any { it - LEASE_UNKNOWN_MS + windowMs > t }
     }
-    /** Under [mapLock], RAM: SHA-256 of posts the relay took whose written-ahead copy could not be cleared (S-M4). */
-    private val landedPosts = HashSet<String>()
+    /**
+     * Under [mapLock], RAM, per group id: sends whose outcome this session already reported to the
+     * sender but whose in-flight mark could not be lowered (the vault refused the write after the
+     * post), so that mark is not shown as "may not have been delivered" (S-M4). Scrubbed with the session.
+     */
+    private val landedPosts = HashMap<String, Int>()
 
     private fun lockFor(gid: String): SyncLock = mapLock.withLock { groupLocks.getOrPut(gid) { SyncLock() } }
 
@@ -691,6 +696,8 @@ internal class GroupV2Manager(
         val notReceiving: Int,
         val members: List<ViewMember>,
         val lost: List<ViewMember>,
+        /** G-01: members of the record whose removal is still under way (admin only, never the own member). */
+        val removing: List<ViewMember> = emptyList(),
         val ownPub: ByteArray,
         val adminPin: ByteArray,
         /** The contact linked to [adminPin]: the only contact a group introduction is taken from (6.4). */
@@ -723,6 +730,9 @@ internal class GroupV2Manager(
             ViewMember(m.slot, m.pub.copyOf(), m.slot == st.adminSlot, m.pub.contentEquals(st.ownPub), contactFor(st, m.pub))
         },
         lost = st.lost.map { ViewMember(it.slot, it.pub.copyOf(), false, false, contactFor(st, it.pub)) },
+        removing = st.members.filter { isRemoving(st, it.pub) && !it.pub.contentEquals(st.ownPub) }.map { m ->
+            ViewMember(m.slot, m.pub.copyOf(), m.slot == st.adminSlot, false, contactFor(st, m.pub))
+        },
         ownPub = st.ownPub.copyOf(),
         adminPin = st.adminPin.copyOf(),
         adminLink = contactFor(st, st.adminPin),
@@ -1011,6 +1021,10 @@ internal class GroupV2Manager(
                     GroupV2Status.DISSOLVING -> { finishDissolve(ctx, ep, relayNow = false); return@withGroup }
                     else -> Unit
                 }
+                // Message content is never persisted: a record an older build wrote with the sealed
+                // bytes of a send in flight is rewritten without them now, whatever the group's status.
+                settleSendMarks(ctx, ep)
+                if (ctx.dead) return@withGroup
                 val pruned = ctx.chains.prune(now())
                 if (pruneDeparted(ctx) || pruned) commit(ctx, ep)
                 syncRows(ctx.st)
@@ -1174,7 +1188,7 @@ internal class GroupV2Manager(
                     null, GroupV2State.JOIN_ANNOUNCED,
                     op.contactIds.map { GroupV2InviteRec(it, newCap(), -1, GroupV2InviteRec.STAGE_RESERVING, null, now()) }.toMutableList(),
                     GroupV2PendingRoster(1, listOf(0), sealed.blob, GroupV2PendingRoster.PURPOSE_CHANGE),
-                    ArrayList(), ArrayList(), ArrayList(), null, 0, false, empty.serialize(),
+                    ArrayList(), ArrayList(), null, 0, false, empty.serialize(),
                 )
                 // Contract 6.3: the creator is a member of its first roster (sent once others are there).
                 st.tagsDueAt = now(); st.askDue = true
@@ -1984,7 +1998,7 @@ internal class GroupV2Manager(
                 val st = GroupV2State(
                     groupId, GroupV2Status.JOINING, inv.slot, kp.privateKey, kp.publicKey, newCap(), null, null,
                     inv.adminSlot, inv.adminPub.copyOf(), null, null, null, inv.name, 0, emptyList(), emptyList(),
-                    inv.inviterContactId, now(), 0L, inv.joinToken, GroupV2State.JOIN_NONE, ArrayList(), null, ArrayList(),
+                    inv.inviterContactId, now(), 0L, inv.joinToken, GroupV2State.JOIN_NONE, ArrayList(), null,
                     ArrayList(), mutableListOf(GroupV2ContactLink(inv.adminPub.copyOf(), inv.inviterContactId)), null, 0, false,
                     empty.serialize(),
                 )
@@ -2748,7 +2762,7 @@ internal class GroupV2Manager(
      * The verdict is a STATUS, not an act (review S-H1): a relay that answers 404 on its group
      * routes for a while (rolled back, or started without its group store) gives exactly the
      * same answers as a real removal. So nothing irreversible happens here: the written-ahead
-     * roster and posts, the delivery inbox and every key stay, and [recheckGoneLocked] returns
+     * roster, the delivery inbox and every key stay, and [recheckGoneLocked] returns
      * the group to ACTIVE once the relay lists this member again.
      */
     private fun checkGone(ctx: Ctx, ep: Long): Gone {
@@ -2925,7 +2939,7 @@ internal class GroupV2Manager(
         for (gid in ids) guard(Unit) { startDueIntroductions(gid) }
     }
 
-    /** Finishes or rolls back every write-ahead step (creates, joins, rosters, rotations, heals, invites, leaves, dissolves, posts). Idempotent. */
+    /** Finishes or rolls back every write-ahead step (creates, joins, rosters, rotations, heals, invites, leaves, dissolves) and settles the send marks (nothing is ever posted again). Idempotent. */
     fun resumePending() {
         resumeCreates()
         resumeLeaves()
@@ -2946,7 +2960,7 @@ internal class GroupV2Manager(
         if (!alive(ep)) return
         settleLocked(ctx, ep)
         if (st.isAdmin) processInvites(ctx, ep)
-        resumePendingPosts(ctx, ep)
+        settleSendMarks(ctx, ep)
     }
 
     private fun memberRefreshLocked(ctx: Ctx, ep: Long) {
@@ -3515,8 +3529,15 @@ internal class GroupV2Manager(
 
     fun sendDetailed(groupId: String, text: String): GroupV2SendOutcome {
         val payload = GroupV2Wire.utf8Exact(text) ?: return GroupV2SendOutcome(GroupSendResult(0, 0), GroupV2SendStatus.FAILED)
-        return withGroup(groupId, GroupV2SendOutcome(GroupSendResult(0, 0), GroupV2SendStatus.FAILED)) { ctx, ep ->
-            sendLocked(ctx, ep, GroupV2Wire.KIND_TEXT, payload, SEND_ROUNDS)
+        // K-06: [payload] is this call's own UTF-8 copy of the text; sealMessage reads it
+        // and keeps no reference (the sealed blob lives for its post call only), so it is zeroed once
+        // sendLocked has returned, on every path. The caller's String stays as it is.
+        return try {
+            withGroup(groupId, GroupV2SendOutcome(GroupSendResult(0, 0), GroupV2SendStatus.FAILED)) { ctx, ep ->
+                sendLocked(ctx, ep, GroupV2Wire.KIND_TEXT, payload, SEND_ROUNDS)
+            }
+        } finally {
+            payload.secureWipe()
         }
     }
 
@@ -3536,7 +3557,15 @@ internal class GroupV2Manager(
         }
         if (ctx.st.relayBehind && !ctx.st.isAdmin) return out(GroupV2SendStatus.WAITING_FOR_ADMIN)
         settleLocked(ctx, ep)
-        resumePendingPosts(ctx, ep)
+        // G-01: a removal still under way is finished FIRST. The screens stopped listing the
+        // member at once (S-M3), but the installed roster still wraps for it: nothing is sealed
+        // under that roster. The text waits (not sent) until a roster without the member is installed.
+        if (ctx.st.removals.isNotEmpty()) {
+            adminRefreshLocked(ctx, ep)
+            if (ctx.st.status != GroupV2Status.ACTIVE) return out(GroupV2SendStatus.NOT_MEMBER)
+            if (ctx.st.removals.isNotEmpty() || !alive(ep)) return out(GroupV2SendStatus.RETRY_LATER)
+        }
+        settleSendMarks(ctx, ep)
         for (round in 0 until rounds) {
             val st = ctx.st
             if (st.status != GroupV2Status.ACTIVE) return out(GroupV2SendStatus.NOT_MEMBER)
@@ -3551,26 +3580,40 @@ internal class GroupV2Manager(
                 }
                 else -> return out(GroupV2SendStatus.FAILED)
             }
-            val pp = GroupV2PendingPost(sealed.version, now(), sealed.blob)
-            while (st.pendingPosts.size >= GroupV2Store.MAX_PENDING_POSTS) st.pendingPosts.removeAt(0)
-            st.pendingPosts.add(pp)
-            // Chain advance + the sealed bytes, one commit, BEFORE the post.
-            if (!commit(ctx, ep)) return out(GroupV2SendStatus.FAILED)
-            checkpoint("send.sealed")
-            val r = retrying { api.post(st.groupId, st.ownSlot, st.memberCap, sealed.version, sealed.blob) }
+            // Message content is never persisted (owner directive 2026-12-09): the chain advance and
+            // the in-flight mark go in ONE commit BEFORE the post (a chain key is never used twice);
+            // the sealed bytes stay in RAM for this post call only. A session that ends before the
+            // clearing commit below leaves the mark: one "may not have been delivered", never a re-post.
+            val marked = st.undelivered < GroupV2Store.MAX_UNDELIVERED
+            if (marked) st.undelivered++
+            val r = try {
+                if (!commit(ctx, ep)) return out(GroupV2SendStatus.FAILED)
+                checkpoint("send.sealed")
+                retrying { api.post(st.groupId, st.ownSlot, st.memberCap, sealed.version, sealed.blob) }
+            } finally {
+                sealed.blob.secureWipe()
+            }
             checkpoint("send.posted")
-            ctx.st.pendingPosts.remove(pp)
+            // The outcome is known (and reported to the sender below): the mark goes, in the commit
+            // every outcome makes. S-M4: if the vault refuses that write, the RAM note keeps the mark
+            // that stays on disk from being shown as "may not have been delivered" in this session
+            // ([settleSendMarks]); a session that ends first leaves it to be shown (the remaining case).
+            if (marked) ctx.st.undelivered = (ctx.st.undelivered - 1).coerceAtLeast(0)
+            if (!commit(ctx, ep) && marked && alive(ep)) {
+                mapLock.withLock {
+                    if (landedPosts.size < MAX_LANDED || st.groupId in landedPosts) {
+                        landedPosts[st.groupId] = (landedPosts[st.groupId] ?: 0) + 1
+                    }
+                    Unit
+                }
+            }
             when (r) {
                 is RelayGroupResult.Ok -> {
-                    // S-M4: if the vault refuses this write, the written-ahead copy stays; the
-                    // RAM note lets resume drop it silently instead of calling it not delivered.
-                    if (!commit(ctx, ep)) mapLock.withLock { if (landedPosts.size < MAX_LANDED) landedPosts.add(postKey(pp.blob)) }
                     val total = maxOf(others(ctx.st), r.value.delivered + r.value.skipped)
                     val d = r.value.delivered.coerceAtMost(total)
                     return GroupV2SendOutcome(GroupSendResult(d, total), GroupV2SendStatus.DELIVERED)
                 }
                 is RelayGroupResult.Conflict -> {
-                    commit(ctx, ep)
                     val v = r.version ?: return out(GroupV2SendStatus.RETRY_LATER)
                     if (v < ctx.st.version) {
                         // The relay is behind this phone (contract 4): never accept, never post below.
@@ -3591,7 +3634,6 @@ internal class GroupV2Manager(
                     }
                 }
                 RelayGroupResult.Rejected -> {
-                    commit(ctx, ep)
                     when (checkGone(ctx, ep)) {
                         Gone.GONE -> return out(GroupV2SendStatus.NOT_MEMBER)
                         Gone.HEAL -> if (healLocked(ctx, ep) != Commit.COMMITTED) return out(GroupV2SendStatus.RETRY_LATER)
@@ -3602,50 +3644,43 @@ internal class GroupV2Manager(
                         Gone.UNKNOWN -> return out(GroupV2SendStatus.RETRY_LATER)
                     }
                 }
-                is RelayGroupResult.BadRequest -> { commit(ctx, ep); return out(GroupV2SendStatus.FAILED) }
-                else -> { commit(ctx, ep); return out(GroupV2SendStatus.RETRY_LATER) }
+                is RelayGroupResult.BadRequest -> return out(GroupV2SendStatus.FAILED)
+                else -> return out(GroupV2SendStatus.RETRY_LATER)
             }
         }
         return out(GroupV2SendStatus.RETRY_LATER)
     }
 
-    private fun postKey(blob: ByteArray): String = bytesToHex(sha256(blob))
-
-    private fun resumePendingPosts(ctx: Ctx, ep: Long) {
+    /**
+     * Settles what a send leaves in the record; nothing is ever posted again (no bytes are kept to
+     * post). An in-flight mark left by a session that ended before it learned the outcome IS the
+     * durable "may not have been delivered" count already (S-M4: shown by the drain, lowered only by
+     * that drain's commit). Two things are done here, in one commit:
+     *  - marks whose outcome THIS session reported, but whose clearing write the vault refused
+     *    ([landedPosts]), are taken back out of the count: no false notice;
+     *  - a record an older build wrote with the sealed bytes of posts in flight
+     *    ([GroupV2State.legacyPosts]; already counted, bytes already dropped by the decoder) is
+     *    rewritten, so the bytes leave the vault now and not at the group's next change.
+     */
+    private fun settleSendMarks(ctx: Ctx, ep: Long) {
         val st = ctx.st
-        if (st.pendingPosts.isEmpty() || st.status != GroupV2Status.ACTIVE) return
-        // S-M4: "not delivered" is a durable count in the record, written in the same commit
-        // that drops the post; the drain shows it and clears it only when that drain is
-        // committed (shown). Lock, eviction, a session end or an abandoned drain keep it.
-        fun lost(pp: GroupV2PendingPost) {
-            st.pendingPosts.remove(pp)
-            st.undelivered = (st.undelivered + 1).coerceAtMost(GroupV2Store.MAX_UNDELIVERED)
-            commit(ctx, ep)
-            onPendingPostLost()
-        }
-        for (pp in st.pendingPosts.toList()) {
-            if (!alive(ep)) return
-            // S-M4: the relay took this post in this session, only the write that clears its
-            // written-ahead copy failed. It landed: drop the copy, report nothing.
-            if (mapLock.withLock { landedPosts.contains(postKey(pp.blob)) }) {
-                st.pendingPosts.remove(pp)
-                if (commit(ctx, ep)) mapLock.withLock { landedPosts.remove(postKey(pp.blob)) }
-                continue
+        val gid = st.groupId
+        val landed = mapLock.withLock { landedPosts[gid] ?: 0 }
+        val legacy = st.legacyPosts
+        if (landed <= 0 && legacy <= 0) return
+        if (landed > 0) st.undelivered = (st.undelivered - landed).coerceAtLeast(0)
+        if (!commit(ctx, ep)) return
+        st.legacyPosts = 0
+        if (landed > 0) mapLock.withLock {
+            val left = (landedPosts[gid] ?: 0) - landed
+            if (left > 0) {
+                landedPosts[gid] = left
+            } else {
+                landedPosts.remove(gid)
             }
-            if (pp.version != st.version || now() - pp.createdAt > PENDING_POST_MAX_AGE_MS || now() < pp.createdAt) { lost(pp); continue }
-            val r = retrying { api.post(st.groupId, st.ownSlot, st.memberCap, pp.version, pp.blob) }
-            checkpoint("resume.posted")
-            when (r) {
-                RelayGroupResult.RateLimited, RelayGroupResult.Full, RelayGroupResult.Transport -> return
-                // A 404 decides nothing here (S-H1): the state read that follows tells a removal from
-                // a relay that does not know its groups just now; the post waits (its age rule stays).
-                RelayGroupResult.Rejected -> return
-                is RelayGroupResult.Ok -> { st.pendingPosts.remove(pp); commit(ctx, ep) }
-                // 409 / 400: these bytes can never be delivered (sealed under a version the relay
-                // no longer takes). Only the ciphertext was kept, so it cannot be sealed again.
-                else -> lost(pp)
-            }
+            Unit
         }
+        repeat(legacy) { onPendingPostLost() }
     }
 
     // ================================================================ receive
@@ -3679,6 +3714,9 @@ internal class GroupV2Manager(
         // done its work. Blobs that lease still hides come with a later poll of this screen, or
         // raise the dot again through the plain peek once the relay shows them.
         noteLookSettled(st.groupId, inbox, ep)
+        // S-M4: a mark this session already reported is not shown as "may not have been delivered".
+        settleSendMarks(ctx, ep)
+        if (ctx.dead) return null
         if (st.status == GroupV2Status.ACTIVE) settleLocked(ctx, ep)
         var leaseLost = false
         val lb = when (val r = retrying { api.lease(inbox, rc).also { if (it is RelayGroupResult.Transport) leaseLost = true } }) {
@@ -3904,7 +3942,7 @@ internal class GroupV2Manager(
     // ================================================================ contact tags (6.3)
 
     /**
-     * Contract 6.3: a tag post or an ask — `X-No-Push`, never written ahead as a pending post (a
+     * Contract 6.3: a tag post or an ask — `X-No-Push`, carries no send mark (a
      * lost one is not "not delivered": its due mark stays and a later pass seals a new one). The
      * chain advance is committed before the post (3.2); a 409 advances and seals again. True once
      * the relay took it. The time field is 0 (review 2026-11-30, finding 6): the author's clock in
@@ -4498,6 +4536,18 @@ internal class GroupV2Manager(
                 val d = drawName(groupId, m.pub, m.slot, m.link, v.lineage)
                 GroupV2MemberInfo(m.slot, d.name, groupV2MemberId(m.pub), m.isAdmin, false, d.contactId, d.offerAlias)
             }
+        }
+    }
+
+    /**
+     * G-01: the members whose removal is under way (recorded, roster without them not yet installed),
+     * drawn like [memberNames]. Empty on a non-admin phone.
+     */
+    fun membersBeingRemoved(groupId: String): List<GroupV2MemberInfo> {
+        val v = viewOf(groupId) ?: return emptyList()
+        return v.removing.map { m ->
+            val d = drawName(groupId, m.pub, m.slot, m.link, v.lineage)
+            GroupV2MemberInfo(m.slot, d.name, groupV2MemberId(m.pub), m.isAdmin, false, d.contactId, d.offerAlias)
         }
     }
 

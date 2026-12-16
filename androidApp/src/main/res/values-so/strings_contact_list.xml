@@ -100,19 +100,26 @@
     <string name="contact_list_reset_relay_button">Dib u deji gelitaanka relay-ga</string>
     <string name="contact_list_delete_contact_button">Tirtir xiriiriyaha</string>
     <string name="contact_list_pairing_label">Lammaanaan</string>
-    <string name="contact_list_pairing_current">Casri ah</string>
-    <string name="contact_list_pairing_current_note">Waxaa la sameeyay iyadoo labada app-ba ay casri yihiin. Waxba lagama rabo.</string>
     <string name="contact_list_pairing_older">Lammaanaan hore</string>
-    <string name="contact_list_pairing_older_note">Waxaa lagu sameeyay nooc hore oo Rún ah. Cusboonaysiinta app-ku tan ma beddesho; lammaanaanta oo mar kale la sameeyo ayaa beddesha.</string>
+    <plurals name="contact_list_pairing_older_note_days">
+        <item quantity="one">Lagu sameeyay nooc hore oo Rún ah. Xiriiriyahan waa la tirtiri doonaa %1$d maalin gudaheed haddii aadan mar kale lammaanaan samayn.</item>
+        <item quantity="other">Lagu sameeyay nooc hore oo Rún ah. Xiriiriyahan waa la tirtiri doonaa %1$d maalmood gudahood haddii aadan mar kale lammaanaan samayn.</item>
+    </plurals>
+    <string name="contact_list_pairing_older_note_soon">Lagu sameeyay nooc hore oo Rún ah. Xiriiriyahan dhawaan ayaa la tirtiri doonaa haddii aadan mar kale lammaanaan samayn.</string>
     <string name="contact_list_pair_again_button">Sida lammaanaanta mar kale loo sameeyo</string>
-    <string name="contact_list_pair_again_why">Taabo oo hay xiriiriye si aad u aragto lammaanaanta uu isticmaalo.\n\nMarka lammaanaantu hore tahay, qof duubay fariimahaaga intay socdeen oo goor dambe hela furaha lammaanaantan — mid ka mid ah labadiinna taleefan ama, haddii aad si toos ah isu lammaaneen, sawir laga qaaday labada koodh — wuxuu akhrin karaa fariimihii ugu horreeyay ee aad isu dirteen (ilaa aad labadiinuba wax qorteen), iyo qaar ka mid ah fariimaha kooxda iyo isbarashada. Fariimaha la duubay oo keliya kuma filna. Fariimaha dambe waxaa loo ilaaliyaa si la mid ah lammaanaan casri ah.\n\nLammaanaanta mar kale la sameeyo waxay ilaalisaa oo keliya fariimaha la diro kadib.</string>
-    <string name="contact_list_pair_again_steps">1. Labadiinuba cusboonaysiiya Rún.\n2. Kulma. Mid kasta wuxuu taabanayaa oo haynayaa xiriiriyaha kan kale, wuxuuna doortaa Lammaanaanta mar kale samee.\n3. Iskaaniya koodhadhka midba midka kale, sidii markii aad hore u lammaaneen.\n4. Xiriiriyuhu wuxuu haystaa magaciisa iyo xusuusinta, wuxuuna helaa furayaal cusub. Hubi in liiskiisa lagu muujinayo “Casri ah” iyo in fariimuhu labada dhinac u gudbayaan.</string>
+    <string name="contact_list_pair_again_why">Xiriiriyaasha leh lammaanaan hore waa la tirtiraa 30 maalmood ka dib markii nooca Rún la furay markii ugu horreysay, haddii aadan mar kale lammaanaan samayn.\n\nTaabo oo hay xiriiriye si aad u aragto lammaanaanta uu isticmaalo.\n\nMarka lammaanaantu hore tahay, qof duubay fariimahaaga intay socdeen oo goor dambe hela furaha lammaanaantan — mid ka mid ah labadiinna taleefan ama, haddii aad si toos ah isu lammaaneen, sawir laga qaaday labada koodh — wuxuu akhrin karaa fariimihii ugu horreeyay ee aad isu dirteen (ilaa aad labadiinuba wax qorteen), iyo qaar ka mid ah fariimaha kooxda iyo isbarashada. Fariimaha la duubay oo keliya kuma filna. Fariimaha dambe waxaa loo ilaaliyaa si la mid ah lammaanaan casri ah.\n\nLammaanaanta mar kale la sameeyo waxay ilaalisaa oo keliya fariimaha la diro kadib.</string>
+    <string name="contact_list_pair_again_steps">1. Labadiinuba cusboonaysiiya Rún.\n2. Kulma. Mid kasta wuxuu taabanayaa oo haynayaa xiriiriyaha kan kale, wuxuuna doortaa Lammaanaanta mar kale samee.\n3. Iskaaniya koodhadhka midba midka kale, sidii markii aad hore u lammaaneen.\n4. Xiriiriyuhu wuxuu haystaa magaciisa iyo xusuusinta, wuxuuna helaa furayaal cusub. Hubi in liiskiisa mar dambe aan lagu muujinayn “Lammaanaan hore” iyo in fariimuhu labada dhinac u gudbayaan.</string>
     <string name="contact_list_pair_again_groups">Kooxaha aad wadaagtaan sidoodii ayay ahaanayaan. Halkaas qofku wuxuu muddo ku muuqan karaa magac la\'aan; waxay qaadan kartaa in ka badan hal saac.</string>
     <string name="contact_list_pair_again_action">Lammaanaanta mar kale samee</string>
     <string name="contact_list_pair_again_confirm_title">Lammaanaanta mar kale la %1$s samee?</string>
     <string name="contact_list_pair_again_confirm_message">Labadiinuba waa inaad meel isku mid ah joogtaan, labadiinuna waxaad xiriiriyaha midba midka kale ka dooranaysaan Lammaanaanta mar kale samee. Iskaaniya koodhadhka midba midka kale, sidii markii aad hore u lammaaneen.\n\nXiriiriyuhu wuxuu haystaa magaciisa iyo xusuusinta, wuxuuna helaa furayaal cusub. Kooxaha aad wadaagtaan sidoodii ayay ahaanayaan; halkaas qofku wuxuu muddo ku muuqan karaa magac la\'aan, waxayna qaadan kartaa in ka badan hal saac. Fariimaha xiriiriyahan ee aadan weli furin waa lumaan. Lama celin karo.</string>
     <string name="contact_list_pair_again_kept_title">Xiriiriyihii hore weli waa jiraa</string>
     <string name="contact_list_pair_again_kept_message">Lammaanaanta cusub waa la keydiyay, laakiin xiriiriyihii hore lama saarin. Hadda waxaad leedahay laba xiriiriye oo isla qofka ah. Haddii casuumaad kooxeed oo u dhexaysa adiga iyo qofkaas aysan dhammaanin, marka hore sug ilaa qofka la casuumay uu kooxda ku jiro, ama diid casuumaadda ama dib u qaad. Kadib, marka fariimuhu la shaqeeyaan kan cusub, tirtir kii hore.</string>
+    <string name="send_interrupted_title">Muhiim!</string>
+    <string name="unused_app_pause_body">Taleefankaagu wuxuu hakiyaa app-yada la isticmaali waayay dhawr bilood. App la hakiyay ma ilaalin karo saacadiisa, sidaa darteed Rún isma tirtiri karo taleefan xidhan marka heerka ilaalintaadu sidaas leeyahay.\n\nDamiso “%1$s” ee Rún goobaha taleefanka. Taleefannada qaar, goobtu waxay leedahay magac kale, tusaale ahaan “%2$s”.</string>
+    <string name="unused_app_pause_open_settings">Fur goobaha</string>
+    <string name="unused_app_pause_not_now">Hadda maya</string>
+    <string name="send_interrupted_body">Waxaad ka baxday app-ka ka hor inta aan fariin la dirin. U fiirso sida sanduuqa fariinta uga beddelmo mid hufan una noqdo mid aan hufnayn marka fariinta la diro.</string>
     <string name="contact_list_pair_again_blocked_message">Casuumaad kooxeed oo u dhexaysa adiga iyo %1$s weli ma dhammaystirna. Ka jawaab ama dib u qaad, kadibna dooro Lammaanaanta mar kale samee.</string>
     <string name="contact_list_memory_dialog_subtitle">Xusuusin gaar ah oo ku saabsan cidda uu xiriiriyahani yahay. Adiga kaliya ayaa arki kara tan.</string>
     <string name="contact_list_memory_placeholder_android">tusaale: Kula kulmay shirka 2025</string>
@@ -133,8 +140,14 @@
         <item quantity="other">%1$d xiriiriye ayaa u baahan in dib loo isku xidho. Taabo si aad mar kale ugu darto.</item>
     </plurals>
     <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">%1$d xiriiriye ayaa isticmaala lammaanaan hore. Taabo si aad u aragto sida lammaanaanta mar kale loo sameeyo.</item>
-        <item quantity="other">%1$d xiriiriye ayaa isticmaala lammaanaan hore. Taabo si aad u aragto sida lammaanaanta mar kale loo sameeyo.</item>
+        <item quantity="one">Xiriiriyaasha leh lammaanaan hore waa la tirtiri doonaa %1$d maalin gudaheed haddii aadan mar kale lammaanaan samayn.</item>
+        <item quantity="other">Xiriiriyaasha leh lammaanaan hore waa la tirtiri doonaa %1$d maalmood gudahood haddii aadan mar kale lammaanaan samayn.</item>
+    </plurals>
+    <string name="contact_list_older_pairing_banner_soon">Xiriiriyaasha leh lammaanaan hore dhawaan ayaa la tirtiri doonaa. Mar kale lammaanaan samee si aad u haysato.</string>
+    <string name="contact_list_older_removed_title">Xiriiriyaal la tirtiray</string>
+    <plurals name="contact_list_older_removed_body">
+        <item quantity="one">%1$d xiriiriye oo leh lammaanaan hore ayaa la tirtiray. Mar kale lammaanaan la samee qofkaas si aad ula hadashid.</item>
+        <item quantity="other">%1$d xiriiriye oo leh lammaanaan hore ayaa la tirtiray. Mar kale lammaanaan la samee iyaga si aad ula hadashaan.</item>
     </plurals>
     <string name="connect_log_title">Diiwaanka xidhiidhka</string>
     <string name="about_info_version_label">Nooca %1$s (%2$s)</string>

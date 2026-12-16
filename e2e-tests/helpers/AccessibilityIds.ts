@@ -217,6 +217,10 @@ export const Ids = {
     messageSentPending: 'message_sent_pending',
     messageSentDelivered: 'message_sent_delivered',
     messageBubbleReceived: 'message_bubble_received',
+    /** Popup after a long-press on a FAILED/undelivered sent 1:1 bubble (both platforms), and its two actions. */
+    failedBubbleActions: 'failed_bubble_actions',
+    failedBubbleRetry: 'failed_bubble_retry',
+    failedBubbleDelete: 'failed_bubble_delete',
     /**
      * "X may have taken a screenshot" notice row in a 1:1 conversation —
      * centered/muted, same style family as groupSystemMessage but its own id
@@ -866,14 +870,25 @@ export const Ids = {
     pairAgainGuide: 'pair_again_guide',
     /** The guide's Close button. */
     pairAgainGuideClose: 'pair_again_guide_close',
-    /** Contact list: the dismissible banner shown while at least one contact
-     *  uses an older pairing. Tap opens pairAgainGuide. */
+    /** Contact list: the banner shown while at least one contact uses an older
+     *  pairing, with the days left before such contacts are removed. Not
+     *  dismissible (2026-12-10). Tap opens pairAgainGuide. */
     olderPairingBanner: 'older_pairing_banner',
-    /** The banner's close (×) control — one global dismissal per vault. */
-    olderPairingBannerClose: 'older_pairing_banner_close',
-    /** Add contact, Done step: "Their version of Rún is older…" — shown when a
-     *  NEW pairing came out as an older pairing (the peer runs a pre-1.6.70 build). */
-    addContactOlderPairingNote: 'add_contact_older_pairing_note',
+    /** Conversation with an older-pairing contact: the one-line notice under the header. */
+    conversationOlderPairingNotice: 'conversation_older_pairing_notice',
+    /** Contact list, after the sunset removed contacts: the one-time dialog and its button. */
+    olderPairingRemovedAlert: 'older_pairing_removed_alert',
+    olderPairingRemovedOk: 'older_pairing_removed_ok',
+    /** Contact list, after unlock: "Important!" — the app was left before a message was sent. */
+    sendInterruptedAlert: 'send_interrupted_alert',
+    sendInterruptedOk: 'send_interrupted_ok',
+    /** ANDROID ONLY: "The phone may pause Rún" modal after unlock (Secure/Decent) and its two buttons. */
+    unusedAppPauseDialog: 'unused_app_pause_dialog',
+    unusedAppPauseOpenSettings: 'unused_app_pause_open_settings',
+    unusedAppPauseNotNow: 'unused_app_pause_not_now',
+    /** ANDROID ONLY: the persistent row on the protection-level settings screen and its button. */
+    unusedAppPauseRow: 'unused_app_pause_row',
+    unusedAppPauseRowButton: 'unused_app_pause_row_button',
     // ---- "Pair again" for an existing contact (2026-12-05) — same ids on both platforms ----
     /** Contact long-press menu: "Pair again", on EVERY contact. Opens pairAgainAlert. */
     menuPairAgain: 'menu_pair_again',

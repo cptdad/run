@@ -124,7 +124,8 @@ class ReferralBootstrapV3CoverageTest {
     @Test
     fun probe_aLegacyReferralContact_neverProbes_itsStaticTextIsDelivered() {
         if (!up()) return
-        val r = V3Referral.pair(bLegacy = true).attachMessaging()
+        // C finalizes like a build before the older-pairing sunset (this build refuses an older introduction).
+        val r = V3Referral.pair(bLegacy = true, preSunset = true).attachMessaging()
         val c = r.c.inner.contacts.getValue(r.cid)
         assertFalse(c.ratchetBootstrapV3)
         assertNotNull(c.vouchedByContactId, "precondition: referral-born")
@@ -387,12 +388,13 @@ class ReferralBootstrapV3CoverageTest {
         return r.relay.posted.drop(start).map { LegacyBootstrapAttacker.isRatchetBody(it) }
     }
 
-    /** Inside the accepted introducer residual: an introducer that strips `bv` from BOTH
-     *  accepts gets today's legacy referral, exactly as two older builds would have it. */
+    /** Before the older-pairing sunset (both sides finalize like a 2.0.14 build): an introducer
+     *  that strips `bv` from BOTH accepts got a legacy referral, exactly as two older builds
+     *  would have it. This build refuses it on both sides (next test). */
     @Test
     fun bothAcceptsStripped_bothCommitLegacy_andTalkExactlyLikeAnOldPairing() {
         if (!up()) return
-        val stripped = V3Referral.stage()
+        val stripped = V3Referral.stage(preSunset = true)
         stripped.deliverToB(stripped.c.acceptBody.replace(""","bv":"3"""", ""))
         stripped.deliverToC(stripped.b.acceptBody.replace(""","bv":"3"""", ""))
         stripped.attachMessaging()
@@ -419,6 +421,20 @@ class ReferralBootstrapV3CoverageTest {
         assertEquals(normalizedKeys(old.b), normalizedKeys(stripped.b), "same markers after talking")
         assertEquals(normalizedKeys(old.c), normalizedKeys(stripped.c))
         assertFalse(stripped.b.mm.secureChannelLost(stripped.cid) || stripped.c.mm.secureChannelLost(stripped.cid))
+    }
+
+    /** Older-pairing sunset: the same double strip on this build makes no contact on either side. */
+    @Test
+    fun sunset_bothAcceptsStripped_neitherSideCommits() {
+        if (!up()) return
+        val r = V3Referral.stage()
+        r.deliverToB(r.c.acceptBody.replace(""","bv":"3"""", ""))
+        r.deliverToC(r.b.acceptBody.replace(""","bv":"3"""", ""))
+        for (s in listOf(r.b, r.c)) {
+            assertNull(s.contact(), "${s.name}: no older contact")
+            assertNull(s.refP(), "${s.name}: the handshake record is gone")
+            assertTrue(s.inner.inboxes.none { it.contactId == s.cid }, "${s.name}: no inbox rows")
+        }
     }
 
     // --- C11: the introducer relays a `bv` accept unchanged --------------------------------------

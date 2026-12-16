@@ -41,6 +41,23 @@ class PairingSessionTest {
         return session.save(vault, cid, scan, inId, R, ctlId, R, alias = "peer")
     }
 
+    /**
+     * What a build BEFORE the older-pairing sunset did with a peer code that has no one-time
+     * key: the legacy save. This build refuses such a code (`OLDER_REFUSED`); the tests below
+     * that pin how a v3 side copes with an older peer model that peer with this.
+     */
+    private fun Dev.olderBuildSaves(code: String, requireFull: Boolean) {
+        val scan = assertNotNull(session!!.parsePeerCode(code, inId, requireFull), "the peer's code must parse")
+        assertNull(scan.ephemeralPubB64, "precondition: a code without the one-time key")
+        val mine = session.mySecretHalf()
+        val peerHalf = decodeBase64(scan.secretB64)
+        PairingVault.savePairedContact(
+            vault, cid, deriveSharedSecret(mine, peerHalf), scan.inboxId, scan.writeCap,
+            scan.ctlInboxId, scan.ctlWriteCap, inId, R, ctlId, R, "peer",
+            mySecretHalf = mine, peerSecretHalf = peerHalf, peerRoleRuleV2 = scan.roleRuleV2,
+        )
+    }
+
     private fun Dev.announce() =
         assertTrue(mm.sendInboxAnnounce(cid, inId, W, ctlId, W), "the announce must leave")
 
@@ -121,10 +138,40 @@ class PairingSessionTest {
         }
     }
 
-    // --- new ↔ old: legacy on both sides --------------------------------------------------
+    // --- new ↔ old: this build refuses (older-pairing sunset, 2026-12-09) -----------------
 
+    /**
+     * An older build's code (no one-time key) is refused by this build in both scan orders:
+     * `OLDER_REFUSED`, nothing written, nothing spent — the same session still completes a
+     * pairing with a code that has the key. The older build may save its own side; that
+     * contact never hears from this phone.
+     */
     @Test
-    fun newOld_pairsLegacyOnBothSides_inBothScanOrders() {
+    fun newOld_thisBuildRefusesTheOlderCode_inBothScanOrders_andWritesNothing() {
+        if (!up()) return
+        for (newScansFirst in listOf(true, false)) {
+            val relay = RecordingLeasingRelay()
+            val n = dev(relay, V3Messaging.IN_A, V3Messaging.CTL_A)
+            val o = dev(relay, V3Messaging.IN_B, V3Messaging.CTL_B, legacy = true)
+            val oldHalf = generateSecureRandom(32)
+            val oldCode = if (newScansFirst) PairingPayload.buildSecretOnly(encodeBase64(oldHalf))
+                else PairingPayload.buildFull(o.inId, W, o.ctlId, W, encodeBase64(oldHalf))
+            val metaBefore = n.vault.inner.meta.toMap()
+            assertEquals(PairingSaveOutcome.OLDER_REFUSED, n.saveFrom(oldCode, requireFull = !newScansFirst))
+            assertNull(n.vault.getContact(cid), "no older contact")
+            assertTrue(n.vault.inner.contacts.isEmpty() && n.vault.inner.inboxes.isEmpty(), "no row written")
+            assertEquals(metaBefore, n.vault.inner.meta, "no meta written")
+            // Nothing was spent: a code WITH the one-time key still completes this session.
+            val peer = PairingSession.start()
+            assertEquals(PairingSaveOutcome.SAVED_V3, n.saveFrom(peer.secretOnlyCode()!!, requireFull = false))
+            assertTrue(n.vault.getContact(cid)!!.ratchetBootstrapV3)
+            peer.end()
+        }
+    }
+
+    /** History: how a build before the sunset paired with an older build (legacy on both sides). */
+    @Test
+    fun newOld_beforeTheSunset_pairedLegacyOnBothSides_inBothScanOrders() {
         if (!up()) return
         for (newScansFirst in listOf(true, false)) {
             val relay = RecordingLeasingRelay()
@@ -144,13 +191,15 @@ class PairingSessionTest {
                 )
             }
             if (newScansFirst) {
-                assertEquals(PairingSaveOutcome.SAVED_LEGACY, n.saveFrom(oldSecretOnly, requireFull = false))
+                assertEquals(PairingSaveOutcome.OLDER_REFUSED, n.saveFrom(oldSecretOnly, requireFull = false))
+                n.olderBuildSaves(oldSecretOnly, requireFull = false)
                 oldSaves(n.full(), full = true)
                 assertTrue(o.mm.sendInboxAnnounce(cid, o.inId, W, o.ctlId, W))
                 n.mm.pollControlMessages(cid)
             } else {
                 oldSaves(n.session!!.secretOnlyCode()!!, full = false)
-                assertEquals(PairingSaveOutcome.SAVED_LEGACY, n.saveFrom(oldFull, requireFull = true))
+                assertEquals(PairingSaveOutcome.OLDER_REFUSED, n.saveFrom(oldFull, requireFull = true))
+                n.olderBuildSaves(oldFull, requireFull = true)
                 n.announce()
                 o.mm.pollControlMessages(cid)
             }
@@ -309,7 +358,10 @@ class PairingSessionTest {
         val a = dev(relay, V3Messaging.IN_A, V3Messaging.CTL_A)   // scans first: pending, saves v3
         val b = dev(relay, V3Messaging.IN_B, V3Messaging.CTL_B)   // scans the tampered code: saves legacy
         assertEquals(PairingSaveOutcome.SAVED_V3, a.saveFrom(b.session!!.secretOnlyCode()!!, requireFull = false))
-        assertEquals(PairingSaveOutcome.SAVED_LEGACY, b.saveFrom(stripEk(a.full(), a), requireFull = true))
+        // This build refuses the stripped code (older-pairing sunset); b is modelled as a build before it.
+        assertEquals(PairingSaveOutcome.OLDER_REFUSED, b.saveFrom(stripEk(a.full(), a), requireFull = true))
+        assertNull(b.vault.getContact(cid))
+        b.olderBuildSaves(stripEk(a.full(), a), requireFull = true)
         val stateBefore = a.vault.inner.meta[VaultRatchetStore.stateKey(cid, MessageManager.RATCHET_TEXT_CHANNEL)]
         b.announce()
         assertFalse(MessageManager.isRatchetWire(relay.posted.last()), "the legacy side announces on the static envelope")
@@ -349,7 +401,9 @@ class PairingSessionTest {
         val relay = RecordingLeasingRelay()
         val a = dev(relay, V3Messaging.IN_A, V3Messaging.CTL_A)   // scans the tampered code first: pending, legacy
         val b = dev(relay, V3Messaging.IN_B, V3Messaging.CTL_B)   // scans a's intact full code: v3
-        assertEquals(PairingSaveOutcome.SAVED_LEGACY, a.saveFrom(stripEk(b.session!!.secretOnlyCode()!!, b), requireFull = false))
+        // This build refuses the stripped code (older-pairing sunset); a is modelled as a build before it.
+        assertEquals(PairingSaveOutcome.OLDER_REFUSED, a.saveFrom(stripEk(b.session!!.secretOnlyCode()!!, b), requireFull = false))
+        a.olderBuildSaves(stripEk(b.session!!.secretOnlyCode()!!, b), requireFull = false)
         assertEquals(PairingSaveOutcome.SAVED_V3, b.saveFrom(a.full(), requireFull = true))
         b.announce()
         assertTrue(MessageManager.isRatchetWire(relay.posted.last()), "the v3 side announces over the ratchet only")
@@ -434,7 +488,8 @@ class PairingSessionTest {
         val relay = RecordingLeasingRelay()
         val a = dev(relay, V3Messaging.IN_A, V3Messaging.CTL_A)
         val b = dev(relay, V3Messaging.IN_B, V3Messaging.CTL_B)
-        assertEquals(PairingSaveOutcome.SAVED_LEGACY, a.saveFrom(stripEk(b.session!!.secretOnlyCode()!!, b), requireFull = false))
+        assertEquals(PairingSaveOutcome.OLDER_REFUSED, a.saveFrom(stripEk(b.session!!.secretOnlyCode()!!, b), requireFull = false))
+        a.olderBuildSaves(stripEk(b.session!!.secretOnlyCode()!!, b), requireFull = false)
         assertNull(a.vault.getInboxIdForContact(cid, "outbound"), "pending")
         relay.inner.deliver(V3Messaging.CTL_A, staticJunk(5))
         a.mm.pollControlMessages(cid)

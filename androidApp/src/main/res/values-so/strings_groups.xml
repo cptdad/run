@@ -23,6 +23,7 @@
         <item quantity="other">%1$d xubnood ma helayaan fariimaha.</item>
     </plurals>
     <string name="group_info_add_member">Ku dar xubin</string>
+    <string name="group_info_member_being_removed">Waa la saarayaa</string>
     <string name="group_info_you">Adiga</string>
     <string name="group_info_not_reachable">Weli lama gaari karo</string>
     <string name="group_info_no_verified_pairing">Weli ma jirto lammaanaan la xaqiijiyay oo aad la leedahay xubintan</string>

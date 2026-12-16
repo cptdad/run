@@ -126,6 +126,16 @@ fun ProtectionLevelSettingsScreen(
     // a fresh remember on re-entry after the reharden cycle re-evaluates it.
     val showLeverBRehardenNotice = remember { vs.isDbKeyAuthBound() && vs.needsLeverBReharden() }
 
+    // "The phone may pause Rún" (UnusedAppPausePolicy): re-read each time this screen is shown, shown
+    // whatever the dismissed flag says, gone on MAXIMUM or once the system setting is off. Android only.
+    val pauseContext = LocalContext.current
+    val showUnusedAppPauseRow = remember {
+        UnusedAppPausePolicy.shouldShowRow(
+            UnusedAppPausePolicy.effectiveLevel(vs.protectionLevelForEnforcement()),
+            UnusedAppPause.pausesWhenUnused(pauseContext),
+        )
+    }
+
     var phase by remember { mutableStateOf(LevelChangePhase.PICK) }
     var pendingDowngrade by remember { mutableStateOf<ProtectionLevel?>(null) }
     var persistFailed by remember { mutableStateOf(false) }
@@ -233,7 +243,11 @@ fun ProtectionLevelSettingsScreen(
             // able to tear a half-done drop-then-persist.
             viewModel.viewModelScope.launch {
                 if (dropLeverB) withContext(Dispatchers.IO) { vs.setDbKeyAuthBinding(false) }
-                if (!withContext(Dispatchers.IO) { vs.setProtectionLevel(level) }) {
+                // Inactivity alarm around the tier write (RunViewModel.rearmInactivityAlarm).
+                viewModel.rearmInactivityAlarm(atLeast = level)
+                val persisted = withContext(Dispatchers.IO) { vs.setProtectionLevel(level) }
+                viewModel.rearmInactivityAlarm()
+                if (!persisted) {
                     LogBuffer.append("W", "ProtectionLevel", "level persist failed (transient) — apply aborted")
                     persistFailed = true
                     return@launch
@@ -250,7 +264,11 @@ fun ProtectionLevelSettingsScreen(
      *  under-claiming protection, the safe direction. Returns false if the persist
      *  failed. */
     fun commitLevel(level: ProtectionLevel): Boolean {
-        if (!vs.setProtectionLevel(level)) {
+        // Inactivity alarm around the tier write (RunViewModel.rearmInactivityAlarm).
+        viewModel.rearmInactivityAlarm(atLeast = level)
+        val persisted = vs.setProtectionLevel(level)
+        viewModel.rearmInactivityAlarm()
+        if (!persisted) {
             LogBuffer.append("W", "ProtectionLevel", "level persist failed after credential chain — level unchanged")
             return false
         }
@@ -315,6 +333,8 @@ fun ProtectionLevelSettingsScreen(
                             }
                         },
                         onBack = if (forced) null else onBack,
+                        // Inside the chooser's scroll (a short window / large font keeps Apply reachable).
+                        topContent = if (showUnusedAppPauseRow) ({ UnusedAppPauseRow() }) else null,
                     )
                 }
             }
@@ -511,7 +531,11 @@ fun ProtectionLevelSettingsScreen(
                 // safe base PIN vault) until the user backs out and the DisposableEffect
                 // teardown above clears it.
                 viewModel.viewModelScope.launch {
-                    if (withContext(Dispatchers.IO) { vs.finalizeDbKeyAuthBinding(ProtectionLevel.PRIVATE) }) {
+                    // Inactivity alarm around the tier write (RunViewModel.rearmInactivityAlarm).
+                    viewModel.rearmInactivityAlarm(atLeast = ProtectionLevel.PRIVATE)
+                    val finalized = withContext(Dispatchers.IO) { vs.finalizeDbKeyAuthBinding(ProtectionLevel.PRIVATE) }
+                    viewModel.rearmInactivityAlarm()
+                    if (finalized) {
                         recoveryCode = ""
                         onBack()
                     } else {
@@ -550,6 +574,44 @@ private fun LeverBRehardenNotice() {
             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 13.sp),
             color = RunError,
         )
+    }
+}
+
+// The persistent "The phone may pause Rún" row: title, body and the one settings intent
+// (UnusedAppPause.openSettings). Not closable; the modal's "Not now" does not hide it.
+@Composable
+private fun UnusedAppPauseRow() {
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .background(RunSurfaceAlt, RoundedCornerShape(10.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag("unused_app_pause_row"),
+    ) {
+        Text(
+            text = stringResource(R.string.unused_app_pause_row_title),
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+            color = RunWhite,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = stringResource(
+                R.string.unused_app_pause_row_body,
+                rememberUnusedAppSettingNames().first,
+            ),
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 13.sp),
+            color = RunGrey,
+        )
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = { UnusedAppPause.openSettings(context) },
+            modifier = Modifier.fillMaxWidth().testTag("unused_app_pause_row_button"),
+            colors = ButtonDefaults.buttonColors(containerColor = RunBlack, contentColor = RunWhite),
+        ) {
+            Text(stringResource(R.string.unused_app_pause_open_settings))
+        }
     }
 }
 

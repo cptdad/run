@@ -1,4 +1,6 @@
-• Nytt i Inställningar: Avskalat läge. Enkelt typsnitt, ingen runstensbild och bara anslutningstexten medan appen ansluter. Det stannar på den här telefonen, en radering stänger av det, och ”Så fungerar Rún” hoppar över sidorna om runstenen.
-• En chatt eller grupp visar inte längre en oläst-prick utan något nytt.
-• När du går tillbaka till listan letas det efter olästa meddelanden igen.
-• När nätverket är tillbaka ansluter appen oftast igen mycket snabbare.
+• Appen avslutas nu helt strax efter att du lämnat den.
+• Räkningen av felaktiga försök är bättre skyddad mot att appens filer återställs.
+• Misslyckade meddelanden skickas inte längre om av sig själva.
+• Kontakter märkta ”Äldre parkoppling” tas bort efter 30 dagar om du inte parkopplar på nytt.
+• När nätverket är tillbaka ansluter appen snabbare.
+• Rättelser för säkerhet och oläst-pricken; en grupp du är inbjuden till visar inte längre ”0 medlemmar”.

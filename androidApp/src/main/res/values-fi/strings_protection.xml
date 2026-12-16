@@ -5,6 +5,11 @@
     <!-- Protection level chooser -->
     <string name="protection_pick_a_level">Valitse taso jatkaaksesi</string>
     <string name="protection_apply_button">Aseta</string>
+    <string name="unused_app_setting_name_a15">Hallinnoi sovellusta, jos käyttämätön</string>
+    <string name="unused_app_setting_name_a13">Keskeytä sovellustoim. jos ei käytössä</string>
+    <string name="unused_app_setting_name_a12">Poista lupia ja vapauta tilaa</string>
+    <string name="unused_app_pause_row_title">Puhelin voi keskeyttää sovelluksen Rún</string>
+    <string name="unused_app_pause_row_body">Kun ”%1$s” on päällä sovellukselle Rún, pyyhkiminen pitkän käyttämättömyyden jälkeen voi odottaa, kunnes Rún avataan seuraavan kerran.</string>
     <string name="protection_level_accessibility_label">Suojaustaso %1$s</string>
 
     <!-- Device base security panel -->

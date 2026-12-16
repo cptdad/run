@@ -20,17 +20,21 @@ data class ContactListSnapshot(
     val maximumIds: Set<String> = emptySet(),
     /** Contacts whose one-time-key secure channel is lost ("pair again" row marker). Ids only. */
     val lostIds: Set<String> = emptySet(),
-    /** RÚN-03: the older-pairing banner's one global dismissal flag ([OlderPairingBanner]). */
-    val olderPairingBannerDismissed: Boolean = false,
+    /** The older-pairing sunset: how many older contacts exist and the days left ([OlderPairingSunset.state]). */
+    val olderPairing: OlderPairingSunset.State = OlderPairingSunset.State(0, null),
+    /** Contacts the sunset removed that the user has not been told about yet ([OlderPairingSunset.removedCount]). */
+    val olderRemovedCount: Int = 0,
     /** The headings the user made (vault-local, read together with the list); empty = the flat list. */
     val headings: ListHeadingsState = ListHeadingsState.EMPTY,
 ) {
-    /** RÚN-03: how many listed contacts use an older pairing (the banner's count). */
-    val olderPairingCount: Int get() = ContactPairing.olderCount(contacts.map { it.pairingKind })
+    /** How many contacts use an older pairing (the banner's count). */
+    val olderPairingCount: Int get() = olderPairing.olderCount
 
-    /** RÚN-03: the contact-list banner shows while an older pairing exists and it was not dismissed. */
-    val showOlderPairingBanner: Boolean
-        get() = OlderPairingBanner.shouldShow(olderPairingCount, olderPairingBannerDismissed)
+    /** Days until the older pairings are removed; null = unknown just now (or none). */
+    val olderPairingDaysLeft: Int? get() = olderPairing.daysLeft
+
+    /** The contact-list banner shows whenever an older pairing exists (it cannot be closed). */
+    val showOlderPairingBanner: Boolean get() = olderPairing.olderCount > 0
 }
 
 /**

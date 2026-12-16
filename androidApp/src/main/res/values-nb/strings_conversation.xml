@@ -9,6 +9,11 @@
     <string name="conversation_fs_stalled_title">Forward secrecy er ikke aktivert ennå</string>
     <string name="conversation_fs_stalled_body">Meldinger til denne kontakten er fremdeles kryptert, men de får ennå ikke den ekstra beskyttelsen som holder tidligere meldinger trygge hvis en nøkkel skulle bli eksponert senere. Dette ordner seg som regel når kontakten svarer. Hvis det vedvarer, parkoble på nytt og slett deretter den gamle kontakten.</string>
     <string name="conversation_ratchet_refused_body">Kunne ikke opprette en sikker kanal med denne kontakten. Meldinger blir ikke sendt. Parkoble på nytt, og slett deretter denne kontakten.</string>
+    <plurals name="conversation_older_pairing_notice">
+        <item quantity="one">Eldre parkobling: Denne kontakten fjernes om %1$d dag hvis du ikke parkobler på nytt.</item>
+        <item quantity="other">Eldre parkobling: Denne kontakten fjernes om %1$d dager hvis du ikke parkobler på nytt.</item>
+    </plurals>
+    <string name="conversation_older_pairing_notice_soon">Eldre parkobling: Denne kontakten fjernes snart hvis du ikke parkobler på nytt.</string>
     <string name="conversation_secure_channel_lost_body">Den sikre kanalen med denne kontakten gikk tapt. Meldinger sendes ikke. Parkoble på nytt, og slett deretter denne kontakten.</string>
 
     <!-- Rapporter/blokker (kun iOS) -->

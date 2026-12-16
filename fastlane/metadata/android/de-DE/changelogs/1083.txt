@@ -1,4 +1,6 @@
-• Neu in den Einstellungen: Schlichter Modus. Einfache Schrift, kein Runenstein-Bild, beim Verbinden nur der Verbindungstext. Er bleibt auf diesem Telefon, eine Löschung schaltet ihn aus, und „So funktioniert Rún“ lässt die Runenstein-Seiten weg.
-• Chats und Gruppen zeigen ohne Neues keinen Ungelesen-Punkt mehr.
-• Beim Zurückgehen zur Liste wird erneut nach ungelesenen Nachrichten gesucht.
-• Ist das Netzwerk zurück, verbindet sich die App meist viel schneller neu.
+• Die App beendet sich jetzt kurz nach dem Verlassen ganz.
+• Der Fehlversuchszähler ist besser gegen das Wiederherstellen der App-Dateien geschützt.
+• Fehlgeschlagene Nachrichten werden nicht mehr von selbst neu gesendet.
+• Kontakte mit „Ältere Kopplung“ werden nach 30 Tagen entfernt, außer ihr koppelt neu.
+• Ist das Netz zurück, verbindet sich die App schneller.
+• Korrekturen für Sicherheit und Ungelesen-Punkt; eine Gruppe, in die du eingeladen bist, zeigt nicht mehr „0 Mitglieder“.

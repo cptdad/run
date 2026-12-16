@@ -39,4 +39,7 @@ object VendorPush {
 
     /** Nothing on disk to sweep: no Firebase state is ever written by this build. */
     fun sweepLocalArtifacts(context: Context) {}
+
+    /** Never: this build starts no late-sweep thread. */
+    fun lateSweepsPending(): Boolean = false
 }

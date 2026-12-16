@@ -99,14 +99,6 @@ internal class AddContactSessionViewModel(
     var pairingFailed by mutableStateOf(false)
 
     /**
-     * RÚN-03: this session's save came out as an OLDER pairing (the other phone's code
-     * had no one-time key — its app is older). The Done step shows "ask them to update,
-     * then pair again". Survives a configuration change; reset by [endSession] /
-     * [restartPairing]. iOS sibling: `savedOlderPairing` in AddContactView.
-     */
-    var savedOlderPairing by mutableStateOf(false)
-
-    /**
      * "Pair again" only: the alias and memory note of the contact this session replaces,
      * read once when the screen first composes (alias + note, never a secret) and kept
      * across [restartPairing], so the next try after a failed key confirmation carries the
@@ -280,7 +272,6 @@ internal class AddContactSessionViewModel(
         showCancelPairing = false
         addError = null
         pairingFailed = false
-        savedOlderPairing = false
     }
 
     override fun onCleared() {

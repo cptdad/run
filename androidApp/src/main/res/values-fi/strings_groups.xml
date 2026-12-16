@@ -27,6 +27,7 @@
 
     <!-- Group info -->
     <string name="group_info_add_member">Lisää jäsen</string>
+    <string name="group_info_member_being_removed">Poistetaan</string>
     <string name="group_info_you">Sinä</string>
     <string name="group_info_not_reachable">Ei vielä tavoitettavissa</string>
     <string name="group_info_no_verified_pairing">Ei vielä vahvistettua paritusta tämän jäsenen kanssa</string>

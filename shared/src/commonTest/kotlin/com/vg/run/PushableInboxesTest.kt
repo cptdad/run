@@ -131,7 +131,7 @@ class ControlKindNoPushMatrixTest {
         if (!aeadUp()) return
         val f = PbCtlFixture().peer("bb").peer("cc")
         f.ok(2)
-        val rm = ReferralManager(f.vault) { f.mgr }
+        val rm = preSunsetReferralManager(f.vault) { f.mgr }
         val introId = assertNotNull(rm.startReferral("bb", "cc"))
         assertEquals(listOf(null, null), f.allNoPush(), "a referral offer raises a consent prompt — it must wake")
 

@@ -3,8 +3,22 @@
   "plurals": {
     "contact_list_older_pairing_banner": {
       "en": {
-        "one": "%1$d contact uses an older pairing. Tap to see how to pair again.",
-        "other": "%1$d contacts use an older pairing. Tap to see how to pair again."
+        "one": "Contacts with an older pairing are removed in %1$d day unless you pair again.",
+        "other": "Contacts with an older pairing are removed in %1$d days unless you pair again."
+      },
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "contact_list_older_removed_body": {
+      "en": {
+        "one": "%1$d contact with an older pairing was removed. Pair again with that person to talk to them.",
+        "other": "%1$d contacts with an older pairing were removed. Pair again with them to talk to them."
+      },
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "contact_list_pairing_older_note_days": {
+      "en": {
+        "one": "Made with an older version of Rún. This contact is removed in %1$d day unless you pair again.",
+        "other": "Made with an older version of Rún. This contact is removed in %1$d days unless you pair again."
       },
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
@@ -12,6 +26,13 @@
       "en": {
         "one": "%1$d contact needs re-pairing. Tap to add them again.",
         "other": "%1$d contacts need re-pairing. Tap to add them again."
+      },
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "conversation_older_pairing_notice": {
+      "en": {
+        "one": "Older pairing: this contact is removed in %1$d day unless you pair again.",
+        "other": "Older pairing: this contact is removed in %1$d days unless you pair again."
       },
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
@@ -60,7 +81,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• New in the settings: Plain mode. A simple font, no runestone picture, and only the connection text while connecting. It stays on this phone, a wipe turns it off, and “How Rún works” skips the runestone pages.\n• A chat or group no longer shows an unread dot when there is nothing new in it.\n• Going back to the list checks again for unread messages.\n• When the network is back, the app usually reconnects much sooner.",
+      "en": "• The app now closes completely soon after you leave it.\n• The wrong-attempt count is better protected against restoring the app's files.\n• Failed messages are no longer re-sent by themselves.\n• Contacts marked “Older pairing” are removed after 30 days unless you pair again.\n• When the network is back, the app reconnects sooner.\n• Security and unread-dot fixes; an invited group no longer shows “0 members”.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },
@@ -317,8 +338,8 @@
       "en": "Next",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
-    "add_contact_older_pairing_note": {
-      "en": "Their version of Rún is older, so this is an older pairing. Ask them to update Rún, then pair again.",
+    "add_contact_pair_again_older_refused": {
+      "en": "Their version of Rún is older, so nothing was changed. Ask them to update Rún, then pair again.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "add_contact_pair_again_title": {
@@ -733,6 +754,14 @@
       "en": "Notifications",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "contact_list_older_pairing_banner_soon": {
+      "en": "Contacts with an older pairing are about to be removed. Pair again to keep them.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "contact_list_older_removed_title": {
+      "en": "Contacts removed",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "contact_list_pair_again_action": {
       "en": "Pair again",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -766,19 +795,11 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "contact_list_pair_again_steps": {
-      "en": "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it shows “Current” in its menu and that messages get through both ways.",
+      "en": "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it no longer shows “Older pairing” in its menu and that messages get through both ways.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "contact_list_pair_again_why": {
-      "en": "Press and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing's key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it.",
-      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
-    },
-    "contact_list_pairing_current": {
-      "en": "Current",
-      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
-    },
-    "contact_list_pairing_current_note": {
-      "en": "Made with both apps up to date. Nothing to do.",
+      "en": "Contacts with an older pairing are removed 30 days after this version of Rún was first opened, unless you pair again.\n\nPress and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing's key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "contact_list_pairing_label": {
@@ -789,8 +810,8 @@
       "en": "Older pairing",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
-    "contact_list_pairing_older_note": {
-      "en": "Made with an older version of Rún. Updating the app doesn't change this; pairing again does.",
+    "contact_list_pairing_older_note_soon": {
+      "en": "Made with an older version of Rún. This contact is about to be removed unless you pair again.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "contact_list_pending_row_hint": {
@@ -895,6 +916,10 @@
     },
     "conversation_group_echo_open": {
       "en": "Open group",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "conversation_older_pairing_notice_soon": {
+      "en": "Older pairing: this contact is about to be removed unless you pair again.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "conversation_pending_banner": {
@@ -1241,6 +1266,10 @@
       "en": "Make %1$s admin?",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "group_info_member_being_removed": {
+      "en": "Being removed",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "group_info_no_verified_pairing": {
       "en": "No verified pairing with this member yet",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -1305,10 +1334,6 @@
       "en": "By joining you are introduced, through %1$s, to the members you do not already have as contacts.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
-    "group_invite_nickname_hint": {
-      "en": "Your name in this group",
-      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
-    },
     "group_key_cannot": {
       "en": "Cannot be asked: not one of your contacts",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -1369,14 +1394,6 @@
       "en": "You",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
-    "group_nickname_helper": {
-      "en": "The other members see this name.",
-      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
-    },
-    "group_nickname_label": {
-      "en": "Your name in this group",
-      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
-    },
     "group_notice_joined": {
       "en": "%1$s joined the group.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -1406,7 +1423,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_notice_send_not_delivered": {
-      "en": "A message you sent was not delivered.",
+      "en": "A message you sent may not have been delivered.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_private_from": {
@@ -2477,6 +2494,14 @@
       "en": "The runes whisper",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "send_interrupted_body": {
+      "en": "You left the app before a message was sent. Note how the message bubble goes from transparent to opaque once the message has gone out.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "send_interrupted_title": {
+      "en": "Important!",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "settings_debug_mode": {
       "en": "Debug mode",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -2595,6 +2620,38 @@
     },
     "tor_keepalive_notification_title": {
       "en": "Keeping the connection ready",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "unused_app_pause_body": {
+      "en": "Your phone pauses apps that have not been used for a few months. A paused app cannot keep its timer, so Rún could not erase itself on a locked phone when your protection level says it should.\n\nTurn off \"%1$s\" for Rún in the phone's settings. On some phones the setting has another name, such as \"%2$s\".",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "unused_app_pause_not_now": {
+      "en": "Not now",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "unused_app_pause_open_settings": {
+      "en": "Open settings",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "unused_app_pause_row_body": {
+      "en": "While \"%1$s\" is on for Rún, the erase after long disuse may wait until Rún is next opened.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "unused_app_pause_row_title": {
+      "en": "The phone may pause Rún",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "unused_app_setting_name_a12": {
+      "en": "Remove permissions and free up space",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "unused_app_setting_name_a13": {
+      "en": "Pause app activity if unused",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "unused_app_setting_name_a15": {
+      "en": "Manage app if unused",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     }
   },

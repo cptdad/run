@@ -63,7 +63,7 @@ private class RgIntroducerFixture {
         vault.insertInboxId(InboxIdRecord("gdct" + "3".repeat(28), "dave", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, RG_CAP_W))
     }
 
-    fun newManager() = ReferralManager(vault) { mgr }
+    fun newManager() = preSunsetReferralManager(vault) { mgr }
 }
 
 
@@ -104,7 +104,7 @@ class ReferralStartGuardTest {
         seedReferralContact(vault, "cc", "Carol")
 
         assertNull(
-            ReferralManager(vault) { null }.startReferral("bb", "cc"),
+            preSunsetReferralManager(vault) { null }.startReferral("bb", "cc"),
             "with no transport at all the introduction must refuse (offer-time-closed, unit half)",
         )
         assertTrue(
@@ -178,7 +178,7 @@ class ReferralWrongPartyTest {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
         seedReferralContact(vault, "mallory", "Mallory")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         rm.handleControl("alice", RG_OFFER, referralOfferJson("wp1", "Carol"))
         val tsBefore = firstStringFieldAnywhere(assertNotNull(vault.getMeta(ReferralMetaKeys.OFFER_PREFIX + "wp1")), "ts")
 
@@ -219,7 +219,7 @@ class ReferralWrongPartyTest {
             encodeStoredStash(StoredStash("mallory", rgAcceptJson("fs1", carol.publicKey), currentTimeMillis())),
         )
 
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
 
         assertEquals(
             1, vault.getAllContacts().size,
@@ -246,7 +246,7 @@ class ReferralEchoedInboxGuardTest {
     private fun staged(introId: String): Staged {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         rm.handleControl("alice", RG_OFFER, referralOfferJson(introId, "Carol"))
         rm.registerAccepted(introId, rm.pendingOffers().single(), x25519GenerateKeypair(), rgMint())
         return Staged(vault, rm, introId)
@@ -306,7 +306,7 @@ class ReferralOfferHygieneTest {
     fun aReDeliveredOfferWithADifferentAlias_cannotSwapTheConsentText() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
         rm.handleControl("alice", RG_OFFER, referralOfferJson("oh1", "Carol"))
         // "Carol" does not conform to ContactAliasGenerator's format, so it
         // was replaced with a freshly generated alias rather than rejecting the
@@ -333,7 +333,7 @@ class ReferralOfferHygieneTest {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
         seedReferralContact(vault, "dave", "Dave")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
         rm.handleControl("alice", RG_OFFER, referralOfferJson("oh2", "Carol"))
 
         rm.handleControl("dave", RG_OFFER, referralOfferJson("oh2", "Eve"))
@@ -354,7 +354,7 @@ class ReferralOfferHygieneTest {
     fun aReDeliveredOffer_whileOurAcceptIsInFlight_doesNotResurrectTheConsentPrompt() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
         rm.handleControl("alice", RG_OFFER, referralOfferJson("oh3", "Carol"))
         rm.registerAccepted(
             "oh3", rm.pendingOffers().single(),
@@ -386,7 +386,7 @@ class ReferralOfferHygieneTest {
             ),
         )
 
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
 
         assertTrue(rm.pendingOffers().isEmpty(), "a sent accept supersedes its offer — no consent prompt")
         assertNull(vault.getMeta(ReferralMetaKeys.OFFER_PREFIX + "oh4"), "the superseded offer record is GC'd")
@@ -401,7 +401,7 @@ class ReferralOfferHygieneTest {
     fun aNonConformingPeerAlias_isReplacedWithAGeneratedOne_neverStoredVerbatim() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
 
         rm.handleControl("alice", RG_OFFER, referralOfferJson("oh5", "A".repeat(100)))
 
@@ -424,7 +424,7 @@ class ReferralOfferHygieneTest {
     fun aHostileUnicodePeerAlias_isReplacedWithAGeneratedOne() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
 
         val hostile = "Running\u200B Fox\u202E\u0000"  // ZWSP + RLO + NUL smuggled into an otherwise-plausible name
         rm.handleControl("alice", RG_OFFER, referralOfferJson("oh5b", hostile))
@@ -443,7 +443,7 @@ class ReferralOfferHygieneTest {
     fun anEmptyPeerAlias_isReplacedWithAGeneratedOne() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
 
         rm.handleControl("alice", RG_OFFER, referralOfferJson("oh5c", ""))
 
@@ -463,7 +463,7 @@ class ReferralOfferHygieneTest {
         // lowercased + with extra whitespace-adjacent casing to prove the
         // comparison is case-insensitive, not a literal match.
         seedReferralContact(vault, "existing", "running fox")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
 
         rm.handleControl("alice", RG_OFFER, referralOfferJson("oh5d", "Running Fox"))
 
@@ -490,7 +490,7 @@ class ReferralOfferHygieneTest {
     fun aHostileIntroId_degradesToRamOnly_andNeverReachesTheVault() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
 
         rm.handleControl("alice", RG_OFFER, referralOfferJson("bad:intro", "Carol"))
 
@@ -506,7 +506,7 @@ class ReferralOfferHygieneTest {
 
         rm.scrubInMemory()
         assertTrue(
-            ReferralManager(vault, noTransport).pendingOffers().isEmpty(),
+            preSunsetReferralManager(vault, noTransport).pendingOffers().isEmpty(),
             "the RAM-only degradation means the offer does not survive a restart",
         )
     }
@@ -515,7 +515,7 @@ class ReferralOfferHygieneTest {
     fun malformedBodiesAndUnknownKinds_areDroppedWithoutStateOrThrow() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
 
         rm.handleControl("alice", RG_OFFER, """{"pa":"Carol"}""")            // no introId
         rm.handleControl("alice", RG_OFFER, """{"ii":"oh6"}""")              // no alias
@@ -563,7 +563,7 @@ class ReferralStoreDegradeTest {
         val inner = InMemoryVault()
         seedReferralContact(inner, "alice", "Alice")
         val vault = RefMetaWriteFailingVault(inner)
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
 
         rm.handleControl("alice", RG_OFFER, referralOfferJson("sd1", "Carol"))
         assertEquals(1, rm.pendingOffers().size, "the offer must still be usable in RAM")
@@ -583,7 +583,7 @@ class ReferralStoreDegradeTest {
         val inner = InMemoryVault()
         seedReferralContact(inner, "alice", "Alice")
         val vault = RefMetaDeleteFailingVault(inner)
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         rm.handleControl("alice", RG_OFFER, referralOfferJson("sd2", "Carol"))
 
         rm.declineOffer("sd2")   // dropRecord throws internally — must be swallowed
@@ -594,7 +594,7 @@ class ReferralStoreDegradeTest {
         // The offer record itself could NOT be deleted (that is the simulated
         // failure) — but the persisted tombstone keeps the NEXT session settled.
         assertTrue(
-            ReferralManager(vault) { null }.pendingOffers().isEmpty(),
+            preSunsetReferralManager(vault) { null }.pendingOffers().isEmpty(),
             "the next session must not re-present an offer whose introduction was declined",
         )
     }

@@ -27,6 +27,7 @@
 
     <!-- Gruppeinfo -->
     <string name="group_info_add_member">Legg til medlem</string>
+    <string name="group_info_member_being_removed">Fjernes</string>
     <string name="group_info_you">Deg</string>
     <string name="group_info_not_reachable">Kan ikke nås ennå</string>
     <string name="group_info_no_verified_pairing">Ingen bekreftet parkobling med dette medlemmet ennå</string>

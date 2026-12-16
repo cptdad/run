@@ -81,7 +81,7 @@ class ReferralCapEvictionTest {
         val introducers = (0 until 20).map { "cap-intro-$it" }
         for (i in introducers) seedReferralContact(vault, i, i)
         seedReferralContact(vault, "cap-intro-new", "cap-intro-new")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
 
         val ids = (1..129).map { "off$it" }
         for ((k, id) in ids.dropLast(1).withIndex()) {
@@ -105,7 +105,7 @@ class ReferralCapEvictionTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
 
         val oldest = x25519GenerateKeypair()
         for (i in 1..129) {
@@ -140,7 +140,7 @@ class ReferralCapEvictionTest {
         val vault = InMemoryVault()
         val introducers = (0 until 10).map { "stash-intro-$it" }
         for (i in introducers) seedReferralContact(vault, i, i)
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
 
         // 65 offers, each immediately followed by the peer's relayed accept (which
         // has to be stashed — we have not consented to any of them).
@@ -164,7 +164,7 @@ class ReferralCapEvictionTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
 
         rm.handleControl("alice", EC_OFFER, referralOfferJson("age1", "Carol"))
         rm.handleControl("alice", EC_ACCEPT, ecAcceptJson("age1", x25519GenerateKeypair().publicKey))
@@ -196,7 +196,7 @@ private class EcIntroducerFixture {
         vault.insertInboxId(InboxIdRecord("ccct" + "2".repeat(28), "cc", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, EC_CAP_X))
     }
 
-    fun newManager() = ReferralManager(vault) { mgr }
+    fun newManager() = preSunsetReferralManager(vault) { mgr }
 }
 
 
@@ -331,7 +331,7 @@ class ReferralFinalizeRejectionTest {
     private fun staged(introId: String): Staged {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
         rm.handleControl("alice", EC_OFFER, referralOfferJson(introId, "Carol"))
         rm.registerAccepted(introId, rm.pendingOffers().single(), x25519GenerateKeypair(), ecMint())
         return Staged(vault, rm, introId)
@@ -408,7 +408,7 @@ class ReferralFinalizeRejectionTest {
                 inner.withTransaction(block)
             }
         }
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         rm.handleControl("alice", EC_OFFER, referralOfferJson("mb5", "Carol"))
         rm.registerAccepted("mb5", rm.pendingOffers().single(), x25519GenerateKeypair(), ecMint())
         val body = ecAcceptJson("mb5", x25519GenerateKeypair().publicKey)
@@ -436,7 +436,7 @@ class ReferralFinalizeIdempotenceTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         rm.handleControl("alice", EC_OFFER, referralOfferJson("rep1", "Carol"))
         rm.registerAccepted("rep1", rm.pendingOffers().single(), x25519GenerateKeypair(), ecMint())
         val body = ecAcceptJson("rep1", x25519GenerateKeypair().publicKey)
@@ -461,7 +461,7 @@ class ReferralFinalizeIdempotenceTest {
         if (!x25519Up()) return@runTest
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         rm.handleControl("alice", EC_OFFER, referralOfferJson("race1", "Carol"))
         rm.registerAccepted("race1", rm.pendingOffers().single(), x25519GenerateKeypair(), ecMint())
         val body = ecAcceptJson("race1", x25519GenerateKeypair().publicKey)
@@ -629,7 +629,7 @@ class ReferralDeleteFinalizedPeerTest {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
         seedReferralContact(vault, "dave", "Dave")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
 
         // Finalize a referred contact vouched for by Alice.
         rm.handleControl("alice", EC_OFFER, referralOfferJson("fin1", "Carol"))
@@ -782,7 +782,7 @@ class ReferralBatchOrderingTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         val carol = x25519GenerateKeypair()
 
         // One drain, applied in counter order (what the sort above guarantees).

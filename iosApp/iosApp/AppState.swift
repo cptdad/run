@@ -780,11 +780,10 @@ final class AppState: ObservableObject {
                 #endif
                 // The one POSITIVE Tor-death signal iOS has (Android: the Failed/Idle
                 // branches before `messageManager = null`): a send in flight on this
-                // transport stops after its current attempt and parks as
+                // transport stops after its current attempt and fails as
                 // TRANSPORT_FAILED instead of re-POSTing at a dead port. iOS never
                 // replaces a live manager outside lock()/wipe (both scrub), so there
-                // is no other noteTransportLost site. NO scrubInMemory here — the
-                // parked sends must survive for the re-drive.
+                // is no other noteTransportLost site.
                 self.controller.messageManager?.noteTransportLost()
                 // .relaunchRequired OUTRANKS the bootstrap-stall hint: the honest
                 // advice is now "close and reopen", not "try another network".
@@ -1356,6 +1355,16 @@ final class AppState: ObservableObject {
     /// ladder's backoff (awaitDeregBackoffOrRestore). Main actor only.
     private var networkRestoreEpoch = 0
 
+    /// True only on POSITIVE knowledge that the phone has no network right now: the path
+    /// monitor's current path is unsatisfied. Unknown (monitor not started yet) and a path
+    /// that merely needs a connection brought up are false. A 1:1 send reads it before each
+    /// attempt (runDirectSendLoop), so a text sent with no network shows as failed at once
+    /// instead of after every attempt has timed out.
+    var phoneKnownOffline: Bool {
+        guard let path = pathMonitor?.currentPath else { return false }
+        return path.status == .unsatisfied
+    }
+
     /// Process-lifetime (AppState and TorManager.shared both are), so it is never
     /// cancelled; Android's sibling unregisters in onCleared because its owner dies.
     private func startNetworkRestoreMonitor() {
@@ -1411,7 +1420,8 @@ final class AppState: ObservableObject {
             TorManager.shared.followPhoneNetwork(
                 networkUp: networkUp,
                 onSwitchingOn: { [weak self] in self?.networkRestoreKick.noteTorNetworkOn() },
-                viaCheck: viaCheck
+                viaCheck: viaCheck,
+                onSwitchedOn: { [weak self] in self?.askRelayNowIfDue(trigger: .torNetworkOn, restoreSkip: nil) }
             )
         }
         if TorManager.shared.isNetworkHeldOff {
@@ -1499,7 +1509,12 @@ final class AppState: ObservableObject {
             LogBuffer.shared.append(level: "W", tag: "NetRestore", message: "network restore: tor kick skipped (test switch)")
         } else if let noToggle {
             NetworkRestoreKick.companion.logSkip(reason: noToggle)
-        } else if let skip = TorManager.shared.kickForNetworkRestore() {
+            // A guard already up: the relay is asked now (never again after the hold's end).
+            askRelayNowIfDue(trigger: .restore, restoreSkip: noToggle)
+        } else if let skip = TorManager.shared.kickForNetworkRestore(onConcluded: { [weak self] in
+            // The toggle's SOCKS readback ran: the relay is asked now.
+            self?.askRelayNowIfDue(trigger: .restore, restoreSkip: nil)
+        }) {
             NetworkRestoreKick.companion.logSkip(reason: skip)
         }
         // Only for an open session: pre-unlock there is no watch and no ladder.
@@ -1508,6 +1523,36 @@ final class AppState: ObservableObject {
             armNetworkRestoreReopenHint()
         }
         networkRestoreEpoch += 1
+    }
+
+    // MARK: - Network back: ask the relay now (2026-12-09)
+    //
+    // Shared rule NetworkBackAsk (Android sibling: RunViewModel.askRelayNowIfDue):
+    // once Tor's network access is back on and the SOCKS port re-pointed (the hold's
+    // end, or a restore's toggle / guard-already-up skip), the relay check's sleep
+    // is ended and the control loop's idle wait woken — no request of its own. A
+    // probe in flight has no sleep to cancel and is left alone.
+
+    /// The relay check's current sleep (askRelayNowIfDue cancels it). Main actor.
+    private var relayCheckSleeper: Task<Void, Never>?
+
+    private func askRelayNowIfDue(trigger: NetworkBackAsk.Trigger, restoreSkip: NetworkRestoreKick.SkipReason?) {
+        let tor = TorManager.shared
+        var torConnected = false
+        if embeddedTorForNetworkHold, tor.state == .connected, !tor.relaunchRequired, tor.socksPort > 0 {
+            torConnected = true
+        }
+        let due = NetworkBackAsk.shared.shouldAsk(
+            trigger: trigger,
+            restoreSkip: restoreSkip,
+            sessionOpen: isUnlocked && !isMoveFrozen && controller.messageManager != nil,
+            torConnected: torConnected,
+            networkUp: pathMonitor?.currentPath.status == .satisfied,
+            portUsable: NetworkBackAsk.shared.portUsable(publishedPort: Int32(tor.socksPort))
+        )
+        guard due else { return }
+        NetworkBackAsk.shared.ask()
+        relayCheckSleeper?.cancel()
     }
 
     // MARK: - Network-restore reopen text (2026-12-08)
@@ -1756,6 +1801,22 @@ final class AppState: ObservableObject {
         pairAgainOldKept = oldId
     }
     func dismissPairAgainOldKept() { pairAgainOldKept = nil }
+
+    // "You left the app before a message was sent": the content-free mark (InterruptedSend,
+    // commonMain) was still set at this unlock — IosAppController.adoptOpenedVault turned it into
+    // the notice — so the contact list owes the user one modal. Read once per unlock
+    // (refreshSendInterruptedOwed); cleared in the vault by acknowledgeSendInterrupted.
+    // Android sibling: RunViewModel.sendInterruptedOwed.
+    @Published private(set) var sendInterruptedOwed = false
+    func refreshSendInterruptedOwed() {
+        guard let openVault = controller.vault else { sendInterruptedOwed = false; return }
+        sendInterruptedOwed = InterruptedSend.shared.noticeOwed(vault: openVault)
+    }
+    func acknowledgeSendInterrupted() {
+        sendInterruptedOwed = false
+        guard let openVault = controller.vault else { return }
+        InterruptedSend.shared.acknowledge(vault: openVault)
+    }
 
     // Introducer-side "your intro got relayed" info modal: fed by
     // ReferralManager.onIntroRelayed (commonMain), fired whenever an
@@ -2219,6 +2280,7 @@ final class AppState: ObservableObject {
     /// The `.opened` branch of unlock(), on the main actor right after the vault opened.
     private func didOpenVault() {
         self.isUnlocked = true
+        refreshSendInterruptedOwed()
         // A successful unlock is a stronger proof the vault exists than
         // anything `isConfigured` was previously derived from, and it is
         // the ONE flip `setRealCredentialWithLevel`'s completion
@@ -2249,6 +2311,8 @@ final class AppState: ObservableObject {
         #endif
         // Assigned PROMPTLY, right after the vault opens (see the helper).
         self.installReferralSessionHooks()
+        // The older-pairing sunset: once per unlocked session, off the main thread.
+        self.runOlderPairingSunset()
         // Re-arm the per-session push-prompt offer on every unlock.
         // The prompt itself is raised on the FIRST relay answer of
         // the session — see maybeOfferPushPromptOnRelayContact
@@ -2565,14 +2629,14 @@ final class AppState: ObservableObject {
         if leavingForeground && !torKeepAlive.isKeeping {
             TorManager.shared.stop()
         }
-        // Final, unconditional ledger fence: bump the TransportFailedSends epoch
-        // (and clear) AFTER the transport is torn down, so a send loop that is
-        // still mid-backoff — ConversationView / sendPrivateReply survive a lock on
-        // purpose — can neither re-park its plaintext + contactId nor start
-        // another attempt (they check isSendSessionCurrent). IosAppController.lock()
-        // already ends the session on the Kotlin side; this second bump covers a
-        // record that raced in between (idempotent apart from the bump).
-        TransportFailedSends.companion.shared.endSession()
+        // Final, unconditional session fence: bump the SendSession epoch AFTER the
+        // transport is torn down, so a send loop that is still mid-backoff —
+        // ConversationView / sendPrivateReply survive a lock on purpose — cannot
+        // start another attempt or write back (they check isSendSessionCurrent).
+        // IosAppController.lock() already ends the session on the Kotlin side; this
+        // second bump is idempotent apart from the bump.
+        SendSession.companion.shared.endSession()
+        BlockStore.forgetCached()   // G-03: the in-memory copy of the block list ends with the session
         // Drop buffered session metadata from RAM on lock so a seized
         // locked-but-powered device yields nothing from it (the buffer is
         // DEBUG-only, but clear it regardless). Deferred to the
@@ -2677,6 +2741,7 @@ final class AppState: ObservableObject {
         relayNoticeEvaluated = false
         relayThemeEvaluated = false
         pairAgainOldKept = nil
+        sendInterruptedOwed = false
         // "Later" group-invite ids: a new session presents each pending invite once again.
         deferredGroupInviteIds = []
         deferredReferralOfferIds = []
@@ -2799,6 +2864,35 @@ final class AppState: ObservableObject {
         offMain({ controller.finalizeLeverB(level: level) }, then: completion)
     }
 
+    /// The older-pairing sunset sweep, once per unlocked session (didOpenVault / recoverWithCode):
+    /// deletes the older contacts whose 30 days are up with the same local delete + relay purge
+    /// as the manual delete (a transport that is not up yet is a nil manager there). Blocking, so
+    /// off the main thread; the contact list reloads on `.contactsChanged`. Nothing sensitive is
+    /// logged. Android sibling: RunViewModel.sweepOlderPairingsInBackground.
+    private func runOlderPairingSunset() {
+        guard let openVault = controller.vault else { return }
+        let session = sessionGeneration
+        let messageManager = controller.messageManager
+        let groupManager = controller.groupManager
+        DispatchQueue.global(qos: .utility).async {
+            let removed = OlderPairingSunset.shared.sweep(
+                vault: openVault,
+                messageManager: messageManager,
+                groupManager: groupManager,
+                nowMs: Int64(Date().timeIntervalSince1970 * 1000),
+                onLocalDeleted: { _ in
+                    DispatchQueue.main.async { NotificationCenter.default.post(name: .contactsChanged, object: nil) }
+                }
+            )
+            if removed > 0 {
+                hopToMain { [weak self] in
+                    guard let self, self.isUnlocked, self.sessionGeneration == session else { return }
+                    NotificationCenter.default.post(name: .contactsChanged, object: nil)
+                }
+            }
+        }
+    }
+
     /// The two ReferralManager hooks every session-opening path installs
     /// (didOpenVault() and recoverWithCode()) — a fresh ReferralManager per unlock
     /// needs its own hooks. Assigned PROMPTLY, right after the vault opens: the
@@ -2830,8 +2924,11 @@ final class AppState: ObservableObject {
             hopToMain {
                 if outcome == .opened {
                     self.isUnlocked = true
+                    self.refreshSendInterruptedOwed()
                     // Parity with didOpenVault() — assigned PROMPTLY.
                     self.installReferralSessionHooks()
+                    // Parity with didOpenVault(): the older-pairing sunset.
+                    self.runOlderPairingSunset()
                     // First-open push-notification prompt — parity with didOpenVault().
                     // (armed here, raised on the first relay answer — see didOpenVault()).
                     self.pushPromptOfferedThisSession = false
@@ -2955,17 +3052,8 @@ final class AppState: ObservableObject {
 
     // -----------------------------------------------------------------------
     // Messaging — the send / delete / reset-relay-access API lives in
-    // AppState+Conversations.swift; only this stored set stays here (extensions
-    // cannot add stored properties).
+    // AppState+Conversations.swift.
     // -----------------------------------------------------------------------
-
-    /// Bubble ids whose PARKED send a transport-back re-drive just landed
-    /// (TransportFailedSends.onRedriven, hopped to main here). The conversation
-    /// views consume the ids they own and flip the bubble ✗ → ✓ (and a send loop
-    /// still mid-backoff reads it as delivered instead of re-sending a duplicate).
-    /// Ids of a view that is already gone stay behind harmlessly: UUIDs, RAM-only,
-    /// dies with the session like the ledger itself.
-    @Published var redrivenMessageIds: Set<String> = []
 
     // -----------------------------------------------------------------------
     // Opt-in push (docs/RELAY_SPEC.md) — CONTENTLESS.
@@ -4052,24 +4140,6 @@ final class AppState: ObservableObject {
     // streak reflects elapsed time regardless of how many loops probe. 0 = fresh outage.
     private var lastStreakBumpAtMs: Double = 0
 
-    /// Transport-back redrive edge (2026-10-16). `true` while the transport is
-    /// down from this loop's point of view — no relay answer yet this session, or
-    /// ANY missed probe since the last answer (counted or throttled: a miss is a
-    /// miss for a send that failed meanwhile, whatever the hysteresis above makes
-    /// of it for the UI). Consumed by the first answering probe, which is the one
-    /// disconnected→connected TRANSITION (an edge, never the reachable level) on
-    /// which `redriveTransportFailures` replays transport-failed sends — once per
-    /// outage, then not again until the next miss re-arms it. Starts armed so the
-    /// session's FIRST answer re-drives what the previous session left behind.
-    /// Android keys the same edge on its manager being re-created after a Tor
-    /// restart; iOS cannot restart Tor in-process (`relaunchRequired`), so the
-    /// NEWNYM self-heal rungs resolve as this probe edge instead.
-    private var transportDownForRedrive = true
-    /// One redrive pass at a time. An edge that lands while a pass is still
-    /// re-sending is dropped, not queued: that pass walks everything still
-    /// failed, and the next outage's miss re-arms the latch anyway.
-    private var transportRedriveInFlight = false
-
     /// Wall-clock (epoch ms) of the FIRST counted miss of the current unreachable
     /// run, 0 while the relay is answering. The sustained NEWNYM rung below is
     /// anchored on THIS, not on a miss count: a cold health cycle costs 2 × 20 s
@@ -4348,7 +4418,6 @@ final class AppState: ObservableObject {
         noteExternalProxyProbe(answered: probe)
         let effective = probe ? noteRelayAnswered() : noteRelayMiss()
         publishReachability(effective, hasMgr: hasMgr)
-        noteTransportForRedrive(probeAnswered: probe)
         armUnreadPrimeRevealCap(relayAnswered: effective)
         recomputeContactsReady()
         sendConnectTelemetryOnce(relayAnswered: effective)
@@ -4555,23 +4624,6 @@ final class AppState: ObservableObject {
         #if DEBUG
         if effective { noteTorSuspendProbeAnswer() }
         #endif
-    }
-
-    /// checkRelayReachability phase: transport-back redrive bookkeeping.
-    private func noteTransportForRedrive(probeAnswered probe: Bool) {
-        // Transport-back redrive (2026-10-16): keyed on the RAW probe, not on
-        // `effective` — the hysteresis latches `isRelayReachable` false only after
-        // relayUnreachableStreakLimit counted misses, but a send that failed on
-        // a transport-class error during a shorter dark run is just as stuck.
-        // Fires exactly once per miss→answer transition (see transportDownForRedrive).
-        if probe {
-            if transportDownForRedrive {
-                transportDownForRedrive = false
-                redriveTransportFailuresOnce()
-            }
-        } else {
-            transportDownForRedrive = true
-        }
     }
 
     /// checkRelayReachability phase: the contactsReady reveal backstop.
@@ -5006,30 +5058,6 @@ final class AppState: ObservableObject {
         )
     }
 
-    /// Replays every outbound message whose last failure was transport-class
-    /// (MessageManager.redriveTransportFailures — the manual-Retry path, bounded
-    /// to the last 15 min, count-only logging) on the transport-back edge that
-    /// checkRelayReachability detects. Runs on the SAME detached background
-    /// context the reachability probe and the push-wake peeks use — sends are
-    /// blocking onion round-trips — and from this one call site only: never a
-    /// view body, so it fires with no conversation open. The Android sibling
-    /// (RunViewModel) calls the same shared function on its manager-recreated
-    /// edge; this is the whole platform half.
-    private func redriveTransportFailuresOnce() {
-        guard !transportRedriveInFlight, isUnlocked, let mgr = controller.messageManager else { return }
-        transportRedriveInFlight = true
-        LogBuffer.shared.append(level: "D", tag: "Relay", message: "transport back — re-driving transport-failed sends")
-        Task.detached(priority: .background) { [weak self] in
-            // try? flattens the bridged suspend's throws into a count of 0 — a
-            // pass that could not run is simply the next edge's problem.
-            let count = (try? await mgr.redriveTransportFailures())?.intValue ?? 0
-            await MainActor.run {
-                self?.transportRedriveInFlight = false
-                LogBuffer.shared.append(level: "D", tag: "Relay", message: "transport back — re-driving done (\(count) re-sent)")
-            }
-        }
-    }
-
     /// Manual "Reconnect" from the relay-stalled contact list (QA #1). iOS can't restart
     /// Tor in-process, so this fires a fresh circuit (NEWNYM) — the same self-heal the
     /// background loop uses — resets the escalation, and re-probes immediately. If Tor's
@@ -5094,7 +5122,18 @@ final class AppState: ObservableObject {
                 // keeps the steady-state heartbeat.
                 let delayMs = controller.messageManager?.relayHealthDelayMs()
                     ?? Int64.random(in: 8_000...12_000)
-                try? await Task.sleep(nanoseconds: UInt64(max(delayMs, 0)) * 1_000_000)
+                // Wakeable sleep: askRelayNowIfDue cancels it when the network is back
+                // after an outage (NetworkBackAsk); otherwise the full delay.
+                let sleeper = Task { @MainActor in
+                    _ = try? await Task.sleep(nanoseconds: UInt64(max(delayMs, 0)) * 1_000_000)
+                }
+                relayCheckSleeper = sleeper
+                await withTaskCancellationHandler {
+                    await sleeper.value
+                } onCancel: {
+                    sleeper.cancel()
+                }
+                if relayCheckSleeper == sleeper { relayCheckSleeper = nil }
             }
         }
         startControlPoll()
@@ -5244,7 +5283,7 @@ final class AppState: ObservableObject {
             // inbox and drop any invite/referral-offer/inbox-announce from a blocked
             // sender. pollGroup/pollMessages ALSO set it defensively (belt-and-braces
             // against a re-created groupManager). Re-set each cycle too.
-            controller.groupManager?.blockedContacts = { BlockStore.blocked() }
+            controller.groupManager?.blockedContacts = { BlockStore.blockedOrUnknown() }   // G-03: nil = unreadable
             try? await Task.sleep(nanoseconds: UInt64.random(in: 3_000_000_000...7_000_000_000))
             while !Task.isCancelled {
                 // pollAllControls returns true when a control batch was
@@ -5252,7 +5291,7 @@ final class AppState: ObservableObject {
                 // changed vault contents with no navigation. Nudge the
                 // contact list to re-query (same fix as Android's
                 // vaultEvents; caught by the 3-emulator group e2e suite).
-                controller.groupManager?.blockedContacts = { BlockStore.blocked() }
+                controller.groupManager?.blockedContacts = { BlockStore.blockedOrUnknown() }   // G-03: nil = unreadable
                 let received = controller.groupManager?.pollAllControls() == true
                 if received {
                     await MainActor.run {
@@ -5502,6 +5541,7 @@ final class AppState: ObservableObject {
     private func stopRelayCheck() {
         relayCheckTask?.cancel()
         relayCheckTask = nil
+        relayCheckSleeper = nil
         // Lock / wipe: the network-restore reopen text belongs to this session.
         clearNetworkRestoreReopenHint()
         controlPollTask?.cancel()
@@ -5528,12 +5568,6 @@ final class AppState: ObservableObject {
         // the counted-miss interval and the NEWNYM/stalled escalations are untouched.
         relayUnreachableStreak = 0
         lastStreakBumpAtMs = 0
-        // The next session's first relay answer is a transport-back edge again
-        // (its transport has proven nothing yet) — same reset as relayHandshakeComplete.
-        transportDownForRedrive = true
-        // The ledger itself is scrubbed by controller.lock() (scrubInMemory); the
-        // bubble ids it would have flipped belong to views that are gone too.
-        redrivenMessageIds.removeAll()
         // The sustained-outage run is per transport too: left in
         // place across a Lever-C lock (process alive, Tor alive), the next
         // session's FIRST miss saw an outage "older" than newnymAfterUnreachableMs
@@ -5623,11 +5657,12 @@ final class AppState: ObservableObject {
         // tor_main. Android sibling: RunViewModel.performEmergencyWipe →
         // TorManager.stopAndDiscardState().
         TorManager.shared.stop(discardingState: true)
-        // Ledger fence after the Tor stop, as in lock(): a send loop still
-        // mid-backoff must not re-park plaintext + contactId into the process this
-        // deniable path keeps alive (controller.emergencyWipe() below ends the
-        // Kotlin-side session too; the second bump is idempotent).
-        TransportFailedSends.companion.shared.endSession()
+        // Session fence after the Tor stop, as in lock(): a send loop still
+        // mid-backoff must not start another attempt in the process this deniable
+        // path keeps alive (controller.emergencyWipe() below ends the Kotlin-side
+        // session too; the second bump is idempotent).
+        SendSession.companion.shared.endSession()
+        BlockStore.forgetCached()   // G-03: the in-memory copy of the block list ends with the session
         controller.emergencyWipe()                 // checked kv/diag sweep + block list + DB files, wipeAllTables, UserDefaults sweep (incl. EULA), SQLCipher close; re-attempts unresolved keys
         InactivityWipe.clear()
         BlockStore.clear()

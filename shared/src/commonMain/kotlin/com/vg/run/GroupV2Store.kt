@@ -9,7 +9,7 @@ package com.vg.run
 // state lives in ONE value: identity (own slot, member key pair, member
 // capability, delivery inbox), roster state (version, members, admin pin, name,
 // hand-off records, admin capability), the serialized chain state, and that
-// group's write-ahead records (pending roster blob, pending posts, invites,
+// group's write-ahead records (pending roster blob, the in-flight send mark, invites,
 // admin-capability rotation, self-heal). One putMeta is therefore the commit
 // point of every step: a kill between two writes can never leave a half-applied
 // roster, or a chain that is behind a message already posted.
@@ -220,8 +220,10 @@ internal class GroupV2PendingRoster(val version: Int, val slots: List<Int>, val 
     }
 }
 
-/** A sealed message written ahead of its post (ciphertext only; the chain is already past it). */
-internal class GroupV2PendingPost(val version: Int, val createdAt: Long, val blob: ByteArray)
+// Message content is never persisted, sealed or not (owner directive 2026-12-09). A send in
+// flight is marked by [GroupV2State.undelivered] alone (raised in the commit before the post,
+// lowered in the commit after it); the sealed bytes live in RAM for the post call only. The
+// record's old "pending posts" slot is still read (legacy records) and always written empty.
 
 /** The admin's own-inbox self-heal, written ahead step by step. */
 internal class GroupV2Heal(
@@ -324,7 +326,6 @@ internal class GroupV2State(
     var joinStage: Int,
     var invites: MutableList<GroupV2InviteRec>,
     var pendingRoster: GroupV2PendingRoster?,
-    var pendingPosts: MutableList<GroupV2PendingPost>,
     var lost: MutableList<GroupV2Lost>,
     var contacts: MutableList<GroupV2ContactLink>,
     var heal: GroupV2Heal?,
@@ -338,7 +339,11 @@ internal class GroupV2State(
      * without them is installed (S-M3). Every roster this phone builds leaves them out.
      */
     var removals: MutableList<ByteArray> = ArrayList(),
-    /** Posts written ahead that could not be delivered, not yet shown as "not delivered" (S-M4). */
+    /**
+     * Sends whose delivery this phone cannot confirm, not yet shown as "may not have been delivered"
+     * (S-M4). Also the in-flight mark of a send: raised in the commit before the post, lowered in
+     * the commit after it, so a session that ends in between leaves exactly one count. No bytes.
+     */
     var undelivered: Int = 0,
     /**
      * Members a roster dropped (left, removed, lost) while a kept version still lists them, so their
@@ -395,6 +400,13 @@ internal class GroupV2State(
     /** Contract revision 8, admin: the wrap secrets of the other members' keys (members, answered invites, received next keys). */
     var secrets: MutableList<GroupV2WrapSecret> = ArrayList(),
 ) {
+    /**
+     * RAM only, never encoded: posts an older build wrote ahead WITH their sealed bytes. The decoder
+     * dropped the bytes and counted each into [undelivered]; the record is rewritten without them at
+     * the first unlock ([GroupV2Manager.unlock]). Never posted.
+     */
+    var legacyPosts: Int = 0
+
     val isAdmin: Boolean get() = adminCap != null || adminCapNew != null
 
     /** True when a revision-8 field is in use (the record is then written as format 7). */
@@ -477,6 +489,10 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
          * NOT read: such a record is reported as corrupt and left untouched, like any record that
          * does not decode. 5 (2026-11-30) appends [GroupV2State.tagsOwed] after `everJoined`; format 4
          * still reads (owed = false) and is rewritten as 5 on the next commit.
+         *
+         * 2026-12-09 (no format change): the "pending posts" slot, which held the sealed bytes of a
+         * send in flight, is always written with count 0 in every format; a non-empty slot written
+         * by an older build is still read, its bytes discarded and each post counted in `undelivered`.
          */
         const val STATE_FMT = 5
         private const val STATE_FMT_V4 = 4
@@ -505,7 +521,8 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
         const val MAX_UNDELIVERED = 255
 
         const val MAX_INVITES_PER_GROUP = 63
-        const val MAX_PENDING_POSTS = 8
+        /** Read bound of the legacy "pending posts" slot (records of builds before 2026-12-09); nothing writes one. */
+        private const val LEGACY_MAX_PENDING_POSTS = 8
         const val MAX_LOST = 64
         /** Members (64) plus departed (64) plus lost (64) members can each carry a link. */
         const val MAX_CONTACT_LINKS = 192
@@ -627,8 +644,9 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             if (pr == null) w.u8(0) else {
                 w.u8(1); w.u32(pr.version); w.u8(pr.slots.size); for (x in pr.slots) w.u8(x); w.blob(pr.blob); w.u8(pr.purpose)
             }
-            w.u8(s.pendingPosts.size)
-            for (p in s.pendingPosts) { w.u32(p.version); w.u64(p.createdAt); w.blob(p.blob) }
+            // The legacy "pending posts" slot: always empty (message content is never persisted). Same
+            // layout and format numbers as before, so an older build reads this record as "nothing pending".
+            w.u8(0)
             w.lostList(s.lost, MAX_LOST)
             val links = s.contacts.takeLast(MAX_CONTACT_LINKS)
             w.u8(links.size)
@@ -783,15 +801,19 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
                 }
                 else -> return null
             }
-            val pcount = r.u8(); if (pcount < 0 || pcount > MAX_PENDING_POSTS) return null
-            val posts = ArrayList<GroupV2PendingPost>(pcount)
+            // Legacy "pending posts" (a build before 2026-12-09 kept the sealed bytes of a send in
+            // flight here). Parsed with the old checks so the layout stays strict, then DISCARDED: each
+            // is counted as "may not have been delivered" and never posted; the record is rewritten
+            // without them at the first unlock ([GroupV2State.legacyPosts]).
+            val pcount = r.u8(); if (pcount < 0 || pcount > LEGACY_MAX_PENDING_POSTS) return null
             repeat(pcount) {
                 val v = r.u32() ?: return null
                 if (v < 1 || v > GroupV2Wire.MAX_VERSION) return null
                 val ca = r.u64() ?: return null
                 val b = r.blob(GroupV2Wire.MAX_MESSAGE_BYTES) ?: return null
-                if (b.isEmpty() || ca < 0) return null
-                posts.add(GroupV2PendingPost(v.toInt(), ca, b))
+                val empty = b.isEmpty()
+                b.secureWipe()
+                if (empty || ca < 0) return null
             }
             val lost = r.lostList(MAX_LOST) ?: return null
             val ccount = r.u8(); if (ccount < 0 || ccount > MAX_CONTACT_LINKS) return null
@@ -919,11 +941,11 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             if (version > 0L && (csSlot != ownSlot || csVersion != version.toInt())) return null
             return GroupV2State(
                 gid, status, ownSlot, priv, pub, mc, inbox, rc, adminSlot, pin, ac, acNew, acKept, name, version.toInt(),
-                members, handoffs, inviter, createdAt, lastRoster, jt, joinStage, invites, prKept, posts, lost, links, heal,
-                nr, rb == 1, chains, announced, removals, undelivered, departed,
+                members, handoffs, inviter, createdAt, lastRoster, jt, joinStage, invites, prKept, lost, links, heal,
+                nr, rb == 1, chains, announced, removals, (undelivered + pcount).coerceAtMost(MAX_UNDELIVERED), departed,
                 heard, first, tagsDueAt, askDue == 1, lastTagsAt, lastAskAt, introsDue, everJoined == 1,
                 owed == 1, pending, promotedAt, retired, keyLinks, keyReqs, keyRosterAt, ownSecret, secrets,
-            )
+            ).also { it.legacyPosts = pcount }
         }
 
         // ---------------------------------------------------- received invite

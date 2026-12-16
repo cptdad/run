@@ -158,6 +158,9 @@ fun ContactListScreen(
     val relayNotice by viewModel.relayNotice.collectAsState()
     // "Pair again" left the old contact in the list: explained once, see its block below.
     val pairAgainOldKept by viewModel.pairAgainOldKept.collectAsState()
+    // A send was cut short by leaving the app (InterruptedSend): explained once, see its block below.
+    val sendInterruptedOwed by viewModel.sendInterruptedOwed.collectAsState()
+    val unusedAppPauseAsk by viewModel.unusedAppPauseAsk.collectAsState()
     // In-app store-review nudge (ReviewPromptPolicy.kt, commonMain) — a
     // one-shot per-session signal, not a dialog; see the LaunchedEffect below.
     val requestReviewFlow by viewModel.requestReviewFlow.collectAsState()
@@ -185,9 +188,11 @@ fun ContactListScreen(
     val lostContactIds = snapshot?.lostIds ?: emptySet()
     // Contacts that reported Maximum while this device is at MAXIMUM (empty otherwise).
     val maximumContactIds = snapshot?.maximumIds ?: emptySet()
-    // RÚN-03: the dismissible older-pairing banner (one global flag, in the snapshot).
+    // The older-pairing banner (not closable: shown while an older pairing exists) with the days
+    // left before the sunset removes them, and the removals the user has not been told about yet.
     val showOlderPairingBanner = snapshot?.showOlderPairingBanner == true
-    val olderPairingCount = snapshot?.olderPairingCount ?: 0
+    val olderPairingDaysLeft = snapshot?.olderPairingDaysLeft
+    val olderRemovedCount = snapshot?.olderRemovedCount ?: 0
     // Headings (vault-local): the list's arrangement, read together with the list. Empty = the
     // flat list as before. A fold the user just tapped shows at once (override), until its write
     // has landed and the list was reloaded.
@@ -816,14 +821,13 @@ fun ContactListScreen(
                                 )
                             }
                         }
-                        // RÚN-03: while at least one contact uses an older pairing and the
-                        // user has not closed it. Tap = the "How to pair again" guide.
+                        // While at least one contact uses an older pairing (not closable). Tap = the
+                        // "How to pair again" guide.
                         if (showOlderPairingBanner) {
                             item(key = "older_pairing_banner_item") {
                                 OlderPairingBannerRow(
-                                    count = olderPairingCount,
+                                    daysLeft = olderPairingDaysLeft,
                                     onTap = { dialog = ContactListDialog.PairAgainGuide },
-                                    onClose = { viewModel.dismissOlderPairingBannerInBackground() },
                                 )
                             }
                         }
@@ -1710,6 +1714,7 @@ fun ContactListScreen(
                 c = c,
                 isRelayReachable = isRelayReachable,
                 resetRelayBusy = resetRelayBusy,
+                olderDaysLeft = olderPairingDaysLeft,
                 onDismiss = { dialog = null },
                 onEditMemory = { dialog = ContactListDialog.EditMemory(c) },
                 onRemoveMemory = {
@@ -1820,14 +1825,17 @@ fun ContactListScreen(
         }
 
         val noticeToShow = relayNotice?.takeIf { RelayNotice.isCurrent(it) }
-        if (noticeToShow != null && contactsReady && !updateRequired && !showPushPrompt && !pairAgainKeptVisible &&
+        // The gate every after-unlock notice shares (the relay notice, then the unused-app-pause ask),
+        // WITHOUT contactsReady: the relay notice adds it below, the unused-app-pause ask is a local
+        // warning that must also show offline.
+        val startupDialogsClear = !updateRequired && !showPushPrompt && !pairAgainKeptVisible &&
             showUpdateNudge == null && dialog == null && !requestReviewFlow &&
             !viewModel.reviewRequestedThisSession && resetRelayResult == null && !settingsMenuExpanded &&
             referralOffer == null && referralRelayEvents.isEmpty() && groupInvite == null &&
             introduceError == null && !showReportBugThanks &&
             pendingConsent.invites.ifEmpty { listOfNotNull(pendingConsent.invite) }.all { it.inviteKey in deferredInviteIds } &&
             pendingConsent.offers.ifEmpty { listOfNotNull(pendingConsent.offer) }.all { it.introId in deferredOfferIds }
-        ) {
+        if (noticeToShow != null && contactsReady && startupDialogsClear) {
             RuneDialog(
                 onDismissRequest = null,
                 testTag = "relay_notice_dialog",
@@ -1847,6 +1855,77 @@ fun ContactListScreen(
                         label = stringResource(R.string.common_ok),
                         testTag = "relay_notice_ok",
                         onClick = { viewModel.dismissRelayNotice() },
+                    ),
+                ),
+            )
+        }
+
+        // "You left the app before a message was sent" (InterruptedSend, set at unlock): composed
+        // after the other startup dialogs so it sits on top of them, below only the forced update.
+        // Only the button closes it (null onDismissRequest swallows back + outside tap).
+        // iOS sibling: the send_interrupted_alert runeDialog in ContactListView.swift.
+        if (sendInterruptedOwed && contactsReady && !updateRequired) {
+            RuneDialog(
+                onDismissRequest = null,
+                testTag = "send_interrupted_alert",
+                title = stringResource(R.string.send_interrupted_title),
+                message = stringResource(R.string.send_interrupted_body),
+                actions = listOf(
+                    RuneDialogAction(
+                        label = stringResource(R.string.common_ok),
+                        testTag = "send_interrupted_ok",
+                        onClick = { viewModel.acknowledgeSendInterrupted() },
+                    ),
+                ),
+            )
+        }
+
+        // Contacts the older-pairing sunset removed: told once, after the other startup
+        // dialogs (it waits while one is up). Only the button closes it. iOS sibling: the
+        // older_pairing_removed_alert runeDialog in ContactListView.swift.
+        if (olderRemovedCount > 0 && contactsReady && !updateRequired && !sendInterruptedOwed && dialog == null) {
+            RuneDialog(
+                onDismissRequest = null,
+                testTag = "older_pairing_removed_alert",
+                title = stringResource(R.string.contact_list_older_removed_title),
+                message = pluralStringResource(R.plurals.contact_list_older_removed_body, olderRemovedCount, olderRemovedCount),
+                actions = listOf(
+                    RuneDialogAction(
+                        label = stringResource(R.string.common_ok),
+                        testTag = "older_pairing_removed_ok",
+                        onClick = { viewModel.acknowledgeOlderPairingRemovedInBackground() },
+                    ),
+                ),
+            )
+        }
+
+        // "The phone may pause Rún" (UnusedAppPausePolicy): asked once per unlock, on the contact list,
+        // also offline (no contactsReady: it is a local warning). Never two dialogs at once: this one
+        // shows only while no other prompt is up (startupDialogsClear) and, once the relay is
+        // reachable, none of the notices that need it is waiting (relay notice, "You left the app",
+        // older-pairing removal); the moment one of them (or any other prompt) wants the screen
+        // this condition turns false in the same frame, so none opens on top of it and this one waits.
+        // "Open settings" does not set the dismissed flag (the session ends there); "Not now" does.
+        // Only a button closes it. Android only: iOS has no background alarm to lose.
+        val otherNoticePending = contactsReady && (noticeToShow != null || sendInterruptedOwed || olderRemovedCount > 0)
+        if (unusedAppPauseAsk && startupDialogsClear && !otherNoticePending) {
+            val pauseContext = LocalContext.current
+            RuneDialog(
+                onDismissRequest = null,
+                testTag = "unused_app_pause_dialog",
+                title = stringResource(R.string.send_interrupted_title),
+                message = rememberUnusedAppSettingNames().let { (shown, other) ->
+                    stringResource(R.string.unused_app_pause_body, shown, other)
+                },
+                actions = listOf(
+                    runeSecondary(
+                        label = stringResource(R.string.unused_app_pause_not_now),
+                        testTag = "unused_app_pause_not_now",
+                    ) { viewModel.dismissUnusedAppPause() },
+                    RuneDialogAction(
+                        label = stringResource(R.string.unused_app_pause_open_settings),
+                        testTag = "unused_app_pause_open_settings",
+                        onClick = { UnusedAppPause.openSettings(pauseContext) },
                     ),
                 ),
             )
@@ -2227,15 +2306,18 @@ private fun LeaveGroupDialog(g: GroupRecord, mustHandOff: Boolean, relay: Boolea
 
 /**
  * Long-press context menu (in-tree scrim, untagged; the rows carry the menu_* ids).
- * The memory, shown directly with Edit and Remove to its right, the pairing kind
- * (and, for an older pairing, "How to pair again"), then New name, Introduce, Reset
- * relay access and Delete (destructive last).
+ * The memory on its own full-width row (shown in full), Edit and Remove on the row below
+ * it, the pairing block (older pairings only, with "How to pair again"), then Pair again,
+ * New name, Introduce, Reset relay access and Delete (destructive last). The content
+ * scrolls, so a long memory never pushes a row off a small screen.
  */
 @Composable
 private fun ContactMenuDialog(
     c: ContactListItem,
     isRelayReachable: Boolean,
     resetRelayBusy: Boolean,
+    /** Days before the sunset removes the older pairings; null = unknown just now. */
+    olderDaysLeft: Int?,
     onDismiss: () -> Unit,
     onEditMemory: () -> Unit,
     onRemoveMemory: () -> Unit,
@@ -2251,23 +2333,23 @@ private fun ContactMenuDialog(
         onDismiss = onDismiss,
         cardModifier = Modifier.padding(36.dp),
     ) {
-        Text(
-            text = c.alias,
-            style = MaterialTheme.typography.titleMedium,
-            color = RunWhite,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-        )
-        // The personal memory, shown directly — with Edit and
-        // Remove to its right. (Vault-local; only you see this.)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+        // Scrolls: a 200-character memory (shown in full) must not push rows off a small screen.
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Text(
+                text = c.alias,
+                style = MaterialTheme.typography.titleMedium,
+                color = RunWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            // The personal memory on its own full-width row, in full (it wraps), with Edit and
+            // Remove on the row below it. (Vault-local; only you see this.)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
                 Text(
                     text = stringResource(R.string.contact_list_memory_label),
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
@@ -2277,149 +2359,160 @@ private fun ContactMenuDialog(
                     text = c.mnemonic.ifEmpty { stringResource(R.string.contact_list_no_memory_yet) },
                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
                     color = if (c.mnemonic.isEmpty()) RunGrey else RunWhite,
-                    maxLines = 3,
                     modifier = Modifier.testTag("menu_memory_text"),
                 )
             }
-            Spacer(Modifier.width(12.dp))
-            Box(
+            Row(
                 modifier = Modifier
-                    .testTag("menu_memory")
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(RunSurfaceAlt)
-                    .clickable(onClick = onEditMemory)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = if (c.mnemonic.isEmpty()) stringResource(R.string.contact_list_add_memory_button) else stringResource(R.string.contact_list_edit_memory_button),
-                    color = RunWhite,
-                )
-            }
-            if (c.mnemonic.isNotEmpty()) {
-                Spacer(Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
-                        .testTag("menu_memory_remove")
+                        .testTag("menu_memory")
                         .clip(RoundedCornerShape(8.dp))
                         .background(RunSurfaceAlt)
-                        .clickable(onClick = onRemoveMemory)
+                        .clickable(onClick = onEditMemory)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    Text(stringResource(R.string.contact_list_remove_memory_button), color = RuneDanger)
+                    Text(
+                        text = if (c.mnemonic.isEmpty()) stringResource(R.string.contact_list_add_memory_button) else stringResource(R.string.contact_list_edit_memory_button),
+                        color = RunWhite,
+                    )
+                }
+                if (c.mnemonic.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .testTag("menu_memory_remove")
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(RunSurfaceAlt)
+                            .clickable(onClick = onRemoveMemory)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Text(stringResource(R.string.contact_list_remove_memory_button), color = RuneDanger)
+                    }
                 }
             }
-        }
-        // RÚN-03: which pairing this contact uses, from its row flag (an app update
-        // never changes it). iOS sibling: contactMenuPairingSection.
-        val older = c.pairingKind == ContactPairingKind.OLDER
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.contact_list_pairing_label),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                color = RunGrey,
-            )
-            Text(
-                text = stringResource(if (older) R.string.contact_list_pairing_older else R.string.contact_list_pairing_current),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
-                color = RunWhite,
-                modifier = Modifier.testTag("menu_pairing_kind"),
-            )
-            Text(
-                text = stringResource(if (older) R.string.contact_list_pairing_older_note else R.string.contact_list_pairing_current_note),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                color = RunGrey,
-            )
-        }
-        if (older) {
+            // Which pairing this contact uses, from its row flag (an app update never changes
+            // it): drawn ONLY for an older pairing. iOS sibling: contactMenuPairingSection.
+            val older = c.pairingKind == ContactPairingKind.OLDER
+            if (older) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.contact_list_pairing_label),
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = RunGrey,
+                    )
+                    Text(
+                        text = stringResource(R.string.contact_list_pairing_older),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
+                        color = RunWhite,
+                        modifier = Modifier.testTag("menu_pairing_kind"),
+                    )
+                    Text(
+                        text = if (olderDaysLeft != null && olderDaysLeft > 0) {
+                            pluralStringResource(R.plurals.contact_list_pairing_older_note_days, olderDaysLeft, olderDaysLeft)
+                        } else {
+                            stringResource(R.string.contact_list_pairing_older_note_soon)
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = RunGrey,
+                    )
+                }
+            }
+            if (older) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("menu_pair_again_help")
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onPairAgainHelp)
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    Text(stringResource(R.string.contact_list_pair_again_button), color = RunWhite)
+                }
+            }
+            // Pair again, for EVERY contact (confirmation first). iOS sibling: contactMenuView.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("menu_pair_again_help")
+                    .testTag("menu_pair_again")
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onPairAgainHelp)
+                    .clickable(onClick = onPairAgain)
                     .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
-                Text(stringResource(R.string.contact_list_pair_again_button), color = RunWhite)
+                Text(stringResource(R.string.contact_list_pair_again_action), color = RunWhite)
             }
-        }
-        // Pair again, for EVERY contact (confirmation first). iOS sibling: contactMenuView.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("menu_pair_again")
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onPairAgain)
-                .padding(horizontal = 20.dp, vertical = 14.dp)
-        ) {
-            Text(stringResource(R.string.contact_list_pair_again_action), color = RunWhite)
-        }
-        // Re-roll the vault-local pseudonym. Stays open and updates
-        // the title in place so the user can tap to cycle names.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("menu_new_name")
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onRollAlias)
-                .padding(horizontal = 20.dp, vertical = 14.dp)
-        ) {
-            Text(stringResource(R.string.contact_list_new_name_button), color = RunWhite)
-        }
-        // Put this contact under a heading of the list (vault-local). iOS sibling: contactMenuView.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("contact_menu_move_to")
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onMoveTo)
-                .padding(horizontal = 20.dp, vertical = 14.dp)
-        ) {
-            Text(stringResource(R.string.list_heading_move_to_button), color = RunWhite)
-        }
-        // Referral: introduce this contact to another of yours. It is
-        // gated on relay reachability exactly like "Reset relay
-        // access" below — it is a relay round-trip (two blocking Tor
-        // sends), so it must not even open the picker when there is no
-        // transport to send over yet.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("menu_introduce")
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = isRelayReachable, onClick = onIntroduce)
-                .padding(horizontal = 20.dp, vertical = 14.dp)
-        ) {
-            Text(stringResource(R.string.contact_list_introduce_to_button), color = if (isRelayReachable) RunWhite else RunGrey)
-        }
-        // Re-key this conversation's relay inboxes. NOT destructive
-        // (nothing is deleted and the peer is unaffected), so it is styled
-        // as an ordinary action — but it IS a relay round-trip, so it is
-        // gated on reachability exactly like the add-contact entry point.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("menu_reset_relay_access")
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = isRelayReachable && !resetRelayBusy, onClick = onResetRelay)
-                .padding(horizontal = 20.dp, vertical = 14.dp)
-        ) {
-            Text(
-                if (resetRelayBusy) stringResource(R.string.contact_list_reset_relay_in_progress) else stringResource(R.string.contact_list_reset_relay_button),
-                color = if (isRelayReachable && !resetRelayBusy) RunWhite else RunGrey,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onDelete)
-                .padding(horizontal = 20.dp, vertical = 14.dp)
-        ) {
-            Text(stringResource(R.string.contact_list_delete_contact_button), color = RuneDanger)
+            // Re-roll the vault-local pseudonym. Stays open and updates
+            // the title in place so the user can tap to cycle names.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("menu_new_name")
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onRollAlias)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Text(stringResource(R.string.contact_list_new_name_button), color = RunWhite)
+            }
+            // Put this contact under a heading of the list (vault-local). iOS sibling: contactMenuView.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("contact_menu_move_to")
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onMoveTo)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Text(stringResource(R.string.list_heading_move_to_button), color = RunWhite)
+            }
+            // Referral: introduce this contact to another of yours. It is
+            // gated on relay reachability exactly like "Reset relay
+            // access" below — it is a relay round-trip (two blocking Tor
+            // sends), so it must not even open the picker when there is no
+            // transport to send over yet.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("menu_introduce")
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = isRelayReachable, onClick = onIntroduce)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Text(stringResource(R.string.contact_list_introduce_to_button), color = if (isRelayReachable) RunWhite else RunGrey)
+            }
+            // Re-key this conversation's relay inboxes. NOT destructive
+            // (nothing is deleted and the peer is unaffected), so it is styled
+            // as an ordinary action — but it IS a relay round-trip, so it is
+            // gated on reachability exactly like the add-contact entry point.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("menu_reset_relay_access")
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = isRelayReachable && !resetRelayBusy, onClick = onResetRelay)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Text(
+                    if (resetRelayBusy) stringResource(R.string.contact_list_reset_relay_in_progress) else stringResource(R.string.contact_list_reset_relay_button),
+                    color = if (isRelayReachable && !resetRelayBusy) RunWhite else RunGrey,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onDelete)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Text(stringResource(R.string.contact_list_delete_contact_button), color = RuneDanger)
+            }
         }
     }
 }
@@ -3199,46 +3292,33 @@ private fun RepairBanner(staleCount: Int, onTap: () -> Unit) {
 }
 
 // ---------------------------------------------------------------------------
-// RÚN-03: OlderPairingBannerRow — shown above the list while at least one contact
-// uses an older pairing, until closed (one global flag, OlderPairingBanner in
-// commonMain). Tap opens the "How to pair again" guide. iOS sibling:
+// OlderPairingBannerRow — shown above the list while at least one contact uses an older
+// pairing; it cannot be closed and its text carries the days left before the sunset removes
+// those contacts. Tap opens the "How to pair again" guide. iOS sibling:
 // ContactListView.swift's OlderPairingBannerRow.
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun OlderPairingBannerRow(count: Int, onTap: () -> Unit, onClose: () -> Unit) {
-    val closeLabel = stringResource(R.string.common_close)
-    Row(
+private fun OlderPairingBannerRow(daysLeft: Int?, onTap: () -> Unit) {
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(RunSurface),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(RunSurface)
+            .clickable(onClick = onTap)
+            .testTag("older_pairing_banner")
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(onClick = onTap)
-                .testTag("older_pairing_banner")
-                .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
-        ) {
-            Text(
-                text = pluralStringResource(R.plurals.contact_list_older_pairing_banner, count, count),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 13.sp),
-                color = RunWhite,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .testTag("older_pairing_banner_close")
-                .semantics { contentDescription = closeLabel }
-                .clickable(onClick = onClose)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(text = "\u2715", color = RunGrey, fontSize = 14.sp)
-        }
+        Text(
+            text = if (daysLeft != null && daysLeft > 0) {
+                pluralStringResource(R.plurals.contact_list_older_pairing_banner, daysLeft, daysLeft)
+            } else {
+                stringResource(R.string.contact_list_older_pairing_banner_soon)
+            },
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 13.sp),
+            color = RunWhite,
+        )
     }
 }
 

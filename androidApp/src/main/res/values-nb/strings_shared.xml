@@ -89,7 +89,7 @@
     <string name="group_notice_left">%1$s forlot gruppen</string>
     <string name="group_notice_removed">%1$s ble fjernet fra gruppen</string>
     <string name="group_notice_member_fallback">Et medlem</string>
-    <string name="group_notice_send_not_delivered">En melding du sendte, ble ikke levert.</string>
+    <string name="group_notice_send_not_delivered">En melding du sendte, ble kanskje ikke levert.</string>
     <string name="group_member_unnamed">Medlem %1$d</string>
     <string name="group_member_you">Deg</string>
     <string name="group_notice_joined">%1$s ble med i gruppen.</string>

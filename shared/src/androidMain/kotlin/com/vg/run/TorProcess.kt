@@ -27,6 +27,50 @@ internal fun locateTorBinary(nativeLibDir: String): File {
     return torBinary
 }
 
+/**
+ * Every Tor child this app process has spawned, process-wide, so the process end
+ * after a background teardown (androidApp `ProcessEnd`, 2026-12-10) can PROVE no
+ * Tor binary outlives it instead of trusting that each `TorManager.stop()` won.
+ *
+ * Two things count as "maybe a live child":
+ *  - a start attempt in flight ([attemptBegan] .. [attemptEnded]): it covers the
+ *    window around `ProcessBuilder.start()` where no Process is published yet, the
+ *    same window `TorManager`'s stop-raced-spawn check exists for, and a cancelled
+ *    attempt until it has destroyed its own child;
+ *  - a spawned child that has not been reaped yet (`Process.isAlive`).
+ * A parked keep-alive Tor counts too, on purpose: nothing may end the process
+ * while one exists (the process end refuses earlier, on the keeper's own state).
+ * RAM only; no identifier is ever held or logged.
+ */
+object TorChildLedger {
+    private val attemptsInFlight = java.util.concurrent.atomic.AtomicInteger(0)
+    private val children = java.util.concurrent.CopyOnWriteArrayList<Process>()
+
+    internal fun attemptBegan() {
+        attemptsInFlight.incrementAndGet()
+    }
+
+    internal fun attemptEnded() {
+        attemptsInFlight.decrementAndGet()
+    }
+
+    internal fun spawned(process: Process) {
+        children.add(process)
+    }
+
+    /** True when no start attempt is running and every child spawned so far has exited. */
+    fun noneAlive(): Boolean {
+        children.removeIf { !it.isAlive }
+        return attemptsInFlight.get() == 0 && children.isEmpty()
+    }
+
+    /** JVM tests only. */
+    internal fun resetForTest() {
+        attemptsInFlight.set(0)
+        children.clear()
+    }
+}
+
 /** Starts Tor as a child process reading [torrc]. */
 internal fun spawnTorProcess(torBinary: File, torrc: File): Process =
     ProcessBuilder(torBinary.absolutePath, "-f", torrc.absolutePath)

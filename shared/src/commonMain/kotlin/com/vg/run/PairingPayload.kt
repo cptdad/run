@@ -49,7 +49,8 @@ data class PairingScan(
      * The peer's one-time X25519 public key (`"ek"`, base64url-no-pad of 32 bytes,
      * docs/ratchet-bootstrap-plan.md §4.1), already validated by [PairingPayload.parse]:
      * well-formed, not a low-order point, not our own. Null = the peer's build has no
-     * v3 bootstrap ⇒ this pairing is legacy on BOTH sides (decision rule §4.1, §6).
+     * v3 bootstrap. Since the older-pairing sunset (2026-12-09) [PairingSession.save] refuses
+     * such a code (`OLDER_REFUSED`): this build never makes an older pairing.
      */
     val ephemeralPubB64: String? = null,
 )

@@ -553,8 +553,6 @@ fun AddContactScreen(
                 // Pair again: the new contact exists; the old one goes once the pairing is complete.
                 session.pairAgainSavedOutcome = outcome
                 savedPeerInboxId = data.inboxId
-                // RÚN-03: an older pairing again (their app is older) — the Done note.
-                session.savedOlderPairing = ContactPairing.savedAsOlder(outcome)
                 // We scanned their FULL code, so we have a send channel — deliver our
                 // own inboxes in-band (they only saw our secret-only QR). Idempotent
                 // on the receiving side; survives leaving this screen (ViewModel scope).
@@ -593,6 +591,12 @@ fun AddContactScreen(
             PairingSaveOutcome.INVALID_CODE -> {
                 scannedData = null
                 addError = resources.getString(R.string.add_contact_invalid_code)
+            }
+            // Their app is older (new contact or pair again): nothing was saved and an
+            // existing contact is untouched. Drop the scan (the scanner shows again) and say why.
+            PairingSaveOutcome.OLDER_REFUSED -> {
+                scannedData = null
+                addError = resources.getString(R.string.add_contact_pair_again_older_refused)
             }
             // Nothing was saved and this session cannot complete (its one-time key is
             // spent, or the write failed): a NEW session, with the reason shown.
@@ -888,7 +892,6 @@ fun AddContactScreen(
                 // SHOW-first role only. A pairing that completed via the peer's
                 // scan-back gets the bare "✓ Contact added" — we never announced.
                 showAnnounceHint = savedPeerInboxId != null,
-                olderPairing = session.savedOlderPairing,
                 alias = pendingAlias,
                 mnemonic = mnemonicText,
                 onMnemonicChange = { mnemonicText = it },
@@ -928,11 +931,10 @@ fun AddContactScreen(
                 vault = vault,
                 pairAgainCarry = pairAgainCarry,
                 onSavedOutcome = { outcome -> session.pairAgainSavedOutcome = outcome },
-                onContactSaved = { contactId, alias, peerInboxId, olderPairing ->
+                onContactSaved = { contactId, alias, peerInboxId ->
                     pendingContactId = contactId
                     pendingAlias = alias
                     pairAgainCarry?.let { mnemonicText = it.mnemonic }
-                    session.savedOlderPairing = olderPairing
                     // The paste exchange always trades FULL codes, so this is never
                     // null — without it the Done step would render the scan-back
                     // role (and its "Keep waiting" gate) over a pairing that is
@@ -1321,8 +1323,6 @@ private fun DoneStep(
     myQrPayload: String?,
     scanBackNeeded: Boolean,
     showAnnounceHint: Boolean,
-    /** RÚN-03: the save came out as an older pairing (their app is older). */
-    olderPairing: Boolean,
     alias: String,
     mnemonic: String,
     onMnemonicChange: (String) -> Unit,
@@ -1355,22 +1355,6 @@ private fun DoneStep(
                 color = RunWhite.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.testTag("add_done_alias"),
-            )
-        }
-        if (olderPairing) {
-            // RÚN-03: a NEW pairing that came out as an older one. Shown in both Done
-            // states; the contact itself works. iOS sibling: doneStep in AddContactView.
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.add_contact_older_pairing_note),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 13.sp),
-                color = RunWhite,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(RunSurfaceAlt)
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .testTag("add_contact_older_pairing_note"),
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -1926,7 +1910,7 @@ private fun CodeExchangeTab(
     vault: VaultDatabase,
     pairAgainCarry: PairAgainCarryOver?,
     onSavedOutcome: (PairingSaveOutcome) -> Unit,
-    onContactSaved: (contactId: String, alias: String, peerInboxId: String?, olderPairing: Boolean) -> Unit,
+    onContactSaved: (contactId: String, alias: String, peerInboxId: String?) -> Unit,
     onStartAgain: (message: String) -> Unit,
 ) {
     // Reached only via the hidden 5-tap gesture (the access gate). Mint runs
@@ -2125,7 +2109,7 @@ private fun CodeExchangeTab(
                             // Always non-null here: `parsed` is built with
                             // requireFull = true, so the paste path can never land the
                             // Done step in the scan-back state.
-                            onContactSaved(newContactId, alias, data.inboxId, ContactPairing.savedAsOlder(outcome))
+                            onContactSaved(newContactId, alias, data.inboxId)
                         }
                         // Refused, nothing written. The latch stays clear and the parse
                         // is untouched, so a retry (after deleting the stale contact)
@@ -2133,6 +2117,9 @@ private fun CodeExchangeTab(
                         PairingSaveOutcome.INBOX_IN_USE -> addError = inboxInUseMessage(context)
                         PairingSaveOutcome.INVALID_CODE ->
                             addError = resources.getString(R.string.add_contact_invalid_code)
+                        // Their app is older: refused, nothing written; an old contact is untouched.
+                        PairingSaveOutcome.OLDER_REFUSED ->
+                            addError = resources.getString(R.string.add_contact_pair_again_older_refused)
                         PairingSaveOutcome.START_AGAIN ->
                             onStartAgain(resources.getString(R.string.add_contact_start_again_error))
                     }

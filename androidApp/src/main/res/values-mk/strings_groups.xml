@@ -23,6 +23,7 @@
         <item quantity="other">%1$d членови не примаат пораки.</item>
     </plurals>
     <string name="group_info_add_member">Додај член</string>
+    <string name="group_info_member_being_removed">Се отстранува</string>
     <string name="group_info_you">Вие</string>
     <string name="group_info_not_reachable">Сè уште недостапно</string>
     <string name="group_info_no_verified_pairing">Сè уште нема потврдено спарување со овој член</string>

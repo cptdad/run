@@ -204,6 +204,9 @@ struct GroupConversationView: View {
     // PRIVATE bubble's "Reply privately"; it STAYS until the user closes the chip,
     // so a follow-up line is never accidentally sent to the group.
     @State private var privateReplyTo: (contactId: String, alias: String)? = nil
+    // K-01: ONE draft per target (the group, or one member's private reply). RAM-only
+    // screen state: never persisted, gone with the screen.
+    @State private var replyDrafts = GroupReplyDrafts()
 
     @State private var messages: [GroupChatMessage] = []
     // New sent bubbles are in `messages` at once but drawn only after sentBubbleShowDelayNanos.
@@ -440,16 +443,6 @@ struct GroupConversationView: View {
             screenshotScopeToken = appState.registerScreenshotScope { screenshotOrigins() }
         }
         .burnOnReadNotice(isPresented: $showBurnNotice)
-        // A transport-back re-drive landed a parked PRIVATE reply sent from this
-        // screen: flip its row to delivered. Idempotent, not consuming — see the
-        // 1:1 twin in ConversationView for the ownership rule.
-        .onReceive(appState.$redrivenMessageIds) { ids in
-            guard !ids.isEmpty else { return }
-            for idx in messages.indices where messages[idx].kind == .privateSent && ids.contains(messages[idx].id) {
-                messages[idx].delivered = 1
-                messages[idx].total = 1
-            }
-        }
         .onDisappear {
             appState.controller.setGroupConversationForeground(screenKey: "conv:\(groupId)", open: false)
             if let token = screenshotScopeToken {
@@ -530,7 +523,7 @@ struct GroupConversationView: View {
                             .holdToPeek(timePeek, millis: msg.timestamp)
                         } else if msg.kind == .privateReceived || msg.kind == .privateSent {
                             PrivateBubble(message: msg) {
-                                privateReplyTo = (msg.senderContactId, msg.senderAlias)
+                                setReplyTarget((msg.senderContactId, msg.senderAlias))
                             }
                             .id(msg.id)
                             .holdToPeek(timePeek, millis: msg.timestamp)
@@ -618,7 +611,7 @@ struct GroupConversationView: View {
                         .foregroundColor(Color.runPrivateAccent)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Button { privateReplyTo = nil } label: {
+                    Button { setReplyTarget(nil) } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(Color.runPrivateAccent)
@@ -695,11 +688,15 @@ struct GroupConversationView: View {
                 if relay {
                     if let st = relayStatusNow { relayStatus = st }
                     let n = (relayCount ?? 0) > 0 ? relayCount ?? 0 : members.count
-                    subtitle = L10n.groupInfoMembers(n) + (group.isAdmin ? " · " + L10n.groupInfoAdminSuffix : "")
+                    // A count of 0 is "roster not known yet" (a relay group we were invited to,
+                    // before the admin's phone added us): no count instead of "0 members".
+                    subtitle = n <= 0 ? "" : L10n.groupInfoMembers(n) + (group.isAdmin ? " · " + L10n.groupInfoAdminSuffix : "")
                     return
                 }
                 let resolved = members.filter { $0.contactId != nil }.count + 1   // self
-                if resolved < members.count {
+                if members.isEmpty {
+                    subtitle = ""
+                } else if resolved < members.count {
                     subtitle = L10n.groupInfoMembers(members.count) + " · " + L10n.groupInfoNotReachableSuffix(members.count - resolved)
                 } else {
                     subtitle = L10n.groupInfoMembers(members.count) + (group.isAdmin ? " · " + L10n.groupInfoAdminSuffix : "")
@@ -742,6 +739,19 @@ struct GroupConversationView: View {
         messages.insert(msg, at: idx)
     }
 
+    // K-01: the ONLY place the private-reply target changes. The text in the field is
+    // stored as the draft of the target being left and the field shows the draft of
+    // the target being entered, so nothing typed for one target is ever sent to
+    // another (the keyboard return key included: it sends the current target's own
+    // draft). Same contact, new alias: nothing to swap.
+    private func setReplyTarget(_ next: (contactId: String, alias: String)?) {
+        let from = privateReplyTo?.contactId
+        if from != next?.contactId {
+            inputText = replyDrafts.swap(from: from, current: inputText, to: next?.contactId)
+        }
+        privateReplyTo = next
+    }
+
     private func sendMessage() {
         let text = inputText.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, appState.isTorConnected else { return }
@@ -749,7 +759,7 @@ struct GroupConversationView: View {
 
         let msgId = UUID().uuidString
         if let target = privateReplyTo {
-            // NO-PARK private reply: the EXISTING 1:1 send path to that contact (no
+            // Private reply: the EXISTING 1:1 send path to that contact (no
             // new wire format), shown inline as PRIVATE_SENT — see
             // AppState.sendPrivateReply. Like the group send it survives leaving.
             insertByTimestamp(GroupChatMessage(
@@ -762,18 +772,15 @@ struct GroupConversationView: View {
             let cid = target.contactId
             // Captured at tap time: the reply's attempts run under this session only
             // (AppState.sendPrivateReply re-checks it before every attempt).
-            let sendEpoch = TransportFailedSends.companion.shared.sessionEpoch
+            let sendEpoch = SendSession.companion.shared.sessionEpoch
             let task = Task { @MainActor in
-                // msgId doubles as the re-drive token (see AppState.sendMessage).
-                let success = await appState.sendPrivateReply(contactId: cid, text: text, redriveToken: msgId, sessionEpoch: sendEpoch)
+                let success = await appState.sendPrivateReply(contactId: cid, text: text, sessionEpoch: sendEpoch)
                 // The session ended meanwhile (lock / wipe): write nothing back.
                 guard appState.isSendSessionCurrent(sendEpoch) else { return }
                 if success, let idx = messages.firstIndex(where: { $0.id == msgId }) {
                     messages[idx].delivered = 1
                     messages[idx].total = 1
                 }
-                // Same ownership rule as ConversationView's send loop.
-                appState.redrivenMessageIds.remove(msgId)
             }
             sendTasks.append(task)
             return
@@ -786,10 +793,14 @@ struct GroupConversationView: View {
         ))
         heldSent.hold(msgId)   // drawn after the hold (1 s); the send below starts now
 
+        // K-03: captured at tap time; the send belongs to this unlocked session only.
+        let groupSendEpoch = SendSession.companion.shared.sessionEpoch
         let task = Task { @MainActor in
             // Fan-out (shuffled + jittered) happens inside GroupManager.
-            let result = await appState.sendGroupMessage(groupId: groupId, text: text)
+            let result = await appState.sendGroupMessage(groupId: groupId, text: text, sessionEpoch: groupSendEpoch)
             if Task.isCancelled { return }
+            // K-03: the session ended meanwhile (lock / wipe): write nothing back.
+            guard appState.isSendSessionCurrent(groupSendEpoch) else { return }
             // RÚN-05: this send deliberately outlives the screen. If the screen closed
             // meanwhile its list was erased (the sent row is gone): write nothing back —
             // not even the "did not reach N" note below.
@@ -1028,6 +1039,8 @@ struct GroupInfoView: View {
     @State private var eligibleToAdd: [Candidate] = []
     /// Relay group, admin only: contacts invited but not members yet, shown under the members.
     @State private var invited: [Candidate] = []
+    /// G-01: relay group, admin only: members whose removal is still under way (shown dimmed, no actions).
+    @State private var removing: [MemberDisplay] = []
     // What reload() last showed — compared by watchRoster() (see there).
     @State private var rosterStamp: String? = nil
     @State private var working = false
@@ -1202,6 +1215,9 @@ struct GroupInfoView: View {
                     memberRow(member)
                 }
                 if isRelay && isAdmin {
+                    ForEach(Array(removing.enumerated()), id: \.element.id) { idx, member in
+                        removingRow(member, index: idx)
+                    }
                     ForEach(invited) { contact in
                         invitedRow(contact)
                     }
@@ -1428,6 +1444,37 @@ struct GroupInfoView: View {
             }
         }
         .coveredDarkSheet()
+    }
+
+    /// G-01: a member whose removal is under way. Drawn like a member row but dimmed, with no
+    /// action and no tap target: other members' texts still reach them until the roster without
+    /// them is installed.
+    private func removingRow(_ member: MemberDisplay, index: Int) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(Color.runSurface)
+                    .frame(width: 40, height: 40)
+                Text(member.alias.prefix(1).uppercased())
+                    .font(.runeHeadline)
+                    .foregroundColor(Color.runTextSecondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(member.alias)
+                    .font(.runeBody)
+                    .foregroundColor(Color.runTextSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(L10n.groupInfoMemberBeingRemoved)
+                    .font(.runeCaption2)
+                    .foregroundColor(Color.runTextSecondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("group_member_removing_\(index)")
     }
 
     /// Relay group, admin only: a contact who has been invited but is not a member yet. Dimmed:
@@ -1716,6 +1763,19 @@ struct GroupInfoView: View {
             // Read with the member list, so it follows every refresh of it (a renewed key
             // changes the member id: matched against this list).
             keyStatus = await appState.relayGroupKeyRenewal(groupId: gid)
+            let removingInfos = await appState.relayGroupMembersBeingRemoved(groupId: gid)
+            removing = removingInfos.map { info in
+                MemberDisplay(
+                    id: info.memberId,
+                    contactId: info.contactId,
+                    alias: info.name,
+                    mnemonic: "",
+                    isSelf: false,
+                    isAdmin: info.isAdmin,
+                    resolved: true,
+                    youTag: false
+                )
+            }
             invited = invitedRows.filter { row in !shown.contains { $0.contactId == row.id } }
             relayLoaded = true
             if leaveAsked { leaveAsked = false; decideLeave() }
@@ -2083,4 +2143,27 @@ fileprivate func formatNoticeTime(_ millis: Int64) -> String {
     let sameDay = Calendar.current.isDate(date, inSameDayAs: Date())
     let time = fmt.string(from: date)
     return sameDay ? time : L10n.commonTimeYesterday(time)
+}
+
+/// K-01: the drafts of the group conversation's single input field, one per target.
+/// Target key = the member's contact id for a private reply, nil for the group.
+/// `swap` stores `current` as the draft of the target being left and returns the draft
+/// of the target being entered (removing it: the live field owns it again), or "".
+struct GroupReplyDrafts {
+    private var drafts: [String: String] = [:]
+    private var groupDraft = ""
+
+    mutating func swap(from: String?, current: String, to: String?) -> String {
+        if from == to { return current }
+        let keep = current.trimmingCharacters(in: .whitespaces).isEmpty ? "" : current
+        if let from { drafts[from] = keep.isEmpty ? nil : keep } else { groupDraft = keep }
+        if let to {
+            let entered = drafts[to] ?? ""
+            drafts[to] = nil
+            return entered
+        }
+        let entered = groupDraft
+        groupDraft = ""
+        return entered
+    }
 }

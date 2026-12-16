@@ -29,6 +29,21 @@ class SensitiveClipboardTest {
     }
 
     @Test
+    fun k10_aStaleHandler_neverCancelsALaterCopysAlarm() {
+        assertTrue(SensitiveClipboard.mayCancelAlarm(handlerGeneration = 3, currentGeneration = 3))
+        assertFalse(SensitiveClipboard.mayCancelAlarm(handlerGeneration = 3, currentGeneration = 4))
+    }
+
+    @Test
+    fun k10_copyBumpsTheGenerationAndTheHandlerChecksIt() {
+        val src = SourcePins.stripped("androidApp/src/main/java/com/vg/run/SensitiveClipboard.kt")
+        assertTrue(src.contains("@Volatile\n    private var alarmGeneration"))
+        assertTrue(src.contains("++alarmGeneration"))
+        assertTrue(src.contains("if (mayCancelAlarm(generation, alarmGeneration)) cancelAlarmClear(app)"))
+        assertFalse("no unconditional cancel in the handler", src.contains("}\n                cancelAlarmClear(app)"))
+    }
+
+    @Test
     fun theAlarmPath_matchesByFingerprint_only() {
         val fp = SensitiveClipboard.fingerprint("code")
         assertTrue(SensitiveClipboard.shouldClearFingerprint(readable = true, currentText = "code", oursFingerprint = fp))

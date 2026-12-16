@@ -216,7 +216,8 @@ bounded keep-alive; its rules are in `BackgroundTorKeepAlive.kt`.
 ### (d) Wipe
 
 1. Triggers: wrong-attempt limit (`PinAttemptsStore`), inactivity on launch
-   (`InactivityWipe`), after a device move, and "Erase and start over" on an orphaned vault file
+   (`InactivityWipe`) and, on Android, at the deadline on a locked phone (`InactivityAlarm`),
+   after a device move, and "Erase and start over" on an orphaned vault file
    (`VaultSelector.orphanedVaultFile`).
 2. Android `RunViewModel.performEmergencyWipe`: best-effort push deregistration for every
    pushable inbox (`unregisterPushBestEffort`), cancel jobs, close the vault,

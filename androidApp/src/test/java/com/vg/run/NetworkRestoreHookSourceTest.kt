@@ -283,7 +283,7 @@ class NetworkRestoreHookSourceTest {
         // A decided step is never cut short by a cancelled caller: the re-check job is
         // cancelled by the restore callback's job once the hold is over, and a switch-on
         // cut between Tor's reply and the port re-point left the port blocked (A20e, 2026-12-09).
-        val followFn = tm.functionBody("    suspend fun followPhoneNetwork(networkUp: Boolean, onSwitchingOn: () -> Unit, viaCheck: Boolean) {")
+        val followFn = tm.functionBody("    suspend fun followPhoneNetwork(networkUp: Boolean, onSwitchingOn: () -> Unit, viaCheck: Boolean, onSwitchedOn: () -> Unit = {}) {")
         val shield = followFn.indexOf("withContext(NonCancellable) {")
         assertTrue("the decided step must run NonCancellable. Body:\n$followFn", shield >= 0)
         assertTrue("... the switch-off inside it", shield < followFn.indexOf("switchNetworkOff()"))
@@ -308,11 +308,83 @@ class NetworkRestoreHookSourceTest {
         assertTrue("the foreground hook calls the re-check",
             read("iosApp/iosApp/ContentView.swift").functionBody("    private func handleSceneBecameActive() {").contains("appState.recheckNetworkForTor()"))
         val kick = ios.functionBody("    private func performNetworkRestoreKick(noToggle: NetworkRestoreKick.SkipReason?) {")
-        assertTrue(kick.indexOf("if let noToggle {") in 0 until kick.indexOf("TorManager.shared.kickForNetworkRestore()"))
+        assertTrue(kick.indexOf("if let noToggle {") in 0 until kick.indexOf("TorManager.shared.kickForNetworkRestore(onConcluded:"))
         val tm = read("iosApp/iosApp/TorManager.swift")
         assertTrue("the watchdog's kick never undoes the hold",
-            tm.functionBody("    private func toggleNetworkWhileConnected(forNetworkRestore: Bool) -> Bool {").contains("!forNetworkRestore && networkHold.isHeld"))
+            tm.functionBody("    private func toggleNetworkWhileConnected(forNetworkRestore: Bool, onConcluded: (() -> Void)? = nil) -> Bool {").contains("!forNetworkRestore && networkHold.isHeld"))
         assertTrue("a held Tor is not kept warm", ios.contains("!tor.isNetworkHeldOff"))
+    }
+
+    // ---- 2026-12-09: network back → ask the relay now (NetworkBackAsk) ----------
+
+    /** Android: the hold's end (inside the decided, non-cancellable step) and the
+     *  restore action both go through the shared rule; the ask wakes the relay
+     *  check's sleep, never sends a request of its own. */
+    @Test
+    fun android_networkBack_asksTheRelayNow_throughTheSharedRule() {
+        val tm = read("shared/src/androidMain/kotlin/com/vg/run/TorManager.kt")
+        val followFn = tm.functionBody("    suspend fun followPhoneNetwork(networkUp: Boolean, onSwitchingOn: () -> Unit, viaCheck: Boolean, onSwitchedOn: () -> Unit = {}) {")
+        val shield = followFn.indexOf("withContext(NonCancellable) {")
+        val logOn = followFn.indexOf("TorNetworkHold.logOn(viaCheck)")
+        val switched = followFn.indexOf("onSwitchedOn()")
+        assertTrue("the hold's end must call back. Body:\n$followFn", switched >= 0)
+        assertTrue("... inside the shield, after the applied =0 and its readback", shield < logOn && logOn < switched)
+        val follow = monitor.functionBody("    private suspend fun followTor(viaCheck: Boolean) {")
+        assertTrue(follow.contains("onSwitchedOn = onTorNetworkOn,"))
+        assertTrue("the ViewModel's hook is the TOR_NETWORK_ON ask",
+            vm.contains("onTorNetworkOn = { askRelayNowIfDue(NetworkBackAsk.Trigger.TOR_NETWORK_ON, null) },"))
+        val kick = vm.functionBody("    private suspend fun performNetworkRestoreKick(noToggle: NetworkRestoreKick.SkipReason?) {")
+        val ask = kick.indexOf("askRelayNowIfDue(NetworkBackAsk.Trigger.RESTORE, skip)")
+        assertTrue("the restore action asks with its skip reason. Body:\n$kick", ask > kick.indexOf("tor.kickForNetworkRestore()"))
+        val fn = vm.functionBody("    private fun askRelayNowIfDue(trigger: NetworkBackAsk.Trigger, restoreSkip: NetworkRestoreKick.SkipReason?) {")
+        for (needle in listOf(
+            "NetworkBackAsk.shouldAsk(",
+            "sessionOpen = vault != null && !moveQuiesced && messageManager != null",
+            "networkUp = networkRestore.isNetworkUp()",
+            "portUsable = NetworkBackAsk.portUsable(port)",
+        )) assertTrue("askRelayNowIfDue must use `$needle`. Body:\n$fn", fn.contains(needle))
+        assertTrue("the shared ask, then the sleep woken",
+            fn.indexOf("NetworkBackAsk.ask()") in 0 until fn.indexOf("relayCheckWake?.complete(Unit)"))
+        for (forbidden in listOf("checkRelayHealth", "pollMessages", "launch", "delay(")) {
+            assertFalse("the ask must not send or schedule anything itself (`$forbidden`)", fn.contains(forbidden))
+        }
+        val check = vm.functionBody("    private fun startRelayCheck() {")
+        assertTrue("the relay check's sleep is the wakeable one",
+            check.contains("withTimeoutOrNull(nextDelayMs) { wake.await() }") && !check.contains("delay(nextDelayMs)"))
+    }
+
+    /** iOS: the same rule — the hold's end and the restore's toggle conclude at the
+     *  SOCKS readback; a guard-already-up skip asks at once; the sleep is cancelled. */
+    @Test
+    fun ios_networkBack_asksTheRelayNow_throughTheSharedRule() {
+        val ios = read("iosApp/iosApp/AppState.swift")
+        val follow = ios.functionBody("    private func followTorNetwork(viaCheck: Bool, networkUp: Bool) {")
+        assertTrue(follow.contains("onSwitchedOn: { [weak self] in self?.askRelayNowIfDue(trigger: .torNetworkOn, restoreSkip: nil) }"))
+        val kick = ios.functionBody("    private func performNetworkRestoreKick(noToggle: NetworkRestoreKick.SkipReason?) {")
+        assertTrue("a skipped toggle asks with its reason. Body:\n$kick",
+            kick.indexOf("askRelayNowIfDue(trigger: .restore, restoreSkip: noToggle)") in kick.indexOf("if let noToggle {") until kick.indexOf("kickForNetworkRestore(onConcluded:"))
+        assertTrue("a sent toggle asks when its readback concluded",
+            kick.contains("self?.askRelayNowIfDue(trigger: .restore, restoreSkip: nil)"))
+        val fn = ios.functionBody("    private func askRelayNowIfDue(trigger: NetworkBackAsk.Trigger, restoreSkip: NetworkRestoreKick.SkipReason?) {")
+        for (needle in listOf(
+            "NetworkBackAsk.shared.shouldAsk(",
+            "sessionOpen: isUnlocked && !isMoveFrozen && controller.messageManager != nil",
+            "networkUp: pathMonitor?.currentPath.status == .satisfied",
+            "NetworkBackAsk.shared.portUsable(publishedPort:",
+        )) assertTrue("askRelayNowIfDue must use `$needle`. Body:\n$fn", fn.contains(needle))
+        assertTrue(fn.indexOf("NetworkBackAsk.shared.ask()") in 0 until fn.indexOf("relayCheckSleeper?.cancel()"))
+        for (forbidden in listOf("checkRelayReachability", "Task {", "asyncAfter")) {
+            assertFalse("the ask must not send or schedule anything itself (`$forbidden`)", fn.contains(forbidden))
+        }
+        val check = ios.functionBody("    private func startRelayCheck() {")
+        assertTrue(check.contains("relayCheckSleeper = sleeper"))
+        val tm = read("iosApp/iosApp/TorManager.swift")
+        val conclude = tm.functionBody("    private func concludeChannelKick(oldPort: Int32, newPort: Int32?, onConcluded: (() -> Void)? = nil) {")
+        assertTrue("the completion runs after the port re-point and the abort hook",
+            conclude.indexOf("SocksPortRedirect.shared.completeMove(") in 0 until conclude.indexOf("onConcluded?()") &&
+                conclude.indexOf("onNewCircuitAccepted?()") < conclude.indexOf("onConcluded?()"))
+        val on = tm.functionBody("    private func switchNetworkOn(viaCheck: Bool, onSwitchedOn: (() -> Void)?) {")
+        assertTrue(on.contains("self.readBackMovedSocksPort(oldPort: port, attempt: 1, onConcluded: onSwitchedOn)"))
     }
 
     // -----------------------------------------------------------------------

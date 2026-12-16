@@ -13,8 +13,11 @@ package com.vg.run
 //   v3 iff the PEER's code carries a well-formed `ek` (parse enforces "well-formed").
 //
 // Both sides apply the same rule to each other's code, and a session always shows
-// its own `ek`, so two sessions pair v3 and a session ↔ an older build pairs legacy
-// on both sides (the older build shows no `ek`, and ignores ours).
+// its own `ek`, so two sessions pair v3. A peer code WITHOUT `ek` (an older build, or
+// a code with the key stripped) is refused at the save since the older-pairing sunset
+// (owner order 2026-12-09): this build never makes an older pairing. The older build
+// may still save its side (it ignores our `ek`); it then holds a contact that never
+// hears from us.
 //
 // Lifetime: ONE session = ONE secret half + ONE one-time keypair, generated here in
 // Kotlin and never persisted before the save. The owner keeps the session across a
@@ -73,8 +76,19 @@ class PairingKeyHolder private constructor(private var priv: ByteArray?, private
 enum class PairingSaveOutcome {
     /** Saved with the one-time bootstrap (the peer's code carried `ek`). */
     SAVED_V3,
-    /** Saved exactly as before (the peer's build has no v3 bootstrap). */
+    /**
+     * NEVER RETURNED since the older-pairing sunset (2026-12-09): a code without the one-time
+     * key is [OLDER_REFUSED]. Kept only so screens that still switch over it compile.
+     */
+    @Deprecated("Never returned since the older-pairing sunset: a code without the one-time key is OLDER_REFUSED")
     SAVED_LEGACY,
+    /**
+     * Nothing was saved and nothing spent: the peer's code carries no one-time key (its build
+     * is older, or the key was stripped). Always refused since the older-pairing sunset (owner
+     * order 2026-12-09; before it only for "Pair again" of a current contact, D-02). The
+     * session is still usable: a code with a one-time key completes it.
+     */
+    OLDER_REFUSED,
     /** The peer's code is unusable (the existing "invalid code" surface). */
     INVALID_CODE,
     /** One of the peer's inbox ids is already owned here (the existing inbox-in-use surface). */
@@ -140,19 +154,19 @@ class PairingSession private constructor(
     }
 
     /**
-     * Saves the contact for the peer's code [peer] — the v3 transaction
-     * ([PairingVault.savePairedContactV3]) iff [peer] carries `ek`, else
-     * [PairingVault.savePairedContact] exactly as the screens call it today. Call it
-     * where the screens call `savePairedContact` now: once per session, after the
-     * peer's code was scanned / pasted and our mint is ready. The pending-row
-     * (secret-only scan) and scan-back flows are unchanged.
+     * Saves the contact for the peer's code [peer] through the v3 transaction
+     * ([PairingVault.savePairedContactV3]) — only when [peer] carries `ek`. A peer code
+     * without it is refused ([PairingSaveOutcome.OLDER_REFUSED]) before anything is
+     * written or spent (older-pairing sunset, owner order 2026-12-09): no path through
+     * here makes an older contact, in either scan order (the pending side and the
+     * scan-back side each save from the OTHER phone's code). Call it once per session,
+     * after the peer's code was scanned / pasted and our mint is ready.
      *
      * Never throws. The peer's half and the derived pairing secret are wiped here; our
-     * half and the parsed [peer] stay the caller's. A LEGACY save may be retried in the
-     * same session after INBOX_IN_USE. A v3 save consumes the one-time private key
-     * whatever the outcome — also INBOX_IN_USE and a failed write — so a second save in
-     * this session answers START_AGAIN (never a zero-scalar pairing) and both people
-     * start the pairing again.
+     * half and the parsed [peer] stay the caller's. A v3 save consumes the one-time
+     * private key whatever the outcome — also INBOX_IN_USE and a failed write — so a
+     * second save in this session answers START_AGAIN (never a zero-scalar pairing) and
+     * both people start the pairing again. A refused save consumes nothing.
      */
     fun save(
         vault: VaultDatabase,
@@ -168,38 +182,15 @@ class PairingSession private constructor(
         myGrpReadCap: String? = null,
     ): PairingSaveOutcome {
         val mine = half ?: return PairingSaveOutcome.START_AGAIN
+        // Older-pairing sunset: a code without the one-time key is refused BEFORE anything is
+        // decoded, derived, written or spent (the one-time key stays for a code that has one).
+        val ekB64 = peer.ephemeralPubB64 ?: return PairingSaveOutcome.OLDER_REFUSED
         val peerHalf = try { decodeBase64(peer.secretB64) } catch (_: Exception) { return PairingSaveOutcome.INVALID_CODE }
         var pairingSecret: ByteArray? = null
         try {
             if (peerHalf.size != 32) return PairingSaveOutcome.INVALID_CODE
             val ss = deriveSharedSecret(mine, peerHalf)
             pairingSecret = ss
-            val ekB64 = peer.ephemeralPubB64
-            if (ekB64 == null) {
-                return try {
-                    PairingVault.savePairedContact(
-                        vault = vault, contactId = contactId, sharedSecret = ss,
-                        peerInboxId = peer.inboxId, peerWriteCap = peer.writeCap,
-                        peerCtlInboxId = peer.ctlInboxId, peerCtlWriteCap = peer.ctlWriteCap,
-                        myInboxId = myInboxId, myReadCap = myReadCap,
-                        myCtlInboxId = myCtlInboxId, myCtlReadCap = myCtlReadCap,
-                        alias = alias, mnemonic = mnemonic,
-                        mySecretHalf = mine, peerSecretHalf = peerHalf, peerRoleRuleV2 = peer.roleRuleV2,
-                        peerGrpInboxId = peer.grpInboxId, peerGrpWriteCap = peer.grpWriteCap,
-                        myGrpInboxId = myGrpInboxId, myGrpReadCap = myGrpReadCap,
-                    )
-                    // A legacy pairing never uses the one-time key: drop it now.
-                    keys.takePrivateKeyForSave()?.secureWipe()
-                    // Contract 6.3: a contact was gained — the relay groups send their contact tags again.
-                    GroupV2ContactGain.mark(vault)
-                    PairingSaveOutcome.SAVED_LEGACY
-                } catch (_: InboxInUseException) {
-                    PairingSaveOutcome.INBOX_IN_USE
-                } catch (e: Exception) {
-                    platformLogError(LOG_TAG, "legacy pairing save failed: ${e::class.simpleName}")
-                    PairingSaveOutcome.START_AGAIN
-                }
-            }
             val peerEk = PairingPayload.decodeEphemeralKey(ekB64) ?: return PairingSaveOutcome.INVALID_CODE
             val priv = keys.takePrivateKeyForSave() ?: return PairingSaveOutcome.START_AGAIN
             val r = PairingVault.savePairedContactV3(
@@ -232,8 +223,6 @@ class PairingSession private constructor(
     }
 
     companion object {
-        private const val LOG_TAG = "PairingSession"
-
         /** A new session: a fresh 32-byte secret half and a fresh one-time keypair. */
         fun start(): PairingSession = PairingSession(generateSecureRandom(32), PairingKeyHolder.generate())
 

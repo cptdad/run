@@ -831,21 +831,23 @@ class GroupV2ScenarioTest {
                     var delivered = false
                     if (kill != null) {
                         var st: GroupV2SendStatus? = null
+                        val loudBefore = w.relay.loudPostsApplied
                         val died = p.runKilledAt(kill) { st = p.mgr.sendDetailed(gid, text).status }
                         hook()
-                        val posts = w.relay.postsApplied
-                        var lostAtResume = false
-                        p.mgr.onPendingPostLost = { lostAtResume = true }
+                        val took = w.relay.loudPostsApplied > loudBefore
+                        val posts = w.relay.loudPostsApplied
                         p.mgr.resumePending()
-                        if (died && lostAtResume) {
-                            // Sealed under a version the relay had already left (the sender was behind),
-                            // then killed: reported to the user as not delivered; never received by anyone.
+                        // Message content is never persisted (2026-12-09): nothing is posted again.
+                        assertEquals(posts, w.relay.loudPostsApplied, "a cut-off send is never posted again")
+                        if (died && !took) {
+                            // Killed before the relay took it: reported to the user as "may not have
+                            // been delivered"; never received by anyone.
                             notLost++
                             sent[text] = emptySet()
                             i++
                             continue
                         }
-                        notes[text] = "kill=$kill died=$died st=$st repost=${w.relay.postsApplied - posts} by=${p.name}"
+                        notes[text] = "kill=$kill died=$died st=$st took=$took by=${p.name}"
                         delivered = died || st == GroupV2SendStatus.DELIVERED
                     }
                     var tries = 0
@@ -858,7 +860,7 @@ class GroupV2ScenarioTest {
                         else {
                             val rec = GroupV2Store.decodeState(gid, p.vault.meta[GroupV2MetaKeys.stateKey(gid)]!!)!!
                             val hist = w.relay.state(gid)!!.history.map { it.version }
-                            seen.add("${o.status}/held=${rec.version}/slot=${rec.ownSlot}/pend=${rec.pendingPosts.size}/v=${w.relay.state(gid)?.version}/hist=$hist/q=${w.relay.queued(rec.inboxId!!)}/rb=${rec.relayBehind}/st=${rec.status}/d=$dsend")
+                            seen.add("${o.status}/held=${rec.version}/slot=${rec.ownSlot}/und=${rec.undelivered}/v=${w.relay.state(gid)?.version}/hist=$hist/q=${w.relay.queued(rec.inboxId!!)}/rb=${rec.relayBehind}/st=${rec.status}/d=$dsend")
                             w.now += 30_000; refreshAll(); diag.clear(); p.drain(gid)   // the user tries again a little later
                             seen.add("drain:" + diag.filter { it.startsWith(p.name) } + " qAfter=" + w.relay.queued(p.mgr.deliveryInboxes().first { it.groupId == gid }.inboxId) + " leased=" + w.relay.inboxes[p.mgr.deliveryInboxes().first { it.groupId == gid }.inboxId]!!.blobs.map { it.token != null && it.leaseUntil > w.now })
                         }

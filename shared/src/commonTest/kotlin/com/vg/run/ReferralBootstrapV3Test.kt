@@ -223,14 +223,16 @@ class ReferralBootstrapV3Test {
     // --- mixed versions ----------------------------------------------------------------------------
 
     /**
-     * New ↔ old: B is an older build (no `bv` anywhere). Both sides commit LEGACY, and the
-     * bytes toward B are today's accept plus the one unknown `bv` field, which B's parser
-     * (fields by name) never reads. The legacy referral then works exactly as before.
+     * New ↔ old, as it was BEFORE the older-pairing sunset (C finalizes like a 2.0.14 build):
+     * B is an older build (no `bv` anywhere). Both sides commit LEGACY, and the bytes toward B
+     * are today's accept plus the one unknown `bv` field, which B's parser (fields by name)
+     * never reads. The legacy referral then works exactly as before. This build refuses it
+     * (next test); kept because existing older contacts still run this code until the sunset.
      */
     @Test
     fun newAndOldIntroducee_areLegacyOnBothSides_andTalk() {
         if (!up()) return
-        val r = V3Referral.pair(bLegacy = true).attachMessaging()
+        val r = V3Referral.pair(bLegacy = true, preSunset = true).attachMessaging()
         assertNull(firstStringFieldAnywhere(r.b.acceptBody, "bv"))
         assertEquals(
             r.c.rm.acceptBody(r.introId, r.c.publicKey, r.c.minted, bootstrapV3 = false).dropLast(1) + ""","bv":"3"}""",
@@ -250,18 +252,55 @@ class ReferralBootstrapV3Test {
         assertEquals(listOf("hello new"), texts(r.c.mm.pollMessages(r.cid)))
     }
 
-    /** A `ref_p` an older build staged, finalized by this build against a v3 peer's accept: legacy. */
+    /**
+     * Older-pairing sunset: this build never commits an older contact through an introduction.
+     * B (this build) meets an older peer C (no `bv`): B's finalize ends through the handshake's
+     * terminal failure — no contact, no inbox row, no ratchet marker, the handshake records
+     * (with the one-time private key) gone, the introId tombstoned so a re-delivered accept is
+     * dropped. C (the older build) still commits its side; that contact never hears from B.
+     */
     @Test
-    fun aRefPWithoutBv_rehydratedByThisBuild_staysLegacy_evenAgainstAPeerBv() {
+    fun sunset_thisBuildRefusesAnIntroductionWithAnOlderPeer_andWritesNothing() {
+        if (!up()) return
+        val r = V3Referral.stage(cLegacy = true)
+        assertNull(firstStringFieldAnywhere(r.c.acceptBody, "bv"), "precondition: the peer is an older build")
+        r.deliverToB()
+        r.deliverToC()
+        assertNull(r.b.contact(), "no older contact on this build")
+        assertTrue(r.b.inner.inboxes.none { it.contactId == r.cid }, "no inbox rows")
+        assertTrue(metaFor(r.b).values.all { it == null }, "no ratchet state or marker: ${metaFor(r.b)}")
+        assertNull(r.b.refP(), "the handshake record (and its one-time private key) is gone")
+        assertTrue(r.b.inner.meta.keys.none { it.startsWith("ref_a:") || it.startsWith("ref_o:") || it.startsWith("ref_x:") })
+        // A re-delivered accept is dropped: still nothing.
+        r.deliverToB()
+        assertNull(r.b.contact())
+        // The older build commits its own legacy side, as it always did.
+        assertFalse(assertNotNull(r.c.contact()).ratchetBootstrapV3)
+    }
+
+    /**
+     * A `ref_p` an older build staged (no `bv`), finalized by this build after an update, even
+     * against a v3 peer's accept: never v3 (the decision is the stored one), and since the
+     * older-pairing sunset not legacy either — refused, nothing written.
+     */
+    @Test
+    fun aRefPWithoutBv_rehydratedByThisBuild_isRefused_evenAgainstAPeerBv() {
         if (!up()) return
         val r = V3Referral.stage(bLegacy = true)
         r.b.rm.scrubInMemory()
         val rebuilt = ReferralManager(r.b.vault) { null }
         assertNotNull(firstStringFieldAnywhere(r.c.acceptBody, "bv"), "precondition: the peer is v3-capable")
         rebuilt.handleControl(V3Referral.INTRODUCER, MessageManager.CONTROL_KIND_REFERRAL_ACCEPT, r.c.acceptBody)
-        val c = assertNotNull(r.b.contact())
-        assertFalse(c.ratchetBootstrapV3)
+        assertNull(r.b.contact(), "no older contact")
         assertNull(r.b.stateBlob())
+        assertNull(r.b.refP(), "the handshake record is gone")
+        // A build before the sunset finalized the same record legacy (history; still how an
+        // older peer behaves).
+        val r2 = V3Referral.stage(bLegacy = true)
+        r2.b.rm.scrubInMemory()
+        ReferralManager(r2.b.vault, true) { null }
+            .handleControl(V3Referral.INTRODUCER, MessageManager.CONTROL_KIND_REFERRAL_ACCEPT, r2.c.acceptBody)
+        assertFalse(assertNotNull(r2.b.contact()).ratchetBootstrapV3)
     }
 
     // --- the commit transaction ------------------------------------------------------------------
@@ -321,7 +360,8 @@ class ReferralBootstrapV3Test {
     @Test
     fun aFlagStrippedOnOneSide_theV3SideNeverSendsStatic_andItsTextNeverOpens() {
         if (!up()) return
-        val r = V3Referral.stage()
+        // B finalizes like a build before the older-pairing sunset (this build refuses: next test).
+        val r = V3Referral.stage(preSunset = true)
         r.deliverToB(r.c.acceptBody.replace(""","bv":"3"""", ""))
         r.deliverToC()
         r.attachMessaging()
@@ -359,6 +399,23 @@ class ReferralBootstrapV3Test {
         val staticOpened = r.relay.posted.mapNotNull { LegacyBootstrapAttacker.openStatic(ssRef(r), it) }
         assertTrue(staticOpened.none { it.startsWith("c ") })
         assertEquals(fromB, staticOpened, "control: the legacy side's own text IS static (today's legacy exposure)")
+    }
+
+    /**
+     * Older-pairing sunset (closes review finding D-01 for introductions): the same strip on
+     * this build ends B's side through the terminal failure — no contact, nothing static ever
+     * sent by B. C, which got B's intact accept, still commits v3 (it cannot know); its sends
+     * ride the ratchet only and reach nobody.
+     */
+    @Test
+    fun sunset_aFlagStrippedOnOneSide_thisBuildRefusesThatSide() {
+        if (!up()) return
+        val r = V3Referral.stage()
+        r.deliverToB(r.c.acceptBody.replace(""","bv":"3"""", ""))
+        r.deliverToC()
+        assertNull(r.b.contact(), "B: no older contact")
+        assertNull(r.b.refP())
+        assertTrue(assertNotNull(r.c.contact()).ratchetBootstrapV3, "C: v3")
     }
 
     // --- purge -----------------------------------------------------------------------------------
@@ -493,8 +550,9 @@ class ReferralBootstrapV3Test {
         return sealLegacyEnvelopeBytes(secret, json).also { r.relay.inner.deliver(inboxOf(to), it) }
     }
 
+    /** The stripped-flag split as a build before the older-pairing sunset finalized it on B. */
     private fun strippedPair(): V3Referral {
-        val r = V3Referral.stage()
+        val r = V3Referral.stage(preSunset = true)
         r.deliverToB(r.c.acceptBody.replace(""","bv":"3"""", ""))
         r.deliverToC()
         return r.attachMessaging()

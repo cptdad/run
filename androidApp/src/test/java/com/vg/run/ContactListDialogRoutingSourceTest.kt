@@ -36,9 +36,9 @@ class ContactListDialogRoutingSourceTest {
         "settings_ext_proxy", "settings_debug_mode", "report_bug_menu_item", "add_contact_button",
         "create_group_menu_button", "move_to_new_device_button", "menu_notifications", "menu_language",
         "menu_about", "menu_about_info", "menu_donate", "change_pin_button", "protection_level_menu_button",
-        // RÚN-03: the pairing-kind row, the guide and the older-pairing banner.
+        // The pairing-kind row, the guide, the (not closable) older-pairing banner and the removed notice.
         "menu_pairing_kind", "menu_pair_again_help", "pair_again_guide", "pair_again_guide_close",
-        "older_pairing_banner", "older_pairing_banner_close",
+        "older_pairing_banner", "older_pairing_removed_alert", "older_pairing_removed_ok",
         // "Pair again": the menu row for every contact and its confirmation.
         "menu_pair_again", "pair_again_alert", "pair_again_confirm_button", "pair_again_cancel_button",
     ).associateWith { 1 } + mapOf(

@@ -52,6 +52,12 @@ object SensitiveClipboard {
     // and the newer clip has replaced the older one on the clipboard anyway.
     private const val ALARM_REQUEST_CODE = 0x0C11
 
+    // K-10: which timed copy owns the one pending alarm. Set in [copy]; a handler
+    // cancels the alarm only while its own generation is still this one, so a stale
+    // earlier callback never cancels the alarm a later copy scheduled.
+    @Volatile
+    private var alarmGeneration = 0L
+
     /**
      * Copies [text] under [label], flagged sensitive. With [clearAfterMs] set, the
      * clip is cleared after that delay by the in-process timer and, as a backstop
@@ -68,10 +74,12 @@ object SensitiveClipboard {
         if (clearAfterMs != null) {
             val app = context.applicationContext
             val fingerprint = fingerprint(text)
+            val generation = synchronized(this) { ++alarmGeneration }
             scheduleAlarmClear(app, fingerprint, clearAfterMs)
             Handler(Looper.getMainLooper()).postDelayed({
                 clearIfFingerprintOrUnreadable(clipboard, fingerprint)
-                cancelAlarmClear(app)
+                // K-10: only the copy that owns the alarm may cancel it.
+                if (mayCancelAlarm(generation, alarmGeneration)) cancelAlarmClear(app)
             }, clearAfterMs)
         }
     }
@@ -79,6 +87,10 @@ object SensitiveClipboard {
     /** Clears the clipboard if it still holds [text], or if it cannot be read. */
     fun clearIfOursOrUnreadable(context: Context, text: String) =
         clearIfFingerprintOrUnreadable(clipboardOf(context), fingerprint(text))
+
+    /** K-10: a handler may cancel the pending alarm only while no later copy has replaced it. */
+    internal fun mayCancelAlarm(handlerGeneration: Long, currentGeneration: Long): Boolean =
+        handlerGeneration == currentGeneration
 
     /** The alarm path: same rule, matched by fingerprint. */
     internal fun clearIfFingerprintOrUnreadable(context: Context, fingerprint: String) =

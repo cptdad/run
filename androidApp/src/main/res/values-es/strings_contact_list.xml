@@ -129,19 +129,26 @@
     <string name="contact_list_reset_relay_button">Restablecer el acceso al relay</string>
     <string name="contact_list_delete_contact_button">Eliminar contacto</string>
     <string name="contact_list_pairing_label">Emparejamiento</string>
-    <string name="contact_list_pairing_current">Actual</string>
-    <string name="contact_list_pairing_current_note">Hecho con las dos apps actualizadas. No hay nada que hacer.</string>
     <string name="contact_list_pairing_older">Emparejamiento antiguo</string>
-    <string name="contact_list_pairing_older_note">Hecho con una versión anterior de Rún. Actualizar la app no lo cambia; volver a emparejaros, sí.</string>
+    <plurals name="contact_list_pairing_older_note_days">
+        <item quantity="one">Creado con una versión anterior de Rún. Este contacto se eliminará dentro de %1$d día si no vuelves a emparejar.</item>
+        <item quantity="other">Creado con una versión anterior de Rún. Este contacto se eliminará dentro de %1$d días si no vuelves a emparejar.</item>
+    </plurals>
+    <string name="contact_list_pairing_older_note_soon">Creado con una versión anterior de Rún. Este contacto se eliminará pronto si no vuelves a emparejar.</string>
     <string name="contact_list_pair_again_button">Cómo volver a emparejar</string>
-    <string name="contact_list_pair_again_why">Mantén pulsado un contacto para ver qué emparejamiento usa.\n\nCon un emparejamiento antiguo, quien haya grabado tus mensajes por el camino y consiga después la clave de este emparejamiento (de uno de vuestros dos teléfonos o, si os emparejasteis en persona, de una foto de los dos códigos) podría leer vuestros primeros mensajes (hasta que los dos hubierais escrito) y algunos mensajes de grupo y de presentación. Los mensajes grabados por sí solos no bastan. Los mensajes posteriores están protegidos igual que con un emparejamiento actual.\n\nVolver a emparejar solo protege los mensajes enviados después.</string>
-    <string name="contact_list_pair_again_steps">1. Los dos actualizáis Rún.\n2. Quedad. Cada uno mantiene pulsado el contacto del otro y elige Volver a emparejar.\n3. Escanead los códigos del otro, como cuando os emparejasteis por primera vez.\n4. El contacto conserva su nombre y su nota de recordatorio y recibe claves nuevas. Comprobad que muestra “Actual” en su menú y que los mensajes llegan en ambos sentidos.</string>
+    <string name="contact_list_pair_again_why">Los contactos con un emparejamiento antiguo se eliminan 30 días después de abrir por primera vez esta versión de Rún, a menos que vuelvas a emparejar.\n\nMantén pulsado un contacto para ver qué emparejamiento usa.\n\nCon un emparejamiento antiguo, quien haya grabado tus mensajes por el camino y consiga después la clave de este emparejamiento (de uno de vuestros dos teléfonos o, si os emparejasteis en persona, de una foto de los dos códigos) podría leer vuestros primeros mensajes (hasta que los dos hubierais escrito) y algunos mensajes de grupo y de presentación. Los mensajes grabados por sí solos no bastan. Los mensajes posteriores están protegidos igual que con un emparejamiento actual.\n\nVolver a emparejar solo protege los mensajes enviados después.</string>
+    <string name="contact_list_pair_again_steps">1. Los dos actualizáis Rún.\n2. Quedad. Cada uno mantiene pulsado el contacto del otro y elige Volver a emparejar.\n3. Escanead los códigos del otro, como cuando os emparejasteis por primera vez.\n4. El contacto conserva su nombre y su nota de recordatorio y recibe claves nuevas. Comprobad que ya no muestra “Emparejamiento antiguo” en su menú y que los mensajes llegan en ambos sentidos.</string>
     <string name="contact_list_pair_again_groups">Los grupos que compartís se quedan como están. Allí la persona puede aparecer sin nombre durante un tiempo; puede tardar más de una hora.</string>
     <string name="contact_list_pair_again_action">Volver a emparejar</string>
     <string name="contact_list_pair_again_confirm_title">¿Volver a emparejar con %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Tenéis que estar en el mismo sitio, y los dos elegís Volver a emparejar en el contacto del otro. Escanead los códigos del otro, como cuando os emparejasteis por primera vez.\n\nEl contacto conserva su nombre y su nota de recordatorio y recibe claves nuevas. Los grupos que compartís se quedan como están; allí la persona puede aparecer sin nombre durante un tiempo, y puede tardar más de una hora. Los mensajes de este contacto que aún no has abierto se pierden. No se puede deshacer.</string>
     <string name="contact_list_pair_again_kept_title">El contacto antiguo sigue ahí</string>
     <string name="contact_list_pair_again_kept_message">El nuevo emparejamiento está guardado, pero no se eliminó el contacto antiguo. Ahora tienes dos contactos de la misma persona. Si una invitación de grupo entre tú y esa persona no ha terminado, primero espera a que la persona invitada esté en el grupo, o rechaza o retira la invitación. Luego, cuando los mensajes funcionen con el nuevo, elimina el antiguo.</string>
+    <string name="send_interrupted_title">¡Importante!</string>
+    <string name="unused_app_pause_body">Tu teléfono pausa las aplicaciones que llevan unos meses sin usarse. Una aplicación en pausa no puede conservar su temporizador, así que Rún no podría borrarse solo en un teléfono bloqueado cuando tu nivel de protección lo exija.\n\nDesactiva «%1$s» para Rún en los ajustes del teléfono. En algunos teléfonos el ajuste tiene otro nombre, como «%2$s».</string>
+    <string name="unused_app_pause_open_settings">Abrir ajustes</string>
+    <string name="unused_app_pause_not_now">Ahora no</string>
+    <string name="send_interrupted_body">Saliste de la aplicación antes de que se enviara un mensaje. Fíjate en cómo la burbuja del mensaje pasa de transparente a opaca cuando el mensaje ha salido.</string>
     <string name="contact_list_pair_again_blocked_message">Una invitación de grupo entre tú y %1$s aún no ha terminado. Respóndela o retírala y después elige Volver a emparejar.</string>
 
     <!-- Personal-memory (mnemonic) edit dialog -->
@@ -168,8 +175,14 @@
         <item quantity="other">%1$d contactos necesitan volver a emparejarse. Toca para añadirlos otra vez.</item>
     </plurals>
     <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">%1$d contacto usa un emparejamiento antiguo. Toca para ver cómo volver a emparejar.</item>
-        <item quantity="other">%1$d contactos usan un emparejamiento antiguo. Toca para ver cómo volver a emparejar.</item>
+        <item quantity="one">Los contactos con un emparejamiento antiguo se eliminarán dentro de %1$d día si no vuelves a emparejar.</item>
+        <item quantity="other">Los contactos con un emparejamiento antiguo se eliminarán dentro de %1$d días si no vuelves a emparejar.</item>
+    </plurals>
+    <string name="contact_list_older_pairing_banner_soon">Los contactos con un emparejamiento antiguo se eliminarán pronto. Vuelve a emparejar para conservarlos.</string>
+    <string name="contact_list_older_removed_title">Contactos eliminados</string>
+    <plurals name="contact_list_older_removed_body">
+        <item quantity="one">Se eliminó %1$d contacto con un emparejamiento antiguo. Vuelve a emparejar con esa persona para hablar con ella.</item>
+        <item quantity="other">Se eliminaron %1$d contactos con un emparejamiento antiguo. Vuelve a emparejar con ellos para hablar con ellos.</item>
     </plurals>
     <string name="connect_log_title">Registro de conexión</string>
 

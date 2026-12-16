@@ -14,9 +14,8 @@ import java.io.File
  * the process alive behind the black cover).
  *
  * The two cancel lists are hand-kept, and they have drifted before:
- * `transportRedriveJob` was on neither (a pending wait survived lockForReauth and
- * fired against the next session's first relay answer and manager), and before
- * that the two move jobs were on neither. This guard makes the drift a test
+ * the transport re-send wait (since removed) was on neither, and before that the
+ * two move jobs were on neither. This guard makes the drift a test
  * failure:
  *
  *  1. every `Job?` field of RunViewModel and ConnectTelemetryRecorder is
@@ -212,12 +211,12 @@ class SessionJobsCoverageSourceTest {
     private companion object {
         val JOB_FIELD = Regex("""(?:private\s+)?var\s+(\w+)\s*:\s*(?:kotlinx\.coroutines\.)?Job\?""")
 
-        /** The 15 jobs the two hand-kept cancel lists named before the registry. */
+        /** The 14 jobs the two hand-kept cancel lists named before the registry. */
         val HAND_LIST_JOBS = setOf(
             "torMonitorJob", "torStartJob", "relayCheckJob", "debugLogPeriodicJob",
             "controlPollJob", "unreadPrimeJob", "relayStallJob", "pushPromptJob",
             "relayWarmupJob", "extProxyConnectJob", "torStallJob", "moveOpJob",
-            "movePollJob", "unreadPrimeCapJob", "transportRedriveJob",
+            "movePollJob", "unreadPrimeCapJob",
         )
 
         /** RunViewModel's session jobs: registry slots, stopped by `sessionJobs.cancelAll()`. */

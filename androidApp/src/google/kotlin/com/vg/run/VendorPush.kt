@@ -556,6 +556,14 @@ object VendorPush {
     }
 
     /**
+     * True while the most recent late-sweep thread (teardown or wipe-without-teardown)
+     * is still running. The process end (ProcessEnd) waits for it: ending the process
+     * inside the window would leave whatever the SDK re-created on disk for good,
+     * instead of for the bounded window documented above.
+     */
+    fun lateSweepsPending(): Boolean = lateSweepThread?.isAlive == true
+
+    /**
      * Test-only: block until the scheduled late passes have finished, so an
      * instrumented test that seeds these artifacts cannot have them deleted by a
      * PREVIOUS test's teardown mid-seed. Production never calls it.

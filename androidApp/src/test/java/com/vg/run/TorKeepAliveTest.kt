@@ -423,4 +423,109 @@ class TorKeepAliveTest {
         assertTrue(manifest.contains("android:foregroundServiceType=\"shortService\""))
         assertTrue(manifest.contains("android.permission.FOREGROUND_SERVICE\""))
     }
+
+    // ------------------- the process end at the keep-alive's end (2026-12-10)
+
+    private class EndHarness(var wall: Long = 0L) {
+        val scheduler = FakeScheduler()
+        val events = mutableListOf<String>()
+        val keeper = TorKeepAlive<FakeTor>(
+            schedule = scheduler::schedule,
+            stopTor = { events += "stop:${it.name}" },
+            discardTor = { events += "discard:${it.name}" },
+            releaseService = { events += "release" },
+            nowMs = { wall },
+            onEndedWithoutReuse = { events += "end" },
+        )
+    }
+
+    @Test
+    fun expiry_reportsTheEnd_once_afterTheTorStopAndTheServiceRelease() {
+        val h = EndHarness()
+        h.keeper.arm()
+        h.keeper.park(FakeTor("t1"), connected = true)
+        h.scheduler.advance(TorKeepAlive.KEEP_ALIVE_MS)
+        assertEquals(listOf("release", "stop:t1", "end"), h.events)
+        h.keeper.expire()   // a late OS end of the same arm
+        assertEquals("reported exactly once", 1, h.events.count { it == "end" })
+    }
+
+    @Test
+    fun anArmThatNeverParked_stillReportsTheEndAtExpiry() {
+        val h = EndHarness()
+        h.keeper.arm()
+        h.keeper.expire()   // e.g. the service's onTimeout / onDestroy
+        assertEquals(listOf("release", "end"), h.events)
+    }
+
+    @Test
+    fun aWarmReturn_keepsTheProcess_andAWipeIsNotAKeepAliveEnd() {
+        val h = EndHarness()
+        h.keeper.arm()
+        h.keeper.park(FakeTor("t1"), connected = true)
+        assertTrue(h.keeper.reclaim(healthy) is TorKeepAlive.Reclaim.Warm)
+        h.keeper.arm()
+        h.keeper.park(FakeTor("t2"), connected = true)
+        h.keeper.discard()
+        assertFalse("neither reuse nor a wipe reports the end", h.events.contains("end"))
+    }
+
+    @Test
+    fun aShortenedWindow_isWhatTheTimerAndTheReuseCheckUse() {
+        val h = EndHarness()
+        assertTrue(h.keeper.arm(windowMs = 30_000L))
+        h.keeper.park(FakeTor("t1"), connected = true)
+        h.wall = 30_001L
+        assertEquals("past the shortened window: no reuse", TorKeepAlive.Reclaim.Expired, h.keeper.reclaim(healthy))
+        val h2 = EndHarness()
+        h2.keeper.arm(windowMs = 30_000L)
+        h2.scheduler.advance(30_000L)
+        assertTrue("the timer fires at the shortened window", h2.events.contains("end"))
+    }
+
+    @Test
+    fun anArmNeverExceedsTheKeepAliveWindow() {
+        val h = EndHarness()
+        h.keeper.arm(windowMs = TorKeepAlive.KEEP_ALIVE_MS * 10)
+        h.scheduler.advance(TorKeepAlive.KEEP_ALIVE_MS)
+        assertTrue(h.events.contains("end"))
+    }
+
+    @Test
+    fun residueCap_backgroundingAnUnlockedSession_getsTheFullWindow() {
+        assertEquals(
+            TorKeepAlive.KEEP_ALIVE_MS,
+            TorKeepAlive.windowFor(nowMs = 500_000L, sessionUnlockedNow = true, lastUnlockedLockAtMs = 10L),
+        )
+    }
+
+    @Test
+    fun residueCap_quickReturnsOnlyGetWhatIsLeft_measuredFromTheLastUnlockedLock() {
+        val lock = 1_000_000L
+        assertEquals(90_000L, TorKeepAlive.windowFor(lock + 30_000L, sessionUnlockedNow = false, lastUnlockedLockAtMs = lock))
+        assertEquals(TorKeepAlive.MIN_WINDOW_MS,
+            TorKeepAlive.windowFor(lock + TorKeepAlive.RESIDUE_CAP_MS - TorKeepAlive.MIN_WINDOW_MS, false, lock))
+        assertNull("under the floor: refuse, the process ends with the teardown",
+            TorKeepAlive.windowFor(lock + TorKeepAlive.RESIDUE_CAP_MS - TorKeepAlive.MIN_WINDOW_MS + 1, false, lock))
+        assertNull(TorKeepAlive.windowFor(lock + 10 * TorKeepAlive.RESIDUE_CAP_MS, false, lock))
+    }
+
+    @Test
+    fun residueCap_aProcessThatNeverUnlocked_isBoundedPerStretchOnly() {
+        assertEquals(TorKeepAlive.KEEP_ALIVE_MS, TorKeepAlive.windowFor(123L, sessionUnlockedNow = false, lastUnlockedLockAtMs = null))
+    }
+
+    @Test
+    fun wiring_theCapIsFedByTheUnlockedLock_andTheEndReachesTheProcessEndSeam() {
+        val vm = stripComments(src(SourcePins.RUN_VIEW_MODEL))
+        val lock = functionBody(vm, "private fun lockSession(stopTor: Boolean) {")
+        assertTrue(lock.contains("if (debugLogWasOpen) TorKeepAliveHolder.noteUnlockedSessionLocked()"))
+        assertTrue(vm.contains("TorKeepAliveHolder.armOnBackground(getApplication(), sessionUnlockedNow = vault != null)"))
+        val holder = stripComments(src("androidApp/src/main/java/com/vg/run/TorKeepAliveHolder.kt"))
+        assertTrue(holder.contains("ProcessEnd.afterTeardown(it, ProcessEndPolicy.Trigger.KEEP_ALIVE_ENDED)"))
+        assertTrue("the arm uses the capped window", holder.contains("keeper.arm(windowMs)"))
+        val service = stripComments(src("androidApp/src/main/java/com/vg/run/TorKeepAliveService.kt"))
+        assertTrue("a delivered, stopped service is never restarted", service.contains("return START_NOT_STICKY"))
+        assertTrue(functionBody(service, "override fun onDestroy()").contains("startPending = false"))
+    }
 }

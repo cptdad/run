@@ -58,11 +58,11 @@ private class RhFixture {
         vault.insertInboxId(InboxIdRecord(cCtlOut, "cc", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, RH_CAP_X))
     }
 
-    fun newManager() = ReferralManager(vault) { mgr }
+    fun newManager() = preSunsetReferralManager(vault) { mgr }
 
     /** A manager with NO transport — every relay attempt folds to `false`, which
      *  is the "queued for redrive" half of the contract and needs no AEAD. */
-    fun newOfflineManager() = ReferralManager(vault) { null }
+    fun newOfflineManager() = preSunsetReferralManager(vault) { null }
 
     /** Seeds an introducer session as if [startReferral] had already run and both
      *  offers had landed, so the offline cases never touch the transport. */

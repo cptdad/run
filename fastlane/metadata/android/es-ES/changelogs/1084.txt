@@ -1,0 +1,6 @@
+• La app ahora se cierra del todo poco después de salir de ella.
+• El recuento de intentos fallidos está mejor protegido frente a restaurar los archivos de la app.
+• Los mensajes fallidos ya no se reenvían solos.
+• Los contactos marcados «Emparejamiento antiguo» se eliminan a los 30 días si no vuelves a emparejar.
+• Cuando vuelve la red, la app se reconecta antes.
+• Correcciones de seguridad y del punto de no leído; un grupo al que te han invitado ya no muestra «0 miembros».

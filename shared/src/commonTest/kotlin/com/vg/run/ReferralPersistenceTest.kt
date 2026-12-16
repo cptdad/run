@@ -76,7 +76,7 @@ class ReferralPersistenceTest {
         )
 
         // SESSION 1 — offer, accept (sent), then the process dies.
-        val rm1 = ReferralManager(vault, noTransport)
+        val rm1 = preSunsetReferralManager(vault, noTransport)
         // A conforming alias survives sanitization verbatim.
         rm1.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerJson("rp1", "Running Fox"))
         rm1.registerAccepted("rp1", rm1.pendingOffers().single(), bob, myMint())
@@ -84,7 +84,7 @@ class ReferralPersistenceTest {
         rm1.scrubInMemory()   // == ordinary backgrounding / process death
 
         // SESSION 2 — a fresh manager over the same vault gets Carol's accept.
-        val rm2 = ReferralManager(vault, noTransport)
+        val rm2 = preSunsetReferralManager(vault, noTransport)
         rm2.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_ACCEPT, acceptJson("rp1", carol.publicKey))
 
         val c = vault.getAllContacts().single { it.contactId != "alice" }
@@ -107,12 +107,12 @@ class ReferralPersistenceTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seed(vault, "alice", "Alice")
-        val rm1 = ReferralManager(vault, noTransport)
+        val rm1 = preSunsetReferralManager(vault, noTransport)
         rm1.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerJson("rp2", "Carol"))
         rm1.registerAccepted("rp2", rm1.pendingOffers().single(), x25519GenerateKeypair(), myMint())
         rm1.scrubInMemory()
 
-        val rm2 = ReferralManager(vault, noTransport)
+        val rm2 = preSunsetReferralManager(vault, noTransport)
         rm2.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_ACCEPT,
             acceptJson("rp2", x25519GenerateKeypair().publicKey))
         assertEquals(2, vault.getAllContacts().size, "the referred contact must materialise after the restart")
@@ -126,13 +126,13 @@ class ReferralPersistenceTest {
         val vault = InMemoryVault()
         seed(vault, "alice", "Alice")
 
-        val rm1 = ReferralManager(vault, noTransport)
+        val rm1 = preSunsetReferralManager(vault, noTransport)
         // A conforming alias survives sanitization verbatim.
         rm1.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerJson("rp3", "Running Fox"))
         assertEquals(1, rm1.pendingOffers().size)
         rm1.scrubInMemory()
 
-        val rm2 = ReferralManager(vault, noTransport)
+        val rm2 = preSunsetReferralManager(vault, noTransport)
         val offer = assertNotNull(
             rm2.pendingOffers().singleOrNull(),
             "a backgrounded-before-consent offer must survive the relaunch",
@@ -158,14 +158,14 @@ class ReferralPersistenceTest {
         seed(vault, "alice", "Alice")
         val carol = x25519GenerateKeypair()
 
-        val rm1 = ReferralManager(vault, noTransport)
+        val rm1 = preSunsetReferralManager(vault, noTransport)
         rm1.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerJson("rp4", "Carol"))
         rm1.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_ACCEPT, acceptJson("rp4", carol.publicKey))
         assertEquals(1, vault.getAllContacts().size, "an early peer accept must not pair without consent")
         assertEquals(1, refKeys(vault, ReferralMetaKeys.STASH_PREFIX).size, "the stash must be mirrored")
         rm1.scrubInMemory()
 
-        val rm2 = ReferralManager(vault, noTransport)
+        val rm2 = preSunsetReferralManager(vault, noTransport)
         rm2.registerAccepted("rp4", rm2.pendingOffers().single(), x25519GenerateKeypair(), myMint())
         assertEquals(2, vault.getAllContacts().size, "the rehydrated stash must finalize on accept")
         assertTrue(refKeys(vault, ReferralMetaKeys.STASH_PREFIX).isEmpty())
@@ -176,13 +176,13 @@ class ReferralPersistenceTest {
     fun restartAfterDecline_reDeliveredOfferStaysDeclined() {
         val vault = InMemoryVault()
         seed(vault, "alice", "Alice")
-        val rm1 = ReferralManager(vault, noTransport)
+        val rm1 = preSunsetReferralManager(vault, noTransport)
         rm1.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerJson("rp5", "Carol"))
         rm1.declineOffer("rp5")
         assertTrue(refKeys(vault, ReferralMetaKeys.OFFER_PREFIX).isEmpty(), "a declined offer leaves no record")
         rm1.scrubInMemory()
 
-        val rm2 = ReferralManager(vault, noTransport)
+        val rm2 = preSunsetReferralManager(vault, noTransport)
         assertTrue(rm2.pendingOffers().isEmpty(), "a declined offer must not come back at the next unlock")
         rm2.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerJson("rp5", "Carol"))
         assertTrue(rm2.pendingOffers().isEmpty(), "the persisted tombstone must drop the re-delivery")
@@ -193,7 +193,7 @@ class ReferralPersistenceTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seed(vault, "alice", "Alice")
-        val rm1 = ReferralManager(vault, noTransport)
+        val rm1 = preSunsetReferralManager(vault, noTransport)
         rm1.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerJson("rp6", "Carol"))
         rm1.registerAccepted("rp6", rm1.pendingOffers().single(), x25519GenerateKeypair(), myMint())
         rm1.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_ACCEPT,
@@ -201,7 +201,7 @@ class ReferralPersistenceTest {
         assertEquals(2, vault.getAllContacts().size)
         rm1.scrubInMemory()
 
-        val rm2 = ReferralManager(vault, noTransport)
+        val rm2 = preSunsetReferralManager(vault, noTransport)
         rm2.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerJson("rp6", "Carol"))
         assertTrue(rm2.pendingOffers().isEmpty(), "a finalized intro must stay settled across a relaunch")
     }
@@ -236,7 +236,7 @@ class ReferralPersistenceTest {
             encodeStoredRedrive(StoredRedrive("stale5", "c", "b", "{}", 0, old)),
         )
 
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
         assertTrue(rm.pendingOffers().isEmpty(), "an expired offer must not be presented")
         assertTrue(
             vault.meta.keys.none { isReferralMetaKey(it) },
@@ -269,7 +269,7 @@ class ReferralPersistenceTest {
             ),
         )
 
-        val rm = ReferralManager(vault, noTransport)   // must not throw
+        val rm = preSunsetReferralManager(vault, noTransport)   // must not throw
         assertTrue(rm.pendingOffers().isEmpty())
         assertTrue(
             vault.meta.keys.none { isReferralMetaKey(it) },
@@ -306,14 +306,14 @@ class ReferralPersistenceTest {
         vault.putMeta(offerKey, offerValue)
 
         failReads = true
-        val rm1 = ReferralManager(vault, noTransport)   // must not throw
+        val rm1 = preSunsetReferralManager(vault, noTransport)   // must not throw
         assertTrue(rm1.pendingOffers().isEmpty(), "an unreadable offer is not presented")
         assertEquals(acceptValue, vault.meta[acceptKey], "the ref_a row must survive a failed read byte for byte")
         assertEquals(offerValue, vault.meta[offerKey], "the offer row must survive a failed read byte for byte")
         rm1.scrubInMemory()
 
         failReads = false
-        val rm2 = ReferralManager(vault, noTransport)
+        val rm2 = preSunsetReferralManager(vault, noTransport)
         assertEquals(listOf("live2"), rm2.pendingOffers().map { it.introId }, "the next construction installs it")
         assertEquals(acceptValue, vault.meta[acceptKey], "a live accept record is installed, not dropped")
     }
@@ -333,12 +333,12 @@ class ReferralPersistenceTest {
         vault.putMeta(ReferralMetaKeys.COMPLETED_KEY, encodeCompletedIntros(listOf("settledv1"), 128))
 
         failV2 = true
-        ReferralManager(vault, noTransport).scrubInMemory()
+        preSunsetReferralManager(vault, noTransport).scrubInMemory()
         assertEquals(v2Value, vault.meta[ReferralMetaKeys.COMPLETED_KEY_V2], "v2 must not be overwritten while unreadable")
         assertNotNull(vault.meta[ReferralMetaKeys.COMPLETED_KEY], "v1 waits for a launch that can read v2")
 
         failV2 = false
-        ReferralManager(vault, noTransport)
+        preSunsetReferralManager(vault, noTransport)
         val merged = decodeCompletedIntros(vault.meta[ReferralMetaKeys.COMPLETED_KEY_V2]!!, 128)
         assertTrue(v2Token in merged, "the stored v2 tombstone survives: $merged")
         assertTrue(ReferralManager.doneTokenFor("settledv1") in merged, "the v1 entry is migrated: $merged")
@@ -348,7 +348,7 @@ class ReferralPersistenceTest {
     @Test
     fun staleOfferRateWindows_arePrunedByMaintenance_liveOnesAreUntouched() {
         val vault = InMemoryVault()
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
         val now = 1_700_000_000_000L
         rm.clockMs = { now }
         val w = ReferralManager.OFFER_RATE_WINDOW_MS
@@ -370,7 +370,7 @@ class ReferralPersistenceTest {
     fun unknownReferralKeys_areLeftUntouched() {
         val vault = InMemoryVault()
         vault.putMeta("ref_future:xyz", "{}")
-        ReferralManager(vault, noTransport)
+        preSunsetReferralManager(vault, noTransport)
         assertEquals("{}", vault.getMeta("ref_future:xyz"))
     }
 
@@ -383,7 +383,7 @@ class ReferralPersistenceTest {
         seed(vault, "alice", "Alice")
         seed(vault, "dave", "Dave")
 
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
         // An accepted-but-unfinalized handshake from alice (holds a live X25519
         // private key + our own inbox read-caps) …
         rm.handleControl("alice", ReferralManagerKinds.OFFER, offerJson("pg1", "Carol"))
@@ -551,7 +551,7 @@ private class IntroducerFixture {
         vault.insertInboxId(InboxIdRecord(C_CTL_OUT, "cc", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, CAP43))
     }
 
-    fun newManager() = ReferralManager(vault) { mgr }
+    fun newManager() = preSunsetReferralManager(vault) { mgr }
 }
 
 private fun ok() = HttpResult(202, "", true)
@@ -679,7 +679,7 @@ class ReferralRedriveTest {
             encodeStoredAccept(StoredAccept("aa", "Carol", priv, pub, myMint(), false, 0, currentTimeMillis())),
         )
 
-        val rm = ReferralManager(vault) { mgr }
+        val rm = preSunsetReferralManager(vault) { mgr }
         http.script(ok())
         rm.runMaintenance()
 
@@ -705,7 +705,7 @@ class ReferralRedriveTest {
                     myMint(), false, 0, currentTimeMillis())
             ),
         )
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         rm.handleControl("alice", ReferralManagerKinds.ACCEPT, acceptJson("us1", x25519GenerateKeypair().publicKey))
 
         assertEquals(1, vault.getAllContacts().size, "no contact may be committed while our accept is unconfirmed")

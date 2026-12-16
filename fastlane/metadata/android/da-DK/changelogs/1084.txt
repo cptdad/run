@@ -1,0 +1,6 @@
+• Appen lukkes nu helt kort efter, at du forlader den.
+• Tællingen af forkerte forsøg er bedre beskyttet mod gendannelse af appens filer.
+• Mislykkede beskeder sendes ikke længere igen af sig selv.
+• Kontakter markeret »Ældre parring« fjernes efter 30 dage, medmindre I parrer igen.
+• Når netværket er tilbage, forbinder appen igen hurtigere.
+• Rettelser af sikkerhed og ulæst-prikken; en gruppe, du er inviteret til, viser ikke længere »0 medlemmer«.

@@ -30,6 +30,7 @@
 
     <!-- Group info (GroupInfoScreen.kt / GroupViews.swift GroupInfoView) -->
     <string name="group_info_add_member">Tilføj medlem</string>
+    <string name="group_info_member_being_removed">Fjernes</string>
     <string name="group_info_you">Dig</string>
     <string name="group_info_not_reachable">Kan ikke nås endnu</string>
     <string name="group_info_no_verified_pairing">Ingen bekræftet parring med dette medlem endnu</string>

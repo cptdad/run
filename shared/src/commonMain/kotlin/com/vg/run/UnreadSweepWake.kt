@@ -25,6 +25,12 @@ package com.vg.run
  * - **Armed only inside a live session**: [sweepStarted] arms it, [clear] (session
  *   end) disarms it, so a back press during or after teardown does nothing.
  *
+ * - **Network back** ([networkBack], 2026-12-09, [NetworkBackAsk]): the same wake when
+ *   Tor's network access is back after an outage, with its own log reason. Unlike
+ *   [backToList] it is dropped while a sweep is RUNNING: that sweep's requests are in
+ *   flight on the new port already, and a second sweep right after it would only
+ *   repeat them.
+ *
  * RAM only, process-wide; nothing here names a contact or a group.
  */
 object UnreadSweepWake {
@@ -36,6 +42,10 @@ object UnreadSweepWake {
     private val lock = SyncLock()
     private var armed = false
     private var pending = false
+    /** The pending wake came from [networkBack] (log reason only). */
+    private var pendingNetworkBack = false
+    /** A sweep is between [sweepStarted] and [sweepEnded]. */
+    private var running = false
     private var lastSweepEndMs: Long? = null
 
     /** MONOTONIC milliseconds. Test seam. */
@@ -46,29 +56,41 @@ object UnreadSweepWake {
         lock.withLock { if (armed) pending = true }
     }
 
+    /** Tor's network access is back after an outage ([NetworkBackAsk.ask]). */
+    fun networkBack() {
+        lock.withLock {
+            if (armed && !running) {
+                pending = true
+                pendingNetworkBack = true
+            }
+        }
+    }
+
     /** Asked once a second by an IDLE wait: true = end the wait, sweep now. */
     internal fun due(): Boolean {
+        var networkBack = false
         val wake = lock.withLock {
             if (!armed || !pending) return@withLock false
+            networkBack = pendingNetworkBack
             val end = lastSweepEndMs
             end == null || clockMs() - end >= MIN_GAP_AFTER_SWEEP_MS
         }
-        if (wake) platformLog(TAG, "sweep: early (back to list)")
+        if (wake) platformLog(TAG, if (networkBack) "sweep: early (network back)" else "sweep: early (back to list)")
         return wake
     }
 
     /** [GroupManager.contactUnreadSweep] is starting: it serves every request so far. */
     internal fun sweepStarted() {
-        lock.withLock { armed = true; pending = false }
+        lock.withLock { armed = true; pending = false; pendingNetworkBack = false; running = true }
     }
 
     /** [GroupManager.contactUnreadSweep] returned (or threw). */
     internal fun sweepEnded() {
-        lock.withLock { lastSweepEndMs = clockMs() }
+        lock.withLock { lastSweepEndMs = clockMs(); running = false }
     }
 
     /** Session end (lock, wipe): disarmed until the next session's first sweep. */
     fun clear() {
-        lock.withLock { armed = false; pending = false; lastSweepEndMs = null }
+        lock.withLock { armed = false; pending = false; pendingNetworkBack = false; running = false; lastSweepEndMs = null }
     }
 }

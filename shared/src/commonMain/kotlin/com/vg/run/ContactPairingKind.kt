@@ -13,13 +13,22 @@ package com.vg.run
 // contact "older"). Nothing here changes a pairing: an app update never flips the
 // flag, and pairing again makes a NEW contact; [PairAgain] below carries the name and
 // memory note over and retires the old contact once the new one is saved.
+//
+// Older-pairing sunset (owner order 2026-12-09, [OlderPairingSunset]): no new older
+// pairing is made any more (the QR save and the introduction refuse one), and every
+// older contact still in the vault is deleted once 30 days have passed on this phone
+// unless it was paired again. The only way an older contact still enters a vault is a
+// device-move import of one the old phone had.
 // ---------------------------------------------------------------------------
 
 /** The pairing a contact was made with. A label, not a health state (`dr-lost` is separate). */
 enum class ContactPairingKind {
     /** Made with the one-time key exchange (both phones on 1.6.70 or later). */
     CURRENT,
-    /** Made before it, or with a phone running an older build. Stays so for life. */
+    /**
+     * Made before it, or with a phone running an older build. Never upgraded in place: the
+     * contact is paired again (a new contact) or the sunset deletes it ([OlderPairingSunset]).
+     */
     OLDER,
 }
 
@@ -35,10 +44,12 @@ object ContactPairing {
     fun olderCount(kinds: List<ContactPairingKind>): Int = kinds.count { it == ContactPairingKind.OLDER }
 
     /**
-     * True when a NEW pairing just came out as an older one: the other phone's code
-     * had no one-time key, i.e. it runs a build before the exchange. Drives the
-     * add-contact note ("ask them to update, then pair again").
+     * Always false since the older-pairing sunset: a new pairing never comes out older (a
+     * code without the one-time key is [PairingSaveOutcome.OLDER_REFUSED]). Kept only so
+     * screens that still call it compile.
      */
+    @Deprecated("A new pairing never comes out older since the older-pairing sunset; handle OLDER_REFUSED")
+    @Suppress("DEPRECATION")
     fun savedAsOlder(outcome: PairingSaveOutcome): Boolean = outcome == PairingSaveOutcome.SAVED_LEGACY
 }
 
@@ -47,7 +58,7 @@ object ContactPairing {
  * else (not the trust level, vouch provenance, counters or block state — the person is paired
  * in person now). Holds no secret.
  */
-data class PairAgainCarryOver(val alias: String, val mnemonic: String)
+data class PairAgainCarryOver(val alias: String, val mnemonic: String, val wasCurrent: Boolean = false)
 
 /**
  * "Pair again" for an existing contact (owner order 2026-12-05). The pairing itself is the
@@ -61,12 +72,18 @@ data class PairAgainCarryOver(val alias: String, val mnemonic: String)
  * Both screens call these two rules; neither hardcodes them.
  */
 object PairAgain {
-    /** The alias and memory note of [old], to put on the new contact. */
-    fun carryOver(old: ContactRecord): PairAgainCarryOver = PairAgainCarryOver(old.alias, old.mnemonic)
+    /** The alias and memory note of [old], to put on the new contact, and which pairing [old] uses. */
+    fun carryOver(old: ContactRecord): PairAgainCarryOver =
+        PairAgainCarryOver(old.alias, old.mnemonic, wasCurrent = ContactPairing.kindOf(old) == ContactPairingKind.CURRENT)
 
-    /** True when [outcome] means the new contact exists, so the old one is replaced (deleted). */
+    /**
+     * True when [outcome] means the new contact exists, so the old one is replaced (deleted).
+     * Only [PairingSaveOutcome.SAVED_V3]: since the older-pairing sunset every save without the
+     * one-time key exchange is refused ([PairingSaveOutcome.OLDER_REFUSED], nothing saved), so
+     * pairing again never ends with an older pairing (D-02 now holds for every contact).
+     */
     fun replacesOld(outcome: PairingSaveOutcome): Boolean =
-        outcome == PairingSaveOutcome.SAVED_V3 || outcome == PairingSaveOutcome.SAVED_LEGACY
+        outcome == PairingSaveOutcome.SAVED_V3
 
     /**
      * True when the old contact goes NOW: the new one is saved ([replacesOld]) AND its pairing is
@@ -114,6 +131,34 @@ object PairAgain {
         onLocalDeleted: (() -> Unit)? = null,
     ): Boolean {
         if (oldId.isEmpty()) return false
+        // D-02, second guard at the delete itself: a contact made with the one-time key exchange
+        // is never retired for a new one made without it. The save already refuses every
+        // pairing without it (older-pairing sunset); this holds for any caller that got past it
+        // (e.g. a new contact that arrived by a device move). A record that cannot be read here
+        // decides nothing (the delete below has its own checks).
+        if (newId != null && newId.isNotEmpty() && newId != oldId) {
+            var old: ContactRecord? = null
+            var new: ContactRecord? = null
+            val weaker = try {
+                old = vault.getContact(oldId)
+                new = vault.getContact(newId)
+                val o = old
+                val n = new
+                o != null && n != null &&
+                    ContactPairing.kindOf(o) == ContactPairingKind.CURRENT &&
+                    ContactPairing.kindOf(n) == ContactPairingKind.OLDER
+            } catch (_: Exception) {
+                false
+            } finally {
+                // Only the row flag was needed: the records' copies of the pairing secrets go at once.
+                old?.sharedSecret?.secureWipe()
+                new?.sharedSecret?.secureWipe()
+            }
+            if (weaker) {
+                platformLogWarn(LOG_TAG, "pair again: the new pairing is an older one — the old contact is kept")
+                return false
+            }
+        }
         if (blockedByGroupInvite(vault, oldId)) {
             platformLogWarn(LOG_TAG, "pair again: a relay-group invite is unfinished — the old contact is kept")
             return false

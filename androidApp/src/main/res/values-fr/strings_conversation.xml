@@ -9,6 +9,11 @@
     <string name="conversation_fs_stalled_title">La confidentialité persistante n\'est pas encore active</string>
     <string name="conversation_fs_stalled_body">Les messages destinés à ce contact restent chiffrés, mais ils ne bénéficient pas encore de la protection supplémentaire qui met les messages précédents à l\'abri si une clé venait à être exposée. Cela se résout généralement dès que le contact répond. Si le problème persiste, appairez-vous à nouveau, puis supprimez l\'ancien contact.</string>
     <string name="conversation_ratchet_refused_body">Impossible d\'établir un canal sécurisé avec ce contact. Les messages ne sont pas envoyés. Appairez-vous à nouveau, puis supprimez ce contact.</string>
+    <plurals name="conversation_older_pairing_notice">
+        <item quantity="one">Ancien appairage : ce contact sera supprimé dans %1$d jour si vous ne vous appairez pas à nouveau.</item>
+        <item quantity="other">Ancien appairage : ce contact sera supprimé dans %1$d jours si vous ne vous appairez pas à nouveau.</item>
+    </plurals>
+    <string name="conversation_older_pairing_notice_soon">Ancien appairage : ce contact va bientôt être supprimé si vous ne vous appairez pas à nouveau.</string>
     <string name="conversation_secure_channel_lost_body">Le canal sécurisé avec ce contact a été perdu. Les messages ne sont pas envoyés. Appairez-vous à nouveau, puis supprimez ce contact.</string>
 
     <!-- iOS-only report/block sheet (Guideline 1.2) -->

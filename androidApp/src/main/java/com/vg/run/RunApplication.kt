@@ -13,27 +13,14 @@ class RunApplication : Application() {
         // removed). Release builds leave it false, so LogBuffer.append is a
         // no-op: nothing is held in memory at all.
         LoggingState.enabled = BuildConfig.DEBUG
-        // Debug mode (Settings → Debug mode, DebugMode.kt commonMain): a
-        // RELEASE build with the user's opt-in flag already on must re-enable
-        // LogBuffer capture right here, immediately after the line above sets
-        // it false for Release — otherwise a release install with Debug mode
-        // enabled from a previous session would silently capture nothing to
-        // upload. Runs in EVERY process this Application attaches to (see the
-        // legacy-mirror purge below), with its own tiny prefs file — no ViewModel/vault
-        // needed to read it, same as RunFcmService/RunPushService's own
-        // KeyValueStore(ctx, RunViewModel.NOTIFICATION_LEVEL_PREFS_NAME) reads.
-        // The flag is a DEVICE-KEY AEAD blob now, so this
-        // startup read needs the device key — which the Android master key binds to
-        // `setUnlockedDeviceRequired(true)`. A process the system started for a push
-        // wake on a LOCKED screen therefore reads it as unreadable and logs nothing;
-        // `RunViewModel`'s vault-open `DebugMode.reapplyPersisted` is what turns
-        // consent back on in that session (the same shape iOS has needed since the
-        // 2026-09-20 locked-keybag fix). Constructing CryptoProvider is lazy — it
-        // touches the Keystore only if there is a value to open.
-        DebugMode.applyAtStartup(
-            KeyValueStore(this, RunViewModel.DEBUG_MODE_PREFS_NAME),
-            CryptoProvider(this),
-        )
+        // NO DEVICE KEY HERE (2026-12-10). This runs in EVERY process, including one
+        // the system starts for a push wake, the clipboard clear or a library's own
+        // receiver; none of them may load the device key, so such a process holds
+        // nothing of the vault and may stay cached (ProcessEndSourceTest pins it).
+        // The Debug mode consent read (a device-key AEAD blob) therefore runs where a
+        // UI session begins (MainActivity.onCreate), and again at vault open
+        // (RunViewModel's DebugMode.reapplyPersisted). Cost: a push handled while no UI
+        // session exists records no Debug mode log line.
         // Guard the launch marker so it never reaches logcat in a Release build
         // (every other log site is already DEBUG-gated via Platform.android.kt).
         if (BuildConfig.DEBUG) Log.d("RunApplication", "onCreate()")
@@ -100,5 +87,10 @@ class RunApplication : Application() {
         // deleteSharedPreferences / File.delete), so it can mint no file and needs
         // no ProcessWipeLatch gate — a deletion landing after a wipe is a no-op.
         LegacyTorWarmCache.purgeLegacyWarmCache(this)
+
+        // The process end after a teardown (ProcessEnd.kt, 2026-12-10) needs to know
+        // whether any Activity exists in this process. Registered here, before any
+        // Activity can be created. Counts only; touches no state.
+        ProcessEnd.install(this)
     }
 }

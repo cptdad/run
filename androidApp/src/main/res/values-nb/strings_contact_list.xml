@@ -125,19 +125,26 @@
     <string name="contact_list_reset_relay_button">Nullstill relaytilgang</string>
     <string name="contact_list_delete_contact_button">Slett kontakt</string>
     <string name="contact_list_pairing_label">Parkobling</string>
-    <string name="contact_list_pairing_current">Oppdatert</string>
-    <string name="contact_list_pairing_current_note">Laget med begge appene oppdatert. Ingenting å gjøre.</string>
     <string name="contact_list_pairing_older">Eldre parkobling</string>
-    <string name="contact_list_pairing_older_note">Laget med en eldre versjon av Rún. Å oppdatere appen endrer ikke dette, men å parkoble på nytt gjør det.</string>
+    <plurals name="contact_list_pairing_older_note_days">
+        <item quantity="one">Laget med en eldre versjon av Rún. Denne kontakten fjernes om %1$d dag hvis du ikke parkobler på nytt.</item>
+        <item quantity="other">Laget med en eldre versjon av Rún. Denne kontakten fjernes om %1$d dager hvis du ikke parkobler på nytt.</item>
+    </plurals>
+    <string name="contact_list_pairing_older_note_soon">Laget med en eldre versjon av Rún. Denne kontakten fjernes snart hvis du ikke parkobler på nytt.</string>
     <string name="contact_list_pair_again_button">Slik parkobler du på nytt</string>
-    <string name="contact_list_pair_again_why">Trykk og hold på en kontakt for å se hvilken parkobling den bruker.\n\nMed en eldre parkobling kan noen som har tatt opp meldingene dine underveis og senere får tak i nøkkelen til denne parkoblingen – fra en av de to telefonene deres eller, hvis dere parkoblet ansikt til ansikt, fra et bilde av begge kodene – lese de første meldingene dere sendte hverandre (til dere begge hadde skrevet), og noen gruppemeldinger og introduksjonsmeldinger. Opptakene alene er ikke nok. Senere meldinger er beskyttet på samme måte som med en oppdatert parkobling.\n\nÅ parkoble på nytt beskytter bare meldingene som sendes etterpå.</string>
-    <string name="contact_list_pair_again_steps">1. Dere oppdaterer begge Rún.\n2. Møtes. Hver av dere trykker og holder på den andres kontakt og velger Parkoble på nytt.\n3. Skann hverandres koder, som da dere først parkoblet.\n4. Kontakten beholder navnet og minnenotatet og får nye nøkler. Sjekk at den viser «Oppdatert» i menyen sin, og at meldinger kommer fram begge veier.</string>
+    <string name="contact_list_pair_again_why">Kontakter med en eldre parkobling fjernes 30 dager etter at denne versjonen av Rún ble åpnet første gang, hvis du ikke parkobler på nytt.\n\nTrykk og hold på en kontakt for å se hvilken parkobling den bruker.\n\nMed en eldre parkobling kan noen som har tatt opp meldingene dine underveis og senere får tak i nøkkelen til denne parkoblingen – fra en av de to telefonene deres eller, hvis dere parkoblet ansikt til ansikt, fra et bilde av begge kodene – lese de første meldingene dere sendte hverandre (til dere begge hadde skrevet), og noen gruppemeldinger og introduksjonsmeldinger. Opptakene alene er ikke nok. Senere meldinger er beskyttet på samme måte som med en oppdatert parkobling.\n\nÅ parkoble på nytt beskytter bare meldingene som sendes etterpå.</string>
+    <string name="contact_list_pair_again_steps">1. Dere oppdaterer begge Rún.\n2. Møtes. Hver av dere trykker og holder på den andres kontakt og velger Parkoble på nytt.\n3. Skann hverandres koder, som da dere først parkoblet.\n4. Kontakten beholder navnet og minnenotatet og får nye nøkler. Sjekk at den ikke lenger viser «Eldre parkobling» i menyen sin, og at meldinger kommer fram begge veier.</string>
     <string name="contact_list_pair_again_groups">Gruppene dere deler, forblir som de er. Der kan personen vises uten navn en stund; det kan ta mer enn en time.</string>
     <string name="contact_list_pair_again_action">Parkoble på nytt</string>
     <string name="contact_list_pair_again_confirm_title">Parkoble på nytt med %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Dere må være på samme sted, og begge velger Parkoble på nytt på den andres kontakt. Skann hverandres koder, som da dere først parkoblet.\n\nKontakten beholder navnet og minnenotatet og får nye nøkler. Gruppene dere deler, forblir som de er; der kan personen vises uten navn en stund, og det kan ta mer enn en time. Meldinger fra denne kontakten som du ikke har åpnet ennå, går tapt. Dette kan ikke angres.</string>
     <string name="contact_list_pair_again_kept_title">Den gamle kontakten finnes fortsatt</string>
     <string name="contact_list_pair_again_kept_message">Den nye parkoblingen er lagret, men den gamle kontakten ble ikke fjernet. Nå har du to kontakter for samme person. Hvis en gruppeinvitasjon mellom dere ikke er ferdig, vent først til den inviterte personen er med i gruppen, eller avslå eller trekk tilbake invitasjonen. Når meldinger deretter fungerer med den nye, slett den gamle.</string>
+    <string name="send_interrupted_title">Viktig!</string>
+    <string name="unused_app_pause_body">Telefonen din setter apper på pause når de ikke har vært brukt på noen måneder. En app på pause kan ikke beholde tidtakeren sin, så Rún ville ikke kunne slette seg selv på en låst telefon når beskyttelsesnivået ditt sier at det skal skje.\n\nSlå av «%1$s» for Rún i telefonens innstillinger. På noen telefoner har innstillingen et annet navn, for eksempel «%2$s».</string>
+    <string name="unused_app_pause_open_settings">Åpne innstillinger</string>
+    <string name="unused_app_pause_not_now">Ikke nå</string>
+    <string name="send_interrupted_body">Du forlot appen før en melding ble sendt. Legg merke til hvordan meldingsboblen går fra gjennomsiktig til ugjennomsiktig når meldingen har gått av gårde.</string>
     <string name="contact_list_pair_again_blocked_message">En gruppeinvitasjon mellom deg og %1$s er ikke ferdig ennå. Svar på den eller trekk den tilbake, og parkoble deretter på nytt.</string>
 
     <!-- Dialog for personlig minne -->
@@ -164,8 +171,14 @@
         <item quantity="other">%1$d kontakter må parkobles på nytt. Trykk for å legge dem til igjen.</item>
     </plurals>
     <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">%1$d kontakt bruker en eldre parkobling. Trykk for å se hvordan du parkobler på nytt.</item>
-        <item quantity="other">%1$d kontakter bruker en eldre parkobling. Trykk for å se hvordan du parkobler på nytt.</item>
+        <item quantity="one">Kontakter med en eldre parkobling fjernes om %1$d dag hvis du ikke parkobler på nytt.</item>
+        <item quantity="other">Kontakter med en eldre parkobling fjernes om %1$d dager hvis du ikke parkobler på nytt.</item>
+    </plurals>
+    <string name="contact_list_older_pairing_banner_soon">Kontakter med en eldre parkobling fjernes snart. Parkoble på nytt for å beholde dem.</string>
+    <string name="contact_list_older_removed_title">Kontakter fjernet</string>
+    <plurals name="contact_list_older_removed_body">
+        <item quantity="one">%1$d kontakt med en eldre parkobling ble fjernet. Parkoble på nytt med vedkommende for å snakke med vedkommende.</item>
+        <item quantity="other">%1$d kontakter med en eldre parkobling ble fjernet. Parkoble på nytt med dem for å snakke med dem.</item>
     </plurals>
     <string name="connect_log_title">Tilkoblingslogg</string>
 

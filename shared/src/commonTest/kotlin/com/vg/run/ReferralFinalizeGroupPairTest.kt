@@ -38,7 +38,7 @@ class ReferralFinalizeGroupPairTest {
 
     private fun accepted(vault: InMemoryVault, introId: String, withGrpMint: Boolean): ReferralManager {
         vault.insertContact(ContactRecord("alice", generateSecureRandom(32), 0, "Alice", 0L))
-        val rm = ReferralManager(vault, noTransport)
+        val rm = preSunsetReferralManager(vault, noTransport)
         rm.handleControl(
             "alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER,
             """{"ii":${jsonEscapeString(introId)},"pa":${jsonEscapeString("Running Fox")}}""",

@@ -10,25 +10,31 @@ import android.content.Context
 // Security purpose: if a device is lost or abandoned and later opened, the
 // data self-destructs once the inactivity threshold has elapsed.
 //
-// SCOPE / LIMITATION: this is a DEFENSE-IN-DEPTH
-// bonus, NOT the primary at-rest protection. The check runs only from
-// MainActivity.onCreate (a foreground launch) and is skipped while the device
-// is locked (the unlocked-device-required Keystore key can't decrypt the
-// timestamp then). So a device that is seized and NEVER unlocked-and-launched
-// again does not auto-wipe. That case is still protected at rest by the PIN +
-// the unlocked-device-required Keystore-wrapped SQLCipher key — the wipe is an
-// extra layer for the "opened again later"
-// path, not a standalone seizure countermeasure. (There is intentionally no
-// background WorkManager/boot-receiver job — the app follows a foreground-only
-// model.)
+// SCOPE: TWO paths since 2026-12-10 (owner order), and this file is the launch
+// half. The at-rest protection is still the PIN + the unlocked-device-required
+// Keystore-wrapped SQLCipher key; the wipe is an extra layer on top.
+//  - THE LOCKED-SCREEN ALARM (InactivityAlarm.kt, decision InactivityAlarmPolicy):
+//    every real unlock (recordUnlock) arms ONE AlarmManager alarm at the window's
+//    deadline, on kernel uptime; it fires on a powered, LOCKED phone without Rún
+//    being opened and wipes through wipeFromAlarm → WipeRoutine. It needs no key
+//    (the stamp cannot be decrypted while locked): it is identified by a digest of
+//    the stamp ciphertext and measures uptime. After a reboot a BOOT_COMPLETED
+//    evaluation (after the first unlock; the app is not direct-boot aware) re-arms
+//    it from the decrypted stamp's wall time. The reversal of the old
+//    "foreground-only, no boot receiver" rule applies to this one job only.
+//  - THE LAUNCH CHECK below (checkAndWipeIfNeeded, from MainActivity.onCreate) is
+//    the backstop: a force-stopped app (alarm cancelled), an alarm never delivered,
+//    deletion tamper, the backward-clock verdict. Skipped while the device is
+//    locked (the unlocked-device-required Keystore key can't decrypt the
+//    timestamp then).
+// A phone powered off and never unlocked again runs nothing (no direct boot).
 //
-// Nor does it stop a careful examiner (review 2026-11-06, S2 F5): someone who can
-// unlock the phone and launch Rún can turn off automatic time, set the clock to
-// just after the seizure and reboot first, which drops the elapsedRealtime
-// anchor and leaves only the wall clock they set. A reboot costs them nothing
-// here: this check only runs on an UNLOCKED device, so they already hold the
-// passcode, and a passcode crack reboots the phone anyway. The user-facing copy
-// therefore says the erase happens "the next time Rún is opened" after the limit.
+// Neither stops a careful examiner (review 2026-11-06, S2 F5): someone who holds
+// the device passcode can force-stop Rún (cancels the alarm), or turn off automatic
+// time, set the clock to just after the seizure and reboot, which drops the
+// elapsedRealtime anchor and leaves only the wall clock they set — the launch check
+// and the boot-time re-arm both read that clock. See docs/vault-relay-internals.md
+// "The inactivity wipe fires on a locked Android phone".
 //
 // The timestamp VALUE is encrypted with CryptoProvider (Tink/Keystore), so the
 // CONTENT of inactivity_prefs.xml does not disclose when the app was last used.
@@ -328,9 +334,92 @@ object InactivityWipe {
      * unlock/recovery branch. [crypto] is the caller's already-warm provider, so this
      * is a single in-RAM AEAD encrypt (storeTimestamp swallows transient failures).
      */
-    fun recordUnlock(context: Context, crypto: CryptoProvider) {
+    fun recordUnlock(
+        context: Context,
+        crypto: CryptoProvider,
+        levelRead: (() -> ProtectionLevelRead)? = null,
+    ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        storeTimestamp(context, crypto, prefs, System.currentTimeMillis())
+        val stamped = storeTimestamp(context, crypto, prefs, System.currentTimeMillis())
+        // The locked-screen alarm (InactivityAlarm, 2026-12-10): armed HERE, at a real
+        // unlock, strictly after the stamp it is identified by was committed — and
+        // cancelled when that commit failed (an alarm for the previous stamp would
+        // fire a window after the PREVIOUS unlock). Production passes [levelRead]
+        // (RunViewModel); a caller without it leaves the alarm slot alone, and the
+        // old alarm then no longer matches the new stamp (ignored when it fires).
+        if (levelRead != null) InactivityAlarm.onUnlockRecorded(context, stamped, levelRead)
+    }
+
+    /**
+     * Hex SHA-256 of the stored stamp CIPHERTEXT, or null when no stamp is stored —
+     * the inactivity alarm's identity (InactivityAlarmPolicy). Reads the prefs string
+     * only: no key, so it works on a locked screen; the digest of an AEAD ciphertext
+     * says nothing about the time inside it.
+     */
+    internal fun currentStampDigest(context: Context): String? = try {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_OPENED, null)
+            ?.let { InactivityAlarmPolicy.stampDigest(it) }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** What the boot-time evaluation of the inactivity alarm could read. */
+    internal sealed class AlarmStampRead {
+        /** No stamp stored. */
+        data object Absent : AlarmStampRead()
+        /** The device key cannot be used right now (screen locked, Keystore busy): try later. */
+        data object Unavailable : AlarmStampRead()
+        /** The stamp does not decrypt / parse on a usable key: the launch check's case, never a background wipe. */
+        data object Unusable : AlarmStampRead()
+        /** The stamp's wall time, its digest and the tier read, for [InactivityAlarmPolicy.armAfterReboot]. */
+        class Ok(val digest: String, val stampWallMs: Long, val levelRead: ProtectionLevelRead) : AlarmStampRead()
+    }
+
+    /**
+     * Decrypts the stamp for the boot-time evaluation (InactivityAlarm.onEvaluate),
+     * which runs only on an UNLOCKED screen. Unlike [checkAndWipeIfNeeded] it never
+     * wipes and never writes: every failure is [AlarmStampRead.Unavailable] (retry) or
+     * [AlarmStampRead.Unusable] (left to the launch check). Same throwaway device-key
+     * provider, scrubbed on every exit.
+     */
+    internal fun readStampForAlarm(context: Context): AlarmStampRead {
+        val stored = try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_LAST_OPENED, null)
+        } catch (_: Exception) {
+            null
+        } ?: return AlarmStampRead.Absent
+        val crypto = CryptoProvider(context)
+        return try {
+            val plaintext = crypto.decrypt(decodeBase64(stored), AEAD_CONTEXT.toByteArray(Charsets.UTF_8))
+            val stamp = InactivityPolicy.parseStamp(plaintext.toString(Charsets.UTF_8))
+            if (stamp == null) {
+                AlarmStampRead.Unusable
+            } else {
+                val selector = VaultSelector(
+                    store = KeyValueStore(context, VAULT_SELECTOR_PREFS_NAME),
+                    crypto = crypto,
+                    vaultFactory = androidVaultFactory(context)
+                )
+                AlarmStampRead.Ok(InactivityAlarmPolicy.stampDigest(stored), stamp.timestampMs,
+                    selector.protectionLevelForEnforcement())
+            }
+        } catch (_: KeyUnavailableException) {
+            AlarmStampRead.Unavailable
+        } catch (_: Exception) {
+            if (isDeviceCurrentlyLocked(context)) AlarmStampRead.Unavailable else AlarmStampRead.Unusable
+        } finally {
+            try { crypto.wipeKey() } catch (_: Exception) { /* best-effort */ }
+        }
+    }
+
+    /**
+     * The wipe of a fired inactivity alarm (InactivityAlarm.onDeadline, after
+     * [InactivityAlarmPolicy.decide] answered WIPE). The same single routine as the
+     * launch check's wipe, with the same rule: nothing after it.
+     */
+    internal fun wipeFromAlarm(context: Context) {
+        wipeAllData(context)
     }
 
     /**
@@ -353,7 +442,7 @@ object InactivityWipe {
         crypto: CryptoProvider,
         prefs: android.content.SharedPreferences,
         timestampMs: Long
-    ) {
+    ): Boolean {
         try {
             // Seal the monotonic uptime anchor INSIDE the same AEAD blob as the
             // wall-clock stamp, so it is as unforgeable as the timestamp itself. See
@@ -383,7 +472,7 @@ object InactivityWipe {
                 // above. Nothing is armed, so the next storeTimestamp retries and
                 // the vault stays intact meanwhile (fails toward NOT-tamper).
                 platformLogWarn(TAG, "inactivity timestamp write failed — marker not armed")
-                return
+                return false
             }
             // Arm the anchor marker AFTER the timestamp blob is DURABLY written
             // above, mirroring PinAttemptsStore.write()'s counter-then-marker order —
@@ -396,10 +485,12 @@ object InactivityWipe {
             // is what self-heals an upgrade install that had a timestamp but no
             // marker: its first post-upgrade unlock arms it going forward.
             armInactivityMarker(context)
+            return true
         } catch (e: Exception) {
             // Encrypt failure (or any throw before the commit above) leaves BOTH
             // unwritten — never a marker without a timestamp.
             platformLogError(TAG, "Failed to encrypt timestamp", e)
+            return false
         }
     }
 
@@ -500,7 +591,9 @@ object InactivityWipe {
         //
         // WHY. This is the ONE wipe path that fires while the user is ABSENT,
         // from MainActivity.onCreate, before RunViewModel / viewModelScope /
-        // any transport exists. A relay DELETE therefore has to stand up its
+        // any transport exists — and, since 2026-12-10, from the inactivity
+        // alarm's receiver (wipeFromAlarm), often in a process the alarm itself
+        // started on a locked screen. A relay DELETE therefore has to stand up its
         // OWN TorManager. A revision of this file (reverted 2026-07-30) did
         // exactly that, and it re-created post-wipe state:
         //   * It snapshotted the warm Tor cache, whose AEAD init REGENERATED the

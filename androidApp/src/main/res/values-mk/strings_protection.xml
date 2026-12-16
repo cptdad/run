@@ -5,6 +5,11 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
     <string name="protection_pick_a_level">Изберете ниво за да продолжите</string>
     <string name="protection_apply_button">Примени</string>
+    <string name="unused_app_setting_name_a15">Управување со апликацијата при некористење</string>
+    <string name="unused_app_setting_name_a13">Паузирај некористени апликации</string>
+    <string name="unused_app_setting_name_a12">Отстранувај дозволи и ослободувај простор</string>
+    <string name="unused_app_pause_row_title">Телефонот може да го паузира Rún</string>
+    <string name="unused_app_pause_row_body">Додека „%1$s“ е вклучено за Rún, бришењето по долго некористење може да почека додека Rún не се отвори следниот пат.</string>
     <string name="protection_level_accessibility_label">Ниво на заштита %1$s</string>
     <string name="protection_device_panel_title">Основна безбедност на уредот</string>
     <string name="protection_device_panel_detected_label">ОТКРИЕНО</string>

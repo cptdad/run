@@ -24,7 +24,10 @@ import android.os.SystemClock
  *  3. Next `RunViewModel.init` → [reclaimForNewSession]: Warm (adopt), Expired
  *     or Cold. Always ends the keep-alive (timer + service).
  *  4. Timer / `Service.onTimeout` / `Service.onDestroy` → `TorManager.stop()`
- *     (working dirs preserved, exactly the old teardown).
+ *     (working dirs preserved, exactly the old teardown), then the process end
+ *     (`ProcessEnd.afterTeardown`, 2026-12-10) — it waits for the service
+ *     to be destroyed and the Tor child to be gone, and refuses while the app is
+ *     on screen.
  *  5. Any wipe (`WipeRoutine.wipePersistentState`) → [discardForWipe]:
  *     `TorManager.stopAndDiscardState()`.
  */
@@ -73,6 +76,21 @@ object TorKeepAliveHolder {
     @Volatile var generation: Int = 0
         private set
 
+    /**
+     * `SystemClock.elapsedRealtime()` at the lock of the last UNLOCKED session of
+     * this process (RunViewModel.lockSession), or null = none yet. RAM only. Feeds
+     * the absolute residue cap ([TorKeepAlive.windowFor]).
+     */
+    @Volatile private var lastUnlockedLockAtMs: Long? = null
+
+    /** The application, for the process end at the keep-alive's end. Set at arm. */
+    @Volatile private var app: android.app.Application? = null
+
+    /** RunViewModel.lockSession, whenever the session it locks had an open vault. */
+    fun noteUnlockedSessionLocked() {
+        lastUnlockedLockAtMs = SystemClock.elapsedRealtime()
+    }
+
     private val keeper = TorKeepAlive<TorManager>(
         schedule = { delayMs, action ->
             val r = Runnable(action)
@@ -98,6 +116,12 @@ object TorKeepAliveHolder {
             TorKeepAliveService.release()
         },
         nowMs = { SystemClock.elapsedRealtime() },
+        // The keep-alive ended and nobody came back: the kept Tor child was stopped
+        // just above (stopTor, which waits for it) and the service released. Same
+        // single seam as the session teardown; it checks visibility itself.
+        onEndedWithoutReuse = {
+            app?.let { ProcessEnd.afterTeardown(it, ProcessEndPolicy.Trigger.KEEP_ALIVE_ENDED) }
+        },
     )
 
     /** Whether a keep-alive is armed or holding a Tor right now. */
@@ -107,22 +131,34 @@ object TorKeepAliveHolder {
      * Step 1. The caller has ALREADY evaluated [TorKeepAlive.shouldKeepAlive];
      * this only starts the service and the clock. Returns false (nothing armed,
      * the teardown stops Tor as before) when the OS refuses the foreground
-     * service or a keep-alive is already in flight.
+     * service or a keep-alive is already in flight, and when the absolute residue
+     * cap ([TorKeepAlive.windowFor]) has less than [TorKeepAlive.MIN_WINDOW_MS] left.
+     * [sessionUnlockedNow]: the session being backgrounded has an open vault.
      */
-    fun armOnBackground(context: Context): Boolean {
+    fun armOnBackground(context: Context, sessionUnlockedNow: Boolean): Boolean {
         val app = context.applicationContext
         if (keeper.state != TorKeepAlive.State.IDLE) return false
+        val windowMs = TorKeepAlive.windowFor(
+            nowMs = SystemClock.elapsedRealtime(),
+            sessionUnlockedNow = sessionUnlockedNow,
+            lastUnlockedLockAtMs = lastUnlockedLockAtMs,
+        )
+        if (windowMs == null) {
+            LogBuffer.append("D", "TorKeepAlive", "residue cap reached — Tor stops with the session")
+            return false
+        }
         if (!TorKeepAliveService.start(app)) {
             LogBuffer.append("W", "TorKeepAlive", "foreground service refused — Tor stops with the session as before")
             return false
         }
+        (app as? android.app.Application)?.let { this.app = it }
         generation++
-        if (!keeper.arm()) {
+        if (!keeper.arm(windowMs)) {
             TorKeepAliveService.release()
             return false
         }
         acquireWakeLock(app)
-        LogBuffer.append("D", "TorKeepAlive", "armed for ${TorKeepAlive.KEEP_ALIVE_MS / 1000}s")
+        LogBuffer.append("D", "TorKeepAlive", "armed for ${windowMs / 1000}s")
         return true
     }
 

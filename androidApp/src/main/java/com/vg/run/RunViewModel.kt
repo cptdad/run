@@ -6,7 +6,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -251,7 +253,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         /** SharedPreferences file backing [DebugMode] (Settings → Debug mode)
          *  — its own file, not `vault_selector_prefs`, same reasoning as
          *  [NOTIFICATION_LEVEL_PREFS_NAME]: non-secret, and must be readable
-         *  pre-unlock ([RunApplication.onCreate]'s [DebugMode.applyAtStartup]
+         *  pre-unlock ([MainActivity.onCreate]'s [DebugMode.applyAtStartup]
          *  call runs before any vault exists). Public so WipeRoutine can list
          *  it by name. */
         const val DEBUG_MODE_PREFS_NAME = "debug_mode_prefs"
@@ -470,6 +472,15 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         monotonicNow = monotonicSampler,
     )
 
+    // The floor under [pinAttempts] that restoring the app's files cannot move:
+    // one AndroidKeyStore key per allowed attempt, spent BEFORE every credential
+    // check on the lock and recovery screens, refilled on a successful open
+    // (AttemptTokens). Established right before the first credential check after
+    // the update, from the file counter read there (or, where that is not
+    // possible, by the first successful open) — until then the file counter alone
+    // governs, as before.
+    val attemptTokens = AttemptTokens(AndroidAttemptTokenKeys())
+
     // Daily change-PIN abuse counter (shares pin_attempts_prefs so the same
     // wipe routine clears it). Triggers an emergency wipe after MAX_PER_DAY
     // change-PIN attempts in a 24h window — bounds penalty-free PIN probing
@@ -534,12 +545,59 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     private val _pairAgainOldKept = MutableStateFlow<String?>(null)
     val pairAgainOldKept: StateFlow<String?> = _pairAgainOldKept.asStateFlow()
     /** The session a pairing started in, for [notePairAgainOldKept]. */
-    val pairAgainSessionToken: Long get() = TransportFailedSends.shared.sessionEpoch
+    val pairAgainSessionToken: Long get() = SendSession.shared.sessionEpoch
     /** [epoch] from [pairAgainSessionToken]: a result that arrives after a lock or wipe is dropped. */
     fun notePairAgainOldKept(oldId: String, epoch: Long) {
         if (oldId.isNotEmpty() && sessionStillCurrent(epoch)) _pairAgainOldKept.value = oldId
     }
     fun dismissPairAgainOldKept() { _pairAgainOldKept.value = null }
+
+    // "You left the app before a message was sent": the content-free mark (InterruptedSend,
+    // commonMain) was still set at this unlock, so the contact list owes the user one modal.
+    // Read once per unlock in [onVaultOpened]; cleared in the vault by [acknowledgeSendInterrupted].
+    // iOS sibling: AppState.sendInterruptedOwed.
+    private val _sendInterruptedOwed = MutableStateFlow(false)
+    val sendInterruptedOwed: StateFlow<Boolean> = _sendInterruptedOwed.asStateFlow()
+    fun acknowledgeSendInterrupted() {
+        _sendInterruptedOwed.value = false
+        val openVault = vault ?: return
+        viewModelScope.launch(Dispatchers.IO) { InterruptedSend.acknowledge(openVault) }
+    }
+
+    // "The phone may pause Rún" (UnusedAppPausePolicy): read once per unlock in [onVaultOpened]; the
+    // contact list shows its modal after the other startup dialogs. "Not now" keeps one plain-storage
+    // flag ([UnusedAppPause]); "Open settings" does not (the session ends there, the state is re-read
+    // at the next unlock). Android only: iOS has no background inactivity alarm to lose.
+    private val _unusedAppPauseAsk = MutableStateFlow(false)
+    val unusedAppPauseAsk: StateFlow<Boolean> = _unusedAppPauseAsk.asStateFlow()
+    fun dismissUnusedAppPause() {
+        // Also outdates an evaluation still in flight, so it cannot re-open the dialog.
+        synchronized(unusedAppPauseLock) {
+            ++unusedAppPauseEvaluation
+            _unusedAppPauseAsk.value = false
+        }
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) { UnusedAppPause.setDismissed(app) }
+    }
+    // Only the LATEST evaluation publishes: the unlock read and the read after a tier write run
+    // on their own coroutines, and an older one finishing last must not undo the newer answer.
+    // Taking a number and check-then-publish share ONE lock, so the two cannot interleave.
+    private val unusedAppPauseLock = Any()
+    private var unusedAppPauseEvaluation = 0
+    private fun evaluateUnusedAppPause() {
+        val app = getApplication<Application>()
+        val epoch = SendSession.shared.sessionEpoch
+        val mine = synchronized(unusedAppPauseLock) { ++unusedAppPauseEvaluation }
+        viewModelScope.launch(Dispatchers.IO) {
+            val level = UnusedAppPausePolicy.effectiveLevel(vaultSelector.protectionLevelForEnforcement())
+            val pauses = UnusedAppPause.pausesWhenUnused(app)
+            val ask = UnusedAppPausePolicy.shouldAsk(level, pauses, UnusedAppPause.dismissed(app))
+            LogBuffer.append("I", "UnusedAppPause", "pauses=${pauses ?: "unknown"}, asked=$ask")
+            synchronized(unusedAppPauseLock) {
+                if (sessionStillCurrent(epoch) && mine == unusedAppPauseEvaluation) _unusedAppPauseAsk.value = ask
+            }
+        }
+    }
 
     /** The user closed the notice window: clear it now, then record it as shown on IO with the open vault. */
     fun dismissRelayNotice() {
@@ -587,7 +645,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         val http = currentRelayHttp() ?: return
         val openVault = vault ?: return
         relayNoticeEvaluated = true
-        val epoch = TransportFailedSends.shared.sessionEpoch
+        val epoch = SendSession.shared.sessionEpoch
         val language = noticeLanguage()
         relayNoticeJob = viewModelScope.launch(Dispatchers.IO) {
             val notice = RelayNotice.fetchToShow(http, RelayConfig.BASE_URL, openVault, language, BuildConfig.VERSION_NAME, "android", noticeProtectionLevel(), _debugMode.value)
@@ -1033,6 +1091,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     private val _relayHandshakeComplete = MutableStateFlow(false)
     val relayHandshakeComplete: StateFlow<Boolean> = _relayHandshakeComplete.asStateFlow()
     private var relayCheckJob: Job? by sessionJobs.slot()
+    /** The relay check's current sleep ([askRelayNowIfDue] completes it). Main thread. */
+    private var relayCheckWake: CompletableDeferred<Unit>? = null
 
     /**
      * Backstop for [contactsReady]: how long after the FIRST relay answer the
@@ -1231,6 +1291,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         application,
         viewModelScope,
         currentTor = { if (externalProxyMode || !RelayConfig.isTorRequired) null else torManager },
+        onTorNetworkOn = { askRelayNowIfDue(NetworkBackAsk.Trigger.TOR_NETWORK_ON, null) },
     ) { noToggle ->
         performNetworkRestoreKick(noToggle)
     }
@@ -1482,6 +1543,16 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             journalConfirmedAbsent = vaultSelector.batchJournalConfirmedAbsent(),
             dropCachedKeys = { cryptoProvider.wipeKey() },
         )
+        // Attempt tokens left by an earlier vault (a wipe whose key-store delete did
+        // not land) must not count against the new one. Only on a provably empty
+        // install: the pair CONFIRMED absent and no vault file, so this can never
+        // demote a live vault's tokens. Best-effort; the refill right after the
+        // provision's open also resets them (and removes the anchor if it cannot).
+        if (ok && vaultSelector.credentialPairPresence() == false &&
+            WipeRoutine.vaultFilesConfirmedAbsent(app)
+        ) {
+            attemptTokens.eraseAll()
+        }
         // A refused setup shows the blocked state either way; with no latch (nothing
         // was ever deleted — e.g. a brand-new install whose delete could not be
         // confirmed) Retry simply clears it and setup can be tried again.
@@ -1568,7 +1639,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * (never a false positive — see MessageManager.ratchetFallbackCount's KDoc).
      */
     fun refreshForwardSecrecyStalled(contactId: String) {
-        val epoch = TransportFailedSends.shared.sessionEpoch
+        val epoch = SendSession.shared.sessionEpoch
         val stalled = try { messageManager?.forwardSecrecyStalled(contactId) ?: false } catch (_: Exception) { false }
         // The read above may have straddled a lock / wipe: never re-key the map
         // with this contact's id after the teardown emptied it.
@@ -1595,7 +1666,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * never a false positive that would tell a user to re-pair a healthy contact.
      */
     fun refreshRatchetRefused(contactId: String) {
-        val epoch = TransportFailedSends.shared.sessionEpoch
+        val epoch = SendSession.shared.sessionEpoch
         val refused = try { messageManager?.ratchetRefused(contactId) ?: false } catch (_: Exception) { false }
         // Same straddle guard as [refreshForwardSecrecyStalled].
         if (!sessionStillCurrent(epoch)) return
@@ -1612,7 +1683,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     val secureChannelLost: StateFlow<Map<String, Boolean>> = _secureChannelLost.asStateFlow()
 
     fun refreshSecureChannelLost(contactId: String) {
-        val epoch = TransportFailedSends.shared.sessionEpoch
+        val epoch = SendSession.shared.sessionEpoch
         val lost = try { messageManager?.secureChannelLost(contactId) ?: false } catch (_: Exception) { false }
         if (!sessionStillCurrent(epoch)) return
         _secureChannelLost.value = _secureChannelLost.value + (contactId to lost)
@@ -1691,7 +1762,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * old session's aliases after the teardown cleared them.
      */
     private fun startContactListLoader() {
-        val epoch = TransportFailedSends.shared.sessionEpoch
+        val epoch = SendSession.shared.sessionEpoch
         contactListJob?.cancel()
         contactListJob = viewModelScope.launch {
             combine(_vaultEvents, _relayLostContacts, _contactListRefresh) { _, _, _ -> }
@@ -1795,7 +1866,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startConsentTick() {
-        val epoch = TransportFailedSends.shared.sessionEpoch
+        val epoch = SendSession.shared.sessionEpoch
         consentTickJob?.cancel()
         consentTickJob = viewModelScope.launch {
             while (isActive && sessionStillCurrent(epoch)) {
@@ -1834,17 +1905,39 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * RÚN-03: the contact list's older-pairing banner was closed. Writes the one global
-     * dismissal flag OFF the main thread, then reloads the list (the snapshot carries
-     * the flag). iOS sibling: ContactListView.dismissOlderPairingBanner.
+     * The "contacts removed" dialog was answered: acknowledges the removals OFF the main
+     * thread, then reloads the list. iOS sibling: ContactListView's older-removed alert.
      */
-    fun dismissOlderPairingBannerInBackground() {
+    fun acknowledgeOlderPairingRemovedInBackground() {
         val v = vault
         viewModelScope.launch(Dispatchers.IO) {
-            if (!dismissOlderPairingBanner(v)) {
-                LogBuffer.append("W", "Contact", "older-pairing banner dismissal not saved")
+            try { if (v != null) OlderPairingSunset.acknowledgeRemoved(v) } catch (e: Exception) {
+                LogBuffer.append("W", "Contact", "older-pairing acknowledge failed: ${e::class.simpleName}")
             }
             withContext(Dispatchers.Main) { refreshContactList() }
+        }
+    }
+
+    /**
+     * The older-pairing sunset sweep, once per unlocked session ([onVaultOpened]). Blocking
+     * (local deletes, best-effort relay purge), so Dispatchers.IO. The managers are read
+     * when the work runs: a null [messageManager] (transport not up yet) is handled inside.
+     */
+    private fun sweepOlderPairingsInBackground(sweepVault: VaultDatabase) {
+        val epoch = SendSession.shared.sessionEpoch
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = try {
+                OlderPairingSunset.sweep(
+                    sweepVault, messageManager, groupManager,
+                    System.currentTimeMillis(),
+                ) { refreshContactList() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogBuffer.append("W", "Contact", "older-pairing sweep failed: ${e::class.simpleName}")
+                0
+            }
+            if (removed > 0 && sessionStillCurrent(epoch)) refreshContactList()
         }
     }
 
@@ -1856,7 +1949,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      */
     internal fun editHeadingsInBackground(edit: HeadingEdit, onDone: () -> Unit = {}) {
         val v = vault
-        val epoch = TransportFailedSends.shared.sessionEpoch
+        val epoch = SendSession.shared.sessionEpoch
         viewModelScope.launch(Dispatchers.IO) {
             if (v != null && sessionStillCurrent(epoch) && vault === v) {
                 try {
@@ -2008,25 +2101,22 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * bytes is safe). [onDelivered] fires on Main when the relay accepts — best-effort
      * UI ✓; a no-op if the conversation has since closed.
      */
-    fun sendMessageInBackground(contactId: String, text: String, redriveToken: String? = null, onDelivered: () -> Unit) {
+    fun sendMessageInBackground(contactId: String, text: String, sendToken: String? = null, onDelivered: () -> Unit) {
         // The session this send belongs to, captured at ENQUEUE time — see
-        // [sessionStillCurrent] and [TransportFailedSends]'s session-epoch kdoc.
-        val sendEpoch = TransportFailedSends.shared.sessionEpoch
+        // [sessionStillCurrent] and [SendSession]'s kdoc.
+        val sendEpoch = SendSession.shared.sessionEpoch
+        // The vault whose in-flight mark this send still owes, or null. Whoever swaps it
+        // out clears the mark, exactly once: the job when its outcome is known, or
+        // [cancelUndeliveredSend] when the user deletes the bubble mid-send.
+        val markOwed = AtomicReference<VaultDatabase?>(null)
         // LAZY so the job is in [inFlightSendJobs] before it can run (and finish):
         // an eager launch could complete before the add and leave a stale entry.
         val job = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             var sent = false
-            // resilience:tor-death: a TRANSPORT-class failure is PARKED in
-            // the RAM-only TransportFailedSends ledger under the bubble's id and
-            // re-driven by [armTransportRedrive] when the transport comes back — the
-            // same sendMessage path a manual Retry takes. The token is per MESSAGE
-            // (both the send and the Retry long-press pass the bubble id), so three
-            // failed attempts and any number of manual retries are ONE entry.
-            val token = redriveToken ?: java.util.UUID.randomUUID().toString()
-            val onRedriven: () -> Unit = {
-                viewModelScope.launch(Dispatchers.Main) { onDelivered() }
-            }
-            var parked = false
+            // A failed send is a failed bubble with the manual Retry, nothing more:
+            // no text is kept for a later automatic attempt. [sendToken] is the
+            // bubble id; deleting the bubble cancels this job ([cancelUndeliveredSend]).
+            var transportDown = false
             // A durable ratchet-role-collision refusal short-circuits
             // the retry loop entirely — zero HTTP, matching MessageManager's own
             // no-throw refusal contract. Counts only, never an identifier.
@@ -2036,36 +2126,49 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             val refused = try { messageManager?.ratchetRefused(contactId) ?: false } catch (_: Exception) { false }
             val lost = try { messageManager?.secureChannelLost(contactId) ?: false } catch (_: Exception) { false }
             if (!refused && !lost) {
+                // The content-free "a send is in flight" mark (InterruptedSend): set before
+                // the first attempt, cleared below ONLY when the outcome is known while this
+                // send's session is still current. A cancelled job (lock / wipe) or a moved
+                // epoch leaves it, so the next unlock says the send was cut short.
+                val markVault = if (sessionStillCurrent(sendEpoch)) vault else null
+                if (markVault != null) { InterruptedSend.begin(markVault); markOwed.set(markVault) }
                 for (attempt in 1..3) {
+                    // K-02: the user deleted this bubble (its job was cancelled) —
+                    // no further attempt.
+                    if (!isActive) return@launch
                     val mm = messageManager
                     if (mm == null) {
                         // No transport at all (Tor died between the tap and this
-                        // attempt): known down by definition — park it, burn nothing.
-                        TransportFailedSends.shared.record(token, contactId, text, false, onRedriven, sendEpoch)
-                        parked = true
+                        // attempt): known down by definition — fail at once.
+                        transportDown = true
                         break
                     }
                     val outcome = try {
-                        mm.sendMessageWithOutcome(contactId, text, noPush = false, redriveToken = token, onRedriven = onRedriven)
+                        mm.sendMessageWithOutcome(contactId, text, noPush = false)
                     } catch (_: Exception) { SendOutcome.FAILED }
                     if (outcome == SendOutcome.SENT) { sent = true; break }
                     LogBuffer.append("W", "Chat", "send attempt $attempt/3 failed")
                     // Known-down transport: the outer loop must not spend its 1-5 s
-                    // backoffs on it either; the re-drive owns recovery from here. A
-                    // transport that is merely believed up keeps today's three attempts.
-                    if (outcome == SendOutcome.TRANSPORT_FAILED && mm.isTransportLost()) { parked = true; break }
+                    // backoffs on it either; the bubble's manual Retry owns recovery from
+                    // here. A transport that is merely believed up keeps three attempts.
+                    if (outcome == SendOutcome.TRANSPORT_FAILED && mm.isTransportLost()) { transportDown = true; break }
                     if (attempt < 3) {
                         delay(1000L + com.vg.run.secureRandomInt(4000).toLong())
                     }
                 }
+                // Outcome known (delivered, or the attempts are spent / the transport is
+                // down and the bubble will show failed): clear the mark, but only while
+                // this job is live and its session is the current one.
+                val outcomeKnown = markVault != null && isActive && sessionStillCurrent(sendEpoch)
+                if (outcomeKnown && markOwed.compareAndSet(markVault, null)) markVault?.let { InterruptedSend.end(it) }
             } else {
                 LogBuffer.append("W", "Chat", "send refused — secure channel not established, 0 attempts made")
             }
             if (sent) {
                 LogBuffer.append("D", "Chat", "sent message delivered")
                 withContext(Dispatchers.Main) { onDelivered() }
-            } else if (parked) {
-                LogBuffer.append("W", "Chat", "message parked — transport down, re-driven when it is back")
+            } else if (transportDown) {
+                LogBuffer.append("W", "Chat", "message failed — transport down, manual Retry only")
             } else {
                 LogBuffer.append("E", "Chat", "message failed after 3 attempts")
             }
@@ -2084,9 +2187,21 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         inFlightSendJobs.add(job)
-        job.invokeOnCompletion { inFlightSendJobs.remove(job) }
+        // A Retry of the same bubble supersedes the older send of that bubble.
+        val running = RunningSend(job, markOwed)
+        if (sendToken != null) sendJobsByToken.put(sendToken, running)?.job?.cancel()
+        job.invokeOnCompletion {
+            inFlightSendJobs.remove(job)
+            if (sendToken != null) sendJobsByToken.remove(sendToken, running)
+        }
         job.start()
     }
+
+    /** A live [sendMessageInBackground] job and the in-flight mark it still owes. */
+    private class RunningSend(val job: Job, val markOwed: AtomicReference<VaultDatabase?>)
+
+    /** The live [sendMessageInBackground] send of each bubble id (K-02). */
+    private val sendJobsByToken = ConcurrentHashMap<String, RunningSend>()
 
     /**
      * Every [sendMessageInBackground] job not yet finished, so [lockSession] and
@@ -2096,8 +2211,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * `MessageManager.sendMessageWithOutcome` is a BLOCKING call, so a cancel only
      * lands at the job's next suspension point (the retry backoff, the hop to
      * Main) — the attempt already on the wire runs to its end and can still try to
-     * park its plaintext. What actually keeps a late completion out of the ledger
-     * is the session epoch passed to `TransportFailedSends.record`; the cancel just
+     * park its plaintext. What actually keeps a late completion from acting
+     * is the session epoch each send checks before it acts; the cancel just
      * stops the remaining retries from starting.
      */
     private val inFlightSendJobs: MutableSet<Job> =
@@ -2117,41 +2232,23 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * window left is the few instructions between the check and the write.
      */
     private fun sessionStillCurrent(epoch: Long): Boolean =
-        vault != null && TransportFailedSends.shared.sessionEpoch == epoch
+        vault != null && SendSession.shared.sessionEpoch == epoch
 
     /**
-     * The user DELETED a failed bubble: a parked copy must not be re-driven behind
-     * their back. RAM-only ledger, no transport needed. No-op if nothing is parked.
+     * K-02: the user DELETED an undelivered bubble: its send makes no further
+     * attempt (the job is cancelled; the loop checks before each attempt). A POST
+     * the relay already accepted cannot be recalled. No-op if nothing is running.
+     *
+     * The user's own delete is a KNOWN outcome, not a send cut short by leaving the
+     * app: the in-flight mark the cancelled job would have left is cleared here, so the
+     * next unlock shows no "left before a message was sent" modal for it. A lock or a
+     * wipe cancels through [cancelInFlightSends] instead and leaves the mark.
      */
-    fun cancelParkedSend(redriveToken: String) {
-        TransportFailedSends.shared.remove(redriveToken)
-    }
-
-    private var transportRedriveJob: Job? by sessionJobs.slot()
-
-    /**
-     * ONE transport-back re-drive per transport transition: armed beside every NEW
-     * MessageManager (the Tor `Connected` branch of [startTorMonitor] and the
-     * debug/direct path — i.e. the exact edge GroupManager logs as "transport back
-     * — draining resumed" and the conversation screen as "transport back —
-     * conversation draining again"), so it fires whether or not a conversation is
-     * open. Waits for THIS transport's first relay answer so the re-sends ride a
-     * warm budget instead of the cold rendezvous; a transition whose relay never
-     * answers re-drives nothing (the entries wait, bounded by the 15-minute window,
-     * for the next transition). Runs on IO; the count-only log line is
-     * MessageManager's. Re-arming cancels a previous transition's pending wait.
-     */
-    private fun armTransportRedrive() {
-        transportRedriveJob?.cancel()
-        transportRedriveJob = viewModelScope.launch {
-            isRelayReachable.first { it }
-            val mm = messageManager ?: return@launch
-            withContext(Dispatchers.IO) {
-                try { mm.redriveTransportFailures() } catch (e: Exception) {
-                    LogBuffer.append("W", "Chat", "transport-back re-drive failed: ${e::class.simpleName}")
-                }
-            }
-        }
+    fun cancelUndeliveredSend(sendToken: String) {
+        val running = sendJobsByToken.remove(sendToken) ?: return
+        running.job.cancel()
+        val markVault = running.markOwed.getAndSet(null) ?: return
+        viewModelScope.launch(Dispatchers.IO) { InterruptedSend.end(markVault) }
     }
 
     /**
@@ -2161,14 +2258,29 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * on Main with the delivered/total counts (GroupSendResult(0,0) if unavailable).
      */
     fun sendGroupMessageInBackground(groupId: String, text: String, onResult: (GroupSendResult) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
+        // K-03: bound to the unlocked session that queued it (same rule as
+        // [sendMessageInBackground]): the epoch is captured at the call, the job is
+        // reachable by [cancelInFlightSends], and a send whose session ended is
+        // neither started nor reported to the UI.
+        val sendEpoch = SendSession.shared.sessionEpoch
+        val job = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            if (!sessionStillCurrent(sendEpoch)) return@launch
+            // The in-flight mark spans the whole fan-out (see [sendMessageInBackground]):
+            // cleared only when the result is known in the still-current session.
+            val markVault = vault
+            if (markVault != null) InterruptedSend.begin(markVault)
             val result = try {
                 groupManager?.sendGroupMessage(groupId, text)
             } catch (_: Exception) { null }
+            if (!sessionStillCurrent(sendEpoch)) return@launch
+            if (markVault != null && isActive) InterruptedSend.end(markVault)
             withContext(Dispatchers.Main) {
                 onResult(result ?: GroupSendResult(0, 0))
             }
         }
+        inFlightSendJobs.add(job)
+        job.invokeOnCompletion { inFlightSendJobs.remove(job) }
+        job.start()
     }
 
     /**
@@ -2388,8 +2500,13 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // before any MessageManager of this session exists. Work captured under
         // the previous epoch can no longer park plaintext or publish ids into
         // this session (see [sessionStillCurrent]).
-        TransportFailedSends.shared.beginSession()
+        SendSession.shared.beginSession()
         vault = openedVault
+        // A send mark left by the previous session becomes the one-bit notice HERE, before
+        // any send of this session can start (two tiny meta operations, never throws).
+        InterruptedSend.settleAtUnlock(openedVault)
+        _sendInterruptedOwed.value = InterruptedSend.noticeOwed(openedVault)
+        evaluateUnusedAppPause()
         skippedKeySweepPending = true
         // An unlock is an interaction (a Lever-B BiometricPrompt does not dispatch
         // Activity.onUserInteraction), so the idle clock starts fresh with the
@@ -2434,6 +2551,11 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         startContactListLoader()
         refreshPendingConsent()
         startConsentTick()
+        // The older-pairing sunset: once per unlocked session, OFF the main thread, delete the
+        // older contacts whose 30 days are up (the same local-delete + relay purge as the manual
+        // delete; a not-yet-up transport is a null manager there). The list reloads when any went.
+        // iOS sibling: AppState.runOlderPairingSunset.
+        sweepOlderPairingsInBackground(openedVault)
         // Background notifications (the WorkManager background poll has been
         // removed entirely, matching iOS, which never had an on-device poll):
         // (re)register whichever push transport the user opted into. This is now
@@ -2493,11 +2615,18 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // so a mid-session tier change takes effect on the next unlock.
         // Debug mode: re-read the persisted consent now that the vault is open
         // (parity with iOS AppState.startRelayCheck, a prod bug — the
-        // iOS launch-time Keychain read can fail on a cold start). Android's
-        // store is plain app storage with no unlock dependency, so this is
-        // expected to be a no-op here; kept so the two platforms share the
-        // same recovery point. Only ever flips OFF → ON.
-        if (!_debugMode.value && DebugMode.reapplyPersisted(debugModeStore, cryptoProvider)) _debugMode.value = true
+        // iOS launch-time Keychain read can fail on a cold start). On Android the
+        // flag is sealed under the device key, which needs an UNLOCKED screen: a
+        // process the system started for a push on a locked screen reads it as
+        // unreadable in RunApplication.onCreate and leaves logging OFF. This
+        // re-apply is what turns it on for that process, so it must run whatever
+        // [_debugMode] already says: that flag is read when the ViewModel is
+        // created (screen unlocked by then, so it reads ON) and used to skip this
+        // call, which left the menu saying ON while nothing was logged or uploaded
+        // (owner phone, 2026-12-10, after an invitation push overnight).
+        // reapplyPersisted is a no-op when logging is already on. Only ever flips
+        // OFF → ON.
+        if (DebugMode.reapplyPersisted(debugModeStore, cryptoProvider)) _debugMode.value = true
         reauthDeadlineElapsedMs =
             if (ReauthPolicy.isEnabled(vaultSelector.protectionLevelForEnforcement())) {
                 SystemClock.elapsedRealtime() + ReauthPolicy.nextIntervalMs()
@@ -2573,7 +2702,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // vault-open callback (PIN unlock, first-run provision auto-open, recovery),
         // mirroring iOS InactivityWipe.touch() on the .opened branch. Reuses the warm
         // cryptoProvider (unlock just used it) → one in-RAM AEAD encrypt.
-        InactivityWipe.recordUnlock(getApplication(), cryptoProvider)
+        // …and arms the locked-screen inactivity alarm for that stamp (InactivityAlarm),
+        // with the tier window read through this session's authenticated selector.
+        InactivityWipe.recordUnlock(getApplication(), cryptoProvider) { vaultSelector.protectionLevelForEnforcement() }
         // Establish the wrong-PIN and change-PIN counters now that the
         // vault is confirmed provisioned+open. This is an OPTIMISATION only — the
         // pre-unlock read establishes-on-read anyway (marker absent + configured →
@@ -2581,6 +2712,23 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // here self-heals on the next launch. Both are idempotent no-ops once established.
         pinAttempts.establishVerified()
         changePinAttempts.establish()
+    }
+
+    /**
+     * Re-arms the locked-screen inactivity alarm (InactivityAlarm) around a TIER
+     * write in this session — the window it was armed with at unlock belongs to the
+     * old tier. Call BEFORE the write with [atLeast] = the new tier (the alarm then
+     * uses the longer of the old and the new window) and AFTER it without (the tier
+     * actually stored): a process death between the write and the second call can
+     * only leave an alarm that fires late, never one for a shorter, outdated window.
+     * Never refreshes the stamp (that is a real unlock's job). Never throws.
+     */
+    fun rearmInactivityAlarm(atLeast: ProtectionLevel? = null) {
+        InactivityAlarm.rearm(getApplication(), { vaultSelector.protectionLevelForEnforcement() }, atLeast)
+        // The AFTER step of a tier write (no atLeast): the tier now stored decides again whether the
+        // phone's unused-app pause matters (a legacy user who picks Decent is asked, one moved to
+        // Maximum is not). Every Android tier write calls this, so it is the one seam.
+        if (atLeast == null) evaluateUnusedAppPause()
     }
 
     /**
@@ -2620,7 +2768,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             // wait starts here on the direct/emulator path.
             telemetry.markConnectStart()
             // The same wiring the Tor and external-proxy paths use: manager,
-            // relay check, debug-log upload, control poll, re-drive, unread prime.
+            // relay check, debug-log upload, control poll, unread prime.
             wireRelayTransport(openedVault, PlatformHttpClient.direct())
         }
     }
@@ -2861,7 +3009,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             LogBuffer.append("D", "ViewModel", "Tor keep-alive refused by the tier gate — Tor stops with the session")
             return
         }
-        TorKeepAliveHolder.armOnBackground(getApplication())
+        // vault != null: this background ends an UNLOCKED session, whose lock (moments
+        // from now, in onCleared) starts the absolute residue cap afresh.
+        TorKeepAliveHolder.armOnBackground(getApplication(), sessionUnlockedNow = vault != null)
     }
 
     /**
@@ -3090,7 +3240,33 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             startRelayStallWatch()
             LogBuffer.append("D", "NetRestore", "network restore: stall watch re-armed")
         }
+        // The relay is asked now (not at the next scheduled probe) after the toggle
+        // completed or when a guard was already up; never again after the hold's end.
+        askRelayNowIfDue(NetworkBackAsk.Trigger.RESTORE, skip)
         networkRestoreEpoch.update { it + 1 }
+    }
+
+    /**
+     * NETWORK BACK: ASK THE RELAY NOW (2026-12-09, shared rule [NetworkBackAsk]; iOS
+     * sibling AppState.askRelayNowIfDue). Wakes the relay check's sleep
+     * ([relayCheckWake]) and, through [NetworkBackAsk.ask], the control loop's idle
+     * wait — no request of its own. A probe in flight has no sleep to wake and is
+     * left alone. Main thread (the monitor's scope).
+     */
+    private fun askRelayNowIfDue(trigger: NetworkBackAsk.Trigger, restoreSkip: NetworkRestoreKick.SkipReason?) {
+        val tor = if (externalProxyMode || !RelayConfig.isTorRequired) null else torManager
+        val port = (tor?.state?.value as? TorManager.ConnectionState.Connected)?.socksPort ?: 0
+        val due = NetworkBackAsk.shouldAsk(
+            trigger = trigger,
+            restoreSkip = restoreSkip,
+            sessionOpen = vault != null && !moveQuiesced && messageManager != null,
+            torConnected = tor != null && port > 0 && !tor.isMidInternalRetry,
+            networkUp = networkRestore.isNetworkUp(),
+            portUsable = NetworkBackAsk.portUsable(port),
+        )
+        if (!due) return
+        NetworkBackAsk.ask()
+        relayCheckWake?.complete(Unit)
     }
 
     // -----------------------------------------------------------------------
@@ -3396,9 +3572,6 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         startRelayCheck()
         startDebugLogPeriodicUpload()
         startControlPoll()
-        // Transport back (a self-heal restart lands here too):
-        // re-drive the sends that died on the previous transport.
-        armTransportRedrive()
         // Races the unread dot ahead of the control poll's first
         // jittered cycle; merge-only per-contact emission,
         // steady-state loop above is unchanged. It now opens with a
@@ -3847,7 +4020,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                         LogBuffer.append("E", "ViewModel", "Tor failed: ${state.error}")
                         // Positive evidence the transport is gone: a send still in
                         // flight on this instance stops after its current attempt
-                        // and parks for the re-drive instead of burning its budget.
+                        // and fails instead of burning its budget.
                         messageManager?.noteTransportLost()
                         messageManager = null
                     }
@@ -3906,7 +4079,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // Every write of contact / group ids below is gated on this session still
         // being the open one ([sessionStillCurrent]): the sweeps are blocking
         // peeks, so a cancel at lock does not stop one already in flight.
-        val pollEpoch = TransportFailedSends.shared.sessionEpoch
+        val pollEpoch = SendSession.shared.sessionEpoch
         controlPollJob = viewModelScope.launch(Dispatchers.IO) {
             // First sweep soon after unlock (Tor is already up by the time the
             // messageManager exists), then a jittered slow loop.
@@ -4094,7 +4267,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // call, which also passes none): emptySet() mirrors that exactly.
         // Same session gate as [startControlPoll]: the per-contact callback fires
         // from blocking peeks that a cancel at lock does not interrupt.
-        val primeEpoch = TransportFailedSends.shared.sessionEpoch
+        val primeEpoch = SendSession.shared.sessionEpoch
         // Before any of the prime's peeks: a count above 0 for a contact read after
         // this is out of date (ReadStamps; iOS sibling: AppState.startUnreadPrime).
         val primeReadStamp = ReadStamps.current()
@@ -4493,7 +4666,15 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 // steady-state heartbeat.
                 val nextDelayMs = mgr?.relayHealthDelayMs()
                     ?: (8_000L + secureRandomInt(4_000).toLong())
-                delay(nextDelayMs)
+                // Wakeable sleep: askRelayNowIfDue ends it early when the network is
+                // back after an outage (NetworkBackAsk); otherwise the full delay.
+                val wake = CompletableDeferred<Unit>()
+                relayCheckWake = wake
+                try {
+                    withTimeoutOrNull(nextDelayMs) { wake.await() }
+                } finally {
+                    if (relayCheckWake === wake) relayCheckWake = null
+                }
             }
         }
     }
@@ -5073,7 +5254,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // and its reveal cap, the push prompt, the pre-unlock warm-up (a wipe may land
         // on the PIN screen while it is still parked, and the wrong-credential budget
         // wipe is exactly that case), the external-proxy check, the stall watchdog,
-        // the transport re-drive, both move jobs, AND the Tor monitor + in-flight
+        // both move jobs, AND the Tor monitor + in-flight
         // start. All of it goes BEFORE vault.close(), as owner-approved after the
         // iteration-3 review (R5 section 2, items 1 and 2):
         //  - the Tor monitor and the prime cap are Main-confined, so they could not
@@ -5125,16 +5306,12 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         reauthDeadlineElapsedMs = null
         messageManager?.scrubInMemory()   // scrub BEFORE dropping the ref (was dead: ran after null)
         messageManager = null
-        // The parked-send ledger is process-wide and is written EXACTLY when
-        // `messageManager` is null (sendMessageInBackground's no-transport branch),
-        // so the `?.scrubInMemory()` above cannot be its only clear: a wipe taken
-        // while Tor was down would leave plaintexts parked in RAM past the erase.
-        // Unconditional, independent of the manager (iOS: IosAppController).
-        // endSession() also bumps the epoch, so a send still blocked in its POST
-        // cannot re-park when Tor's stop below fails it; repeated as the very
+        // The send-session epoch is process-wide and independent of the manager
+        // (iOS: IosAppController). endSession() bumps it, so a send still blocked in
+        // its POST does nothing when Tor's stop below fails it; repeated as the very
         // last step, after the Tor stop. (The in-flight sends were cancelled with
         // the session jobs, before the vault close.)
-        TransportFailedSends.shared.endSession()
+        SendSession.shared.endSession()
         // Same gap, same fix, for the process-wide receive state (lease ledger +
         // uncommitted-legacy registry): unconditional, never behind the manager.
         MessageManager.endProcessReceiveSession()
@@ -5194,7 +5371,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         MessageManager.endProcessReceiveSession()
         // Final step, AFTER the Tor stop: stopping Tor is what fails any POST still
         // in flight, and that failure is exactly when a send tries to park.
-        TransportFailedSends.shared.endSession()
+        SendSession.shared.endSession()
     }
 
     /**
@@ -5226,6 +5403,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         relayNoticeEvaluated = false
         relayThemeEvaluated = false
         _pairAgainOldKept.value = null
+        _sendInterruptedOwed.value = false
+        _unusedAppPauseAsk.value = false
         // Contact aliases are identifying material too — drop any undismissed
         // relay-info modal the same way (same reasoning as above).
         _referralRelayEvents.value = emptyList()
@@ -5273,12 +5452,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // outlive the torManager?.stop() below), the pollers, the prime and its
         // cap, the push prompt, the pre-unlock warm-up (a lock racing a still-parked
         // one takes it with the rest), the external-proxy check, the stall
-        // watchdog, the transport re-drive and both move jobs.
+        // watchdog and both move jobs.
         // Why every one of them matters: [lockForReauth] keeps Tor AND this
         // ViewModel (and viewModelScope) alive, so nothing else stops a pre-lock
-        // job racing the next session. A still-pending re-drive would fire against
-        // the next session's first relay answer and manager (nothing is lost by
-        // dropping it: endSession() below clears the ledger it would re-drive). An
+        // job racing the next session. An
         // in-flight move export ran to completion across the lock and published
         // Ready(handle), the one-time code plus the inbox read cap, after
         // [scrubMoveSecrets] below had dropped it, while an import held the
@@ -5316,20 +5493,19 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // performEmergencyWipe's teardown.
         try { vault?.close() } catch (_: Exception) { /* best-effort */ }
         vault = null
+        // The absolute residue cap of the bounded keep-alive (TorKeepAlive.RESIDUE_CAP_MS)
+        // runs from the lock of the last UNLOCKED session. RAM only, a clock reading.
+        if (debugLogWasOpen) TorKeepAliveHolder.noteUnlockedSessionLocked()
         // Scrub RAM buffers + ephemeral referral key BEFORE dropping the references
         // (nulling alone does NOT clear the buffers, and a scrub AFTER the null is
         // dead).
         messageManager?.scrubInMemory()
         messageManager = null
-        // Parked transport-failed sends (plaintext, RAM-only) must not outlive the
-        // session either. Entries are recorded exactly when `messageManager` is
-        // null — Tor Failed/Idle/restart null it WITHOUT scrubbing, on purpose: a
-        // parked send must survive a transport outage inside the unlocked session
-        // — so the clear must not depend on a manager existing here. endSession()
-        // also bumps the epoch so an in-flight send cannot re-park after this;
+        // The send-session epoch must end whether or not a manager exists here.
+        // endSession() bumps it so an in-flight send does nothing after this;
         // repeated as the very last step, after the Tor stop.
         cancelInFlightSends()
-        TransportFailedSends.shared.endSession()
+        SendSession.shared.endSession()
         // Same gap, same fix, for the process-wide receive state (lease ledger +
         // uncommitted-legacy registry): unconditional, never behind the manager.
         MessageManager.endProcessReceiveSession()
@@ -5518,7 +5694,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // bump above is what refuses a late park. The receive-state end is repeated
         // here too, for a drain that began before the Tor stop.
         MessageManager.endProcessReceiveSession()
-        TransportFailedSends.shared.endSession()
+        SendSession.shared.endSession()
     }
 
     /**
@@ -5545,6 +5721,11 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         networkRestore.unregister()
         RelayEndpoints.race.unbindSwitchListener(this)
         lockSession(stopTor = true)
+        // LAST, after the whole teardown above (vault closed, keyset dropped, scrubs,
+        // the lock batch, Tor stopped or handed to the keep-alive): the process ends
+        // when the app is off screen and no Tor is kept warm for it (ProcessEnd.kt,
+        // owner order 2026-12-10). onCleared never runs on a configuration change.
+        ProcessEnd.afterTeardown(getApplication(), ProcessEndPolicy.Trigger.SESSION_TEARDOWN)
     }
 }
 

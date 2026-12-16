@@ -1102,11 +1102,13 @@ class IosAppController {
      * [UNLOCK_ERROR] (on recovery, after the recovery blob is already gone).
      */
     private fun adoptOpenedVault(opened: VaultDatabase) {
-        // A new session epoch FIRST, before anything can record into the
-        // parked-send ledger: a send still in flight from the previous session
-        // carries the old epoch and is refused (TransportFailedSends).
-        TransportFailedSends.shared.beginSession()
+        // A new session epoch FIRST: a send still in flight from the previous
+        // session carries the old epoch and does nothing (SendSession).
+        SendSession.shared.beginSession()
         vault = opened
+        // A send mark left by the previous session becomes the one-bit notice HERE, before any
+        // send of this session can start (never throws). Android sibling: RunViewModel.onVaultOpened.
+        InterruptedSend.settleAtUnlock(opened)
         skippedKeySweepPending = true
         // Build + cross-wire both session managers in one shared
         // place so the referral-control bridge can't be forgotten.
@@ -2440,7 +2442,7 @@ class IosAppController {
     /**
      * Kotlin half of the lock: cancels the session/move scopes, scrubs the move
      * code, fences the MessageManager's acks, closes the vault, scrubs manager RAM
-     * (again) and ends the parked-send session
+     * (again) and ends the send session
      * ([endSessionRam]), wipes the device key. The Swift half (`AppState.lock`)
      * stops pollers, flushes debug logs, stops Tor and clears the RAM logs.
      * Called on the main actor, after AppState cancelled its pollers.
@@ -2661,16 +2663,14 @@ class IosAppController {
 
     /**
      * The common tail of [lock] and [emergencyWipe]: the session managers' RAM
-     * and the parked-send ledger.
+     * and the send-session epoch.
      *
      *  - Each manager is scrubbed BEFORE its reference is dropped (a scrub after
      *    the null is dead): decrypted message/group buffers and the ephemeral
      *    referral X25519 key.
-     *  - Parked transport-failed sends (plaintext, RAM-only, process-wide) are
-     *    recorded exactly when [messageManager] is null (AppState.sendMessage's
-     *    no-transport branch), so the manager scrub cannot be their only clear.
-     *    `endSession()` bumps the session epoch AND clears, so a send still in
-     *    flight that captured the old epoch cannot re-park after this.
+     *  - `endSession()` bumps the send-session epoch, so a send still in flight
+     *    that captured the old epoch does nothing after this, whether or not a
+     *    manager exists.
      *  - The process-wide receive state ([MessageManager.endProcessReceiveSession]:
      *    the text-lease ledger and the uncommitted-legacy registry) is ended the same
      *    way, unconditionally.
@@ -2680,7 +2680,7 @@ class IosAppController {
     private fun endSessionRam() {
         messageManager?.scrubInMemory()
         messageManager = null
-        TransportFailedSends.shared.endSession()
+        SendSession.shared.endSession()
         // Process-wide receive state (lease ledger + uncommitted-legacy registry):
         // unconditional, never behind the manager — parity with Android.
         MessageManager.endProcessReceiveSession()

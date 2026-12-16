@@ -5,6 +5,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -406,7 +407,73 @@ class DebugModeTest {
         val s = DebugLogUploader.session
         assertEquals(DebugLogUploader.SESSION_CHARS, s.length, "the session tag is 8 characters")
         assertTrue(s.all { it in '0'..'9' || it in 'a'..'f' }, "lowercase hex only: $s")
-        assertEquals(s, DebugLogUploader.session, "drawn once per process, never re-rolled")
+        assertEquals(s, DebugLogUploader.session, "stable within one consent period")
+    }
+
+    // -- T-02: one tag and one time origin per CONSENT PERIOD ----------------
+
+    @Test
+    fun aConsentToggle_drawsANewTagAndANewTimeOrigin() {
+        val store = FakeDebugStore()
+        val now = ORIGIN_EPOCH_MS + 300_000L
+        DebugMode.setEnabledIn(store, debugCipher, true)
+        val firstTag = DebugLogUploader.session
+        val a = DebugLogUploader.buildBatch("android", "1.6.17", "periodic", pending(1L to "12:34:56.789 D/T: a"), nowMs = now)!!
+        val b = DebugLogUploader.buildBatch("android", "1.6.17", "periodic", pending(2L to "12:36:36.789 D/T: b"), nowMs = now)!!
+        assertTrue(a.body.contains("\"session\":\"$firstTag\""), a.body)
+        assertTrue(b.body.contains("\"+00100.000 D/T: b\""), "one time base within a period: ${b.body}")
+        assertTrue(a.body.contains("\"t0\":$ORIGIN_T0"), a.body)
+
+        DebugMode.setEnabledIn(store, debugCipher, false)
+        DebugMode.setEnabledIn(store, debugCipher, true)
+
+        val secondTag = DebugLogUploader.session
+        assertNotEquals(firstTag, secondTag, "a consent-on draws a new tag")
+        assertEquals(DebugLogUploader.SESSION_CHARS, secondTag.length)
+        val c = DebugLogUploader.buildBatch("android", "1.6.17", "periodic", pending(3L to "12:38:16.789 D/T: c"), nowMs = now)!!
+        assertTrue(c.body.contains("\"session\":\"$secondTag\""), c.body)
+        assertFalse(c.body.contains(firstTag), "a batch never carries the previous period's tag")
+        assertTrue(
+            c.body.contains("\"+00000.000 D/T: c\""),
+            "the new period has its own time origin — the offsets do not continue: ${c.body}",
+        )
+        assertTrue(c.body.contains("\"t0\":${ORIGIN_T0 + 240L}"), "and its own t0: ${c.body}")
+    }
+
+    @Test
+    fun theReappliedPersistedConsent_alsoStartsANewPeriod() {
+        val store = FakeDebugStore()
+        store.values[DebugMode.KEY] = sealedDebugOn()
+        LoggingState.enabled = false
+        val before = DebugLogUploader.session
+        assertEquals(DebugMode.PERSISTED_ON, DebugMode.reapplyPersistedTriStateIn(store, debugCipher))
+        assertNotEquals(before, DebugLogUploader.session, "logging turned on here, so this is a new period")
+        // Already on: a second re-apply is not a consent-on and keeps the tag.
+        val kept = DebugLogUploader.session
+        DebugMode.reapplyPersistedTriStateIn(store, debugCipher)
+        assertEquals(kept, DebugLogUploader.session)
+    }
+
+    @Test
+    fun aBatchCollectedAcrossAConsentToggle_isDroppedUnsent() = runTest {
+        val relay = RecordingDebugRelay()
+        val lines = pending(1L to "12:34:56.789 D/T: from the ended period")
+        DebugLogUploader.clearOriginForTest()
+
+        val ok = DebugLogUploader.flushTo(relay, RELAY_BASE, "android", "1.6.17", "periodic") { at ->
+            // The user turns Debug mode off and on while this tick is collecting.
+            DebugLogUploader.beginConsentPeriod()
+            lines.filter { it.seq > at }
+        }
+
+        assertTrue(ok, "nothing failed — there is just nothing to send for the ended period")
+        assertEquals(0, relay.requests.size, "a batch is never sent under a period it was not collected in")
+        // …and the ended period's line did not pin the new period's time origin.
+        val next = DebugLogUploader.buildBatch(
+            "android", "1.6.17", "periodic", pending(9L to "12:38:16.789 D/T: new period"),
+            nowMs = ORIGIN_EPOCH_MS + 300_000L,
+        )!!
+        assertTrue(next.body.contains("\"+00000.000 D/T: new period\""), next.body)
     }
 
     // -- the caps ------------------------------------------------------------
@@ -1482,9 +1549,9 @@ class DebugModeTest {
         assertTrue(first.body.contains("\"+00000.000 D/T: the very first line\""), first.body)
         assertTrue(first.body.contains("\"+00002.500 D/T: two and a half\""), first.body)
 
-        // A LATER batch keeps the same origin — one time base per process, so
-        // the offsets stay comparable across batches (and across a consent
-        // toggle, which does not re-pin it).
+        // A LATER batch keeps the same origin — one time base per consent period,
+        // so the offsets stay comparable across its batches (T-02: a consent-on
+        // starts a new one; see aConsentToggle_drawsANewTagAndANewTimeOrigin).
         val later = DebugLogUploader.buildBatch(
             "android", "1.6.17", "periodic",
             pending(3L to "09:01:40.000 D/T: a hundred seconds in"),

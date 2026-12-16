@@ -27,6 +27,7 @@
 
     <!-- Group info -->
     <string name="group_info_add_member">Ajouter un membre</string>
+    <string name="group_info_member_being_removed">Retrait en cours</string>
     <string name="group_info_you">Vous</string>
     <string name="group_info_not_reachable">Pas encore joignable</string>
     <string name="group_info_no_verified_pairing">Aucun appairage vérifié avec ce membre pour l\'instant</string>

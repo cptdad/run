@@ -5,6 +5,11 @@
     <!-- Valg av beskyttelsesnivå -->
     <string name="protection_pick_a_level">Velg et nivå for å fortsette</string>
     <string name="protection_apply_button">Bruk</string>
+    <string name="unused_app_setting_name_a15">Administrer appen hvis den ikke brukes</string>
+    <string name="unused_app_setting_name_a13">Sett appaktivitet på pause hvis ubrukt</string>
+    <string name="unused_app_setting_name_a12">Fjern tillatelser og frigjør plass</string>
+    <string name="unused_app_pause_row_title">Telefonen kan sette Rún på pause</string>
+    <string name="unused_app_pause_row_body">Så lenge «%1$s» er på for Rún, kan slettingen etter lang tid uten bruk vente til Rún åpnes neste gang.</string>
     <string name="protection_level_accessibility_label">%1$s beskyttelse</string>
 
     <!-- Panel for enhetens grunnsikkerhet -->

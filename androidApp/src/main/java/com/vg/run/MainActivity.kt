@@ -425,6 +425,18 @@ class MainActivity : ComponentActivity() {
         RunestoneThemeStore.load(this)
         PlainModeStore.load(this)
         if (renderProcessWipeCoverIfArmed()) return
+        // Debug mode consent (moved here from RunApplication.onCreate, 2026-12-10):
+        // the sealed flag needs the DEVICE KEY, and only a UI session may open it. A
+        // process the system starts for a push, the clipboard clear or a library
+        // component therefore never loads the key (ProcessEndSourceTest pins it).
+        // Once per process: applyAtStartup resets the uploader cursor. The
+        // vault-open DebugMode.reapplyPersisted still covers a locked-screen read.
+        if (debugConsentApplied.compareAndSet(false, true)) {
+            DebugMode.applyAtStartup(
+                KeyValueStore(this, RunViewModel.DEBUG_MODE_PREFS_NAME),
+                CryptoProvider(this),
+            )
+        }
         runLaunchTestHooks()
 
         // Check inactivity threshold BEFORE any UI renders or vaults open.
@@ -649,6 +661,10 @@ class MainActivity : ComponentActivity() {
         // TestHooks, so the wipe-via-intent path is absent from shipped builds
         // (compiled out, not merely dead-stripped). Safe to call unconditionally.
         TestHooks.handleTestWipe(this, intent)
+        // e2e/phone proof only (debug; release stub is a no-op): the inactivity
+        // alarm's short debug window. After handleTestWipe, which drops it unless
+        // this launch sets it again.
+        TestHooks.handleTestInactivityAlarm(this, intent)
 
         // e2e app-language pin (`--es test_language <tag>`) — the Android
         // sibling of iOS's `--test-language=` launch argument, and the only
@@ -873,6 +889,9 @@ class MainActivity : ComponentActivity() {
         // (above) always wins for a genuine in-app prompt — this only ever fires when
         // foreground never came back at all.
         private const val PAUSE_COVER_GRACE_MS = 150_000L // 2m30s
+
+        /** The Debug mode consent was read in this process (see onCreate). */
+        private val debugConsentApplied = java.util.concurrent.atomic.AtomicBoolean(false)
     }
 }
 

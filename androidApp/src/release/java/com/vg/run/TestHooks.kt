@@ -56,4 +56,13 @@ object TestHooks {
 
     @Suppress("UNUSED_PARAMETER")
     fun handleTestMissNetworkRestore(intent: Intent?) { /* no-op in release */ }
+
+    // Phone proof of the locked-screen inactivity alarm (`--el
+    // TEST_INACTIVITY_ALARM_WINDOW_MS <n>`): release stub — a shipped APK always arms
+    // with the tier's window and never reads the extra.
+    @Suppress("UNUSED_PARAMETER")
+    fun handleTestInactivityAlarm(activity: Activity, intent: Intent?) { /* no-op in release */ }
+
+    @Suppress("UNUSED_PARAMETER")
+    fun inactivityAlarmWindowOverrideMs(context: android.content.Context): Long? = null
 }

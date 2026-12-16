@@ -89,7 +89,7 @@
     <string name="group_notice_left">%1$s hat die Gruppe verlassen</string>
     <string name="group_notice_removed">%1$s wurde aus der Gruppe entfernt</string>
     <string name="group_notice_member_fallback">Ein Mitglied</string>
-    <string name="group_notice_send_not_delivered">Eine Nachricht, die du gesendet hast, wurde nicht zugestellt.</string>
+    <string name="group_notice_send_not_delivered">Eine Nachricht, die du gesendet hast, wurde möglicherweise nicht zugestellt.</string>
     <string name="group_member_unnamed">Mitglied %1$d</string>
     <string name="group_member_you">Du</string>
     <string name="group_notice_joined">%1$s ist der Gruppe beigetreten.</string>

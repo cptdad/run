@@ -82,7 +82,7 @@ class ForwardSecrecyStalledNoticeSourceTest {
     @Test
     fun sendMessageInBackground_refreshesTheFlagOnBothOutcomes() {
         val fn = viewModel.functionBody(
-            "    fun sendMessageInBackground(contactId: String, text: String, redriveToken: String? = null, onDelivered: () -> Unit) {",
+            "    fun sendMessageInBackground(contactId: String, text: String, sendToken: String? = null, onDelivered: () -> Unit) {",
         )
         val ifSentAt = fn.indexOf("if (sent) {")
         val elseAt = fn.indexOf("} else {", ifSentAt)
@@ -169,7 +169,7 @@ class ForwardSecrecyStalledNoticeSourceTest {
             conversationView.functionBody("        .onAppear  {")
                 .contains("appState.refreshForwardSecrecyStalled(contactId: contactId)"),
         )
-        val send = conversationView.functionBody("    private func sendMessage() {")
+        val send = conversationView.functionBody("    private func startSend(msgId: String, text: String) {")
         val refreshAt = send.indexOf("appState.refreshForwardSecrecyStalled(contactId: contactId)")
         val updateDeliveryAt = send.indexOf("messages[idx] = ChatMessage(")
         assertTrue(

@@ -42,6 +42,12 @@ import java.security.MessageDigest
 // LogBuffer is inert in release anyway — LoggingState.enabled is
 // BuildConfig.DEBUG — but the discipline holds regardless, because debug builds
 // are what e2e and beta testers run.)
+//
+// PROCESS END (2026-12-10). Every callback below is wrapped in
+// ProcessEnd.pushCallback, a counter only: while one runs, a session teardown or
+// keep-alive end in the same process waits instead of killing the banner. Nothing
+// here opens the device key (ProcessEndSourceTest), so a process a wake started
+// holds nothing of the vault and is not ended.
 // ---------------------------------------------------------------------------
 
 class RunPushService : PushService() {
@@ -127,27 +133,29 @@ class RunPushService : PushService() {
      * legitimate endpoint is ever refused by this.
      */
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
-        val levelStore = KeyValueStore(applicationContext, RunViewModel.NOTIFICATION_LEVEL_PREFS_NAME)
-        val level = NotificationLevelStore.getLevel(levelStore)
-        if (level != NotificationLevel.UNIFIED_PUSH) {
+        ProcessEnd.pushCallback {
+            val levelStore = KeyValueStore(applicationContext, RunViewModel.NOTIFICATION_LEVEL_PREFS_NAME)
+            val level = NotificationLevelStore.getLevel(levelStore)
+            if (level != NotificationLevel.UNIFIED_PUSH) {
+                LogBuffer.append(
+                    "D", "RunPushService",
+                    "onNewEndpoint: not opted into UnifiedPush — endpoint discarded, nothing written",
+                )
+                return
+            }
+            val keys = endpoint.pubKeySet
+            val stored = UnifiedPushStateStore(applicationContext)
+                .saveSubscription(endpoint.url, keys?.pubKey, keys?.auth)
+            if (stored) {
+                UnifiedPushEndpointSignal.emit(PushEndpointEvent.NewEndpoint)
+            }
+            // No URL, no key material, no instance id — a bare state transition.
             LogBuffer.append(
                 "D", "RunPushService",
-                "onNewEndpoint: not opted into UnifiedPush — endpoint discarded, nothing written",
+                if (stored) "onNewEndpoint: endpoint stored, relay registration deferred to the ViewModel"
+                else "onNewEndpoint: endpoint rejected (implausible URL or no WebPush keys)"
             )
-            return
         }
-        val keys = endpoint.pubKeySet
-        val stored = UnifiedPushStateStore(applicationContext)
-            .saveSubscription(endpoint.url, keys?.pubKey, keys?.auth)
-        if (stored) {
-            UnifiedPushEndpointSignal.emit(PushEndpointEvent.NewEndpoint)
-        }
-        // No URL, no key material, no instance id — a bare state transition.
-        LogBuffer.append(
-            "D", "RunPushService",
-            if (stored) "onNewEndpoint: endpoint stored, relay registration deferred to the ViewModel"
-            else "onNewEndpoint: endpoint rejected (implausible URL or no WebPush keys)"
-        )
     }
 
     /**
@@ -184,24 +192,26 @@ class RunPushService : PushService() {
      * material.
      */
     override fun onMessage(message: PushMessage, instance: String) {
-        if (REQUIRE_ENCRYPTED_PUSH && !message.decrypted) {
-            LogBuffer.append("W", "RunPushService", "onMessage: undecryptable wake dropped")
-            return
+        ProcessEnd.pushCallback {
+            if (REQUIRE_ENCRYPTED_PUSH && !message.decrypted) {
+                LogBuffer.append("W", "RunPushService", "onMessage: undecryptable wake dropped")
+                return
+            }
+            val ctx: Context = applicationContext
+            val levelStore = KeyValueStore(ctx, RunViewModel.NOTIFICATION_LEVEL_PREFS_NAME)
+            if (NotificationLevelStore.getLevel(levelStore) != NotificationLevel.UNIFIED_PUSH) return
+            val contentHash = sha256Hex(message.content)
+            if (!replayGuard.shouldShowBanner(contentHash, System.currentTimeMillis())) {
+                LogBuffer.append("D", "RunPushService", "onMessage: wake suppressed by replay/rate-limit guard")
+                return
+            }
+            // AppLocale.wrap: applicationContext does not follow a per-app
+            // language override below API 33 (only an attachBaseContext-wrapped
+            // Activity does) — wrap explicitly so a wake that never touches
+            // MainActivity still localizes the channel/title. Identity on 33+.
+            NotificationHelper.showNewMessages(AppLocale.wrap(ctx))
+            LogBuffer.append("D", "RunPushService", "onMessage: banner posted")
         }
-        val ctx: Context = applicationContext
-        val levelStore = KeyValueStore(ctx, RunViewModel.NOTIFICATION_LEVEL_PREFS_NAME)
-        if (NotificationLevelStore.getLevel(levelStore) != NotificationLevel.UNIFIED_PUSH) return
-        val contentHash = sha256Hex(message.content)
-        if (!replayGuard.shouldShowBanner(contentHash, System.currentTimeMillis())) {
-            LogBuffer.append("D", "RunPushService", "onMessage: wake suppressed by replay/rate-limit guard")
-            return
-        }
-        // AppLocale.wrap: applicationContext does not follow a per-app
-        // language override below API 33 (only an attachBaseContext-wrapped
-        // Activity does) — wrap explicitly so a wake that never touches
-        // MainActivity still localizes the channel/title. Identity on 33+.
-        NotificationHelper.showNewMessages(AppLocale.wrap(ctx))
-        LogBuffer.append("D", "RunPushService", "onMessage: banner posted")
     }
 
     /**
@@ -242,33 +252,35 @@ class RunPushService : PushService() {
      *     latch, so this check is its only defense.)
      */
     override fun onUnregistered(instance: String) {
-        val ctx: Context = applicationContext
-        val levelStore = KeyValueStore(ctx, RunViewModel.NOTIFICATION_LEVEL_PREFS_NAME)
-        val wasOptedIn = NotificationLevelStore.getLevel(levelStore) == NotificationLevel.UNIFIED_PUSH
-        // Clear the level ONLY when it is ours. The level is SHARED across
-        // transports, so an unconditional clear lets this transport's teardown
-        // wipe someone else's VENDOR_PUSH opt-in — and the distributor, which
-        // this transport does not trust, is the party that triggers it. A device
-        // that later gained Play Services switches to VENDOR_PUSH without tearing
-        // the connector registration down, so a distributor UNREGISTERED
-        // broadcast (user action, distributor reset, or malice) would silently
-        // kill every FCM banner: RunFcmService gates on level == VENDOR_PUSH, and
-        // the unlock-time re-registration is gated on
-        // isBackgroundNotificationsEnabled(), so nothing recovers it and the
-        // switch still LOOKS on until the modal is reopened.
-        // UnifiedPushSupport's own teardown already does exactly this and says so.
-        // No vault in this process, so the epoch cannot be advanced
-        // here — the removal still lands and the invalidation happens at the
-        // next vault-open read of an absent proof (NotificationLevel.kt).
-        if (wasOptedIn) NotificationLevelStore.clearLevel(levelStore, CryptoProvider(ctx), vault = null)
-        val store = UnifiedPushStateStore(ctx)
-        store.clear()
-        if (wasOptedIn) store.markUnregisteredNoticePending()
-        UnifiedPushEndpointSignal.emit(PushEndpointEvent.Unregistered)
-        LogBuffer.append(
-            "D", "RunPushService",
-            "onUnregistered: local push state cleared (userVisibleNotice=$wasOptedIn)"
-        )
+        ProcessEnd.pushCallback {
+            val ctx: Context = applicationContext
+            val levelStore = KeyValueStore(ctx, RunViewModel.NOTIFICATION_LEVEL_PREFS_NAME)
+            val wasOptedIn = NotificationLevelStore.getLevel(levelStore) == NotificationLevel.UNIFIED_PUSH
+            // Clear the level ONLY when it is ours. The level is SHARED across
+            // transports, so an unconditional clear lets this transport's teardown
+            // wipe someone else's VENDOR_PUSH opt-in — and the distributor, which
+            // this transport does not trust, is the party that triggers it. A device
+            // that later gained Play Services switches to VENDOR_PUSH without tearing
+            // the connector registration down, so a distributor UNREGISTERED
+            // broadcast (user action, distributor reset, or malice) would silently
+            // kill every FCM banner: RunFcmService gates on level == VENDOR_PUSH, and
+            // the unlock-time re-registration is gated on
+            // isBackgroundNotificationsEnabled(), so nothing recovers it and the
+            // switch still LOOKS on until the modal is reopened.
+            // UnifiedPushSupport's own teardown already does exactly this and says so.
+            // No vault in this process, so the epoch cannot be advanced
+            // here — the removal still lands and the invalidation happens at the
+            // next vault-open read of an absent proof (NotificationLevel.kt).
+            if (wasOptedIn) NotificationLevelStore.clearLevel(levelStore, CryptoProvider(ctx), vault = null)
+            val store = UnifiedPushStateStore(ctx)
+            store.clear()
+            if (wasOptedIn) store.markUnregisteredNoticePending()
+            UnifiedPushEndpointSignal.emit(PushEndpointEvent.Unregistered)
+            LogBuffer.append(
+                "D", "RunPushService",
+                "onUnregistered: local push state cleared (userVisibleNotice=$wasOptedIn)"
+            )
+        }
     }
 
     /**
@@ -283,8 +295,10 @@ class RunPushService : PushService() {
      * vocabulary, never text from another app.
      */
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {
-        UnifiedPushEndpointSignal.emit(PushEndpointEvent.Failed(reason.name))
-        LogBuffer.append("W", "RunPushService", "onRegistrationFailed: ${reason.name}")
+        ProcessEnd.pushCallback {
+            UnifiedPushEndpointSignal.emit(PushEndpointEvent.Failed(reason.name))
+            LogBuffer.append("W", "RunPushService", "onRegistrationFailed: ${reason.name}")
+        }
     }
 
     /**
@@ -292,8 +306,10 @@ class RunPushService : PushService() {
      * is untouched — this is explicitly a "try again later", not a revocation.
      */
     override fun onTempUnavailable(instance: String) {
-        UnifiedPushEndpointSignal.emit(PushEndpointEvent.TempUnavailable)
-        LogBuffer.append("D", "RunPushService", "onTempUnavailable: distributor unavailable, state kept")
+        ProcessEnd.pushCallback {
+            UnifiedPushEndpointSignal.emit(PushEndpointEvent.TempUnavailable)
+            LogBuffer.append("D", "RunPushService", "onTempUnavailable: distributor unavailable, state kept")
+        }
     }
 
     /**

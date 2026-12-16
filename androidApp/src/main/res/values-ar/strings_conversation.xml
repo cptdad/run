@@ -9,6 +9,15 @@
     <string name="conversation_fs_stalled_title">لم تبدأ السرية التامة للأمام بعد</string>
     <string name="conversation_fs_stalled_body">لا تزال الرسائل المُرسَلة إلى جهة الاتصال هذه مشفّرة، لكنها لا تحصل بعد على الحماية الإضافية التي تُبقي الرسائل السابقة آمنة إذا انكشف أحد المفاتيح لاحقًا. يزول هذا عادةً بمجرّد أن يرد الطرف الآخر. وإذا استمر، فأعد الاقتران ثم احذف جهة الاتصال القديمة.</string>
     <string name="conversation_ratchet_refused_body">تعذّر إنشاء قناة آمنة مع جهة الاتصال هذه. لا يتم إرسال الرسائل. أعد الاقتران، ثم احذف جهة الاتصال هذه.</string>
+    <plurals name="conversation_older_pairing_notice">
+        <item quantity="zero">اقتران أقدم: ستُحذف جهة الاتصال هذه اليوم ما لم تعد الاقتران.</item>
+        <item quantity="one">اقتران أقدم: ستُحذف جهة الاتصال هذه خلال يوم واحد ما لم تعد الاقتران.</item>
+        <item quantity="two">اقتران أقدم: ستُحذف جهة الاتصال هذه خلال يومين ما لم تعد الاقتران.</item>
+        <item quantity="few">اقتران أقدم: ستُحذف جهة الاتصال هذه خلال %1$d أيام ما لم تعد الاقتران.</item>
+        <item quantity="many">اقتران أقدم: ستُحذف جهة الاتصال هذه خلال %1$d يومًا ما لم تعد الاقتران.</item>
+        <item quantity="other">اقتران أقدم: ستُحذف جهة الاتصال هذه خلال %1$d يوم ما لم تعد الاقتران.</item>
+    </plurals>
+    <string name="conversation_older_pairing_notice_soon">اقتران أقدم: ستُحذف جهة الاتصال هذه قريبًا ما لم تعد الاقتران.</string>
     <string name="conversation_secure_channel_lost_body">فُقدت القناة الآمنة مع جهة الاتصال هذه. لا يتم إرسال الرسائل. أعد الاقتران، ثم احذف جهة الاتصال هذه.</string>
 
     <!-- iOS-only report/block sheet (Guideline 1.2) -->

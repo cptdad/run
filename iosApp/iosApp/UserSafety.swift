@@ -147,12 +147,16 @@ struct EulaView: View {
 /// inbox and ingest drops any invite/referral-offer/inbox-announce from a
 /// blocked sender). So a blocked contact's inbox is normally not polled on either
 /// channel and can neither surface a consent modal nor mutate the vault — block
-/// suppresses the network fetch, not just the display. BEST-EFFORT, not absolute:
-/// blocked() FAILS OPEN (returns []) if the WhenPasscodeSet Keychain
-/// item is unreadable — e.g. the device is screen-locked while the app vault is
-/// still unlocked (before the 2-min auto-lock) — so a blocked inbox may be polled
-/// for that window. Availability is favored for this harassment-safety feature; a
-/// vault-at-rest block list would remove even this window.
+/// suppresses the network fetch, not just the display. BEST-EFFORT on the RECEIVE
+/// side, not absolute: when the WhenPasscodeSet Keychain item is unreadable — e.g.
+/// the device is screen-locked while the app vault is still unlocked (before the
+/// 2-min auto-lock) — the list is UNKNOWN. It is then answered from the last list
+/// this process read (G-03); only with none does blocked() read as empty, so a
+/// blocked inbox may be polled for that window. Availability is favored there for
+/// this harassment-safety feature; a vault-at-rest block list would remove even
+/// this window. The SEND side does not share that bound: with an unknown list
+/// (`blockedOrUnknown()` nil) an older group's text and the screenshot notices are
+/// not sent at all, and block()/unblock() write nothing.
 ///
 /// The stored value is device-key AEAD
 /// ciphertext (CryptoProvider), same as every KeyValueStore value, NOT raw JSON —
@@ -185,7 +189,52 @@ enum BlockStore {
     /// that's what lets `blocked()` tell the two formats apart unambiguously.
     private static let encFormatMarker: UInt8 = 0x00
 
+    /// G-03: the last list this process read or wrote successfully. RAM only; it stands in
+    /// when a later read fails (locked keybag, device key not available just then), so one
+    /// failed read neither unblocks anyone nor lets block()/unblock() write over the list
+    /// with a shorter one. Dropped by `clear()` (wipe) and `forgetCached()` (lock).
+    private static let cacheLock = NSLock()
+    private static var lastKnown: Set<String>?
+
+    private static func remember(_ set: Set<String>) -> Set<String> {
+        cacheLock.lock(); lastKnown = set; cacheLock.unlock()
+        return set
+    }
+
+    private static func remembered() -> Set<String>? {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        return lastKnown
+    }
+
+    /// Drops the in-memory copy (the Keychain item stays). The next read fills it again.
+    static func forgetCached() {
+        cacheLock.lock(); lastKnown = nil; cacheLock.unlock()
+    }
+
+    /// The block list for DISPLAY and for the receive-side filters: an unknown list reads
+    /// as empty there (the documented best-effort bound). Anything that SENDS, or that
+    /// rewrites the list, must use `blockedOrUnknown()` instead.
     static func blocked() -> Set<String> {
+        blockedOrUnknown() ?? []
+    }
+
+    /// G-03: the block list, or nil when it cannot be told right now. "No item in the
+    /// Keychain" is a CONFIRMED empty list; a failed read, a failed decrypt or an
+    /// undecodable value is UNKNOWN, answered from this process's last good read when
+    /// there is one, else nil. A nil never means "nobody is blocked".
+    static func blockedOrUnknown() -> Set<String>? {
+        switch readStored() {
+        case .known(let set): return remember(set)
+        case .unknown: return remembered()
+        }
+    }
+
+    private enum StoredRead {
+        case known(Set<String>)
+        case unknown
+    }
+
+    private static func readStored() -> StoredRead {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -194,10 +243,13 @@ enum BlockStore {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data, !data.isEmpty else {
-            return []
-        }
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        // No item at all: nothing was ever blocked (or a wipe cleared it). Confirmed empty.
+        if status == errSecItemNotFound { return .known([]) }
+        guard status == errSecSuccess, let data = result as? Data else { return .unknown }
+        // An item that holds no bytes was never written by save() (it always writes the
+        // marker + ciphertext): unknown, not empty.
+        if data.isEmpty { return .unknown }
         // Best-effort self-heal (mirrors KeychainHelper.upgradeAccessibilityToStrict(),
         // which does not reach this service/account): promotes an item still sitting
         // on the no-passcode fallback class back to strict once a passcode exists,
@@ -222,39 +274,49 @@ enum BlockStore {
                     ciphertext: kotlinByteArray(from: data.dropFirst()),
                     contextInfo: kotlinByteArray(from: aeadContext))
             } catch {
-                // Device key transiently unavailable (locked keybag / wiped) — fail
-                // open, same as every other unreadable-item case here.
-                return []
+                // Device key transiently unavailable (locked keybag / wiped): the list
+                // is UNKNOWN (G-03), never "empty".
+                return .unknown
             }
             guard let decrypted,
                   let ids = try? JSONDecoder().decode([String].self, from: dataFromKotlin(decrypted)) else {
-                return []
+                return .unknown
             }
-            return Set(ids)
+            return .known(Set(ids))
         }
 
         // Pre-fix plaintext item (no format marker): still decodable so an existing
         // block list is never silently dropped. save() below rewrites it into the
         // sealed format on the next block()/unblock().
         guard let ids = try? JSONDecoder().decode([String].self, from: data) else {
-            return []
+            return .unknown
         }
-        return Set(ids)
+        return .known(Set(ids))
     }
 
 
-    static func block(_ id: String) {
-        var set = blocked(); set.insert(id); save(set)
+    /// G-03: both rewrite the WHOLE list, so they start from a known list only. With an
+    /// unknown one nothing is written (writing "unknown + this id" would silently unblock
+    /// everyone else); false tells the caller the change did not happen.
+    @discardableResult
+    static func block(_ id: String) -> Bool {
+        guard var set = blockedOrUnknown() else { return false }
+        set.insert(id); save(set)
+        return true
     }
 
-    static func unblock(_ id: String) {
-        var set = blocked(); set.remove(id); save(set)
+    @discardableResult
+    static func unblock(_ id: String) -> Bool {
+        guard var set = blockedOrUnknown() else { return false }
+        set.remove(id); save(set)
+        return true
     }
 
     /// Drops the entire block list — called from AppState.emergencyWipe so a
     /// wipe leaves nothing behind. Checked (RÚN-02): the same delete the Kotlin
     /// wipe report runs as its BLOCK_LIST item; this belt ignores the outcome.
     static func clear() {
+        forgetCached()
         _ = KeychainHelper.shared.deleteBlockListChecked()
     }
 
@@ -335,6 +397,8 @@ enum BlockStore {
         data.append(dataFromKotlin(ciphertext))
         // Strict at-rest class: legible only while the device is currently unlocked.
         let status = addOrUpdate(data, accessible: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly)
+        // G-03: what was written is what a failed read falls back on from now on.
+        if status == errSecSuccess { _ = remember(set); return }
         // Downgrade to the weaker AfterFirstUnlock class ONLY when
         // the device genuinely has NO passcode. errSecNotAvailable is ALSO returned
         // for a transiently-locked keybag; downgrading then would legibly persist the
@@ -344,7 +408,9 @@ enum BlockStore {
             // Passcode set → keybag is only transiently locked; fail closed (keep the
             // strict class / prior item) rather than downgrading legibility.
             guard !deviceHasPasscode() else { return }
-            _ = addOrUpdate(data, accessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+            if addOrUpdate(data, accessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly) == errSecSuccess {
+                _ = remember(set)
+            }
         }
     }
 }

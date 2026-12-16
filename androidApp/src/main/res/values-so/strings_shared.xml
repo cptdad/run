@@ -77,7 +77,7 @@
     <string name="group_notice_left">Kooxda waxaa ka baxay %1$s</string>
     <string name="group_notice_removed">Kooxda waxaa laga saaray %1$s</string>
     <string name="group_notice_member_fallback">Xubin</string>
-    <string name="group_notice_send_not_delivered">Fariin aad dirtay lama gaarsiin.</string>
+    <string name="group_notice_send_not_delivered">Fariin aad dirtay waxaa laga yaabaa inaan la gaarsiin.</string>
     <string name="group_member_unnamed">Xubin %1$d</string>
     <string name="group_member_you">Adiga</string>
     <string name="group_notice_joined">Kooxda waxaa ku soo biiray %1$s.</string>

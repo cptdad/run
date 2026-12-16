@@ -79,25 +79,33 @@ class RunFcmService : FirebaseMessagingService() {
      * this device can ever post is NotificationHelper's fixed generic string
      * on the level-gated path below. Nothing here reads the vault, a
      * capability, Tor or the network; the strip is pure Bundle work.
+     *
+     * Wrapped in [ProcessEnd.pushCallback] (2026-12-10), a counter only:
+     * `super.handleIntent` runs [onMessageReceived] / [onNewToken] synchronously on
+     * the SDK's intent thread, and while it runs a session teardown or keep-alive end
+     * in the same process waits instead of killing the banner. Nothing here opens the
+     * device key, so a process the wake started is not ended.
      */
     override fun handleIntent(intent: Intent) {
-        val extras = intent.extras
-        if (extras != null) {
-            val strip = FcmPayloadGuard.keysToStrip(extras.keySet())
-            if (strip.isNotEmpty()) {
-                val cleaned = Bundle(extras)
-                for (k in strip) cleaned.remove(k)
-                intent.replaceExtras(cleaned)
-                // Inert in release (LoggingState.enabled == BuildConfig.DEBUG); the
-                // enforcement above is the defense, this line only aids e2e triage.
-                LogBuffer.append(
-                    "W", "RunFcmService",
-                    "handleIntent: stripped a display-type FCM payload (${strip.size} keys) — " +
-                        "contentless invariant enforced client-side (D-1)"
-                )
+        ProcessEnd.pushCallback {
+            val extras = intent.extras
+            if (extras != null) {
+                val strip = FcmPayloadGuard.keysToStrip(extras.keySet())
+                if (strip.isNotEmpty()) {
+                    val cleaned = Bundle(extras)
+                    for (k in strip) cleaned.remove(k)
+                    intent.replaceExtras(cleaned)
+                    // Inert in release (LoggingState.enabled == BuildConfig.DEBUG); the
+                    // enforcement above is the defense, this line only aids e2e triage.
+                    LogBuffer.append(
+                        "W", "RunFcmService",
+                        "handleIntent: stripped a display-type FCM payload (${strip.size} keys) — " +
+                            "contentless invariant enforced client-side (D-1)"
+                    )
+                }
             }
+            super.handleIntent(intent)
         }
-        super.handleIntent(intent)
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

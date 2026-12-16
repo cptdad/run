@@ -74,7 +74,7 @@ private class GoneFixture {
         vault.insertInboxId(InboxIdRecord(PG_B_CTL_OUT, "bb", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, PG_CAP))
         vault.insertInboxId(InboxIdRecord(PG_C_CTL_OUT, "cc", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, PG_CAP))
         vault.insertInboxId(InboxIdRecord(PG_C_CTL_IN, "cc", 1L, Long.MAX_VALUE, MessageManager.DIR_INBOUND_CTL, PG_CAP))
-        rm = ReferralManager(vault) { mgr }
+        rm = preSunsetReferralManager(vault) { mgr }
         rm.clockMs = { now }
     }
 
@@ -280,7 +280,7 @@ class PeerInboxGoneReferralTest {
                 )
             ),
         )
-        val rm = ReferralManager(f.vault) { f.mgr }.also { it.clockMs = { f.now } }
+        val rm = preSunsetReferralManager(f.vault) { f.mgr }.also { it.clockMs = { f.now } }
         f.vault.putMeta(
             PeerInboxGonePolicy.keyFor("bb"),
             PeerInboxGonePolicy.encode(listOf(PeerInboxGonePolicy.Entry(PeerInboxGonePolicy.inboxTag(PG_B_CTL_OUT), 3, now)))!!,

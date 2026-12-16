@@ -80,7 +80,7 @@ class GroupV2RelayLimitsTest {
         val (a, b, c) = w.phones("A", "B", "C")
         val gid = w.formGroup(a, listOf(b, c))
         assertEquals(GroupV2SendStatus.DELIVERED, send(a, gid, "before"))
-        // B wrote a post ahead and died before posting it.
+        // B sealed a post and died before posting it (no bytes are kept: it is never posted).
         assertTrue(b.runKilledAt("send.sealed") { b.mgr.sendDetailed(gid, "queued") })
         val before = listOf(a, b, c).associate { it.name to state(it, gid).version }
         w.relay.groupsUnavailable = true
@@ -91,17 +91,16 @@ class GroupV2RelayLimitsTest {
             assertTrue(w.relay.inboxes.containsKey(p.mgr.deliveryInboxes().single().inboxId))
         }
         assertTrue(state(a, gid).isAdmin)
-        assertEquals(1, state(b, gid).pendingPosts.size, "the written-ahead post is kept")
-        assertEquals(0, state(b, gid).undelivered)
+        assertEquals(1, state(b, gid).undelivered, "the cut-off send is counted, nothing more is kept")
         assertEquals(GroupV2SendStatus.RETRY_LATER, send(c, gid, "during"))
         // The inbox routes still answer: what was queued before can be read.
         c.drain(gid)
         assertTrue("before" in c.texts(gid))
-        // The groups are back: the queued post goes out, sending works.
+        // The groups are back: sending works; the cut-off send never goes out.
         w.relay.groupsUnavailable = false
-        for (p in listOf(a, b, c)) p.mgr.sweepAll()
+        for (p in listOf(a, b, c)) { p.mgr.resumePending(); p.mgr.sweepAll() }
         a.drain(gid); c.drain(gid)
-        assertTrue("queued" in a.texts(gid) && "queued" in c.texts(gid))
+        assertTrue("queued" !in a.texts(gid) && "queued" !in c.texts(gid))
         assertEquals(GroupV2SendStatus.DELIVERED, send(c, gid, "after"))
         a.drain(gid); b.drain(gid)
         assertTrue("after" in a.texts(gid) && "after" in b.texts(gid))
@@ -161,22 +160,22 @@ class GroupV2RelayLimitsTest {
         w.relay.postBytesPerSlot = oneCharge + oneCharge / 2   // room for one post per window
         assertEquals(GroupV2SendStatus.RETRY_LATER, send(b, gid, "second"))
         assertEquals(GroupV2StatusKind.OK, b.mgr.groupStatus(gid).kind, "a 429 is not a removal")
-        assertTrue(state(b, gid).pendingPosts.isEmpty())
-        // A post written ahead (killed before posting) meets the budget at resume: kept, not lost.
+        assertEquals(0, state(b, gid).undelivered, "a refused post is reported to the sender, not counted")
+        // A send killed before its post is never posted later (no bytes are kept), budget or not.
         assertTrue(b.runKilledAt("send.sealed") { b.mgr.sendDetailed(gid, "resumed") })
-        b.mgr.sweepAll()
-        assertEquals(1, state(b, gid).pendingPosts.size)
-        assertEquals(0, state(b, gid).undelivered)
+        b.mgr.resumePending(); b.mgr.sweepAll()
+        assertEquals(1, state(b, gid).undelivered)
         // The next window has room again.
         w.now += 60_000L
-        b.mgr.sweepAll()
-        assertTrue(state(b, gid).pendingPosts.isEmpty())
+        b.mgr.resumePending(); b.mgr.sweepAll()
+        assertEquals(1, state(b, gid).undelivered, "still counted until a drain shows it")
         w.now += 60_000L
         assertEquals(GroupV2SendStatus.DELIVERED, send(b, gid, "third"))
         a.drain(gid); c.drain(gid)
         for (p in listOf(a, c)) {
-            assertTrue(p.texts(gid).containsAll(listOf("first", "resumed", "third")), p.name)
+            assertTrue(p.texts(gid).containsAll(listOf("first", "third")), p.name)
             assertTrue("second" !in p.texts(gid))
+            assertTrue("resumed" !in p.texts(gid), "${p.name}: a cut-off send is never posted later")
         }
     }
 

@@ -38,9 +38,10 @@ package com.vg.run
 //
 // KNOWN LIMITATIONS (do not overstate this control):
 //  - A rollback to a captured OLDER (still-valid) blob passes AEAD on BOTH
-//    platforms — in-place EDIT of prefs/Keychain items remains out of scope.
-//    The marker stops the "delete the counter state" reset, not every
-//    filesystem-write attack.
+//    platforms. The marker stops the "delete the counter state" reset, not every
+//    filesystem-write attack. On Android the floor against a restored or edited
+//    file state is AttemptTokens (key-store keys spent before each check); on
+//    iOS this blob lives in the Keychain, outside the app container.
 //  - Legacy / unmigrated / interrupted-provision vaults DO NOT wipe: an absent
 //    counter with no marker on a configured vault ESTABLISHES on read (see
 //    above), so a vault carried across the counter/marker introduction — or a

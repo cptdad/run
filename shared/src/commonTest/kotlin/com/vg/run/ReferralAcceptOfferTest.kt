@@ -104,7 +104,7 @@ private class IntroduceeFixture {
         )
     }
 
-    fun newManager() = ReferralManager(vault) { mgr }
+    fun newManager() = preSunsetReferralManager(vault) { mgr }
 
     // "Running Fox" is a format-conforming alias (ContactAliasGenerator),
     // so it survives ReferralManager's sanitization verbatim — a non-conforming

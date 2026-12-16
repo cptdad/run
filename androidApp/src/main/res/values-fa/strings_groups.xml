@@ -31,6 +31,7 @@
 
     <!-- Group info -->
     <string name="group_info_add_member">افزودن عضو</string>
+    <string name="group_info_member_being_removed">در حال حذف</string>
     <string name="group_info_you">شما</string>
     <string name="group_info_not_reachable">هنوز در دسترس نیست</string>
     <string name="group_info_no_verified_pairing">هنوز جفت‌سازی تأییدشده‌ای با این عضو وجود ندارد</string>

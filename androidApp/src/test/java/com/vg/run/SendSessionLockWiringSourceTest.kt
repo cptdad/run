@@ -7,37 +7,35 @@ import org.junit.Test
 import java.io.File
 
 /**
- * "TransportFailedSends ledger survives lock/wipe when
- * the MessageManager is null" — the WIRING, on both platforms.
+ * The SEND-SESSION epoch ([SendSession]) at every lock / wipe / unlock seam, on both
+ * platforms, plus the removal of the automatic re-send of failed 1:1 texts
+ * (2026-12-09, owner decision: nothing may keep a failed text's plaintext for a
+ * later attempt once the user has left the conversation).
  *
- * The ledger (`TransportFailedSends.shared`, commonMain) is process-wide RAM
- * holding PLAINTEXT of 1:1 sends that failed on the transport. Its only clear
- * used to be `MessageManager.scrubInMemory()`, reached from lock / wipe only
- * through `messageManager?.scrubInMemory()`. Entries are recorded EXACTLY when
- * that manager is null (Android `sendMessageInBackground`, iOS
- * `AppState.sendMessage`), and Android nulls the manager on Tor Failed / Idle /
- * restart WITHOUT scrubbing — deliberately, so a parked send survives a
- * transport outage inside the unlocked session. So a lock or wipe taken while
- * Tor was down never cleared the ledger.
+ * `SendSession.shared` (commonMain) is a process-wide epoch. Every send captures it
+ * when it STARTS and checks it before it acts, so a send that outlives its session
+ * (the POST is a blocking call; cancelling its coroutine does not stop it) does
+ * nothing after the lock. The epoch must end whether or not a MessageManager exists:
+ * Android nulls the manager on Tor Failed / Idle / restart WITHOUT scrubbing.
  *
  * What this pins:
  *  - `RunViewModel.lockSession` and `performEmergencyWipe` call
- *    `TransportFailedSends.shared.endSession()` UNCONDITIONALLY (bare statements at
- *    the function's own brace depth — not behind `messageManager?.`, not inside
- *    any `if`/`try` block) TWICE: once right after the manager is dropped, and
- *    once as the LAST statement, AFTER the Tor stop — stopping Tor is what fails
- *    an in-flight POST, i.e. exactly when a late send tries to re-park its
- *    plaintext. `endSession()` bumps the session epoch, so that late `record`
- *    (which carries the epoch captured when the send was enqueued) is refused;
+ *    `SendSession.shared.endSession()` UNCONDITIONALLY (bare statements at the
+ *    function's own brace depth) TWICE: once right after the manager is dropped, and
+ *    once as the LAST statement, AFTER the Tor stop (stopping Tor is what fails an
+ *    in-flight POST);
  *  - `onVaultOpened` begins a new session epoch before anything else;
  *  - `onCleared` still routes through `lockSession`;
  *  - `IosAppController.lock()` and `emergencyWipe()` end it too (parity), through
  *    their shared tail `endSessionRam()`, and the iOS vault open
  *    (`adoptOpenedVault`, both `unlock` and `recoverWithCode`) begins one;
- *  - the Tor `Failed` / `Idle` branches and `restartTor()` null the manager but
- *    do NOT clear the ledger — the feature is that a parked send survives a
- *    transport outage within the session;
- *  - the two no-manager parking sites still exist (the reason the seam matters).
+ *  - the Tor `Failed` / `Idle` branches and `restartTor()` null the manager but do
+ *    NOT end the session (a transport outage is not a lock);
+ *  - K-02 / K-03: a deleted undelivered bubble stops its send (the job is
+ *    cancelled and the loop checks before each attempt); the group send is bound to
+ *    its session;
+ *  - a no-manager send fails at once on both platforms, and NEITHER platform's
+ *    sources still hold an automatic re-send of a failed text.
  *
  * SOURCE-LEVEL, same technique and reason as [PushWakeFreshnessWiringSourceTest]:
  * `RunViewModel` is an `AndroidViewModel` and `IosAppController` is iosMain,
@@ -45,20 +43,17 @@ import java.io.File
  * comments STRIPPED so prose that merely names a call can neither satisfy nor
  * trip a guard.
  */
-class TransportFailedSendsLockWiringSourceTest {
+class SendSessionLockWiringSourceTest {
 
     private val viewModel: String by lazy { stripComments(read(SourcePins.RUN_VIEW_MODEL)) }
     private val iosController: String by lazy { stripComments(read("shared/src/iosMain/kotlin/com/vg/run/IosAppController.kt")) }
     private val appState: String by lazy { stripComments(iosAppStateSources()) }
 
     private companion object {
-        const val CLEAR = "TransportFailedSends.shared.clear()"
-        const val END = "TransportFailedSends.shared.endSession()"
-        const val BEGIN = "TransportFailedSends.shared.beginSession()"
+        const val END = "SendSession.shared.endSession()"
+        const val BEGIN = "SendSession.shared.beginSession()"
         const val IOS_END_RAM = "endSessionRam()"
         const val CANCEL_SENDS = "cancelInFlightSends()"
-        const val RECORD_KT = "TransportFailedSends.shared.record("
-        const val RECORD_SWIFT = "TransportFailedSends.companion.shared.record("
     }
 
     // -----------------------------------------------------------------------
@@ -96,7 +91,7 @@ class TransportFailedSendsLockWiringSourceTest {
         // persistent wipe (never delay the erase), and after the manager is gone.
         val wipeAt = body.indexOf("WipeRoutine.wipePersistentState(app)")
         assertTrue("performEmergencyWipe must still crypto-erase through WipeRoutine", wipeAt >= 0)
-        assertTrue("the ledger clear comes after the crypto-erase", wipeAt < body.indexOf(END))
+        assertTrue("the session end comes after the crypto-erase", wipeAt < body.indexOf(END))
         assertTrue(body.indexOf("messageManager = null") < body.indexOf(END))
         val cancelAt = body.indexOf(CANCEL_SENDS)
         assertTrue("performEmergencyWipe must cancel the in-flight sends", cancelAt in 0 until body.indexOf(END))
@@ -130,7 +125,6 @@ class TransportFailedSendsLockWiringSourceTest {
             "RunViewModel must end the session at exactly the two session-ending seams (lock + wipe), twice each",
             4, viewModel.occurrences(END),
         )
-        assertEquals("RunViewModel uses endSession(), not the epoch-less clear()", 0, viewModel.occurrences(CLEAR))
         val lock = viewModel.functionBody("private fun lockSession(stopTor: Boolean) {")
         val wipe = viewModel.functionBody("fun performEmergencyWipe(deniable: Boolean = true) {")
         assertEquals(2, lock.occurrences(END))
@@ -142,7 +136,7 @@ class TransportFailedSendsLockWiringSourceTest {
     // -----------------------------------------------------------------------
 
     @Test
-    fun torFailedAndIdleBranches_nullTheManager_butKeepTheParkedSends() {
+    fun torFailedAndIdleBranches_nullTheManager_butDoNotEndTheSession() {
         val monitor = viewModel.functionBody("private fun startTorMonitor(openedVault: VaultDatabase, tor: TorManager) {")
         // The monitor has an earlier, logging-only `when` over the same states; the
         // outage branches are the block-bodied ones that null the manager.
@@ -155,16 +149,16 @@ class TransportFailedSendsLockWiringSourceTest {
         assertTrue("precondition: the Idle branch exists in the same span", outage.contains("is TorManager.ConnectionState.Idle ->"))
         assertEquals("Failed AND Idle both null the manager", 2, outage.occurrences("messageManager = null"))
         assertFalse(
-            "a transport outage inside the unlocked session must NOT drop parked sends — that is the re-drive feature. Span was:\n$outage",
-            outage.contains("TransportFailedSends"),
+            "a transport outage inside the unlocked session is not a lock: it must NOT end the send session. Span was:\n$outage",
+            outage.contains("SendSession"),
         )
     }
 
     @Test
-    fun restartTor_nullsTheManager_butKeepsTheParkedSends() {
+    fun restartTor_nullsTheManager_butDoesNotEndTheSession() {
         val body = viewModel.functionBody("private fun restartTor() {")
         assertTrue("precondition: restartTor nulls the manager", body.contains("messageManager = null"))
-        assertFalse("a self-heal restart must not drop parked sends. Body was:\n$body", body.contains("TransportFailedSends"))
+        assertFalse("a self-heal restart must not end the send session. Body was:\n$body", body.contains("SendSession"))
     }
 
     // -----------------------------------------------------------------------
@@ -205,7 +199,7 @@ class TransportFailedSendsLockWiringSourceTest {
     }
 
     @Test
-    fun iosEndSessionRam_endsTheLedgerSession_afterDroppingTheManager() {
+    fun iosEndSessionRam_endsTheSendSession_afterDroppingTheManager() {
         val body = iosController.functionBody("private fun endSessionRam() {")
         body.assertUnconditionalTopLevelCalls(END, "IosAppController.endSessionRam", expected = 1)
         assertTrue(body.indexOf("messageManager = null") in 0 until body.indexOf(END))
@@ -214,7 +208,6 @@ class TransportFailedSendsLockWiringSourceTest {
     @Test
     fun theIosEndSites_areTheOnlyOnes() {
         assertEquals("IosAppController ends the session in endSessionRam only", 1, iosController.occurrences(END))
-        assertEquals("IosAppController uses endSession(), not the epoch-less clear()", 0, iosController.occurrences(CLEAR))
         assertEquals(
             "endSessionRam is called from lock + emergencyWipe only",
             2, Regex("""(?m)^\s*endSessionRam\(\)\s*$""").findAll(iosController).count(),
@@ -236,37 +229,94 @@ class TransportFailedSendsLockWiringSourceTest {
     }
 
     // -----------------------------------------------------------------------
-    // 4. The no-manager parking sites still exist on both platforms — the
-    //    state the seam exists for.
+    // 4. Sends: bound to their session; a failed send is a failed bubble, nothing more.
     // -----------------------------------------------------------------------
 
+    private val sendSignature = "fun sendMessageInBackground(contactId: String, text: String, sendToken: String? = null, onDelivered: () -> Unit) {"
+
     @Test
-    fun androidParksDirectly_whenTheManagerIsNull() {
-        val body = viewModel.functionBody("fun sendMessageInBackground(contactId: String, text: String, redriveToken: String? = null, onDelivered: () -> Unit) {")
-        val nullCheckAt = body.indexOf("if (mm == null) {")
-        val recordAt = body.indexOf(RECORD_KT)
-        assertTrue("the null-manager branch must exist", nullCheckAt >= 0)
-        assertTrue("…and park into the shared ledger", recordAt > nullCheckAt)
-        val branch = body.substring(nullCheckAt).let { it.substring(0, it.balancedBlockEnd()) }
-        assertTrue("the record sits INSIDE the null-manager branch", branch.contains(RECORD_KT))
-        // …under the epoch captured when the send was ENQUEUED, not a fresh read.
-        assertTrue(
-            "the park must pass the enqueue-time epoch:\n$branch",
-            branch.contains("$RECORD_KT" + "token, contactId, text, false, onRedriven, sendEpoch)"),
-        )
-        val captureAt = body.indexOf("val sendEpoch = TransportFailedSends.shared.sessionEpoch")
+    fun androidSend_isBoundToItsSession_andFailsAtOnceWithoutAManager() {
+        val body = viewModel.functionBody(sendSignature)
+        val captureAt = body.indexOf("val sendEpoch = SendSession.shared.sessionEpoch")
         assertTrue("sendEpoch must be captured before the send job is launched", captureAt in 0 until body.indexOf("viewModelScope.launch("))
         assertTrue("the send job must be tracked for lock/wipe cancellation", body.contains("inFlightSendJobs.add(job)"))
+        val nullCheckAt = body.indexOf("if (mm == null) {")
+        assertTrue("the null-manager branch must exist", nullCheckAt >= 0)
+        val branch = body.substring(nullCheckAt).let { it.substring(0, it.balancedBlockEnd()) }
+        assertTrue("a send without a manager fails at once (no further attempt):\n$branch", branch.contains("break"))
+        assertTrue("…the session is re-checked before the epilogue writes", body.contains("if (sessionStillCurrent(sendEpoch)) {"))
+    }
+
+    // K-03: the group send is bound to the unlocked session that queued it.
+    @Test
+    fun androidGroupSend_isBoundToItsSession() {
+        val body = viewModel.functionBody("fun sendGroupMessageInBackground(groupId: String, text: String, onResult: (GroupSendResult) -> Unit) {")
+        val captureAt = body.indexOf("val sendEpoch = SendSession.shared.sessionEpoch")
+        assertTrue("the epoch must be captured before the job is launched", captureAt in 0 until body.indexOf("viewModelScope.launch("))
+        assertTrue("the job must be tracked for lock/wipe cancellation", body.contains("inFlightSendJobs.add(job)"))
+        val check = "sessionStillCurrent(sendEpoch)"
+        val sendAt = body.indexOf("groupManager?.sendGroupMessage(")
+        val resultAt = body.indexOf("onResult(")
+        assertTrue("send call must exist", sendAt >= 0 && resultAt > sendAt)
+        assertTrue("the session is checked before the send", body.indexOf(check) in 0 until sendAt)
+        assertTrue("the session is checked again before onResult", body.indexOf(check, sendAt) in sendAt until resultAt)
+    }
+
+    // K-02: deleting an undelivered bubble stops its send before the next attempt.
+    @Test
+    fun androidDeletedBubble_cancelsItsSend_andTheLoopChecksBeforeEachAttempt() {
+        val cancel = viewModel.functionBody("fun cancelUndeliveredSend(sendToken: String) {")
+        assertTrue("cancelUndeliveredSend must take the bubble's send", cancel.contains("sendJobsByToken.remove(sendToken) ?: return"))
+        assertTrue("cancelUndeliveredSend must cancel the bubble's job", cancel.contains("running.job.cancel()"))
+        val send = viewModel.functionBody(sendSignature)
+        assertTrue("the send job must be registered under its token", send.contains("sendJobsByToken.put(sendToken, running)"))
+        val activeAt = send.indexOf("if (!isActive) return@launch")
+        assertTrue("the attempt loop must stop for a cancelled job", activeAt in 0 until send.indexOf("mm.sendMessageWithOutcome("))
     }
 
     @Test
-    fun iosParksDirectly_whenTheManagerIsNil() {
-        val guardAt = appState.indexOf("guard let msgManager else {")
-        val recordAt = appState.indexOf(RECORD_SWIFT)
-        assertTrue("AppState.sendMessage's no-manager guard must exist", guardAt >= 0)
-        assertTrue("…and park into the shared ledger", recordAt > guardAt)
-        val branch = appState.substring(guardAt).let { it.substring(0, it.balancedBlockEnd()) }
-        assertTrue("the record sits INSIDE the nil-manager guard", branch.contains(RECORD_SWIFT))
+    fun iosKnownOffline_stopsTheLoopBeforeAnAttempt() {
+        val loop = functionBody(appState, "func runDirectSendLoop(")
+        val offlineAt = loop.indexOf("if phoneKnownOffline {")
+        assertTrue("the loop must read the no-network fact", offlineAt >= 0)
+        assertTrue("before the attempt it would waste", offlineAt < loop.indexOf("await sendMessage("))
+        assertTrue("after the session check", offlineAt > loop.indexOf("return .sessionEnded"))
+        // Positive knowledge only: unknown is not offline.
+        val fact = appState.substringAfter("var phoneKnownOffline: Bool {").substringBefore("\n    }")
+        assertTrue(fact.contains("guard let path = pathMonitor?.currentPath else { return false }"))
+        assertTrue(fact.contains("path.status == .unsatisfied"))
+    }
+
+    @Test
+    fun iosNilManager_failsAtOnce() {
+        assertTrue(
+            "AppState.sendMessage must fail at once when there is no manager",
+            appState.contains("guard let msgManager else { return SendOutcome.transportFailed }"),
+        )
+    }
+
+    // The automatic re-send of failed 1:1 texts is gone (2026-12-09): no platform
+    // source may bring back the ledger, its re-drive or its UI plumbing.
+    @Test
+    fun neitherPlatformKeepsAFailedTextForAnAutomaticResend() {
+        val roots = listOf(
+            "shared/src/commonMain", "shared/src/androidMain", "shared/src/iosMain",
+            "androidApp/src/main", "iosApp/iosApp",
+        )
+        val banned = listOf(
+            "redriveTransportFailures", "TransportFailedSends", "takeEligible", "onRedriven",
+            "cancelParkedSend", "armTransportRedrive", "redrivenMessageIds", "purgeExpiredFailedSends",
+        )
+        for (root in roots) {
+            File(repoRoot(), root).walkTopDown()
+                .filter { it.isFile && (it.extension == "kt" || it.extension == "swift") }
+                .forEach { f ->
+                    val text = stripComments(f.readText())
+                    for (b in banned) {
+                        assertFalse("${f.path} must not contain `$b` (failed texts are not re-sent automatically)", text.contains(b))
+                    }
+                }
+        }
     }
 
     // -----------------------------------------------------------------------

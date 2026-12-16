@@ -27,6 +27,7 @@
         <item quantity="other">%1$d участников не получают сообщения.</item>
     </plurals>
     <string name="group_info_add_member">Добавить участника</string>
+    <string name="group_info_member_being_removed">Удаляется</string>
     <string name="group_info_you">Вы</string>
     <string name="group_info_not_reachable">Пока недоступен</string>
     <string name="group_info_no_verified_pairing">Пока нет подтверждённого сопряжения с этим участником</string>

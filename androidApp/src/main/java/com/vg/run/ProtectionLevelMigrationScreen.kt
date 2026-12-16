@@ -122,7 +122,11 @@ fun ProtectionLevelMigrationScreen(
             // chooser anyway would leave the old-tier timers silently in force.
             // Abort and keep the chooser up so the user retries (it would also
             // re-appear next unlock, but never silently proceed).
-            if (!vs.setProtectionLevel(persistedLevel)) {
+            // Inactivity alarm around the tier write (RunViewModel.rearmInactivityAlarm).
+            viewModel.rearmInactivityAlarm(atLeast = persistedLevel)
+            val persisted = vs.setProtectionLevel(persistedLevel)
+            viewModel.rearmInactivityAlarm()
+            if (!persisted) {
                 LogBuffer.append("W", "ProtectionLevel", "migration level persist failed (transient) — staying on chooser")
                 persistFailed = true
             } else {

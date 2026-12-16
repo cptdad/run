@@ -41,6 +41,7 @@
 
     <!-- Group info -->
     <string name="group_info_add_member">إضافة عضو</string>
+    <string name="group_info_member_being_removed">قيد الإزالة</string>
     <string name="group_info_you">أنت</string>
     <string name="group_info_not_reachable">لا يمكن الوصول إليه بعد</string>
     <string name="group_info_no_verified_pairing">لا يوجد اقتران موثَّق مع هذا العضو بعد</string>

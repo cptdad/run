@@ -535,6 +535,20 @@ fun GroupConversationScreen(
     // closes the chip, so a follow-up line is never accidentally sent to the group.
     var privateReplyTo by remember(groupId) { mutableStateOf<Pair<String, String>?>(null) }
 
+    // K-01: ONE draft per target (the group, or one member's private reply). Plain
+    // RAM screen state: not saveable, not persisted, gone with the screen.
+    val replyDrafts = remember(groupId) { GroupReplyDrafts() }
+
+    // K-01: the ONLY place the private-reply target changes. The text in the field
+    // is stored as the draft of the target being left and the field shows the draft
+    // of the target being entered, so nothing typed for one target is ever sent to
+    // another. Same contact, new alias: nothing to swap.
+    fun setReplyTarget(next: Pair<String, String>?) {
+        val from = privateReplyTo?.first
+        if (from != next?.first) inputText = replyDrafts.swap(from, inputText, next?.first)
+        privateReplyTo = next
+    }
+
     // Long-press on a received bubble: VIEW the sender's personal memory
     // (alias to mnemonic) — read-only here; editing lives in the contact list.
     var memoryPopup by remember { mutableStateOf<Pair<String, String>?>(null) }  // (alias, mnemonic)
@@ -622,7 +636,10 @@ fun GroupConversationScreen(
                         modifier = Modifier.testTag("group_conversation_title")
                     )
                     Text(
-                        text = pluralStringResource(R.plurals.group_info_members, memberCount, memberCount) +
+                        // A count of 0 is "roster not known yet" (a relay group we were invited to,
+                        // before the admin's phone added us): no count instead of "0 members".
+                        // The empty line keeps the header's height.
+                        text = if (memberCount <= 0) "" else pluralStringResource(R.plurals.group_info_members, memberCount, memberCount) +
                             if (!relay && resolvedCount < memberCount)
                                 " · " + stringResource(R.string.group_info_not_reachable_suffix, memberCount - resolvedCount)
                             else if (group?.isAdmin == true)
@@ -688,7 +705,7 @@ fun GroupConversationScreen(
                             delivery = deliveryState[message.id],
                             onPeekTime = { timePeek.show(it) },
                             onPeekEnd = { timePeek.hide() },
-                            onReply = { privateReplyTo = message.senderContactId to message.senderAlias },
+                            onReply = { setReplyTarget(message.senderContactId to message.senderAlias) },
                         )
                         return@items
                     }
@@ -814,7 +831,7 @@ fun GroupConversationScreen(
                             color = PrivateAccent,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .clickable { privateReplyTo = null }
+                                .clickable { setReplyTarget(null) }
                                 .semantics { contentDescription = closeLabel }
                                 .testTag("composer_private_chip_close")
                                 .padding(horizontal = 8.dp),
@@ -904,7 +921,7 @@ fun GroupConversationScreen(
                             heldSent.hold(msgId)   // drawn after the hold (1 s); the send below starts now
                             knownIds.add(msgId)
                             inputText = ""
-                            // Bubble id = re-drive token (same rule as the 1:1 screen).
+                            // Bubble id = send token (same rule as the 1:1 screen).
                             viewModel.sendMessageInBackground(cid, text, msgId) {
                                 deliveryState[msgId] = GroupSendResult(1, 1)
                             }
@@ -1211,3 +1228,19 @@ private fun GroupMessageBubble(
     }
 }
 
+/**
+ * K-01: the drafts of the group conversation's single input field, one per target.
+ * Target key = the member's contact id for a private reply, null for the group.
+ * [swap] stores [current] as the draft of the target being left ([from]) and returns
+ * the draft of the target being entered ([to]), removing it (the live field owns it
+ * again), or "" when there is none. A blank draft is not stored.
+ */
+internal class GroupReplyDrafts {
+    private val drafts = HashMap<String?, String>()
+
+    fun swap(from: String?, current: String, to: String?): String {
+        if (from == to) return current
+        if (current.isBlank()) drafts.remove(from) else drafts[from] = current
+        return drafts.remove(to) ?: ""
+    }
+}

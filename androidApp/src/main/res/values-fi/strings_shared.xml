@@ -89,7 +89,7 @@
     <string name="group_notice_left">%1$s poistui ryhmästä</string>
     <string name="group_notice_removed">%1$s poistettiin ryhmästä</string>
     <string name="group_notice_member_fallback">Jäsen</string>
-    <string name="group_notice_send_not_delivered">Lähettämääsi viestiä ei toimitettu.</string>
+    <string name="group_notice_send_not_delivered">Lähettämääsi viestiä ei ehkä toimitettu.</string>
     <string name="group_member_unnamed">Jäsen %1$d</string>
     <string name="group_member_you">Sinä</string>
     <string name="group_notice_joined">%1$s liittyi ryhmään.</string>

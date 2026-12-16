@@ -5,6 +5,11 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
     <string name="protection_pick_a_level">Выберите уровень, чтобы продолжить</string>
     <string name="protection_apply_button">Применить</string>
+    <string name="unused_app_setting_name_a15">Приостановить работу в неактивный период</string>
+    <string name="unused_app_setting_name_a13">Приостановить работу в неактивный период</string>
+    <string name="unused_app_setting_name_a12">Удалять разрешения и освобождать место</string>
+    <string name="unused_app_pause_row_title">Телефон может приостановить Rún</string>
+    <string name="unused_app_pause_row_body">Пока «%1$s» включено для Rún, стирание после долгого неиспользования может ждать, пока Rún не будет открыт в следующий раз.</string>
     <string name="protection_level_accessibility_label">Защита уровня «%1$s»</string>
     <string name="protection_device_panel_title">Базовая защита устройства</string>
     <string name="protection_device_panel_detected_label">ОБНАРУЖЕНО</string>

@@ -147,11 +147,20 @@ data class ReferralRelayEvent(
     val complete: Boolean,
 )
 
-class ReferralManager(
+class ReferralManager internal constructor(
     private val vault: VaultDatabase,
+    // Test seam ONLY (production always passes false through the public constructor below):
+    // finalize an introduction without the one-time key exchange as a build before the
+    // older-pairing sunset did (an OLDER contact), so the general referral suites, written
+    // before the sunset with hand-built accepts that carry no `bv`, keep exercising the
+    // handshake. Taken by the constructor so it already holds for the rehydrate-time
+    // finalize in `init`. See [refusesOlderIntroductions].
+    private val preSunsetBuildForTest: Boolean,
     // Provider, not instance: MessageManager is recreated on Tor reconnect.
     private val messageManager: () -> MessageManager?,
 ) {
+    constructor(vault: VaultDatabase, messageManager: () -> MessageManager?) : this(vault, false, messageManager)
+
     companion object {
         private const val TAG = "ReferralManager"
         private const val MAX_ALIAS_CHARS = 64
@@ -1072,7 +1081,7 @@ class ReferralManager(
                 createdAt = rec.createdAt,
                 firstSeenAt = rec.firstSeenAt,
                 // The stored decision, never re-derived: a record from an older
-                // build (no `bv`) stays legacy for this introduction.
+                // build (no `bv`) is never v3, so this build refuses its finalize (older-pairing sunset).
                 bootstrapV3 = rec.bootstrapV3,
                 groupId = rec.groupId,
                 memberPub = rec.memberPub,
@@ -1915,6 +1924,18 @@ class ReferralManager(
     internal var simulatePreBootstrapV3BuildForTest = false
 
     /**
+     * Older-pairing sunset (owner order 2026-12-09, docs/vault-relay-internals.md "Older
+     * pairings: sunset"): this build never makes an OLDER contact through an introduction.
+     * An introduction that did not come out with the one-time key exchange on this side
+     * (`!v3` in [finalizeFromPeerAcceptInner]: the peer's accept has no `bv`, or our own
+     * `ref_p` was staged by a build without it) ends through the existing terminal failure
+     * of the handshake instead of committing a contact. False only under the two test seams
+     * that model an older build.
+     */
+    private val refusesOlderIntroductions: Boolean
+        get() = !preSunsetBuildForTest && !simulatePreBootstrapV3BuildForTest
+
+    /**
      * The accept body for [p], built from its STORED material only — the public key,
      * the minted inboxes and the `bv` decision [stageAccept] recorded. Every send of an
      * accept (the first, a user Retry, the sweep's redrive) goes through here, so all
@@ -2605,11 +2626,22 @@ class ReferralManager(
             val peer = parsePeerAccept(body, minted) ?: return false
             // The one-time ratchet bootstrap (docs/ratchet-bootstrap-plan.md §4.2): v3 iff
             // OUR stored `bv` decision AND the peer's accept carries it. An older peer
-            // (or a `ref_p` an older build staged) leaves the introduction legacy on BOTH
-            // sides: the peer's own decision needs our accept's `bv`, which we emit only
-            // from the same stored field.
+            // (or a `ref_p` an older build staged) cannot come out v3 on either side: the
+            // peer's own decision needs our accept's `bv`, which we emit only from the same
+            // stored field. Since the older-pairing sunset this side then REFUSES (below)
+            // instead of committing a legacy contact.
             val v3 = state.bootstrapV3 &&
                 firstStringFieldAnywhere(body, STORED_ACCEPT_BOOTSTRAP_FIELD) == REFERRAL_BOOTSTRAP_V3
+            // Older-pairing sunset: no OLDER contact is ever made here. Terminal, exactly like
+            // the INBOX_IN_USE rejection below: nothing written, the handshake records dropped,
+            // the introId tombstoned (a re-delivered accept is dropped) and the one-time private
+            // key wiped. The peer is not told (an older build would ignore anything we sent);
+            // it may hold a contact that never hears from us.
+            if (!v3 && refusesOlderIntroductions) {
+                platformLogWarn(TAG, "referral finalize: no one-time key exchange with the peer — an older pairing is refused")
+                settleIntroLocked(state, kp, dropVaultRecords = true)
+                return false
+            }
             val keys = deriveReferralKeys(kp, peer.pub, state.introId, withBootstrap = v3) ?: return false
             val shared = keys.shared
             var birth: ReferralV3Birth? = null

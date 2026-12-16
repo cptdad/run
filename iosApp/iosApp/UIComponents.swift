@@ -812,6 +812,10 @@ struct RuneDialogOverlay: View {
                 .ignoresSafeArea()
                 .onTapGesture { onScrimTap?() }
             RuneCard {
+                // A dialog that is only an action row (Retry / Delete on a failed bubble) has
+                // no body: without this the body's padding alone drew an empty band above
+                // the buttons (seen on an iPhone SE, 2026-12-10). Android's popup has none.
+                if title != nil || message != nil || accessory != nil {
                 ScrollView {
                     VStack(spacing: 14) {
                         if let title { RuneDialogTitle(title) }
@@ -843,6 +847,7 @@ struct RuneDialogOverlay: View {
                 // Android's RuneCardBody (a plain Column, not a
                 // greedy-by-default container) never had this failure mode.
                 .fixedSize(horizontal: false, vertical: true)
+                }
                 if !actions.isEmpty {
                     RuneActionRow(actions: actions)
                 }

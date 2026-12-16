@@ -39,7 +39,7 @@ class GroupV2ReviewFixesTest {
         w.deliver()
 
         w.relay.groupRoutesDown = true
-        // B wrote a post ahead and died before posting it.
+        // B sealed a post and died before posting it (no bytes are kept: it is never posted).
         assertTrue(b.runKilledAt("send.sealed") { b.mgr.sendDetailed(gid, "queued") })
         d.mgr.acceptInvite(gid)
         for (p in listOf(a, b, c, d)) p.mgr.sweepAll()
@@ -47,7 +47,7 @@ class GroupV2ReviewFixesTest {
         for (p in listOf(a, b, c)) assertEquals(GroupV2StatusKind.REMOVED, p.mgr.groupStatus(gid).kind, p.name)
         assertEquals(GroupV2StatusKind.NEEDS_NEW_INVITE, d.mgr.groupStatus(gid).kind)
         // … but nothing irreversible happened on that 404 alone.
-        assertEquals(1, state(b, gid).pendingPosts.size, "the written-ahead post is kept")
+        assertEquals(1, state(b, gid).undelivered, "the cut-off send is counted")
         val dInbox = d.mgr.deliveryInboxes().single().inboxId
         assertTrue(w.relay.inboxes.containsKey(dInbox), "the joiner's minted inbox is not deleted")
         for (p in listOf(a, b, c)) assertTrue(w.relay.inboxes.containsKey(p.mgr.deliveryInboxes().single().inboxId), p.name)
@@ -61,7 +61,7 @@ class GroupV2ReviewFixesTest {
         for (p in listOf(a, b, c, d)) assertEquals(GroupV2StatusKind.OK, p.mgr.groupStatus(gid).kind, p.name)
         assertEquals(4, a.mgr.memberNames(gid).size, "D joined after the outage")
         for (p in listOf(a, c, d)) p.drain(gid)
-        assertTrue("queued" in a.texts(gid) && "queued" in c.texts(gid), "the kept post went out")
+        assertTrue("queued" !in a.texts(gid) && "queued" !in c.texts(gid), "a cut-off send is never posted later")
         talk(gid, a, "after", listOf(b, c, d))
         talk(gid, d, "from-d", listOf(a, b, c))
 
@@ -367,15 +367,14 @@ class GroupV2ReviewFixesTest {
         val w = GroupV2World()
         val (a, b, c) = w.phones("A", "B", "C")
         val gid = w.formGroup(a, listOf(b, c))
-        // The relay takes the post, then the vault refuses the write that clears its written-ahead copy.
+        // The relay takes the post, then the vault refuses the write that clears its in-flight mark.
         b.mgr.checkpoint = { p -> if (p == "send.posted") b.vault.failPuts = 1 }
         assertEquals(GroupV2SendStatus.DELIVERED, b.mgr.sendDetailed(gid, "landed").status)
         b.mgr.checkpoint = {}
-        assertEquals(1, state(b, gid).pendingPosts.size, "the copy is still written ahead")
+        assertEquals(1, state(b, gid).undelivered, "the mark is still on disk")
         assertEquals(GroupV2OpResult.OK, a.mgr.removeMember(gid, slotOf(c, gid)))
         b.mgr.sweepAll()
         assertEquals(0, notDelivered(b, gid, commit = true), "it landed: no false alarm")
-        assertTrue(state(b, gid).pendingPosts.isEmpty())
         assertEquals(0, state(b, gid).undelivered)
         a.drain(gid)
         assertTrue("landed" in a.texts(gid))

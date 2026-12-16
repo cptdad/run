@@ -139,6 +139,8 @@ internal class FakeGroupRelay : RelayHttp {
     var requests = 0
     val log = ArrayList<String>()
     var postsApplied = 0
+    /** Applied posts sent WITHOUT `X-No-Push` (texts, screenshot and leaving notices). */
+    var loudPostsApplied = 0
 
     private fun b64url(n: Int): String = encodeBase64Url(rnd.nextBytes(n))
     private fun isCap(v: String?) = v != null && CAP_RE.matches(v)
@@ -539,6 +541,7 @@ internal class FakeGroupRelay : RelayHttp {
                     delivered++
                 }
                 postsApplied++
+                if (h["x-no-push"] != "1") loudPostsApplied++
                 return json(202, "{\"stored\":true,\"delivered\":$delivered,\"skipped\":$skipped,\"version\":${g.version}}")
             }
             sub == "member" && arg != null && r.method == "DELETE" -> {

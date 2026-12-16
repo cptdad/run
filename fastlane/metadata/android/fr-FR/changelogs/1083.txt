@@ -1,4 +1,6 @@
-• Nouveau dans les Paramètres : le Mode épuré. Une police simple, aucune image de pierre runique et seul le texte de connexion pendant la connexion. Il reste sur ce téléphone, un effacement le désactive, et « Comment fonctionne Rún » saute les pages sur la pierre runique.
-• Une discussion ou un groupe sans nouveauté n'affiche plus de point non lu.
-• En revenant à la liste, les messages non lus sont vérifiés à nouveau.
-• Au retour du réseau, l'app se reconnecte le plus souvent bien plus vite.
+• L'app se ferme désormais complètement peu après que vous l'avez quittée.
+• Le compteur d'essais erronés est mieux protégé contre la restauration des fichiers de l'app.
+• Les messages en échec ne sont plus renvoyés d'eux-mêmes.
+• Les contacts marqués « Ancien appairage » sont supprimés après 30 jours, sauf nouvel appairage.
+• Au retour du réseau, l'app se reconnecte plus vite.
+• Correctifs de sécurité et du point non lu ; un groupe où vous êtes invité n'affiche plus « 0 membres ».

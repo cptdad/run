@@ -29,7 +29,7 @@ class PairAgainGuardTest {
         if (status == GroupV2Status.ACTIVE) GD_CAP else null, null, null, "relay", 0, emptyList(), emptyList(), inviter, 5L, 0L,
         if (status == GroupV2Status.JOINING) GD_CAP else null,
         if (status == GroupV2Status.JOINING) GroupV2State.JOIN_JOINED else GroupV2State.JOIN_ANNOUNCED,
-        invites, null, ArrayList(), ArrayList(), ArrayList(), null, 0, false, GroupV2ChainState.empty(3)!!.serialize(),
+        invites, null, ArrayList(), ArrayList(), null, 0, false, GroupV2ChainState.empty(3)!!.serialize(),
     )
 
     private fun put(v: VaultDatabase, st: GroupV2State) {

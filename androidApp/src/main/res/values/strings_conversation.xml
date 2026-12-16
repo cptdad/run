@@ -13,6 +13,13 @@
     <!-- Ratchet role-collision refusal notice (ConversationScreen.kt / ConversationView.swift) -->
     <string name="conversation_ratchet_refused_body">Secure channel could not be established with this contact. Messages are not being sent. Pair again, then delete this contact.</string>
 
+    <!-- Older-pairing notice, one small line under the header (ConversationScreen.kt / ConversationView.swift) -->
+    <plurals name="conversation_older_pairing_notice">
+        <item quantity="one">Older pairing: this contact is removed in %1$d day unless you pair again.</item>
+        <item quantity="other">Older pairing: this contact is removed in %1$d days unless you pair again.</item>
+    </plurals>
+    <string name="conversation_older_pairing_notice_soon">Older pairing: this contact is about to be removed unless you pair again.</string>
+
     <!-- Secure channel lost notice (ConversationScreen.kt / ConversationView.swift) -->
     <string name="conversation_secure_channel_lost_body">The secure channel with this contact was lost. Messages are not being sent. Pair again, then delete this contact.</string>
 

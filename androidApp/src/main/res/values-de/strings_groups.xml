@@ -31,6 +31,7 @@
 
     <!-- Group info -->
     <string name="group_info_add_member">Mitglied hinzufügen</string>
+    <string name="group_info_member_being_removed">Wird entfernt</string>
     <string name="group_info_you">Du</string>
     <string name="group_info_not_reachable">Noch nicht erreichbar</string>
     <string name="group_info_no_verified_pairing">Noch keine verifizierte Kopplung mit diesem Mitglied</string>

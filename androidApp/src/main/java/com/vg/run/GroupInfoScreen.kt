@@ -120,6 +120,9 @@ fun GroupInfoScreen(
     var relayEligible by remember { mutableStateOf<List<ContactListItem>>(emptyList()) }
     // Relay group, admin only: contacts invited but not members yet, shown under the members.
     var relayInvited by remember { mutableStateOf<List<ContactListItem>>(emptyList()) }
+    // G-01: relay group, admin only: members whose removal is still under way (no roster without
+    // them installed yet). Shown dimmed under the members, with no actions.
+    var relayRemoving by remember { mutableStateOf<List<MemberDisplay>>(emptyList()) }
     // The relay group's member list has been read at least once (it is read off the main thread
     // and waits for the group's lock, which a relay call may hold for seconds).
     var relayLoaded by remember { mutableStateOf(false) }
@@ -168,6 +171,21 @@ fun GroupInfoScreen(
         // member id: match against this list). Takes no group lock, no relay call; off main anyway.
         keyStatus = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try { gm.relayGroupKeyRenewal(groupId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+        }
+        // G-01: read with the member list; plain view read, no group lock, no relay call.
+        relayRemoving = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            gm.relayGroupMembersBeingRemoved(groupId).map { info ->
+                MemberDisplay(
+                    memberId = info.memberId,
+                    contactId = info.contactId,
+                    alias = info.name,
+                    mnemonic = "",
+                    isSelf = false,
+                    isAdmin = info.isAdmin,
+                    resolved = true,
+                    youTag = false,
+                )
+            }
         }
         relayMembers = m
         relayEligible = e
@@ -346,7 +364,8 @@ fun GroupInfoScreen(
                     modifier = Modifier.testTag("group_info_title")
                 )
                 Text(
-                    text = pluralStringResource(R.plurals.group_info_members, shownMembers.size, shownMembers.size) +
+                    // No roster yet (invited to a relay group, not added so far): no count, never "0 members".
+                    text = if (shownMembers.isEmpty()) "" else pluralStringResource(R.plurals.group_info_members, shownMembers.size, shownMembers.size) +
                         if (group.isAdmin) " · " + stringResource(R.string.group_info_admin_suffix) else "",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                     color = RunGrey,
@@ -564,6 +583,49 @@ fun GroupInfoScreen(
                                 text = stringResource(R.string.group_info_admin_badge),
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                 color = RunWhite,
+                            )
+                        }
+                    }
+                }
+            }
+            // G-01: members whose removal is under way: still reached by other members' texts until the
+            // roster without them is installed, so they are shown (dimmed, no actions), not hidden.
+            if (relay && group.isAdmin) {
+                items(relayRemoving.size, key = { "removing_" + relayRemoving[it].memberId }) { idx ->
+                    val removing = relayRemoving[idx]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                            .testTag("group_member_removing_$idx"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(RunSurfaceAlt),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = (removing.alias.firstOrNull()?.uppercaseChar() ?: '?').toString(),
+                                color = RunGrey,
+                                fontSize = 16.sp
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = removing.alias,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = RunGrey,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(R.string.group_info_member_being_removed),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = RunGrey,
                             )
                         }
                     }

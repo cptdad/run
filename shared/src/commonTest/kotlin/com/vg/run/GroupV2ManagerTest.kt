@@ -308,17 +308,25 @@ class GroupV2ManagerTest {
     }
 
     @Test
-    fun send_killedAfterSealAndAfterPost_deliveredExactlyOnce() {
+    fun send_killedAfterSealAndAfterPost_neverRepostedAtMostOnce_andCountedMayNotHaveBeenDelivered() {
         if (!gv2Up()) return
+        // Message content is never persisted (2026-12-09): a send cut off by the process dying is
+        // never posted by a later session. Killed before the post: nobody gets it. Killed after the
+        // post (answer never seen): it arrived once. Either way the sender is told it may not have.
         for (point in listOf("send.sealed", "send.posted")) {
             val w = GroupV2World()
             val (a, b) = w.phones("A", "B")
             val gid = w.formGroup(a, listOf(b))
             assertTrue(a.runKilledAt(point) { a.mgr.send(gid, "once") }, point)
+            val posts = w.relay.log.count { it == "POST post" }
+            a.mgr.unlock()
             a.mgr.resumePending()
             a.mgr.resumePending()
-            assertEquals(listOf("once"), b.drain(gid), point)
-            assertEquals(listOf("once"), b.textList(gid), point)
+            assertEquals(posts, w.relay.log.count { it == "POST post" }, "nothing is posted again at $point")
+            val expect = if (point == "send.posted") listOf("once") else emptyList()
+            assertEquals(expect, b.drain(gid), point)
+            assertEquals(expect, b.textList(gid), point)
+            assertEquals(1, GroupV2Store.decodeState(gid, a.vault.meta[GroupV2MetaKeys.stateKey(gid)]!!)!!.undelivered, point)
             assertAllTalk(w, gid, listOf(a, b), point)
         }
     }
@@ -639,7 +647,7 @@ class GroupV2ManagerTest {
             null, null, null, "Group ✓", 0, emptyList(), emptyList(), "contact-1", 5L, 0L, cap, GroupV2State.JOIN_JOINED,
             mutableListOf(GroupV2InviteRec("c2", cap, 4, GroupV2InviteRec.STAGE_REPORTED, ByteArray(32) { 9 }, 6L)),
             GroupV2PendingRoster(1, listOf(0, 4), ByteArray(100) { 1 }, GroupV2PendingRoster.PURPOSE_CHANGE),
-            mutableListOf(GroupV2PendingPost(1, 7L, ByteArray(300) { 2 })), mutableListOf(GroupV2Lost(ByteArray(32) { 5 }, 7)),
+            mutableListOf(GroupV2Lost(ByteArray(32) { 5 }, 7)),
             mutableListOf(GroupV2ContactLink(ByteArray(32) { 4 }, "contact-1")), GroupV2Heal(GroupV2Heal.STAGE_RESERVED, cap, cap, "D".repeat(32), cap, 9),
             2, true, chains,
             heard = mutableListOf(ByteArray(32) { 6 }), firstMembers = mutableListOf(ByteArray(32) { 8 }),
@@ -772,7 +780,7 @@ class GroupV2ManagerTest {
             gid, GroupV2Status.ACTIVE, 0, ByteArray(32), ByteArray(32) { 1 }, cap, "C".repeat(32), cap, 0, ByteArray(32) { 1 },
             cap, null, cap, if (heavy) "n".repeat(256) else "Group name", 132, ms, emptyList(), null, 1L, 1L, null, GroupV2State.JOIN_ANNOUNCED,
             ArrayList(), if (heavy) GroupV2PendingRoster(133, (0 until 64).toList(), ByteArray(49_152) { 1 }, 0) else null,
-            if (heavy) MutableList(8) { GroupV2PendingPost(132, 1L, ByteArray(16_384) { 2 }) } else ArrayList(), ArrayList(), ArrayList(), null, 0, false, chains,
+            ArrayList(), ArrayList(), null, 0, false, chains,
         )
     }
 

@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -251,7 +252,8 @@ fun ConversationScreen(
     // pattern / ContactListItem.kt.
     val contactSnapshot = remember {
         val record = vault.getContact(contactId)
-        val snapshot = record?.alias to record?.vouchedByContactId
+        // Third: whether this contact uses an older pairing (the row flag; read before the wipe).
+        val snapshot = Triple(record?.alias, record?.vouchedByContactId, record != null && ContactPairing.isOlder(record))
         record?.sharedSecret?.secureWipe()
         snapshot
     }
@@ -265,6 +267,15 @@ fun ConversationScreen(
     }
     val maximumShieldDescription = stringResource(R.string.contact_maximum_shield_description)
     val vouchedByContactId = contactSnapshot.second
+    // Older pairing: days before the sunset removes this contact (null = unknown just now),
+    // read OFF the main thread when the conversation opens. iOS sibling: ConversationView.
+    val olderPairing = contactSnapshot.third
+    var olderDaysLeft by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(contactId, olderPairing) {
+        if (olderPairing) {
+            olderDaysLeft = withContext(Dispatchers.IO) { OlderPairingSunset.state(vault).daysLeft }
+        }
+    }
     // Provenance for a referred contact — the same
     // "Introduced by X" signal ContactListScreen.kt already shows, surfaced
     // here too so it isn't only visible from the contact list. Resolved fresh
@@ -756,6 +767,11 @@ fun ConversationScreen(
         } else if (fsStalledContacts[contactId] == true) {
             ForwardSecrecyStalledNotice()
         }
+        // An older pairing is removed after the sunset unless paired again: one small,
+        // non-interactive line, beside whichever notice above applies.
+        if (olderPairing) {
+            OlderPairingNotice(olderDaysLeft)
+        }
 
         // (The rune whisper renders as a lower-third overlay on the message area
         // below — moved out of the column so it sits BELOW the rune and never
@@ -969,9 +985,9 @@ fun ConversationScreen(
                     // Send on the VIEWMODEL scope (not this screen's scope): the POST
                     // must survive the user leaving the conversation right after tapping
                     // send, or a slow/contended circuit silently loses the message.
-                    // The bubble id doubles as the re-drive token: a transport-class
-                    // failure parks this message for the transport-back re-drive, and
-                    // a manual Retry below re-uses the same id so it stays ONE entry.
+                    // The bubble id is the send token: deleting the bubble stops its
+                    // send, and a manual Retry below re-uses the same id (it replaces
+                    // the older send of that bubble).
                     viewModel.sendMessageInBackground(contactId, text, msgId) {
                         deliveredIds[msgId] = true
                     }
@@ -1005,13 +1021,14 @@ fun ConversationScreen(
         if (msg != null) {
             RuneScrimOverlay(
                 onDismiss = { actionMessageId = null },
-                cardModifier = Modifier.padding(48.dp).fillMaxWidth(),
+                cardModifier = Modifier.padding(48.dp).fillMaxWidth().testTag("failed_bubble_actions"),
             ) {
                 RuneActionRow(
                     topHairline = false,
                     actions = listOf(
                         RuneDialogAction(
                             label = stringResource(R.string.common_retry),
+                            testTag = "failed_bubble_retry",
                             onClick = {
                                 val id = msg.id
                                 val text = msg.text
@@ -1026,14 +1043,15 @@ fun ConversationScreen(
                         RuneDialogAction(
                             label = stringResource(R.string.common_delete),
                             color = RuneDanger,
+                            testTag = "failed_bubble_delete",
                             onClick = {
                                 val id = msg.id
                                 actionMessageId = null
                                 // Remove from in-memory list — sent messages are
                                 // never persisted, so there is nothing to burn.
-                                // Also un-park it: a deleted bubble must not be
-                                // re-driven when the transport comes back.
-                                viewModel.cancelParkedSend(id)
+                                // Also stop its send: a deleted bubble gets no
+                                // further attempt (K-02).
+                                viewModel.cancelUndeliveredSend(id)
                                 messages.removeAll { it.id == id }
                             },
                         ),
@@ -1106,6 +1124,29 @@ private fun SecureChannelLostNotice() {
     ) {
         Text(
             text = stringResource(R.string.conversation_secure_channel_lost_body),
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+            color = RunGrey,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun OlderPairingNotice(daysLeft: Int?) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(RunSurface)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("conversation_older_pairing_notice"),
+    ) {
+        Text(
+            text = if (daysLeft != null && daysLeft > 0) {
+                pluralStringResource(R.plurals.conversation_older_pairing_notice, daysLeft, daysLeft)
+            } else {
+                stringResource(R.string.conversation_older_pairing_notice_soon)
+            },
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
             color = RunGrey,
             textAlign = TextAlign.Center,

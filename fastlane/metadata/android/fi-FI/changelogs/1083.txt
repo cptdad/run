@@ -1,4 +1,6 @@
-• Uutta Asetuksissa: Yksinkertainen tila. Yksinkertainen fontti, ei riimukivikuvaa ja yhdistettäessä vain yhteysteksti. Asetus pysyy tässä puhelimessa, pyyhintä kytkee sen pois, ja ”Näin Rún toimii” ohittaa riimukiveä koskevat sivut.
-• Keskustelu tai ryhmä ei enää näytä lukemattoman merkkiä ilman uutta.
-• Kun palaat luetteloon, lukemattomat viestit tarkistetaan uudelleen.
-• Kun verkkoyhteys palaa, sovellus yhdistää yleensä uudelleen paljon nopeammin.
+• Sovellus sulkeutuu nyt kokonaan pian poistumisesi jälkeen.
+• Väärien yritysten määrä on paremmin suojattu sovelluksen tiedostojen palautukselta.
+• Epäonnistuneita viestejä ei enää lähetetä itsestään uudelleen.
+• Kontaktit, joilla on merkintä ”Vanhempi paritus”, poistetaan 30 päivän päästä, ellet parita uudelleen.
+• Kun verkkoyhteys palaa, sovellus yhdistää uudelleen nopeammin.
+• Tietoturvan ja lukemattoman merkin korjauksia; ryhmä, johon sinut kutsuttiin, ei enää näytä ”0 jäsentä”.

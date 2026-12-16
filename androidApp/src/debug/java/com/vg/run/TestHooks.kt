@@ -50,6 +50,12 @@ object TestHooks {
             WipeRoutine.wipePersistentState(activity)
             ProcessWipeLatch.resetForTest()
             wipedThisLaunch = true
+            // A TEST_WIPE launch without the inactivity-alarm override drops it
+            // (see handleTestInactivityAlarm): no suite inherits a short window.
+            if (!intent.hasExtra(EXTRA_INACTIVITY_WINDOW)) {
+                activity.applicationContext.getSharedPreferences(E2E_PREFS, Activity.MODE_PRIVATE)
+                    .edit().remove(KEY_INACTIVITY_WINDOW).commit()
+            }
             LogBuffer.append("W", "MainActivity", "TEST_WIPE — persistent state cleared")
             // Consume the extra: a LATER recreate()/config-change relaunch of
             // this same Activity instance — concretely, AppLocale.apply's
@@ -217,6 +223,37 @@ object TestHooks {
     fun handleTestMissNetworkRestore(intent: Intent?) {
         missNetworkRestoreCallback = intent?.getBooleanExtra("TEST_MISS_NETWORK_RESTORE", false) == true
     }
+
+    /**
+     * Phone proof of the locked-screen inactivity alarm (InactivityAlarm, 2026-12-10):
+     * `--el TEST_INACTIVITY_ALARM_WINDOW_MS <n>` on a launch intent makes every
+     * alarm ARMED from then on (the next vault unlock, a tier change, the boot-time
+     * re-arm) use an n-ms window instead of the tier's, so the wipe can be watched
+     * firing on a locked phone within minutes. Only the alarm: the launch check keeps
+     * the tier's window. Kept in the debug-only prefs file (the unlock happens in a
+     * later process; the alarm fires in yet another), cleared by `0` or by a
+     * TEST_WIPE launch without the extra (handleTestWipe), so a later suite never
+     * inherits a minutes-long window. The release stub returns null.
+     */
+    fun handleTestInactivityAlarm(activity: Activity, intent: Intent?) {
+        if (intent?.hasExtra(EXTRA_INACTIVITY_WINDOW) != true) return
+        val ms = intent.getLongExtra(EXTRA_INACTIVITY_WINDOW, 0L)
+        val prefs = activity.applicationContext.getSharedPreferences(E2E_PREFS, Activity.MODE_PRIVATE)
+        if (ms > 0L) prefs.edit().putLong(KEY_INACTIVITY_WINDOW, ms).commit()
+        else prefs.edit().remove(KEY_INACTIVITY_WINDOW).commit()
+        LogBuffer.append("W", "MainActivity", "TEST_INACTIVITY_ALARM_WINDOW_MS=$ms — inactivity alarm window override")
+    }
+
+    /** The debug window override of [handleTestInactivityAlarm], or null. */
+    fun inactivityAlarmWindowOverrideMs(context: android.content.Context): Long? = try {
+        context.getSharedPreferences(E2E_PREFS, Activity.MODE_PRIVATE)
+            .getLong(KEY_INACTIVITY_WINDOW, 0L).takeIf { it > 0L }
+    } catch (_: Exception) {
+        null
+    }
+
+    private const val EXTRA_INACTIVITY_WINDOW = "TEST_INACTIVITY_ALARM_WINDOW_MS"
+    private const val KEY_INACTIVITY_WINDOW = "inactivity_alarm_window_ms"
 
     /** handleTestWipe consumes the TEST_WIPE extra, so it leaves this mark for
      *  [handleTestDescriptorHedge] (same onCreate, later). */

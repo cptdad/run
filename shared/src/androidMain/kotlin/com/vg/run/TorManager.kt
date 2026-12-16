@@ -503,6 +503,9 @@ class TorManager(
         resetPerProcessState()
         _state.value = ConnectionState.Bootstrapping(0)
         platformLog("TorManager", "start() — beginning Tor initialization")
+        // Counted until this attempt has returned or thrown — i.e. until any child it
+        // spawned is either published in torProcess (stop() owns it) or destroyed here.
+        TorChildLedger.attemptBegan()
         try {
             val torBinary = locateTorBinary(application.applicationInfo.nativeLibraryDir)
             val files = prepareWorkingDirs()
@@ -524,6 +527,8 @@ class TorManager(
             throw e
         } catch (e: Exception) {
             return onAttemptFailed(e)
+        } finally {
+            TorChildLedger.attemptEnded()
         }
     }
 
@@ -581,6 +586,7 @@ class TorManager(
      */
     private fun spawnTorChild(torBinary: File, torrc: File): Process? {
         val process = spawnTorProcess(torBinary, torrc)
+        TorChildLedger.spawned(process)
         torProcess = process
         // A stop() that landed inside the spawn window saw a null
         // torProcess and destroyed nothing. Now the spawner notices and cleans
@@ -1819,8 +1825,11 @@ class TorManager(
      * but the code after the reply never ran, so the SOCKS port stayed blocked
      * and every request was refused until the 20 s Tor restart. Bounded by the
      * control socket's own read timeout.
+     *
+     * [onSwitchedOn] runs after an applied `=0` and its SOCKS readback, inside the
+     * same NonCancellable step (the owner's [NetworkBackAsk] wake, 2026-12-09).
      */
-    suspend fun followPhoneNetwork(networkUp: Boolean, onSwitchingOn: () -> Unit, viaCheck: Boolean) {
+    suspend fun followPhoneNetwork(networkUp: Boolean, onSwitchingOn: () -> Unit, viaCheck: Boolean, onSwitchedOn: () -> Unit = {}) {
         val connected = !stopped && !midInternalRetry && controlSocket != null &&
             _state.value is ConnectionState.Connected
         val step = networkHold.next(networkUp, connected)
@@ -1832,6 +1841,7 @@ class TorManager(
                 onSwitchingOn()
                 if (switchNetworkOn()) {
                     TorNetworkHold.logOn(viaCheck)
+                    onSwitchedOn()
                 } else if (networkHold.onNotApplied()) {
                     TorNetworkHold.logOnFailed()
                 }

@@ -46,7 +46,10 @@ package com.vg.run
  * relay behind the cover. Both now gate on [armed] too (`MainActivity.onResume`,
  * `RunViewModel.startSpeculativeTor`) — see their call sites. Only an actual
  * process kill (LMK reclaim or a real force-quit) starts a genuinely fresh
- * process on the next launch and shows setup, matching iOS. One-way within the
+ * process on the next launch and shows setup, matching iOS. Since 2026-12-10 that
+ * kill is the rule: a wipe never keeps Tor warm, so the process ENDS itself once
+ * the covered app leaves the screen (ProcessEnd.kt); the cover now only has to
+ * hold while the app is visible and through a rotation. One-way within the
  * process: nothing but a DEBUG-build test reset clears it.
  */
 object ProcessWipeCover {

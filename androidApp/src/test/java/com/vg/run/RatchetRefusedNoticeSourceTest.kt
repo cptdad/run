@@ -85,7 +85,7 @@ class RatchetRefusedNoticeSourceTest {
     @Test
     fun sendMessageInBackground_shortCircuitsBeforeRetryAndRefreshesOnBothOutcomes() {
         val fn = viewModel.functionBody(
-            "    fun sendMessageInBackground(contactId: String, text: String, redriveToken: String? = null, onDelivered: () -> Unit) {",
+            "    fun sendMessageInBackground(contactId: String, text: String, sendToken: String? = null, onDelivered: () -> Unit) {",
         )
         val refusedCheckAt = fn.indexOf("messageManager?.ratchetRefused(contactId)")
         val retryLoopAt = fn.indexOf("for (attempt in 1..3)")
@@ -212,8 +212,9 @@ class RatchetRefusedNoticeSourceTest {
     @Test
     fun conversationView_sendMessage_shortCircuitsBeforeRetry() {
         // The 1:1 retry loop is AppState.runDirectSendLoop (shared with the group
-        // screen's private reply); ConversationView.sendMessage must route through it.
-        val send = conversationView.functionBody("    private func sendMessage() {")
+        // screen's private reply); ConversationView.startSend (the one body a fresh send
+        // and a Retry of a failed bubble share) must route through it.
+        val send = conversationView.functionBody("    private func startSend(msgId: String, text: String) {")
         assertTrue(
             "ConversationView.sendMessage must deliver through appState.runDirectSendLoop(. Body was:\n$send",
             send.contains("appState.runDirectSendLoop("),

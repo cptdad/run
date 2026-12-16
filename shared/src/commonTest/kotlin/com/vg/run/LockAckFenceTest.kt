@@ -6,7 +6,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 // The ACK FENCE that `IosAppController.lock()` raises BEFORE it closes the vault
-// (TransportFailedSendsLockWiringSourceTest pins the order). A closed iOS vault
+// (SendSessionLockWiringSourceTest pins the order). A closed iOS vault
 // does not throw — it reads as "no rows" — so a drain finishing after the close
 // would take the contact for deleted and ACK its wires (a relay DELETE: lost
 // mail). `MessageManager.scrubInMemory()` closes the acks; this pins that

@@ -122,6 +122,8 @@ fun ProtectionLevelScreen(
     confirmLabel: String,
     onConfirm: (ProtectionLevel) -> Unit,
     onBack: (() -> Unit)? = null,
+    /** Drawn at the top INSIDE the scrolling column, so it never takes height from the chooser and its confirm button. */
+    topContent: (@Composable () -> Unit)? = null,
 ) {
     val hwSupported = remember { viewModel.vaultSelector.supportsDbKeyAuthBinding() }
     // This actual device's identity + its own forensic baseline (real detection).
@@ -190,6 +192,7 @@ fun ProtectionLevelScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            topContent?.invoke()
             Spacer(Modifier.height(22.dp))
             Text(
                 ProtectionLevelContent.title,

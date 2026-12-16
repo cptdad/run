@@ -95,6 +95,36 @@ class SendGroupMessageBlockFilterTest {
         assertEquals(0, result.delivered)
         assertEquals(0, http.calls.size, "no relay traffic at all when every member is blocked")
     }
+
+    // G-03 (review of 2.0.14): a block list that could not be READ is not an empty one.
+    @Test
+    fun g03_unknownBlockList_sendsToNobody_andSendsAgainOnceTheListIsKnown() {
+        if (!aeadUp()) return
+        val vault = InMemoryVault()
+        val gid = "grp-block-unknown"
+        seedGroupWithTwoMembers(vault, gid)
+        val http = RecordingRelayHttp()
+        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
+        val gm = GroupManager(vault) { mgr }
+
+        // The provider answers "unknown" (null), then throws: neither opens the send.
+        for (unknown in listOf<() -> Set<String>?>({ null }, { throw IllegalStateException("keychain") })) {
+            gm.blockedContacts = unknown
+            val held = gm.sendGroupMessage(gid, "must not leave")
+            assertEquals(0, held.delivered)
+            assertEquals(2, held.total, "both members are reported as not reached")
+            assertEquals(2, held.undelivered)
+            assertEquals(0, http.calls.size, "nothing was posted while the list was unknown")
+        }
+
+        // The list is readable again (carol is blocked): only bob gets the next text.
+        gm.blockedContacts = { setOf("c-carol") }
+        http.script(HttpResult(202, "", true), HttpResult(202, "", true))
+        val result = gm.sendGroupMessage(gid, "hello again")
+        assertEquals(1, result.total)
+        assertEquals(1, result.delivered)
+        assertEquals(2, http.calls.size, "bob's text + activity notice only")
+    }
 }
 
 class SendGroupScreenshotNoticeBlockFilterTest {
@@ -138,5 +168,22 @@ class SendGroupScreenshotNoticeBlockFilterTest {
         gm.sendGroupScreenshotNotice(gid)
 
         assertTrue(http.calls.isEmpty(), "no relay traffic at all when every member is blocked")
+    }
+
+    // G-03: a notice is a send too; none goes out while the block list cannot be read.
+    @Test
+    fun g03_unknownBlockList_sendsNoNotices() {
+        if (!aeadUp()) return
+        val vault = InMemoryVault()
+        val gid = "grp-block-ss-unknown"
+        seedGroupWithTwoMembers(vault, gid)
+        val http = RecordingRelayHttp()
+        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
+        val gm = GroupManager(vault) { mgr }
+        gm.blockedContacts = { null }
+
+        gm.sendGroupScreenshotNotice(gid)
+
+        assertTrue(http.calls.isEmpty(), "no notice while the block list is unknown")
     }
 }

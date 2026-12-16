@@ -19,8 +19,8 @@ import kotlin.test.assertTrue
 //  - a completed pair-again between two current builds is "Current" and its first
 //    text from either side rides the ratchet; the old contact keeps working until
 //    it is deleted;
-//  - pairing again with a build that has no one-time key exchange gives another
-//    older pairing (what the add-contact note reports);
+//  - pairing again with a build that has no one-time key exchange is refused and
+//    changes nothing (older-pairing sunset, 2026-12-09: no new older pairing at all);
 //  - the new pairing's lost-state rule is unchanged (the send is refused);
 //  - in an existing group the re-paired person stays unresolved until the admin
 //    removes and re-adds them (today's behaviour, pinned so the guide's sentence
@@ -73,35 +73,14 @@ class PairAgainFlowTest {
      * The two-scan pair-again on a fresh session per phone: A scans B's secret-only
      * code (A is the pending side), B scans A's full code and announces, A applies it.
      */
-    private fun pairAgain(w: World, bLegacyBuild: Boolean = false): Pair<PairingSaveOutcome, PairingSaveOutcome> {
+    private fun pairAgain(w: World): Pair<PairingSaveOutcome, PairingSaveOutcome> {
         val sA = PairingSession.start()
-        val oA: PairingSaveOutcome
-        val oB: PairingSaveOutcome
-        if (!bLegacyBuild) {
-            val sB = PairingSession.start()
-            val scanA = assertNotNull(sA.parsePeerCode(sB.secretOnlyCode()!!, NEW_IN_A, requireFull = false))
-            oA = sA.save(w.a.vault, NEW, scanA, NEW_IN_A, r, NEW_CTL_A, r, alias = "new")
-            val scanB = assertNotNull(sB.parsePeerCode(sA.fullCode(NEW_IN_A, wc, NEW_CTL_A, wc)!!, NEW_IN_B, requireFull = true))
-            oB = sB.save(w.b.vault, NEW, scanB, NEW_IN_B, r, NEW_CTL_B, r, alias = "new")
-            sB.end()
-        } else {
-            // B runs a build from before the one-time key exchange: its code has no `ek`,
-            // and it saves with the old transaction (PairingSessionTest.newOld_* shape).
-            val oldHalf = generateSecureRandom(32)
-            val scanA = assertNotNull(
-                sA.parsePeerCode(PairingPayload.buildSecretOnly(encodeBase64(oldHalf)), NEW_IN_A, requireFull = false)
-            )
-            oA = sA.save(w.a.vault, NEW, scanA, NEW_IN_A, r, NEW_CTL_A, r, alias = "new")
-            val full = sA.fullCode(NEW_IN_A, wc, NEW_CTL_A, wc)!!
-            val scanB = assertNotNull(StoreBuildPairingParser.parse(full, NEW_IN_B, encodeBase64(oldHalf), true))
-            val peerHalf = decodeBase64(scanB.secretB64)
-            PairingVault.savePairedContact(
-                w.b.vault, NEW, deriveSharedSecret(oldHalf, peerHalf), scanB.inboxId, scanB.writeCap,
-                scanB.ctlInboxId, scanB.ctlWriteCap, NEW_IN_B, r, NEW_CTL_B, r, "new",
-                mySecretHalf = oldHalf, peerSecretHalf = peerHalf, peerRoleRuleV2 = scanB.roleRuleV2,
-            )
-            oB = PairingSaveOutcome.SAVED_LEGACY
-        }
+        val sB = PairingSession.start()
+        val scanA = assertNotNull(sA.parsePeerCode(sB.secretOnlyCode()!!, NEW_IN_A, requireFull = false))
+        val oA = sA.save(w.a.vault, NEW, scanA, NEW_IN_A, r, NEW_CTL_A, r, alias = "new")
+        val scanB = assertNotNull(sB.parsePeerCode(sA.fullCode(NEW_IN_A, wc, NEW_CTL_A, wc)!!, NEW_IN_B, requireFull = true))
+        val oB = sB.save(w.b.vault, NEW, scanB, NEW_IN_B, r, NEW_CTL_B, r, alias = "new")
+        sB.end()
         sA.end()
         assertTrue(w.b.mm.sendInboxAnnounce(NEW, NEW_IN_B, wc, NEW_CTL_B, wc), "B's announce leaves")
         w.a.mm.pollControlMessages(NEW)
@@ -191,15 +170,23 @@ class PairAgainFlowTest {
         assertEquals(ContactPairingKind.CURRENT, kind(w.a, NEW))
     }
 
+    /** Older-pairing sunset: B runs a build without the one-time key exchange — A refuses its code. */
     @Test
-    fun pairingAgainWithAnOlderBuild_givesAnotherOlderPairing_andTheNoteSaysSo() {
+    fun pairingAgainWithAnOlderBuild_isRefused_andTheOldContactStillWorks() {
         if (!up()) return
         val w = withOlderPairing()
-        val (oA, _) = pairAgain(w, bLegacyBuild = true)
-        assertEquals(PairingSaveOutcome.SAVED_LEGACY, oA)
-        assertTrue(ContactPairing.savedAsOlder(oA), "the add-contact screen shows the 'ask them to update' note")
-        assertEquals(ContactPairingKind.OLDER, kind(w.a, NEW)); assertEquals(ContactPairingKind.OLDER, kind(w.b, NEW))
-        talk(w.a, w.b, NEW, "legacy again")
+        val before = oldPrint(w.a.vault)
+        val sA = PairingSession.start()
+        val scanA = assertNotNull(
+            sA.parsePeerCode(PairingPayload.buildSecretOnly(encodeBase64(generateSecureRandom(32))), NEW_IN_A, requireFull = false)
+        )
+        val oA = sA.save(w.a.vault, NEW, scanA, NEW_IN_A, r, NEW_CTL_A, r, alias = "new")
+        sA.end()
+        assertEquals(PairingSaveOutcome.OLDER_REFUSED, oA)
+        assertFalse(PairAgain.replacesOld(oA))
+        assertNull(w.a.vault.getContact(NEW), "no new older contact")
+        assertEquals(before, oldPrint(w.a.vault))
+        talk(w.a, w.b, OLD, "old still")
     }
 
     // --- "Pair again" replacing the contact (owner order 2026-12-05) ---------------------
@@ -220,7 +207,9 @@ class PairAgainFlowTest {
     private fun savePairingAgain(phone: Phone, session: PairingSession, scan: PairingScan, oldId: String): PairingSaveOutcome {
         val old = assertNotNull(phone.vault.getContact(oldId))
         val carry = PairAgain.carryOver(old)
-        val outcome = session.save(phone.vault, NEW, scan, NEW_IN_A, r, NEW_CTL_A, r, alias = carry.alias, mnemonic = carry.mnemonic)
+        val outcome = session.save(
+            phone.vault, NEW, scan, NEW_IN_A, r, NEW_CTL_A, r, alias = carry.alias, mnemonic = carry.mnemonic,
+        )
         if (PairAgain.replacesOld(outcome)) assertTrue(deleteContactAndPurgeRelay(phone.vault, null, oldId))
         return outcome
     }
@@ -281,25 +270,73 @@ class PairAgainFlowTest {
         assertNull(w.a.vault.getContact(NEW))
     }
 
+    /** Older-pairing sunset: an OLDER contact is no longer replaced by another older pairing either. */
     @Test
-    fun aPairAgainWithAnOlderBuild_replacesTheOldContactToo() {
+    fun aPairAgainOfAnOlderContact_withAnOlderBuild_isRefused_andTheOldContactStays() {
         if (!up()) return
         val w = withOlderPairing()
         dressOldContactOnA(w)
+        val before = oldPrint(w.a.vault)
         val sA = PairingSession.start()
-        val oldHalf = generateSecureRandom(32)
         val scan = assertNotNull(
-            sA.parsePeerCode(PairingPayload.buildSecretOnly(encodeBase64(oldHalf)), NEW_IN_A, requireFull = false)
+            sA.parsePeerCode(PairingPayload.buildSecretOnly(encodeBase64(generateSecureRandom(32))), NEW_IN_A, requireFull = false)
         )
         val outcome = savePairingAgain(w.a, sA, scan, OLD)
         sA.end()
-        assertEquals(PairingSaveOutcome.SAVED_LEGACY, outcome)
-        assertTrue(ContactPairing.savedAsOlder(outcome), "the 'ask them to update' note still shows")
+        assertEquals(PairingSaveOutcome.OLDER_REFUSED, outcome)
+        assertEquals(listOf(OLD), w.a.vault.getAllContacts().map { it.contactId })
+        assertEquals(before, oldPrint(w.a.vault), "the old contact, its inboxes and its meta are untouched")
+        assertNull(w.a.vault.getContact(NEW))
+    }
+
+    // --- D-02: pairing again never ends with a weaker pairing -----------------------------
+
+    /** The label reads the row flag: A's old contact now uses the current pairing. */
+    private fun makeOldContactCurrentOnA(w: World) {
+        w.a.vault.inner.contacts[OLD] = w.a.vault.inner.contacts.getValue(OLD).copy(ratchetBootstrapV3 = true)
+        assertEquals(ContactPairingKind.CURRENT, kind(w.a, OLD))
+    }
+
+    @Test
+    fun d02_aPairAgainOfACurrentContact_withAnOlderBuild_isRefused_andNothingChanges() {
+        if (!up()) return
+        val w = withOlderPairing()
+        dressOldContactOnA(w)
+        makeOldContactCurrentOnA(w)
+        val before = oldPrint(w.a.vault)
+        val sA = PairingSession.start()
+        val scan = assertNotNull(
+            sA.parsePeerCode(PairingPayload.buildSecretOnly(encodeBase64(generateSecureRandom(32))), NEW_IN_A, requireFull = false)
+        )
+        val outcome = savePairingAgain(w.a, sA, scan, OLD)
+        assertEquals(PairingSaveOutcome.OLDER_REFUSED, outcome)
+        assertFalse(PairAgain.replacesOld(outcome))
+        assertEquals(before, oldPrint(w.a.vault), "the old contact, its inboxes and its meta are untouched")
+        assertEquals(listOf(OLD), w.a.vault.getAllContacts().map { it.contactId })
+        assertNull(w.a.vault.getContact(NEW))
+        assertTrue(w.a.vault.inner.meta.keys.none { NEW in it }, "no residue of the refused pairing")
+
+        // The session was not spent by the refusal: a code with a one-time key completes it.
+        val sB = PairingSession.start()
+        val scan2 = assertNotNull(sA.parsePeerCode(sB.secretOnlyCode()!!, NEW_IN_A, requireFull = false))
+        assertEquals(PairingSaveOutcome.SAVED_V3, savePairingAgain(w.a, sA, scan2, OLD))
+        sA.end(); sB.end()
         assertEquals(listOf(NEW), w.a.vault.getAllContacts().map { it.contactId })
-        val fresh = assertNotNull(w.a.vault.getContact(NEW))
-        assertEquals("Quiet Fox", fresh.alias); assertEquals("met at the harbour", fresh.mnemonic)
-        assertFalse(fresh.ratchetBootstrapV3)
-        assertTrue(w.a.vault.inner.meta.keys.none { OLD in it })
+        assertEquals(ContactPairingKind.CURRENT, kind(w.a, NEW))
+    }
+
+    @Test
+    fun d02_retire_keepsACurrentContact_whenTheNewOneIsAnOlderPairing() {
+        if (!up()) return
+        val w = withOlderPairing()
+        // A new OLDER contact exists beside the old one (a caller that got past the save rule —
+        // the save refuses it since the older-pairing sunset; e.g. one that came in by a move).
+        w.a.vault.inner.contacts[NEW] = w.a.vault.inner.contacts.getValue(OLD).copy(contactId = NEW)
+        assertEquals(ContactPairingKind.OLDER, kind(w.a, NEW))
+        makeOldContactCurrentOnA(w)
+        assertFalse(PairAgain.retire(w.a.vault, null, null, OLD, NEW), "the delete itself refuses the downgrade")
+        assertNotNull(w.a.vault.getContact(OLD))
+        assertEquals(ContactPairingKind.CURRENT, kind(w.a, OLD))
     }
 
     // --- the new pairing keeps the lost-state rule ----------------------------------------

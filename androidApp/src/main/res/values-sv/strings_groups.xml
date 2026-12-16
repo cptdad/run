@@ -32,6 +32,7 @@
 
     <!-- Gruppinfo (GroupInfoScreen.kt / GroupViews.swift GroupInfoView) -->
     <string name="group_info_add_member">Lägg till medlem</string>
+    <string name="group_info_member_being_removed">Tas bort</string>
     <string name="group_info_you">Du</string>
     <string name="group_info_not_reachable">Går inte att nå än</string>
     <string name="group_info_no_verified_pairing">Ingen verifierad parkoppling med den här medlemmen än</string>

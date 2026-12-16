@@ -12,6 +12,11 @@
     <string name="conversation_fs_stalled_title">Forward secrecy er ikke aktiveret endnu</string>
     <string name="conversation_fs_stalled_body">Beskeder til denne kontakt er stadig krypteret, men de får endnu ikke den ekstra beskyttelse, der holder tidligere beskeder sikre, hvis en nøgle senere bliver kompromitteret. Det klarer sig som regel, når kontakten svarer. Hvis det fortsætter, skal I parre jer igen og derefter slette den gamle kontakt.</string>
     <string name="conversation_ratchet_refused_body">Der kunne ikke oprettes en sikker kanal med denne kontakt. Beskeder bliver ikke sendt. Par jer igen, og slet derefter denne kontakt.</string>
+    <plurals name="conversation_older_pairing_notice">
+        <item quantity="one">Ældre parring: Denne kontakt fjernes om %1$d dag, medmindre I parrer igen.</item>
+        <item quantity="other">Ældre parring: Denne kontakt fjernes om %1$d dage, medmindre I parrer igen.</item>
+    </plurals>
+    <string name="conversation_older_pairing_notice_soon">Ældre parring: Denne kontakt fjernes snart, medmindre I parrer igen.</string>
     <string name="conversation_secure_channel_lost_body">Den sikre kanal med denne kontakt er gået tabt. Beskeder bliver ikke sendt. Par jer igen, og slet derefter denne kontakt.</string>
 
     <!-- iOS-only report/block sheet (Guideline 1.2) -->

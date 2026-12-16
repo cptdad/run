@@ -207,7 +207,8 @@ minted **sequentially** so two grinds don't oversubscribe cores.
 - **Throttle/wipe**: consecutive wrong PINs **or** 30 wrong/24 h (rolling,
   clock-rewind-proof) → emergency wipe; change-PIN flow has its own daily cap;
   inactivity auto-wipes (checked before UI renders, deferred while device
-  locked). The consecutive-wrong budget and the inactivity window are
+  locked; on Android also by a system alarm at the deadline that fires on a
+  locked phone, re-set after a restart — `InactivityAlarm.kt`). The consecutive-wrong budget and the inactivity window are
   **per protection level** (`ProtectionLevel.kt:52-64` — Decent 10 / 180 d,
   Secure 8 / 90 d, Maximum 5 / 7 d); only the 30-per-24 h backstop is a
   universal constant. Wipe is **erase-first**: destroy the Keystore/Keychain master key

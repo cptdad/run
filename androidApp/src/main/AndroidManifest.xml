@@ -38,6 +38,13 @@
          stretch that window in wall time. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- The locked-screen inactivity wipe (InactivityAlarm.kt): alarms do not survive
+         a reboot, so InactivityAlarmReceiver re-arms on BOOT_COMPLETED (delivered only
+         after the first unlock). Install-time (normal) permission. No exact-alarm
+         permission is used: the deadline alarm is inexact on API 31+ and, on API 30,
+         exact without any permission (SCHEDULE_EXACT_ALARM exists from API 31). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- Google Play Billing (the Support Rún tip jar). Declared explicitly so
@@ -83,6 +90,19 @@
         <receiver
             android:name=".ClipboardClearReceiver"
             android:exported="false" />
+
+        <!-- The locked-screen inactivity wipe (InactivityAlarm.kt): the app's own
+             deadline / re-evaluate alarm (explicit, immutable PendingIntent) and the
+             system's BOOT_COMPLETED. Never exported: the system broadcast still
+             reaches it, no other app can. Deliberately NOT directBootAware — before
+             the first unlock after a boot nothing of Rún may run. -->
+        <receiver
+            android:name=".InactivityAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <!-- UnifiedPush wake entry point (the Google-free notification tier).
              The one universal build carries both transports; this one is used

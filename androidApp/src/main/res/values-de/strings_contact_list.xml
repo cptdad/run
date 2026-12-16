@@ -130,19 +130,26 @@
     <string name="contact_list_reset_relay_button">Relay-Zugang zurücksetzen</string>
     <string name="contact_list_delete_contact_button">Kontakt löschen</string>
     <string name="contact_list_pairing_label">Kopplung</string>
-    <string name="contact_list_pairing_current">Aktuell</string>
-    <string name="contact_list_pairing_current_note">Mit beiden Apps auf dem neuesten Stand erstellt. Nichts zu tun.</string>
     <string name="contact_list_pairing_older">Ältere Kopplung</string>
-    <string name="contact_list_pairing_older_note">Mit einer älteren Version von Rún erstellt. Eine Aktualisierung der App ändert daran nichts, eine neue Kopplung schon.</string>
+    <plurals name="contact_list_pairing_older_note_days">
+        <item quantity="one">Mit einer älteren Version von Rún hergestellt. Dieser Kontakt wird in %1$d Tag entfernt, wenn ihr euch nicht erneut koppelt.</item>
+        <item quantity="other">Mit einer älteren Version von Rún hergestellt. Dieser Kontakt wird in %1$d Tagen entfernt, wenn ihr euch nicht erneut koppelt.</item>
+    </plurals>
+    <string name="contact_list_pairing_older_note_soon">Mit einer älteren Version von Rún hergestellt. Dieser Kontakt wird bald entfernt, wenn ihr euch nicht erneut koppelt.</string>
     <string name="contact_list_pair_again_button">So koppelt ihr euch erneut</string>
-    <string name="contact_list_pair_again_why">Halte einen Kontakt gedrückt, um zu sehen, welche Kopplung er nutzt.\n\nBei einer älteren Kopplung könnte jemand, der deine Nachrichten auf ihrem Weg aufgezeichnet hat und später den Schlüssel dieser Kopplung erhält — von einem eurer beiden Telefone oder, wenn ihr euch persönlich gekoppelt habt, von einem Foto beider Codes —, eure ersten Nachrichten aneinander lesen (bis ihr beide geschrieben hattet) sowie einige Gruppen- und Vorstellungsnachrichten. Aufgezeichnete Nachrichten allein reichen nicht aus. Spätere Nachrichten sind genauso geschützt wie bei einer aktuellen Kopplung.\n\nEine neue Kopplung schützt nur die Nachrichten, die danach gesendet werden.</string>
-    <string name="contact_list_pair_again_steps">1. Ihr aktualisiert beide Rún.\n2. Trefft euch. Jeder hält den Kontakt des anderen gedrückt und wählt Erneut koppeln.\n3. Scannt gegenseitig eure Codes, wie bei der ersten Kopplung.\n4. Der Kontakt behält Namen und Gedächtnisstütze und erhält neue Schlüssel. Prüft, ob er in seinem Menü „Aktuell“ anzeigt und Nachrichten in beide Richtungen ankommen.</string>
+    <string name="contact_list_pair_again_why">Kontakte mit einer älteren Kopplung werden 30 Tage nach dem ersten Öffnen dieser Version von Rún entfernt, wenn ihr euch nicht erneut koppelt.\n\nHalte einen Kontakt gedrückt, um zu sehen, welche Kopplung er nutzt.\n\nBei einer älteren Kopplung könnte jemand, der deine Nachrichten auf ihrem Weg aufgezeichnet hat und später den Schlüssel dieser Kopplung erhält — von einem eurer beiden Telefone oder, wenn ihr euch persönlich gekoppelt habt, von einem Foto beider Codes —, eure ersten Nachrichten aneinander lesen (bis ihr beide geschrieben hattet) sowie einige Gruppen- und Vorstellungsnachrichten. Aufgezeichnete Nachrichten allein reichen nicht aus. Spätere Nachrichten sind genauso geschützt wie bei einer aktuellen Kopplung.\n\nEine neue Kopplung schützt nur die Nachrichten, die danach gesendet werden.</string>
+    <string name="contact_list_pair_again_steps">1. Ihr aktualisiert beide Rún.\n2. Trefft euch. Jeder hält den Kontakt des anderen gedrückt und wählt Erneut koppeln.\n3. Scannt gegenseitig eure Codes, wie bei der ersten Kopplung.\n4. Der Kontakt behält Namen und Gedächtnisstütze und erhält neue Schlüssel. Prüft, ob er in seinem Menü nicht mehr „Ältere Kopplung“ anzeigt und Nachrichten in beide Richtungen ankommen.</string>
     <string name="contact_list_pair_again_groups">Die Gruppen, die ihr teilt, bleiben, wie sie sind. Dort kann die Person eine Weile ohne Namen erscheinen; das kann länger als eine Stunde dauern.</string>
     <string name="contact_list_pair_again_action">Erneut koppeln</string>
     <string name="contact_list_pair_again_confirm_title">Erneut mit %1$s koppeln?</string>
     <string name="contact_list_pair_again_confirm_message">Ihr müsst am selben Ort sein, und ihr beide wählt beim Kontakt des anderen Erneut koppeln. Scannt gegenseitig eure Codes, wie bei der ersten Kopplung.\n\nDer Kontakt behält Namen und Gedächtnisstütze und erhält neue Schlüssel. Die Gruppen, die ihr teilt, bleiben, wie sie sind; dort kann die Person eine Weile ohne Namen erscheinen, und das kann länger als eine Stunde dauern. Nachrichten dieses Kontakts, die du noch nicht geöffnet hast, gehen verloren. Das lässt sich nicht rückgängig machen.</string>
     <string name="contact_list_pair_again_kept_title">Der alte Kontakt ist noch da</string>
     <string name="contact_list_pair_again_kept_message">Die neue Kopplung ist gespeichert, aber der alte Kontakt wurde nicht entfernt. Jetzt hast du zwei Kontakte für dieselbe Person. Falls eine Gruppeneinladung zwischen euch nicht abgeschlossen ist, warte zuerst, bis die eingeladene Person in der Gruppe ist, oder lehne die Einladung ab oder ziehe sie zurück. Wenn Nachrichten dann mit dem neuen funktionieren, lösche den alten.</string>
+    <string name="send_interrupted_title">Wichtig!</string>
+    <string name="unused_app_pause_body">Dein Telefon pausiert Apps, die einige Monate nicht benutzt wurden. Eine pausierte App kann ihren Timer nicht behalten, deshalb könnte Rún sich auf einem gesperrten Telefon nicht selbst löschen, wenn deine Schutzstufe das vorsieht.\n\nSchalte „%1$s“ für Rún in den Einstellungen des Telefons aus. Auf manchen Telefonen heißt die Einstellung anders, zum Beispiel „%2$s“.</string>
+    <string name="unused_app_pause_open_settings">Einstellungen öffnen</string>
+    <string name="unused_app_pause_not_now">Jetzt nicht</string>
+    <string name="send_interrupted_body">Du hast die App verlassen, bevor eine Nachricht gesendet wurde. Beachte, wie die Nachrichtenblase von durchsichtig zu undurchsichtig wechselt, sobald die Nachricht abgeschickt wurde.</string>
     <string name="contact_list_pair_again_blocked_message">Eine Gruppeneinladung zwischen dir und %1$s ist noch nicht abgeschlossen. Beantworte sie oder ziehe sie zurück und wähle danach Erneut koppeln.</string>
 
     <!-- Personal-memory (mnemonic) edit dialog -->
@@ -169,8 +176,14 @@
         <item quantity="other">%1$d Kontakte müssen neu gekoppelt werden. Tippe, um sie erneut hinzuzufügen.</item>
     </plurals>
     <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">%1$d Kontakt nutzt eine ältere Kopplung. Tippe, um zu sehen, wie ihr euch erneut koppelt.</item>
-        <item quantity="other">%1$d Kontakte nutzen eine ältere Kopplung. Tippe, um zu sehen, wie ihr euch erneut koppelt.</item>
+        <item quantity="one">Kontakte mit einer älteren Kopplung werden in %1$d Tag entfernt, wenn ihr euch nicht erneut koppelt.</item>
+        <item quantity="other">Kontakte mit einer älteren Kopplung werden in %1$d Tagen entfernt, wenn ihr euch nicht erneut koppelt.</item>
+    </plurals>
+    <string name="contact_list_older_pairing_banner_soon">Kontakte mit einer älteren Kopplung werden bald entfernt. Koppelt euch erneut, um sie zu behalten.</string>
+    <string name="contact_list_older_removed_title">Kontakte entfernt</string>
+    <plurals name="contact_list_older_removed_body">
+        <item quantity="one">%1$d Kontakt mit einer älteren Kopplung wurde entfernt. Koppelt euch erneut mit dieser Person, um mit ihr zu schreiben.</item>
+        <item quantity="other">%1$d Kontakte mit einer älteren Kopplung wurden entfernt. Koppelt euch erneut mit ihnen, um mit ihnen zu schreiben.</item>
     </plurals>
     <string name="connect_log_title">Verbindungsprotokoll</string>
 

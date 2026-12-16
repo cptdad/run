@@ -128,8 +128,8 @@ enum L10n {
     static var addContactNavTitle: String { NSLocalizedString("add_contact_nav_title", value: "Add Contact", comment: "") }
     /// en: "Next"
     static var addContactNext: String { NSLocalizedString("add_contact_next", value: "Next", comment: "") }
-    /// en: "Their version of Rún is older, so this is an older pairing. Ask them to update Rún, then pair again."
-    static var addContactOlderPairingNote: String { NSLocalizedString("add_contact_older_pairing_note", value: "Their version of Rún is older, so this is an older pairing. Ask them to update Rún, then pair again.", comment: "") }
+    /// en: "Their version of Rún is older, so nothing was changed. Ask them to update Rún, then pair again."
+    static var addContactPairAgainOlderRefused: String { NSLocalizedString("add_contact_pair_again_older_refused", value: "Their version of Rún is older, so nothing was changed. Ask them to update Rún, then pair again.", comment: "") }
     /// en: "Pair again with %1$s"
     static func addContactPairAgainTitle(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("add_contact_pair_again_title", value: "Pair again with %1$@", comment: ""), p1) }
     /// en: "Pairing didn't work: the secure channel with this contact could not be set up. Start again to pair with a new code."
@@ -336,8 +336,14 @@ enum L10n {
     static var contactListNoMemoryYet: String { NSLocalizedString("contact_list_no_memory_yet", value: "No memory yet", comment: "") }
     /// en: "Notifications"
     static var contactListNotifications: String { NSLocalizedString("contact_list_notifications", value: "Notifications", comment: "") }
-    /// en (other): "%1$d contacts use an older pairing. Tap to see how to pair again."
+    /// en (other): "Contacts with an older pairing are removed in %1$d days unless you pair again."
     static func contactListOlderPairingBanner(_ n: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_older_pairing_banner", comment: ""), n) }
+    /// en: "Contacts with an older pairing are about to be removed. Pair again to keep them."
+    static var contactListOlderPairingBannerSoon: String { NSLocalizedString("contact_list_older_pairing_banner_soon", value: "Contacts with an older pairing are about to be removed. Pair again to keep them.", comment: "") }
+    /// en (other): "%1$d contacts with an older pairing were removed. Pair again with them to talk to them."
+    static func contactListOlderRemovedBody(_ n: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_older_removed_body", comment: ""), n) }
+    /// en: "Contacts removed"
+    static var contactListOlderRemovedTitle: String { NSLocalizedString("contact_list_older_removed_title", value: "Contacts removed", comment: "") }
     /// en: "Pair again"
     static var contactListPairAgainAction: String { NSLocalizedString("contact_list_pair_again_action", value: "Pair again", comment: "") }
     /// en: "A group invitation between you and %1$s is not finished yet. Answer it or withdraw it, then pair again."
@@ -354,20 +360,18 @@ enum L10n {
     static var contactListPairAgainKeptMessage: String { NSLocalizedString("contact_list_pair_again_kept_message", value: "The new pairing is saved, but the old contact was not removed. You now have two contacts for the same person. If a group invitation between you is not finished, first wait until the invited person is in the group, or decline or withdraw the invitation. Then, when messages work with the new one, delete the old one.", comment: "") }
     /// en: "The old contact is still there"
     static var contactListPairAgainKeptTitle: String { NSLocalizedString("contact_list_pair_again_kept_title", value: "The old contact is still there", comment: "") }
-    /// en: "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it shows “Current” in its menu and that messages get through both ways."
-    static var contactListPairAgainSteps: String { NSLocalizedString("contact_list_pair_again_steps", value: "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it shows “Current” in its menu and that messages get through both ways.", comment: "") }
-    /// en: "Press and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing's key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it."
-    static var contactListPairAgainWhy: String { NSLocalizedString("contact_list_pair_again_why", value: "Press and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing's key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it.", comment: "") }
-    /// en: "Current"
-    static var contactListPairingCurrent: String { NSLocalizedString("contact_list_pairing_current", value: "Current", comment: "") }
-    /// en: "Made with both apps up to date. Nothing to do."
-    static var contactListPairingCurrentNote: String { NSLocalizedString("contact_list_pairing_current_note", value: "Made with both apps up to date. Nothing to do.", comment: "") }
+    /// en: "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it no longer shows “Older pairing” in its menu and that messages get through both ways."
+    static var contactListPairAgainSteps: String { NSLocalizedString("contact_list_pair_again_steps", value: "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it no longer shows “Older pairing” in its menu and that messages get through both ways.", comment: "") }
+    /// en: "Contacts with an older pairing are removed 30 days after this version of Rún was first opened, unless you pair again.\n\nPress and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing's key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it."
+    static var contactListPairAgainWhy: String { NSLocalizedString("contact_list_pair_again_why", value: "Contacts with an older pairing are removed 30 days after this version of Rún was first opened, unless you pair again.\n\nPress and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing's key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it.", comment: "") }
     /// en: "Pairing"
     static var contactListPairingLabel: String { NSLocalizedString("contact_list_pairing_label", value: "Pairing", comment: "") }
     /// en: "Older pairing"
     static var contactListPairingOlder: String { NSLocalizedString("contact_list_pairing_older", value: "Older pairing", comment: "") }
-    /// en: "Made with an older version of Rún. Updating the app doesn't change this; pairing again does."
-    static var contactListPairingOlderNote: String { NSLocalizedString("contact_list_pairing_older_note", value: "Made with an older version of Rún. Updating the app doesn't change this; pairing again does.", comment: "") }
+    /// en (other): "Made with an older version of Rún. This contact is removed in %1$d days unless you pair again."
+    static func contactListPairingOlderNoteDays(_ n: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_pairing_older_note_days", comment: ""), n) }
+    /// en: "Made with an older version of Rún. This contact is about to be removed unless you pair again."
+    static var contactListPairingOlderNoteSoon: String { NSLocalizedString("contact_list_pairing_older_note_soon", value: "Made with an older version of Rún. This contact is about to be removed unless you pair again.", comment: "") }
     /// en: "Tap to answer"
     static var contactListPendingRowHint: String { NSLocalizedString("contact_list_pending_row_hint", value: "Tap to answer", comment: "") }
     /// en: "Would you like to report this contact for objectionable content or abuse? Reports are reviewed and acted on within 24 hours. Your report is sent from your own email app, so it will show us your email address — and the draft is stored by that app, outside Rún, where it won't be erased if you wipe Rún."
@@ -422,6 +426,10 @@ enum L10n {
     static func conversationGroupEchoLabel(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("conversation_group_echo_label", value: "Group message in %1$@", comment: ""), p1) }
     /// en: "Open group"
     static var conversationGroupEchoOpen: String { NSLocalizedString("conversation_group_echo_open", value: "Open group", comment: "") }
+    /// en (other): "Older pairing: this contact is removed in %1$d days unless you pair again."
+    static func conversationOlderPairingNotice(_ n: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("conversation_older_pairing_notice", comment: ""), n) }
+    /// en: "Older pairing: this contact is about to be removed unless you pair again."
+    static var conversationOlderPairingNoticeSoon: String { NSLocalizedString("conversation_older_pairing_notice_soon", value: "Older pairing: this contact is about to be removed unless you pair again.", comment: "") }
     /// en: "Waiting for this contact's inbox — you'll be able to send in a moment."
     static var conversationPendingBanner: String { NSLocalizedString("conversation_pending_banner", value: "Waiting for this contact's inbox — you'll be able to send in a moment.", comment: "") }
     /// en: "Secure channel could not be established with this contact. Messages are not being sent. Pair again, then delete this contact."
@@ -594,6 +602,8 @@ enum L10n {
     static var groupInfoMakeAdminConfirmBody: String { NSLocalizedString("group_info_make_admin_confirm_body", value: "You will no longer be admin. Only the admin can add and remove members.", comment: "") }
     /// en: "Make %1$s admin?"
     static func groupInfoMakeAdminConfirmTitle(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_info_make_admin_confirm_title", value: "Make %1$@ admin?", comment: ""), p1) }
+    /// en: "Being removed"
+    static var groupInfoMemberBeingRemoved: String { NSLocalizedString("group_info_member_being_removed", value: "Being removed", comment: "") }
     /// en (other): "%1$d members"
     static func groupInfoMembers(_ n: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("group_info_members", comment: ""), n) }
     /// en: "No verified pairing with this member yet"
@@ -672,8 +682,8 @@ enum L10n {
     static func groupNoticeNotDelivered(_ p1: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("group_notice_not_delivered", value: "Your message did not reach %1$lld of the members: not yet reachable from this phone, or the relay refused their copy. Rún keeps no copy to send later.", comment: ""), p1) }
     /// en: "%1$s was removed from the group"
     static func groupNoticeRemoved(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_notice_removed", value: "%1$@ was removed from the group", comment: ""), p1) }
-    /// en: "A message you sent was not delivered."
-    static var groupNoticeSendNotDelivered: String { NSLocalizedString("group_notice_send_not_delivered", value: "A message you sent was not delivered.", comment: "") }
+    /// en: "A message you sent may not have been delivered."
+    static var groupNoticeSendNotDelivered: String { NSLocalizedString("group_notice_send_not_delivered", value: "A message you sent may not have been delivered.", comment: "") }
     /// en: "Private from %1$s · only you can see this"
     static func groupPrivateFrom(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_private_from", value: "Private from %1$@ · only you can see this", comment: ""), p1) }
     /// en: "Reply privately"
@@ -1204,6 +1214,10 @@ enum L10n {
     static var runesSilent: String { NSLocalizedString("runes_silent", value: "The runes are silent", comment: "") }
     /// en: "The runes whisper"
     static var runesWhisper: String { NSLocalizedString("runes_whisper", value: "The runes whisper", comment: "") }
+    /// en: "You left the app before a message was sent. Note how the message bubble goes from transparent to opaque once the message has gone out."
+    static var sendInterruptedBody: String { NSLocalizedString("send_interrupted_body", value: "You left the app before a message was sent. Note how the message bubble goes from transparent to opaque once the message has gone out.", comment: "") }
+    /// en: "Important!"
+    static var sendInterruptedTitle: String { NSLocalizedString("send_interrupted_title", value: "Important!", comment: "") }
     /// en: "Debug mode"
     static var settingsDebugMode: String { NSLocalizedString("settings_debug_mode", value: "Debug mode", comment: "") }
     /// en: "Debug mode (on)"
@@ -1264,4 +1278,20 @@ enum L10n {
     static var torKeepaliveChannelName: String { NSLocalizedString("tor_keepalive_channel_name", value: "Connection standby", comment: "") }
     /// en: "Keeping the connection ready"
     static var torKeepaliveNotificationTitle: String { NSLocalizedString("tor_keepalive_notification_title", value: "Keeping the connection ready", comment: "") }
+    /// en: "Your phone pauses apps that have not been used for a few months. A paused app cannot keep its timer, so Rún could not erase itself on a locked phone when your protection level says it should.\n\nTurn off \"%1$s\" for Rún in the phone's settings. On some phones the setting has another name, such as \"%2$s\"."
+    static func unusedAppPauseBody(_ p1: String, _ p2: String) -> String { String.localizedStringWithFormat(NSLocalizedString("unused_app_pause_body", value: "Your phone pauses apps that have not been used for a few months. A paused app cannot keep its timer, so Rún could not erase itself on a locked phone when your protection level says it should.\n\nTurn off \"%1$@\" for Rún in the phone's settings. On some phones the setting has another name, such as \"%2$@\".", comment: ""), p1, p2) }
+    /// en: "Not now"
+    static var unusedAppPauseNotNow: String { NSLocalizedString("unused_app_pause_not_now", value: "Not now", comment: "") }
+    /// en: "Open settings"
+    static var unusedAppPauseOpenSettings: String { NSLocalizedString("unused_app_pause_open_settings", value: "Open settings", comment: "") }
+    /// en: "While \"%1$s\" is on for Rún, the erase after long disuse may wait until Rún is next opened."
+    static func unusedAppPauseRowBody(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("unused_app_pause_row_body", value: "While \"%1$@\" is on for Rún, the erase after long disuse may wait until Rún is next opened.", comment: ""), p1) }
+    /// en: "The phone may pause Rún"
+    static var unusedAppPauseRowTitle: String { NSLocalizedString("unused_app_pause_row_title", value: "The phone may pause Rún", comment: "") }
+    /// en: "Remove permissions and free up space"
+    static var unusedAppSettingNameA12: String { NSLocalizedString("unused_app_setting_name_a12", value: "Remove permissions and free up space", comment: "") }
+    /// en: "Pause app activity if unused"
+    static var unusedAppSettingNameA13: String { NSLocalizedString("unused_app_setting_name_a13", value: "Pause app activity if unused", comment: "") }
+    /// en: "Manage app if unused"
+    static var unusedAppSettingNameA15: String { NSLocalizedString("unused_app_setting_name_a15", value: "Manage app if unused", comment: "") }
 }

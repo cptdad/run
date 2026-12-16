@@ -726,6 +726,34 @@ class GroupV2HookupTest {
         assertEquals(0, rx.gm.presenceHeldCountForTest())
     }
 
+    // K-04 (review of 2.0.14): the age limit of a held item holds on every path, and the
+    // buffer is sealed when the session ends.
+    @Test
+    fun k04_aHeldItemPastItsTime_isDropped_evenOnceItsGroupKindIsReadable_andTheBufferIsSealedAtSessionEnd() {
+        if (!up()) return
+        val rx = LegacyRx()
+        var t = currentTimeMillis()
+        rx.gm.clockMs = { t }
+        val gid = encodeBase64Url(generateSecureRandom(24))
+        rx.failReads(GroupV2MetaKeys.stateKey(gid), times = 2)
+        rx.deliverV1Invite(1, gid)
+        rx.gm.pollAllControls()
+        assertEquals(1, rx.gm.presenceHeldCountForTest(), "held, not dropped")
+        // The read answers again, but only after the item's time is up: dropped, not applied late.
+        t += GroupManager.PENDING_UNRESOLVED_GROUP_TEXT_TTL_MS + 1
+        rx.gm.replayHeldForPresence()
+        assertEquals(0, rx.gm.presenceHeldCountForTest())
+        assertTrue(rx.gm.pendingInvites().isEmpty(), "an expired held item is not applied")
+
+        // Session end: sealed. A hold that arrives afterwards on this instance keeps nothing.
+        val late = encodeBase64Url(generateSecureRandom(24))
+        rx.failReads(GroupV2MetaKeys.stateKey(late), times = 2)
+        rx.gm.scrubInMemory()
+        rx.deliverV1Invite(2, late)
+        try { rx.gm.pollAllControls() } catch (_: Exception) { }
+        assertEquals(0, rx.gm.presenceHeldCountForTest(), "nothing is held after the session ended")
+    }
+
     @Test
     fun v1AndV2Groups_sideBySide_stayIndependent() {
         if (!up()) return
@@ -912,11 +940,11 @@ class GroupV2HookupTest {
         if (!up()) return
         val (w, gid) = formed()
         val (a, b, _) = w.phones.values.toList()
-        // B dies between sealing and posting (only the ciphertext is kept)…
+        // B dies between sealing and posting (only an in-flight mark is kept, no bytes)…
         b.v2.checkpoint = { p -> if (p == "send.sealed") throw GroupV2KillSignal(p) }
         assertTrue(runCatching { b.gm.sendGroupMessage(gid, "lost") }.isFailure)
         val b2 = HookPhone(w, "B", b.vault).also { it.mm = b.mm; w.phones["B"] = it }
-        // …and the member list changes before it comes back: the post can never land.
+        // …and the member list changes before it comes back. Nothing is ever posted again.
         assertTrue(a.gm.removeMember(gid, a.memberId(gid, "C")))
         b2.gm.runRelayGroupSweep()
         val shown = b2.poll(gid)

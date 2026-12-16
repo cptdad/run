@@ -546,8 +546,23 @@ class DatabaseManager(
         // that opened is a vault that opened — a failed VACUUM (BUSY, no temp space)
         // must never turn a successful unlock into an error. Cost of that failure is
         // only unreclaimed free pages; the rows themselves are already gone.
-        if (reclaimAfterLegacyMessagesDrop) {
-            try { db.execSQL("VACUUM") } catch (_: Throwable) { }
+        //
+        // K-09 (iOS sibling: IosVaultDatabase.dropLegacyMessagesTable): user_version
+        // is 9 once onUpgrade committed, so a VACUUM that failed here was retried
+        // never. The `_meta` marker [LEGACY_VACUUM_PENDING_META_KEY] is written only
+        // after the drop committed (this open ran it) and removed only after a VACUUM
+        // succeeded; any later open that finds it retries. Each step is wrapped on
+        // its own — none of them may fail the open.
+        val legacyVacuumPending = reclaimAfterLegacyMessagesDrop ||
+            try { getMeta(LEGACY_VACUUM_PENDING_META_KEY) != null } catch (_: Throwable) { false }
+        if (legacyVacuumPending) {
+            if (reclaimAfterLegacyMessagesDrop) {
+                try { putMeta(LEGACY_VACUUM_PENDING_META_KEY, "1") } catch (_: Throwable) { }
+            }
+            try {
+                db.execSQL("VACUUM")
+                deleteMeta(LEGACY_VACUUM_PENDING_META_KEY)
+            } catch (_: Throwable) { }
         }
     }
 

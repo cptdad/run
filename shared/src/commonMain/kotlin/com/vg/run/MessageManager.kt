@@ -319,12 +319,6 @@ class MessageManager(
     // supply it can never nudge. RunViewModel / IosAppController pass the real
     // value.
     private val localAppVersion: String = "",
-    // The RAM-only ledger of transport-failed 1:1 sends this instance parks into
-    // and re-drives out of. Defaults to the process-wide [TransportFailedSends.shared]
-    // BECAUSE a MessageManager is rebuilt on every transport change and the sends
-    // worth re-driving failed on the instance that just died; tests inject their
-    // own. Defaulted LAST so every existing construction site keeps compiling.
-    private val transportFailedSends: TransportFailedSends = TransportFailedSends.shared,
     // The Maximum shield's receiver ([MaximumShield.onAnnouncement]); null (every test
     // double, an unwired build) makes a received "plvl" announcement a silent no-op.
     // Defaulted LAST so every existing construction site keeps compiling.
@@ -721,15 +715,6 @@ class MessageManager(
             undrainedPeekCache.clear()
         }
         ratchetManager.scrubInMemory()
-        // Parked plaintexts must not outlive the session either (they are the
-        // only message content this layer ever holds). The ledger is shared across
-        // instances, so this clears it for the process. NOT the only clear, and
-        // not the load-bearing one: entries are recorded exactly when the platform
-        // holds NO manager (the no-transport parking branch), so a lock / wipe
-        // taken in that state never reaches this method — RunViewModel.lockSession
-        // / performEmergencyWipe and IosAppController.lock() / emergencyWipe() call
-        // `TransportFailedSends.shared.clear()` unconditionally for that case.
-        transportFailedSends.clear()
     }
 
     /**
@@ -767,12 +752,9 @@ class MessageManager(
     }
 
     // -----------------------------------------------------------------------
-    // Transport-failed sends: known-down fail-fast + transport-back re-drive
-    // (resilience:tor-death, 2026-10-15). A send whose POST attempts all died on
-    // the transport (Tor process killed mid-send) used to burn the whole transient
-    // budget against a dead SOCKS port and then sit in the failed state until the
-    // user long-pressed Retry — the self-heal brought Tor back 40 s later and
-    // nothing re-drove the message.
+    // Transport-failed sends: known-down fail-fast. A failed 1:1 text is NOT
+    // re-sent automatically (removed 2026-12-09): nothing keeps its plaintext for
+    // a later attempt; the user's manual Retry sends again from the bubble's text.
     // -----------------------------------------------------------------------
 
     /**
@@ -780,8 +762,8 @@ class MessageManager(
      * (Android: Tor `Failed`/`Idle` → `messageManager = null`; the same on the
      * self-heal restart). From then on [postWithTransientRetry] stops after the
      * attempt in flight instead of re-POSTing the same bytes at a dead port: the
-     * send fails fast as [SendOutcome.TRANSPORT_FAILED] and the re-drive on the NEXT
-     * transport owns recovery. Positive evidence only — never inferred from a probe
+     * send fails fast as [SendOutcome.TRANSPORT_FAILED] and the user's manual Retry
+     * owns recovery. Positive evidence only — never inferred from a probe
      * miss, so a merely slow circuit keeps today's four attempts.
      */
     @Volatile
@@ -799,82 +781,25 @@ class MessageManager(
     internal var sendRetrySleep: (Long) -> Unit = { sleepMillis(it) }
 
     /**
-     * [sendMessage] with the failure CLASS reported, and — when [redriveToken] is
-     * given — a transport-class failure PARKED for [redriveTransportFailures].
+     * [sendMessage] with the failure CLASS reported.
      *
      * Classification is exactly [postWithTransientRetry]'s null: every POST attempt
      * threw or returned no HTTP status, or the transport was already known down.
      * A relay 4xx/5xx (including the 404 the group-inbox fallback reads), a local
      * refusal (no contact / no outbound row / bad cap / too large / ratchet refused /
-     * move-frozen) and a crypto or counter failure are all [SendOutcome.FAILED] and
-     * are never parked — re-sending cannot fix them.
-     *
-     * [redriveToken] is the caller's stable id for THIS message (the UI bubble id):
-     * a second failure under the same token upserts the one ledger entry, and a
-     * send that lands under it drops the entry. `null` = never parked, which is the
-     * plain [sendMessage] contract, byte-for-byte unchanged. [onRedriven] fires once
-     * if a later automatic re-drive lands this message (on the re-drive's thread).
+     * move-frozen) and a crypto or counter failure are all [SendOutcome.FAILED].
+     * Nothing is kept for a later attempt: the caller's failed bubble + manual Retry
+     * is the only second try.
      */
     fun sendMessageWithOutcome(
         contactId: String,
         plaintext: String,
         noPush: Boolean = false,
-        redriveToken: String? = null,
-        onRedriven: (() -> Unit)? = null,
     ): SendOutcome {
-        // Captured BEFORE the send: a send that outlives its session (a lock while the
-        // blocking POST is in flight) must not re-park its plaintext after the lock's
-        // clear — [TransportFailedSends.record] refuses an epoch that has ended.
-        val epoch = transportFailedSends.sessionEpoch
         val status = SendStatus()
         val sent = sendEnvelope(contactId, plaintext, extraFieldsJson = "", noPush = noPush, status = status)
-        if (sent) {
-            if (redriveToken != null) transportFailedSends.remove(redriveToken)
-            return SendOutcome.SENT
-        }
-        if (!status.transportFailed) return SendOutcome.FAILED
-        if (redriveToken != null) {
-            transportFailedSends.record(redriveToken, contactId, plaintext, noPush, onRedriven, sessionEpoch = epoch)
-        }
-        return SendOutcome.TRANSPORT_FAILED
-    }
-
-    /**
-     * Re-sends every parked 1:1 text whose transport-class failure is within
-     * [TransportFailedSends.REDRIVE_WINDOW_MS], through EXACTLY the manual-Retry
-     * path — a fresh [sendMessage]: a new sealed envelope with the next persisted
-     * anti-replay counter, or the next ratchet message key, precisely what a
-     * long-press Retry produces. Nothing is "held and released": the bytes that
-     * failed are never re-POSTed, so the strict-monotonic rule and the ratchet
-     * skipped-key bookkeeping see an ordinary send.
-     *
-     * Each entry is taken ONCE (at most one automatic re-drive per message per
-     * transport-back event); a re-drive that fails again is NOT re-parked — the
-     * bubble stays in the normal failed state and manual Retry still works. Safe to
-     * call with nothing pending (returns 0, logs nothing) and from any instance.
-     * Returns the number of messages re-driven (attempted), not delivered.
-     *
-     * Call once per transport-back transition, after the new transport's first
-     * relay answer (so the re-drive rides a warm budget), off the main thread; the
-     * blocking sends run on [Dispatchers.Default]. One count-only log line.
-     */
-    suspend fun redriveTransportFailures(): Int = withContext(Dispatchers.Default) {
-        val due = transportFailedSends.takeEligible()
-        if (due.isEmpty()) return@withContext 0
-        platformLog(LOG_TAG, "transport back — re-driving ${due.size} transport-failed sends")
-        var redriven = 0
-        for (entry in due) {
-            // Same code path as manual Retry (sendMessage ⇒ sendEnvelope); no token,
-            // so a second transport failure here is NOT re-parked.
-            val outcome = try {
-                sendMessageWithOutcome(entry.contactId, entry.plaintext, entry.noPush, redriveToken = null)
-            } catch (_: Exception) { SendOutcome.FAILED }
-            redriven++
-            if (outcome == SendOutcome.SENT) {
-                try { entry.onRedriven?.invoke() } catch (_: Exception) { /* UI callback, best-effort */ }
-            }
-        }
-        redriven
+        if (sent) return SendOutcome.SENT
+        return if (status.transportFailed) SendOutcome.TRANSPORT_FAILED else SendOutcome.FAILED
     }
 
     /**
@@ -5648,12 +5573,22 @@ class MessageManager(
         for ((wireIndex, padded) in decrypted.withIndex()) {
             if (padded == null) continue
             val plaintext = try { unpadMessage(padded) } catch (_: Exception) {
+                padded.secureWipe()   // K-06: also on the drop path
                 platformLogWarn(LOG_TAG, "ratchet: padding validation failed"); continue
+            }
+            // K-06: both plaintext byte arrays (the ratchet's output and unpadMessage's
+            // copy) are this drain's own and have no use after the decode, so they are
+            // zeroed right after it, also if it throws. This shortens how long the
+            // plaintext sits in RAM as bytes; the decoded String and everything parsed
+            // from it are immutable copies that stay until GC.
+            val envelopeText = try { plaintext.decodeToString() } finally {
+                plaintext.secureWipe()
+                padded.secureWipe()
             }
             // Same blind spot, one layer in: a decrypted-but-unparseable payload was
             // dropped silently too. It can only come from a peer on a newer envelope
             // format, so it is worth a line and never an error.
-            val env = parseEnvelope(plaintext.decodeToString())
+            val env = parseEnvelope(envelopeText)
             if (env == null) {
                 platformLogWarn(LOG_TAG, "ratchet drop: envelope did not parse"); continue
             }
@@ -8377,11 +8312,10 @@ class MessageManager(
          * [TextLeaseLedger] (contact ids + lease tokens) and the uncommitted-legacy
          * registry (each part: contact id, inbox id, read capability, lease token).
          * [scrubInMemory] clears both too, but only for a manager that still exists —
-         * Android drops it WITHOUT a scrub when Tor goes Failed/Idle (so a parked
-         * send survives the outage), and the lock / wipe that follows then has no
+         * Android drops it WITHOUT a scrub when Tor goes Failed/Idle, and the lock / wipe that follows then has no
          * manager to scrub. Both platforms call this UNCONDITIONALLY at lock and at
          * wipe (Android `RunViewModel.lockSession` / `performEmergencyWipe`, iOS
-         * `IosAppController.endSessionRam`), the way they end the parked-send ledger.
+         * `IosAppController.endSessionRam`), the way they end the send session.
          * Same effect on the registry as [scrubInMemory]: every part is marked settled
          * and discarded, so a late commit from a stale screen writes nothing. RAM
          * only, no I/O, never throws.

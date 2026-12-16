@@ -8,9 +8,11 @@ import org.junit.Test
 /**
  * RÚN-03 parity: both contact lists label a contact from the SAME shared rule over the
  * record they already loaded (never a live MessageManager read), both expose the same
- * accessibility ids for the label, the guide and the banner, both persist the banner
- * dismissal only through the shared [OlderPairingBanner], and both add-contact screens
- * show the "ask them to update" note from the shared outcome rule. No per-row marker.
+ * accessibility ids for the label, the guide and the banner, the banner cannot be closed and
+ * reads the shared [OlderPairingSunset] state, the pairing block of the menu is drawn only for
+ * an older pairing, the sunset sweep runs at the unlock seam off the main thread, the
+ * conversation notice and the removed dialog exist on both platforms, and both add-contact
+ * screens answer OLDER_REFUSED. No per-row marker.
  *
  * SOURCE-LEVEL (the screens need a live vault this JVM tier cannot build); comments
  * are stripped first so prose cannot satisfy a check.
@@ -27,7 +29,7 @@ class PairingKindUiParitySourceTest {
 
     private val sharedIds = listOf(
         "menu_pairing_kind", "menu_pair_again_help", "pair_again_guide", "pair_again_guide_close",
-        "older_pairing_banner", "older_pairing_banner_close",
+        "older_pairing_banner",
     )
 
     @Test
@@ -36,8 +38,6 @@ class PairingKindUiParitySourceTest {
             assertEquals("Android \"$id\"", 1, androidList.split("\"$id\"").size - 1)
             assertEquals("iOS \"$id\"", 1, iosList.split("\"$id\"").size - 1)
         }
-        assertEquals(1, androidAdd.split("\"add_contact_older_pairing_note\"").size - 1)
-        assertEquals(1, iosAdd.split("\"add_contact_older_pairing_note\"").size - 1)
     }
 
     @Test
@@ -50,24 +50,112 @@ class PairingKindUiParitySourceTest {
     }
 
     @Test
-    fun bothPersistTheDismissalOnlyThroughTheSharedFlag() {
-        assertTrue(androidEdits.contains("OlderPairingBanner.isDismissed(vault)"))
-        assertTrue(androidEdits.contains("OlderPairingBanner.dismiss(vault)"))
-        assertTrue(iosList.contains("OlderPairingBanner.shared.isDismissed(vault: vault)"))
-        assertTrue(iosList.contains("OlderPairingBanner.shared.dismiss(vault: vault)"))
-        assertTrue(iosList.contains("OlderPairingBanner.shared.shouldShow("))
-        assertTrue(SourcePins.stripped("androidApp/src/main/java/com/vg/run/ContactListState.kt")
-            .contains("OlderPairingBanner.shouldShow("))
-        // The literal key lives only in commonMain.
-        for (src in listOf(androidList, androidEdits, iosList)) {
-            assertFalse(src.contains("older_pairing_banner_v1"))
+    fun theBannerCannotBeClosed_andReadsTheSunsetState() {
+        for ((name, src) in listOf("Android" to androidList, "iOS" to iosList)) {
+            assertFalse("$name: no close control", src.contains("older_pairing_banner_close"))
+            assertFalse("$name: no dismissal plumbing", src.contains("OlderPairingBanner."))
+            assertFalse("$name: no dismissal plumbing", src.contains("dismissOlderPairingBanner"))
         }
+        val androidState = SourcePins.stripped("androidApp/src/main/java/com/vg/run/ContactListState.kt")
+        assertTrue(androidState.contains("olderPairing.olderCount > 0"))
+        assertFalse(androidState.contains("OlderPairingBanner."))
+        assertTrue(androidEdits.contains("OlderPairingSunset.state(vault)"))
+        assertTrue(androidEdits.contains("OlderPairingSunset.removedCount(vault)"))
+        assertTrue(iosList.contains("OlderPairingSunset.shared.state(vault: vault"))
+        assertTrue(iosList.contains("OlderPairingSunset.shared.removedCount(vault: vault)"))
+        assertTrue(iosList.contains("if olderPairingCount > 0 {"))
+        // Days in the text, with the no-number fallback, on both.
+        assertTrue(androidList.contains("R.plurals.contact_list_older_pairing_banner, daysLeft, daysLeft"))
+        assertTrue(androidList.contains("R.string.contact_list_older_pairing_banner_soon"))
+        assertTrue(iosList.contains("L10n.contactListOlderPairingBanner(days)"))
+        assertTrue(iosList.contains("L10n.contactListOlderPairingBannerSoon"))
     }
 
     @Test
-    fun bothAddContactScreensShowTheNoteFromTheSharedOutcomeRule() {
-        assertTrue(androidAdd.contains("ContactPairing.savedAsOlder(outcome)"))
-        assertTrue(iosAdd.contains("ContactPairing.shared.savedAsOlder(outcome: outcome)"))
+    fun theMenuDrawsThePairingBlockOnlyForAnOlderPairing_onBothPlatforms() {
+        // No "Current" label or note any more.
+        for (src in listOf(androidList, iosList)) {
+            assertFalse(src.contains("contact_list_pairing_current"))
+            assertFalse(src.contains("contactListPairingCurrent"))
+            assertFalse(src.contains("contact_list_pairing_older_note\""))
+        }
+        val androidMenu = androidList.substring(androidList.indexOf("private fun ContactMenuDialog("))
+        val labelAt = androidMenu.indexOf("R.string.contact_list_pairing_label")
+        assertTrue(androidMenu.lastIndexOf("if (older) {", labelAt) in 0 until labelAt)
+        assertTrue(androidMenu.contains("R.plurals.contact_list_pairing_older_note_days"))
+        assertTrue(androidMenu.contains("R.string.contact_list_pairing_older_note_soon"))
+        val iosMenu = iosList.substring(iosList.indexOf("private func contactMenuPairingSection("))
+        assertTrue(iosMenu.indexOf("if c.olderPairing {") in 0 until iosMenu.indexOf("L10n.contactListPairingLabel"))
+        assertTrue(iosMenu.contains("L10n.contactListPairingOlderNoteDays(days)"))
+        assertTrue(iosMenu.contains("L10n.contactListPairingOlderNoteSoon"))
+    }
+
+    @Test
+    fun theMemoryHasItsOwnRow_shownInFull_andTheMenuScrolls() {
+        val androidMenu = androidList.substring(androidList.indexOf("private fun ContactMenuDialog("))
+        val textAt = androidMenu.indexOf("\"menu_memory_text\"")
+        val buttonsAt = androidMenu.indexOf("\"menu_memory\"")
+        assertTrue("Edit comes after the memory text", textAt in 0 until buttonsAt)
+        assertFalse("the note is not truncated",
+            androidMenu.substring(androidMenu.indexOf("R.string.contact_list_memory_label"), buttonsAt).contains("maxLines"))
+        assertTrue(androidMenu.contains("verticalScroll(rememberScrollState())"))
+        val iosMemory = iosList.substring(iosList.indexOf("private func contactMenuMemorySection("))
+            .let { it.substring(0, it.indexOf("private func contactMenuPairingSection(")) }
+        assertTrue(iosMemory.indexOf("\"menu_memory_text\"") < iosMemory.indexOf("\"menu_memory\""))
+        assertFalse("the note is not truncated", iosMemory.contains("lineLimit(3)"))
+        assertTrue(iosList.contains("ViewThatFits(in: .vertical)"))
+    }
+
+    @Test
+    fun bothCallTheSunsetSweepAtTheUnlockSeam_offTheMainThread() {
+        val vm = SourcePins.stripped(SourcePins.RUN_VIEW_MODEL)
+        assertTrue(vm.contains("sweepOlderPairingsInBackground(openedVault)"))
+        val androidSweep = vm.substringAfter("private fun sweepOlderPairingsInBackground(").substringBefore("\n    }\n")
+        assertTrue(androidSweep.contains("viewModelScope.launch(Dispatchers.IO)"))
+        assertTrue(androidSweep.contains("OlderPairingSunset.sweep("))
+        val onOpened = vm.substringAfter("fun onVaultOpened(").substringBefore("\n    }\n")
+        assertTrue(onOpened.contains("sweepOlderPairingsInBackground(openedVault)"))
+        val iosState = SourcePins.stripped("iosApp/iosApp/AppState.swift")
+        val iosSweep = iosState.substringAfter("private func runOlderPairingSunset()").substringBefore("\n    }\n")
+        assertTrue(iosSweep.contains("DispatchQueue.global("))
+        assertTrue(iosSweep.contains("OlderPairingSunset.shared.sweep("))
+        assertEquals("both unlock paths", 2, iosState.split("self.runOlderPairingSunset()").size - 1)
+    }
+
+    @Test
+    fun theConversationNoticeAndTheRemovedDialogExistOnBothPlatforms() {
+        val androidConv = SourcePins.stripped(SourcePins.CONVERSATION_SCREEN)
+        val iosConv = SourcePins.stripped("iosApp/iosApp/ConversationView.swift")
+        assertEquals(1, androidConv.split("\"conversation_older_pairing_notice\"").size - 1)
+        assertEquals(1, iosConv.split("\"conversation_older_pairing_notice\"").size - 1)
+        assertTrue(androidConv.contains("R.plurals.conversation_older_pairing_notice, daysLeft, daysLeft"))
+        assertTrue(androidConv.contains("R.string.conversation_older_pairing_notice_soon"))
+        assertTrue(iosConv.contains("L10n.conversationOlderPairingNotice(days)"))
+        assertTrue(iosConv.contains("L10n.conversationOlderPairingNoticeSoon"))
+        assertTrue(androidConv.contains("OlderPairingSunset.state(vault).daysLeft"))
+        assertTrue(iosConv.contains("OlderPairingSunset.shared.state(vault: vault"))
+        for (id in listOf("older_pairing_removed_alert", "older_pairing_removed_ok")) {
+            assertEquals("Android \"$id\"", 1, androidList.split("\"$id\"").size - 1)
+            assertEquals("iOS \"$id\"", 1, iosList.split("\"$id\"").size - 1)
+        }
+        assertTrue(androidList.contains("R.plurals.contact_list_older_removed_body"))
+        assertTrue(iosList.contains("L10n.contactListOlderRemovedBody(count)"))
+        assertTrue(androidList.contains("acknowledgeOlderPairingRemovedInBackground()"))
+        assertTrue(iosList.contains("OlderPairingSunset.shared.acknowledgeRemoved(vault: vault)"))
+    }
+
+    @Test
+    fun bothAddContactScreensAnswerOlderRefused_andKnowNoOlderSavedNote() {
+        assertTrue(androidAdd.contains("PairingSaveOutcome.OLDER_REFUSED"))
+        assertTrue(androidAdd.contains("R.string.add_contact_pair_again_older_refused"))
+        assertTrue(iosAdd.contains("PairingSaveOutcome.olderRefused"))
+        assertTrue(iosAdd.contains("L10n.addContactPairAgainOlderRefused"))
+        for (src in listOf(androidAdd, iosAdd)) {
+            assertFalse(src.contains("savedAsOlder"))
+            assertFalse(src.contains("savedOlderPairing"))
+            assertFalse(src.contains("requireCurrent"))
+            assertFalse(src.contains("add_contact_older_pairing_note"))
+        }
     }
 
     @Test
@@ -88,7 +176,7 @@ class PairingKindUiParitySourceTest {
         val androidMenu = androidList.substring(androidList.indexOf("private fun ContactMenuDialog("))
         assertTrue(androidMenu.indexOf("menu_pair_again\"") > androidMenu.indexOf("menu_pair_again_help"))
         val olderBlockAt = androidMenu.indexOf("if (older) {")
-        val olderBlock = androidMenu.substring(olderBlockAt, androidMenu.indexOf("\n        }\n", olderBlockAt))
+        val olderBlock = androidMenu.substring(olderBlockAt, androidMenu.indexOf("\n            }\n", olderBlockAt))
         assertFalse(olderBlock.contains("\"menu_pair_again\""))
         val iosActions = iosList.substring(iosList.indexOf("\"menu_pair_again\"") - 700, iosList.indexOf("\"menu_pair_again\""))
         assertFalse(iosActions.contains("if c.olderPairing"))

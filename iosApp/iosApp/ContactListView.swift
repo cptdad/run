@@ -488,6 +488,54 @@ private struct PairAgainKeptDialog: ViewModifier {
     }
 }
 
+/// "You left the app before a message was sent" (InterruptedSend, set at unlock): shown once on the
+/// contact list. Only the button closes it (no scrim tap).
+/// Android sibling: ContactListScreen.kt (RuneDialog `send_interrupted_alert`).
+private struct SendInterruptedDialog: ViewModifier {
+    let visible: Bool
+    let onClose: () -> Void
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if visible {
+                RuneDialogOverlay(
+                    title: L10n.sendInterruptedTitle,
+                    message: L10n.sendInterruptedBody,
+                    a11yId: "send_interrupted_alert",
+                    onScrimTap: nil,
+                    actions: [
+                        RuneDialogAction(L10n.commonOk, a11yId: "send_interrupted_ok") { onClose() },
+                    ]
+                )
+            }
+        }
+    }
+}
+
+/// The older-pairing sunset removed contacts: told once on the contact list. Only the button
+/// closes it (no scrim tap). Android sibling: ContactListScreen.kt (RuneDialog
+/// `older_pairing_removed_alert`).
+private struct OlderPairingRemovedDialog: ViewModifier {
+    let count: Int
+    let onClose: () -> Void
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if count > 0 {
+                RuneDialogOverlay(
+                    title: L10n.contactListOlderRemovedTitle,
+                    message: L10n.contactListOlderRemovedBody(count),
+                    a11yId: "older_pairing_removed_alert",
+                    onScrimTap: nil,
+                    actions: [
+                        RuneDialogAction(L10n.commonOk, a11yId: "older_pairing_removed_ok") { onClose() },
+                    ]
+                )
+            }
+        }
+    }
+}
+
 struct ContactListView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var theme = RunestoneThemeStore.shared
@@ -546,9 +594,10 @@ struct ContactListView: View {
     @State private var foldedOverrides: [String: Bool] = [:]
     @State private var headingMenu: HeadingMenuTarget? = nil
     @State private var moveTarget: HeadingMoveTarget? = nil
-    // RÚN-03: the "How to pair again" guide (from an older contact's menu or the
-    // banner) and the banner's one global dismissal flag, read from the vault on
-    // every loadContacts. Android sibling: ContactListSnapshot.olderPairingBannerDismissed.
+    // The "How to pair again" guide (from an older contact's menu or the banner) and the
+    // older-pairing sunset state (how many older contacts, the days left, the removals not yet
+    // acknowledged), read from the vault on every loadContacts. Android sibling:
+    // ContactListSnapshot.olderPairing / olderRemovedCount.
     @State private var showPairAgainGuide = false
     // "Pair again" confirmation (names the contact; nothing starts until confirmed).
     @State private var showPairAgainConfirm = false
@@ -556,7 +605,9 @@ struct ContactListView: View {
     @State private var pendingPairAgainAlias = ""
     // "Pair again" refused for now: a relay-group invitation with this contact is unfinished.
     @State private var showPairAgainBlocked = false
-    @State private var olderPairingBannerDismissed = false
+    @State private var olderPairingCount = 0
+    @State private var olderPairingDaysLeft: Int? = nil
+    @State private var olderRemovedCount = 0
     // About modals (cogwheel menu). Static, vault-agnostic.
     @State private var showAbout  = false
     @State private var showAboutInfo = false
@@ -856,6 +907,19 @@ struct ContactListView: View {
         .modifier(PairAgainKeptDialog(
             visible: pairAgainKeptVisible,
             onClose: { appState.dismissPairAgainOldKept() }
+        ))
+        // A send was cut short by leaving the app (see SendInterruptedDialog): composed after the
+        // other startup dialogs so it is on top of them.
+        .modifier(SendInterruptedDialog(
+            visible: appState.sendInterruptedOwed && appState.contactsReady && !appState.updateRequired,
+            onClose: { appState.acknowledgeSendInterrupted() }
+        ))
+        // Contacts the older-pairing sunset removed: told once, after the other startup
+        // dialogs (it waits while the send-interrupted one is up).
+        .modifier(OlderPairingRemovedDialog(
+            count: (appState.contactsReady && !appState.updateRequired && !appState.sendInterruptedOwed
+                    && menuContact == nil) ? olderRemovedCount : 0,
+            onClose: acknowledgeOlderPairingRemoved
         ))
         // Debug mode confirm — WITH a title: a title-less RuneDialog flattens
         // its button ids (see ReportBugAlert's container-id note above), and
@@ -1907,7 +1971,10 @@ struct ContactListView: View {
                     .ignoresSafeArea()
                     .onTapGesture { menuContact = nil }
 
-                VStack(alignment: .leading, spacing: 8) {
+                // The whole column when it fits, else the same column in a ScrollView (a ScrollView
+                // alone would always take the full height): a 200-character memory shown in full
+                // must not push rows off a small screen.
+                let menuColumn = VStack(alignment: .leading, spacing: 8) {
                     Text(c.alias)
                         .font(.runeHeadline)
                         .foregroundColor(.runTextPrimary)
@@ -1921,6 +1988,10 @@ struct ContactListView: View {
                     contactMenuPairingSection(c)
 
                     contactMenuActions(c)
+                }
+                ViewThatFits(in: .vertical) {
+                    menuColumn
+                    ScrollView { menuColumn }
                 }
                 .padding(.vertical, 8)
                 .background(Color.runeCardFill)
@@ -1938,30 +2009,31 @@ struct ContactListView: View {
         }
     }
 
-    /// The contact menu's memory row: memory text, Add/Edit, Remove.
+    /// The contact menu's memory: the text on its own full-width row, shown in full (it wraps),
+    /// and Add/Edit + Remove on the row below it.
     @ViewBuilder
     private func contactMenuMemorySection(_ c: ContactItem) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.contactListMemoryLabel)
-                    .font(.runeCaption2)
-                    .foregroundColor(.runTextSecondary)
-                Text(c.mnemonic.isEmpty ? L10n.contactListNoMemoryYet : c.mnemonic)
-                    .font(.runeSubheadline)
-                    .foregroundColor(c.mnemonic.isEmpty ? .runTextSecondary : .runTextPrimary)
-                    .lineLimit(3)
-                    .accessibilityIdentifier("menu_memory_text")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(L10n.contactListMemoryLabel)
+                .font(.runeCaption2)
+                .foregroundColor(.runTextSecondary)
+            Text(c.mnemonic.isEmpty ? L10n.contactListNoMemoryYet : c.mnemonic)
+                .font(.runeSubheadline)
+                .foregroundColor(c.mnemonic.isEmpty ? .runTextSecondary : .runTextPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("menu_memory_text")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
 
+        HStack(alignment: .center, spacing: 12) {
             Button {
                 editingContactId = c.id
                 editingMnemonic = c.mnemonic
                 menuContact = nil
                 showEditMnemonic = true
             } label: {
-                // Alone in the row ("Add"), the button keeps its own width and the memory
-                // text gives way: in German it read "Hinzufüg…" (2026-11-24). Beside
+                // Alone in the row ("Add"), the button keeps its own width; beside
                 // "Remove" the two share the row and may shrink a little instead.
                 Text(c.mnemonic.isEmpty ? L10n.contactListAddMemoryButton : L10n.contactListEditMemoryButton)
                     .foregroundColor(.runTextPrimary)
@@ -1992,33 +2064,36 @@ struct ContactListView: View {
                 }
                 .accessibilityIdentifier("menu_memory_remove")
             }
+
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)
     }
 
-    /// RÚN-03: which pairing this contact uses, from its row flag (an app update never
-    /// changes it), and — for an older pairing — "How to pair again". Android sibling:
-    /// the pairing block in ContactMenuDialog (ContactListScreen.kt).
+    /// Which pairing this contact uses, from its row flag (an app update never changes it):
+    /// drawn ONLY for an older pairing (label, note with the days left, "How to pair again");
+    /// a current contact shows nothing about pairing. Android sibling: the pairing block in
+    /// ContactMenuDialog (ContactListScreen.kt).
     @ViewBuilder
     private func contactMenuPairingSection(_ c: ContactItem) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(L10n.contactListPairingLabel)
-                .font(.runeCaption2)
-                .foregroundColor(.runTextSecondary)
-            Text(c.olderPairing ? L10n.contactListPairingOlder : L10n.contactListPairingCurrent)
-                .font(.runeSubheadline)
-                .foregroundColor(.runTextPrimary)
-                .accessibilityIdentifier("menu_pairing_kind")
-            Text(c.olderPairing ? L10n.contactListPairingOlderNote : L10n.contactListPairingCurrentNote)
-                .font(.runeCaption2)
-                .foregroundColor(.runTextSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 4)
-
         if c.olderPairing {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.contactListPairingLabel)
+                    .font(.runeCaption2)
+                    .foregroundColor(.runTextSecondary)
+                Text(L10n.contactListPairingOlder)
+                    .font(.runeSubheadline)
+                    .foregroundColor(.runTextPrimary)
+                    .accessibilityIdentifier("menu_pairing_kind")
+                Text(olderNoteText)
+                    .font(.runeCaption2)
+                    .foregroundColor(.runTextSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 4)
+
             Button {
                 menuContact = nil
                 showPairAgainGuide = true
@@ -2031,6 +2106,11 @@ struct ContactListView: View {
             }
             .accessibilityIdentifier("menu_pair_again_help")
         }
+    }
+
+    private var olderNoteText: String {
+        if let days = olderPairingDaysLeft, days > 0 { return L10n.contactListPairingOlderNoteDays(days) }
+        return L10n.contactListPairingOlderNoteSoon
     }
 
     /// RÚN-03: "How to pair again" — generic (names no contact), same card chrome as
@@ -2090,12 +2170,16 @@ struct ContactListView: View {
         }
     }
 
-    /// RÚN-03: the banner's close control. Records the one global dismissal flag
-    /// (OlderPairingBanner — not carried by a move, erased by a wipe). A failed write
-    /// leaves the banner up, as on Android (which re-reads the flag after the write).
-    private func dismissOlderPairingBanner() {
+    /// The "contacts removed" dialog was answered: acknowledges the removals off the main
+    /// thread, clears it at once and reloads the list. Android sibling:
+    /// RunViewModel.acknowledgeOlderPairingRemovedInBackground.
+    private func acknowledgeOlderPairingRemoved() {
+        olderRemovedCount = 0
         guard let vault = appState.vault else { return }
-        olderPairingBannerDismissed = OlderPairingBanner.shared.dismiss(vault: vault)
+        Task.detached(priority: .userInitiated) {
+            OlderPairingSunset.shared.acknowledgeRemoved(vault: vault)
+            await MainActor.run { loadContacts() }
+        }
     }
 
     /// The contact menu's action rows, top to bottom: introduce, new name, reset
@@ -2652,9 +2736,6 @@ struct ContactListView: View {
         max(88, topSafeAreaInset + 44, containerSafeTop)
     }
 
-    /// RÚN-03: how many listed contacts use an older pairing (the banner's count).
-    private var olderPairingCount: Int { contacts.filter { $0.olderPairing }.count }
-
     @ViewBuilder
     private func groupRowView(_ group: GroupItem) -> some View {
             Button {
@@ -2987,12 +3068,10 @@ struct ContactListView: View {
                     RepairBanner(staleCount: contacts.filter { $0.stale }.count,
                                  onTap: onAddContact)
                 }
-                // RÚN-03: while at least one contact uses an older pairing, until closed.
-                if OlderPairingBanner.shared.shouldShow(olderCount: Int32(olderPairingCount),
-                                                        dismissed: olderPairingBannerDismissed) {
-                    OlderPairingBannerRow(count: olderPairingCount,
-                                          onTap: { showPairAgainGuide = true },
-                                          onClose: dismissOlderPairingBanner)
+                // While at least one contact uses an older pairing (not closable).
+                if olderPairingCount > 0 {
+                    OlderPairingBannerRow(daysLeft: olderPairingDaysLeft,
+                                          onTap: { showPairAgainGuide = true })
                 }
                 // Pending invitations closed with "Later": not a conversation;
                 // tapping reopens the invitation dialog (Join / Later / Decline).
@@ -3241,7 +3320,11 @@ struct ContactListView: View {
                 olderPairing: ContactPairing.shared.isOlder(record: contact)
             )
         }
-        olderPairingBannerDismissed = OlderPairingBanner.shared.isDismissed(vault: vault)
+        // The sunset state (count + days left) and the removals not yet acknowledged.
+        let sunset = OlderPairingSunset.shared.state(vault: vault, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+        olderPairingCount = Int(sunset.olderCount)
+        olderPairingDaysLeft = sunset.daysLeft.map { $0.intValue }
+        olderRemovedCount = Int(OlderPairingSunset.shared.removedCount(vault: vault))
         // getAllContacts() returns full ContactRecords,
         // each carrying a live 32-byte sharedSecret (the legacy-envelope key
         // pre-image). Only the secret-free ContactItem projection above is
@@ -3778,40 +3861,33 @@ private struct RepairBanner: View {
 
 // MARK: - Older-pairing banner (RÚN-03)
 
-/// Shown while at least one contact uses an older pairing, until closed. Tap opens the
-/// "How to pair again" guide. Android sibling: OlderPairingBannerRow (ContactListScreen.kt).
+/// Shown while at least one contact uses an older pairing; it cannot be closed and its text
+/// carries the days left before the sunset removes those contacts. Tap opens the "How to pair
+/// again" guide. Android sibling: OlderPairingBannerRow (ContactListScreen.kt).
 private struct OlderPairingBannerRow: View {
     @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
-    let count: Int
+    let daysLeft: Int?
     let onTap: () -> Void
-    let onClose: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button(action: onTap) {
-                Text(L10n.contactListOlderPairingBanner(count))
-                    .font(.runeFootnote)
-                    .foregroundColor(Color.runTextPrimary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 14)
-                    .padding(.trailing, 4)
-                    .padding(.vertical, 12)
-            }
-            .accessibilityIdentifier("older_pairing_banner")
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.runeFootnote)
-                    .foregroundColor(Color.runTextSecondary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-            }
-            .accessibilityLabel(L10n.commonClose)
-            .accessibilityIdentifier("older_pairing_banner_close")
+        Button(action: onTap) {
+            Text(bannerText)
+                .font(.runeFootnote)
+                .foregroundColor(Color.runTextPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(Color.runSurface)
+                .cornerRadius(10)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
         }
-        .background(Color.runSurface)
-        .cornerRadius(10)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .accessibilityIdentifier("older_pairing_banner")
+    }
+
+    private var bannerText: String {
+        if let days = daysLeft, days > 0 { return L10n.contactListOlderPairingBanner(days) }
+        return L10n.contactListOlderPairingBannerSoon
     }
 }
 

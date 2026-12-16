@@ -2,6 +2,7 @@
 
 package com.vg.run
 
+import kotlinx.cinterop.convert
 import platform.Foundation.NSArray
 import platform.Foundation.NSMutableArray
 import platform.Foundation.NSMutableDictionary
@@ -10,6 +11,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -33,15 +35,33 @@ class IosLegacyMessagesDropTest {
         /** Every statement passed to `execute`, in order. */
         val executed = mutableListOf<String>()
         var sqliteMasterProbes = 0
+        /** K-09: the `_meta` rows, modelled so the pending-VACUUM marker survives a reopen. */
+        val meta = mutableMapOf<String, String>()
+        /** K-09: VACUUM answers false (BUSY / no temp space) while set. */
+        var failVacuum = false
+        /** K-09: the DROP answers false while set. */
+        var failDrop = false
 
         override fun open(path: String, key: ByteArray): Int = 0
         override fun rekey(key: ByteArray): Int = 21   // SQLITE_MISUSE — not exercised here
+
+        private fun args(params: NSArray): List<Any?> =
+            (0 until params.count.toInt()).map { params.objectAtIndex(it.convert()) }
 
         override fun execute(sql: String, params: NSArray): Boolean {
             executed += sql
             // Model the real effect, so a second open sees a vault that no longer
             // has the table (the idempotency this migration relies on).
-            if (sql.startsWith("DROP TABLE IF EXISTS messages")) messagesTablePresent = false
+            if (sql.startsWith("DROP TABLE IF EXISTS messages")) {
+                if (failDrop) return false
+                messagesTablePresent = false
+            }
+            if (sql.trim() == "VACUUM" && failVacuum) return false
+            if (sql.startsWith("INSERT OR REPLACE INTO _meta")) {
+                val a = args(params)
+                meta[a[0] as String] = a[1] as String
+            }
+            if (sql.startsWith("DELETE FROM _meta WHERE key = ?")) meta.remove(args(params)[0] as String)
             return true
         }
 
@@ -52,6 +72,14 @@ class IosLegacyMessagesDropTest {
                     val row = NSMutableDictionary()
                     row.setObject("4.17.0-fake" as NSString, forKey = "cipher_version" as NSString)
                     rows.addObject(row)
+                }
+                sql.startsWith("SELECT value FROM _meta WHERE key = ?") -> {
+                    val k = args(params)[0] as String
+                    meta[k]?.let { v ->
+                        val row = NSMutableDictionary()
+                        row.setObject(v as NSString, forKey = "value" as NSString)
+                        rows.addObject(row)
+                    }
                 }
                 sql.contains("sqlite_master") -> {
                     sqliteMasterProbes++
@@ -136,6 +164,59 @@ class IosLegacyMessagesDropTest {
         )
         assertTrue(bridge.executed.none { it.trim() == "VACUUM" }, "…and neither must the VACUUM")
         assertEquals(1, bridge.sqliteMasterProbes)
+    }
+
+    /**
+     * K-09: DROP landed, VACUUM failed. The probe can no longer see the table, so only
+     * the `_meta` marker (written AFTER the drop, kept because the VACUUM failed)
+     * carries the retry to the next open — which VACUUMs and only then clears it.
+     */
+    @Test
+    fun aFailedVacuumAfterTheDrop_isRetriedAtTheNextOpen() {
+        val bridge = RecordingBridge(messagesTablePresent = true)
+        bridge.failVacuum = true
+        open(bridge).close()   // the open itself must not fail
+
+        val dropAt = bridge.executed.indexOfFirst { it.startsWith("DROP TABLE IF EXISTS messages") }
+        val markAt = bridge.executed.indexOfFirst { it.startsWith("INSERT OR REPLACE INTO _meta") }
+        val vacuumAt = bridge.executed.indexOfFirst { it.trim() == "VACUUM" }
+        assertTrue(dropAt in 0 until markAt, "the marker is written only AFTER the drop landed")
+        assertTrue(markAt < vacuumAt, "…and BEFORE the VACUUM that may fail")
+        assertEquals("1", bridge.meta[LEGACY_VACUUM_PENDING_META_KEY], "a failed VACUUM keeps the marker")
+
+        // Next open: table gone, marker present -> VACUUM again, then the marker goes.
+        bridge.failVacuum = false
+        bridge.executed.clear()
+        open(bridge).close()
+        assertTrue(bridge.executed.none { it.startsWith("DROP TABLE IF EXISTS messages") })
+        val retryAt = bridge.executed.indexOfFirst { it.trim() == "VACUUM" }
+        val clearAt = bridge.executed.indexOfFirst { it.startsWith("DELETE FROM _meta WHERE key = ?") }
+        assertTrue(retryAt >= 0, "the pending VACUUM must be retried")
+        assertTrue(clearAt > retryAt, "the marker is removed only AFTER a VACUUM succeeded")
+        assertNull(bridge.meta[LEGACY_VACUUM_PENDING_META_KEY])
+
+        // And the open after that pays nothing.
+        bridge.executed.clear()
+        open(bridge).close()
+        assertTrue(bridge.executed.none { it.trim() == "VACUUM" })
+        assertNoMessageTableSql(bridge)
+    }
+
+    /** K-09: a DROP that did not land arms nothing — the sqlite_master probe retries it. */
+    @Test
+    fun aFailedDrop_writesNoMarkerAndIsRetriedByTheProbe() {
+        val bridge = RecordingBridge(messagesTablePresent = true)
+        bridge.failDrop = true
+        open(bridge).close()
+        assertTrue(bridge.executed.none { it.trim() == "VACUUM" }, "no VACUUM after a failed DROP")
+        assertNull(bridge.meta[LEGACY_VACUUM_PENDING_META_KEY], "no marker without a landed DROP")
+
+        bridge.failDrop = false
+        bridge.executed.clear()
+        open(bridge).close()
+        assertTrue(bridge.executed.any { it.startsWith("DROP TABLE IF EXISTS messages") })
+        assertTrue(bridge.executed.any { it.trim() == "VACUUM" })
+        assertNull(bridge.meta[LEGACY_VACUUM_PENDING_META_KEY], "a successful VACUUM leaves no marker")
     }
 
     @Test

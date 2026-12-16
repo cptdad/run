@@ -42,6 +42,8 @@
 
     <!-- Group info (GroupInfoScreen.kt / GroupViews.swift GroupInfoView) -->
     <string name="group_info_add_member">Add member</string>
+    <!-- Shown under a member's name in the admin's group info while the member's removal is under way (GroupInfoScreen.kt / GroupViews.swift GroupInfoView) -->
+    <string name="group_info_member_being_removed">Being removed</string>
     <string name="group_info_you">You</string>
     <string name="group_info_not_reachable">Not yet reachable</string>
     <string name="group_info_no_verified_pairing">No verified pairing with this member yet</string>

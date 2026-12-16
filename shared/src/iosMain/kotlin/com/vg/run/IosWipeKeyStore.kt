@@ -95,14 +95,24 @@ internal fun iosVaultFilesPresence(dirs: List<String?> = iosVaultSearchDirs()): 
 /**
  * Deletes every vault file and sidecar in [dirs] and proves each gone. DELETED when
  * something was removed, ALREADY_ABSENT when nothing was there, UNRESOLVED when any
- * path is still present or unknowable afterwards. An unresolvable directory holds no
- * file at a path this app can form, so it is skipped.
+ * path is still present or unknowable afterwards.
+ *
+ * V-04: a directory that cannot be resolved (null) is UNRESOLVED
+ * ([EraseResult.STATUS_DIR_UNRESOLVED]), no longer skipped as done: it proves
+ * nothing about what lies there, the same rule [iosVaultFilesPresence] already
+ * applies. The other directories are still cleared in the same pass, and this item
+ * stays separate from the key items, so a key erase is never reported worse or
+ * better because of it. The wipe report carries it as an unresolved VAULT_FILES,
+ * which the retry triggers re-attempt.
  */
 internal fun iosDeleteAllVaultFiles(dirs: List<String?>): EraseResult {
     var removedSomething = false
     var unresolvedStatus: Int? = null
     for (dir in dirs) {
-        if (dir == null) continue
+        if (dir == null) {
+            if (unresolvedStatus == null) unresolvedStatus = EraseResult.STATUS_DIR_UNRESOLVED
+            continue
+        }
         for (name in VAULT_DB_FILE_NAMES) for (suffix in listOf("") + SQLITE_SIDECAR_SUFFIXES) {
             val path = "$dir/$name$suffix"
             val before = iosPathPresence(path)

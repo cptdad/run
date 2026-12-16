@@ -111,6 +111,8 @@ class ContactListItemTest {
                 "getAllGroups" -> emptyList<GroupRecord>()
                 "getMeta" -> meta[args?.get(0) as String]
                 "putMeta" -> { meta[args?.get(0) as String] = args[1] as String; Unit }
+                "deleteMeta" -> { meta.remove(args?.get(0) as String); Unit }
+                "metaKeys", "metaKeysOrNull" -> meta.keys.toList()
                 "insertContact" -> 1L
                 "withTransaction" -> { @Suppress("UNCHECKED_CAST") (args?.get(0) as () -> Unit)(); Unit }
                 else -> when (m.returnType) {
@@ -123,6 +125,10 @@ class ContactListItemTest {
             }
         } as VaultDatabase
 
+    private fun storedDeadline(): MutableMap<String, String> = mutableMapOf(
+        OlderPairingSunset.DEADLINE_META_KEY to (System.currentTimeMillis() + 10L * 24 * 60 * 60 * 1000).toString(),
+    )
+
     @Test
     fun loadContactListSnapshot_carriesEachKind_countsOlder_andWipesTheSecrets() {
         val secrets = List(3) { ByteArray(32) { 7 } }
@@ -131,7 +137,9 @@ class ContactListItemTest {
             sampleRecord(contactId = "new-1", secret = secrets[1]).copy(ratchetBootstrapV3 = true),
             sampleRecord(contactId = "old-2", secret = secrets[2]),
         )
-        val meta = mutableMapOf<String, String>()
+        // A deadline is already stored (establishing one logs, and android.util.Log is not
+        // available in a plain JVM test; OlderPairingSunsetTest covers the establish path).
+        val meta = storedDeadline()
         val snap = loadContactListSnapshot(fakeVault({ records }, meta))
 
         assertEquals(
@@ -139,22 +147,15 @@ class ContactListItemTest {
             snap.contacts.map { it.pairingKind },
         )
         assertEquals(2, snap.olderPairingCount)
-        assertFalse(snap.olderPairingBannerDismissed)
         assertTrue("the banner shows while an older pairing exists", snap.showOlderPairingBanner)
         secrets.forEach { assertArrayEquals("every source secret is wiped", ByteArray(32), it) }
     }
 
     @Test
-    fun theBanner_staysDismissed_andNeverShowsWithoutAnOlderPairing() {
-        val meta = mutableMapOf<String, String>()
+    fun theBanner_showsWhileAnOlderPairingExists_andNeverWithoutOne() {
         val older = listOf(sampleRecord())
-        val vault = fakeVault({ older.map { it.copy(sharedSecret = ByteArray(32)) } }, meta)
+        val vault = fakeVault({ older.map { it.copy(sharedSecret = ByteArray(32)) } }, storedDeadline())
         assertTrue(loadContactListSnapshot(vault).showOlderPairingBanner)
-        assertTrue(dismissOlderPairingBanner(vault))
-        val after = loadContactListSnapshot(vault)
-        assertTrue(after.olderPairingBannerDismissed)
-        assertFalse("closed stays closed across reloads", after.showOlderPairingBanner)
-        assertEquals(1, after.olderPairingCount)
 
         val current = listOf(sampleRecord().copy(ratchetBootstrapV3 = true))
         assertFalse(
@@ -162,7 +163,6 @@ class ContactListItemTest {
             loadContactListSnapshot(fakeVault({ current.map { it.copy(sharedSecret = ByteArray(32)) } }, mutableMapOf()))
                 .showOlderPairingBanner,
         )
-        assertFalse("no vault, nothing written", dismissOlderPairingBanner(null))
     }
 
     @Test

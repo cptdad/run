@@ -94,9 +94,9 @@
     <string name="group_notice_left">%1$s left the group</string>
     <string name="group_notice_removed">%1$s was removed from the group</string>
     <string name="group_notice_member_fallback">A member</string>
-    <!-- Relay group: local system note when a message that was being sent when the app
-         closed could not be delivered after all (GroupManager.NOTICE_SEND_NOT_DELIVERED_KEY) -->
-    <string name="group_notice_send_not_delivered">A message you sent was not delivered.</string>
+    <!-- Relay group: local system note when the app closed while a message was being sent,
+         so the app cannot know whether it arrived (GroupManager.NOTICE_SEND_NOT_DELIVERED_KEY) -->
+    <string name="group_notice_send_not_delivered">A message you sent may not have been delivered.</string>
     <!-- Relay group: the name of a member who is not a contact and has no introduction
          yet; %1$d = a small number that tells the members apart (GroupV2Manager.MEMBER_UNNAMED_KEY) -->
     <string name="group_member_unnamed">Member %1$d</string>

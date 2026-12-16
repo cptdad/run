@@ -142,6 +142,12 @@ fileprivate func wipeAllPersistentStateForTest() {
     // Keychain (not NSUserDefaults) — clear them too, or a wipe-then-setup e2e
     // run would find a stale verifier and skip PIN setup.
     KeychainHelper.shared.kvDeleteAll()
+    // The block list is its own Keychain item, sealed under the device key deleted above.
+    // Every production wipe deletes it (BlockStore.clear()); left here, the next set-up's
+    // new key can never open it, the list reads as UNKNOWN for good (G-03), and that
+    // install sends no screenshot notice and cannot block or unblock (cross:multi
+    // 2026-12-16: three attempts red at the screenshot notice after a run that had blocked).
+    BlockStore.clear()
     let fm = FileManager.default
     // Tor's working dir. Load-bearing since 2026-08-01: it is PRESERVED across
     // launches now (TorManager.preservesStateAcrossLaunches), so start() no longer

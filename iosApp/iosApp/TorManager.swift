@@ -1627,7 +1627,7 @@ final class TorManager: ObservableObject {
     /// skip by returning false instead of the watchdog's skip line. The watchdog's
     /// gates live in `HsCircuitWatchdog.due` and are not consulted or spent here.
     @discardableResult
-    private func toggleNetworkWhileConnected(forNetworkRestore: Bool) -> Bool {
+    private func toggleNetworkWhileConnected(forNetworkRestore: Bool, onConcluded: (() -> Void)? = nil) -> Bool {
         guard started, !relaunchRequired else { return false }
         let oldPort = Int32(socksPort)
         // The watchdog's kick never undoes OUR no-network hold (its `=0` would put
@@ -1654,7 +1654,7 @@ final class TorManager: ObservableObject {
             hopToMain {
                 replies.received += 1
                 if code == 250 { replies.ok += 1 }
-                if replies.received == 2 { self?.finishChannelKick(oldPort: oldPort, bothApplied: replies.ok == 2) }
+                if replies.received == 2 { self?.finishChannelKick(oldPort: oldPort, bothApplied: replies.ok == 2, onConcluded: onConcluded) }
             }
         }
         // Order-agnostic handlers, exactly like kickStalledBootstrap.
@@ -1684,12 +1684,14 @@ final class TorManager: ObservableObject {
     // when the toggle was handed to Tor, else why not (AppState logs it). Android
     // sibling: TorManager.kt kickForNetworkRestore.
 
-    func kickForNetworkRestore() -> NetworkRestoreKick.SkipReason? {
+    /// `onConcluded`: the connected path's SOCKS readback has run (AppState's
+    /// NetworkBackAsk wake, 2026-12-09); never called on the bootstrapping path.
+    func kickForNetworkRestore(onConcluded: (() -> Void)? = nil) -> NetworkRestoreKick.SkipReason? {
         guard started else { return .torNotRunning }
         guard !relaunchRequired else { return .relaunchRequired }
         guard let controller, controller.isConnected else { return .controlDown }
         if state == .connected {
-            return toggleNetworkWhileConnected(forNetworkRestore: true) ? nil : .portHandout
+            return toggleNetworkWhileConnected(forNetworkRestore: true, onConcluded: onConcluded) ? nil : .portHandout
         }
         // The port is (being) handed out — moving it now would strand the app.
         guard !socksReadbackStarted else { return .portHandout }
@@ -1732,8 +1734,10 @@ final class TorManager: ObservableObject {
 
     /// One `TorNetworkHold` decision and its command. `onSwitchingOn` runs when
     /// `=0` is decided (AppState tells its NetworkRestoreKick); `viaCheck` = the
-    /// re-check or the foreground hook found the network (phrase only).
-    func followPhoneNetwork(networkUp: Bool, onSwitchingOn: () -> Void, viaCheck: Bool) {
+    /// re-check or the foreground hook found the network (phrase only);
+    /// `onSwitchedOn` runs after an applied `=0` once its SOCKS readback has run
+    /// (AppState's NetworkBackAsk wake, 2026-12-09).
+    func followPhoneNetwork(networkUp: Bool, onSwitchingOn: () -> Void, viaCheck: Bool, onSwitchedOn: (() -> Void)? = nil) {
         var connected = false
         if started, !relaunchRequired, case .connected = state, socksPort > 0,
            let controller, controller.isConnected {
@@ -1744,7 +1748,7 @@ final class TorManager: ObservableObject {
             switchNetworkOff()
         } else if step == TorNetworkHold.Step.switchOn {
             onSwitchingOn()
-            switchNetworkOn(viaCheck: viaCheck)
+            switchNetworkOn(viaCheck: viaCheck, onSwitchedOn: onSwitchedOn)
         }
     }
 
@@ -1779,7 +1783,7 @@ final class TorManager: ObservableObject {
         }
     }
 
-    private func switchNetworkOn(viaCheck: Bool) {
+    private func switchNetworkOn(viaCheck: Bool, onSwitchedOn: (() -> Void)?) {
         guard started, !relaunchRequired, let controller, controller.isConnected else {
             if networkHold.onNotApplied() { TorNetworkHold.companion.logOnFailed() }
             return
@@ -1796,7 +1800,7 @@ final class TorManager: ObservableObject {
                     // The guard-channel kick's readback: re-points (or fails closed)
                     // the blocked port, renews the close budget, aborts a request
                     // that slipped into the gap.
-                    if port > 0 { self.readBackMovedSocksPort(oldPort: port, attempt: 1) }
+                    if port > 0 { self.readBackMovedSocksPort(oldPort: port, attempt: 1, onConcluded: onSwitchedOn) }
                 } else if self.networkHold.onNotApplied() {
                     TorNetworkHold.companion.logOnFailed()
                 }
@@ -1821,17 +1825,17 @@ final class TorManager: ObservableObject {
         }
     }
 
-    private func finishChannelKick(oldPort: Int32, bothApplied: Bool) {
+    private func finishChannelKick(oldPort: Int32, bothApplied: Bool, onConcluded: (() -> Void)? = nil) {
         torLog("guard-channel kick: SETCONF replies -> \(bothApplied ? "250 OK" : "not both applied")")
         // A refused re-enable would leave the network off for this process (no
         // in-process restart on iOS): one idempotent retry.
         if !bothApplied { retryNetworkReEnable() }
-        readBackMovedSocksPort(oldPort: oldPort, attempt: 1)
+        readBackMovedSocksPort(oldPort: oldPort, attempt: 1, onConcluded: onConcluded)
     }
 
-    private func readBackMovedSocksPort(oldPort: Int32, attempt: Int) {
+    private func readBackMovedSocksPort(oldPort: Int32, attempt: Int, onConcluded: (() -> Void)? = nil) {
         guard let controller, controller.isConnected else {
-            concludeChannelKick(oldPort: oldPort, newPort: nil)
+            concludeChannelKick(oldPort: oldPort, newPort: nil, onConcluded: onConcluded)
             return
         }
         controller.getInfoForKeys(["net/listeners/socks"]) { values in
@@ -1842,15 +1846,15 @@ final class TorManager: ObservableObject {
             hopToMain { [weak self] in
                 guard let self else { return }
                 if parsed == nil, attempt < TorManager.channelKickReadbackAttempts {
-                    hopToMain(after: TorManager.channelKickReadbackRetrySec) { [weak self] in self?.readBackMovedSocksPort(oldPort: oldPort, attempt: attempt + 1) }
+                    hopToMain(after: TorManager.channelKickReadbackRetrySec) { [weak self] in self?.readBackMovedSocksPort(oldPort: oldPort, attempt: attempt + 1, onConcluded: onConcluded) }
                     return
                 }
-                self.concludeChannelKick(oldPort: oldPort, newPort: parsed)
+                self.concludeChannelKick(oldPort: oldPort, newPort: parsed, onConcluded: onConcluded)
             }
         }
     }
 
-    private func concludeChannelKick(oldPort: Int32, newPort: Int32?) {
+    private func concludeChannelKick(oldPort: Int32, newPort: Int32?, onConcluded: (() -> Void)? = nil) {
         if let newPort, SocksPortRedirect.shared.completeMove(oldPort: oldPort, newPort: newPort) {
             if newPort != oldPort {
                 HsCircuitWatchdog.companion.logKick(phrase: HsCircuitWatchdog.companion.SOCKS_MOVED_PHRASE)
@@ -1869,6 +1873,9 @@ final class TorManager: ObservableObject {
         // A request that slipped into the gap is abandoned too, then re-probed on
         // the moved port.
         onNewCircuitAccepted?()
+        // The network-back wake (AppState decides; a lost readback leaves the port
+        // blocked, which its rule reads as "no ask").
+        onConcluded?()
     }
 
     /// `SERVER=$` + exactly 40 upper-case hex — the only shape that may reach the

@@ -39,6 +39,10 @@ internal class NetworkRestoreMonitor(
     /** The embedded Tor whose network access follows the phone's; null = none
      *  (external proxy, direct, not started). */
     private val currentTor: () -> TorManager?,
+    /** Tor's network access is back on after our no-network hold and the SOCKS
+     *  port re-pointed ([NetworkBackAsk.Trigger.TOR_NETWORK_ON]); runs inside the
+     *  decided step, so a cancelled re-check cannot skip it. */
+    private val onTorNetworkOn: () -> Unit,
     /** `noToggle` = why the restore needs no DisableNetwork toggle
      *  ([NetworkRestoreKick.Decision.noToggleReason]); null = toggle. */
     private val onRestore: suspend (noToggle: NetworkRestoreKick.SkipReason?) -> Unit,
@@ -148,6 +152,7 @@ internal class NetworkRestoreMonitor(
                 networkUp = isNetworkUp(),
                 onSwitchingOn = { networkRestoreKick.noteTorNetworkOn() },
                 viaCheck = viaCheck,
+                onSwitchedOn = onTorNetworkOn,
             )
         }
         if (tor?.isNetworkHeldOff == true) armTorNetworkRecheck() else {

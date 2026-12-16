@@ -13,10 +13,9 @@ import java.io.File
  * platforms, through `MessageManager.endProcessReceiveSession()`.
  *
  * Why it cannot ride `messageManager?.scrubInMemory()` alone: Android nulls the
- * manager WITHOUT a scrub on Tor Failed / Idle / restart (so a parked send survives
- * the outage), and the lock / wipe that follows then has no manager to scrub — the
- * same gap `TransportFailedSendsLockWiringSourceTest` pins for the parked-send
- * ledger, with the same technique (comment-stripped source, bare statements at the
+ * manager WITHOUT a scrub on Tor Failed / Idle / restart, and the lock / wipe that
+ * follows then has no manager to scrub — the same gap `SendSessionLockWiringSourceTest`
+ * pins for the send-session epoch, with the same technique (comment-stripped source, bare statements at the
  * function's own brace depth).
  */
 class ProcessReceiveSessionWiringSourceTest {
@@ -29,7 +28,7 @@ class ProcessReceiveSessionWiringSourceTest {
 
     private companion object {
         const val END = "MessageManager.endProcessReceiveSession()"
-        const val TFS_END = "TransportFailedSends.shared.endSession()"
+        const val TFS_END = "SendSession.shared.endSession()"
     }
 
     @Test
@@ -39,7 +38,7 @@ class ProcessReceiveSessionWiringSourceTest {
         assertTrue("the first end comes after `messageManager = null`",
             body.indexOf("messageManager = null") in 0 until body.indexOf(END))
         assertTrue("the second comes after the Tor stop", body.lastIndexOf("tor.stop()") < body.lastIndexOf(END))
-        assertTrue("…and before the parked-send ledger's final end", body.lastIndexOf(END) < body.lastIndexOf(TFS_END))
+        assertTrue("…and before the send session's final end", body.lastIndexOf(END) < body.lastIndexOf(TFS_END))
     }
 
     @Test
@@ -56,7 +55,7 @@ class ProcessReceiveSessionWiringSourceTest {
     @Test
     fun theTransportOutagePaths_doNotEndTheReceiveSession() {
         // Mid-session: a Tor outage keeps the session, and with it the guards and any
-        // uncommitted screen drain the re-drive still needs.
+        // uncommitted screen drain still needs.
         assertFalse(viewModel.functionBody("private fun restartTor() {").contains(END))
         val monitor = viewModel.functionBody("private fun startTorMonitor(openedVault: VaultDatabase, tor: TorManager) {")
         assertFalse(monitor.contains(END))

@@ -33,6 +33,13 @@ class MoveMetaPolicyPinTest {
         assertTrue(DELIBERATELY_NOT_CARRIED == setOf(k), "the exemption list is exactly this one key")
     }
 
+    /** The interrupted-send mark and its notice are device-local: no allowed prefix matches them. */
+    @Test
+    fun interruptedSendKeysAreNeverCarried() {
+        assertFalse(MoveMetaPolicy.isAllowedKey(InterruptedSend.IN_FLIGHT_META_KEY))
+        assertFalse(MoveMetaPolicy.isAllowedKey(InterruptedSend.NOTICE_META_KEY))
+    }
+
     private companion object {
         val DELIBERATELY_NOT_CARRIED = setOf(GroupUnreadMarkerStore.keyFor("c-pin"))
     }
@@ -176,6 +183,9 @@ class MoveMetaPolicyPinTest {
             // RÚN-03: the older-pairing banner's dismissal. A new phone shows the
             // banner again (owner decision).
             OlderPairingBanner.META_KEY,
+            // K-09: the pending-VACUUM marker is housekeeping for THIS phone's file;
+            // the new phone's vault never held the legacy table.
+            LEGACY_VACUUM_PENDING_META_KEY,
         ).forEach { assertFalse(MoveMetaPolicy.isAllowedKey(it), "must not travel: $it") }
     }
 
@@ -201,5 +211,19 @@ class MoveMetaPolicyPinTest {
     fun theOlderPairingBannerDismissalIsNeverCarried() {
         assertTrue(MoveMetaPolicy.deniedPrefixes.any { OlderPairingBanner.META_KEY.startsWith(it) })
         assertFalse(MoveMetaPolicy.isAllowedKey(OlderPairingBanner.META_KEY))
+    }
+
+    /**
+     * Older-pairing sunset (owner order 2026-12-09): the deadline and the "removed" count stay on
+     * the old phone. A moved vault with older contacts gets its own 30 days on the new phone.
+     * Neither key is matched by any allowed prefix (the key names themselves are pinned).
+     */
+    @Test
+    fun theOlderPairingSunsetKeysAreNeverCarried() {
+        for (k in listOf(OlderPairingSunset.DEADLINE_META_KEY, OlderPairingSunset.REMOVED_META_KEY,
+                "older_pairing_sunset_v1", "older_pairing_removed_v1")) {
+            assertFalse(MoveMetaPolicy.allowedPrefixes.any { k.startsWith(it) }, "no allowed prefix matches $k")
+            assertFalse(MoveMetaPolicy.isAllowedKey(k), "$k must not travel")
+        }
     }
 }

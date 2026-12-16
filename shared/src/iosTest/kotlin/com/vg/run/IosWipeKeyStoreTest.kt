@@ -118,6 +118,42 @@ class IosWipeKeyStoreTest {
         assertEquals(false, iosVaultFilesPresence(listOf(dir, other)), "confirmed absent in both")
     }
 
+    /**
+     * V-04: a vault directory that cannot be resolved is UNRESOLVED, not skipped as
+     * done — and the directories that DO resolve are still cleared in the same pass;
+     * the key items keep their own results.
+     */
+    @Test
+    fun vaultFiles_anUnresolvableDirectory_isUnresolved_andTheOthersAreStillCleared() {
+        touch("$dir/run.db"); touch("$dir/run.db-journal")
+
+        val r = iosDeleteAllVaultFiles(listOf(null, dir))
+        assertEquals(EraseResult.unresolved(EraseResult.STATUS_DIR_UNRESOLVED), r)
+        assertFalse(fm.fileExistsAtPath("$dir/run.db"), "the resolvable directory is still cleared")
+        assertFalse(fm.fileExistsAtPath("$dir/run.db-journal"))
+        assertEquals(
+            EraseResult.unresolved(EraseResult.STATUS_DIR_UNRESOLVED), iosDeleteAllVaultFiles(listOf(dir, null)),
+            "order does not matter, and an empty resolvable directory does not mask it",
+        )
+
+        // Through the store and the eraser: only VAULT_FILES is unresolved; the keys
+        // keep their own (successful) results, and the report is not complete.
+        KeychainBridgeHolder.bridge = ScriptedKeychain()
+        SecureEnclaveBridgeHolder.bridge = ScriptedEnclave(KeychainDeleteResult(0, 0))
+        val store = IosWipeKeyStore(protectedData = { true }, vaultDirs = { listOf(dir, null) })
+        val report = WipeEraser.run(store, WipeItem.entries.toList(), passes = 1)
+        assertEquals(setOf(WipeItem.VAULT_FILES), report.unresolved)
+        assertEquals(EraseOutcome.DELETED, report.results.getValue(WipeItem.DEVICE_KEY).outcome)
+        assertEquals(EraseOutcome.DELETED, report.results.getValue(WipeItem.HARDWARE_KEY).outcome)
+        assertFalse(report.complete, "an unresolvable vault directory never reports a complete wipe")
+
+        // Once every directory resolves, the retry completes it.
+        val retried = WipeEraser.retryUnresolved(
+            IosWipeKeyStore(protectedData = { true }, vaultDirs = { listOf(dir) }), report,
+        )
+        assertTrue(retried.complete)
+    }
+
     @Test
     fun vaultFilePresence_isNeverAbsentWhenADirectoryIsUnresolvable() {
         assertNull(iosVaultFilesPresence(listOf(dir, null)), "an unresolved directory proves nothing")

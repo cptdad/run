@@ -336,7 +336,14 @@ interface VaultDatabase {
     //   `older_pairing_banner_v1` "1" once the contact-list older-pairing banner
     //                             was dismissed (OlderPairingBanner, RÚN-03) —
     //                             denied by MoveMetaPolicy.
-    //   `update_nudge_v1`         update-nudge throttle, `"<version>|<epochDay>"`
+    //   `older_pairing_sunset_v1` the older-pairing sunset deadline, decimal epoch-ms
+    //                             (OlderPairingSunset, owner order 2026-12-09) — one
+    //                             deadline for the whole vault; not carried by a move
+    //                             (no allowed prefix matches it).
+    //   `older_pairing_removed_v1` how many older contacts the sunset deleted that the
+    //                             user has not been told about yet (OlderPairingSunset);
+    //                             not carried by a move.
+    //   `update_nudge_v1`        update-nudge throttle, `"<version>|<epochDay>"`
     //                             (UpdateNudge). Holds relay-advertised state,
     //                             bounded by the AppVersion grammar.
     //
@@ -355,7 +362,12 @@ interface VaultDatabase {
     //                             transaction). Carried by MoveMetaPolicy.
     //
     // (Schema note: `seeded` is also a `_meta` row both actuals upsert on every
-    // open — a historical seeding marker, not app state.)
+    // open — a historical seeding marker, not app state. Likewise
+    // `legacy_vacuum_pending` ([LEGACY_VACUUM_PENDING_META_KEY], K-09): "1" between
+    // the v9 drop of the legacy message table and the first VACUUM that succeeded
+    // after it, so a failed reclaim is retried at the next open. Schema
+    // housekeeping for THIS file only — no allow prefix of MoveMetaPolicy matches
+    // it, so it never travels; the vault wipe erases it with every other row.)
     //
     // Any NEW namespace MUST be classified by one of the classifiers above — or
     // be a singleton of this shape — or it leaks across a delete/re-pair; both
@@ -411,3 +423,13 @@ interface VaultDatabase {
     @Throws(Throwable::class)
     fun withTransaction(block: () -> Unit)
 }
+
+/**
+ * K-09: `_meta` row present ("1") while the v9 drop of the legacy message table has
+ * landed but no VACUUM has yet succeeded after it. Written only AFTER the drop
+ * committed and removed only AFTER a VACUUM succeeded, so a failed reclaim (BUSY, no
+ * temp space, process death) is retried at the next open instead of never. Both
+ * actuals read it at open; it never blocks or fails the open. See the schema note
+ * above [VaultDatabase.getMeta].
+ */
+internal const val LEGACY_VACUUM_PENDING_META_KEY = "legacy_vacuum_pending"

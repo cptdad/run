@@ -164,6 +164,10 @@ fun PinSetupScreen(
             phase = SetupPhase.ENTER_CRED
             return
         }
+        // Establish the key-store attempt tokens for the new vault (AttemptTokens):
+        // a full set + anchor, or no anchor at all. Best-effort — the first
+        // successful unlock establishes them otherwise.
+        withContext(Dispatchers.IO) { viewModel.attemptTokens.refill() }
         // Private: enable the hardware auth-bound key + mint the recovery code, then
         // advance the persisted tier to the chosen (hardened) level — the key now
         // backs it. On any non-Enabled result the vault stays at the honest base tier
@@ -261,7 +265,10 @@ fun PinSetupScreen(
                 // flight. onSetupComplete(true) runs either way (see comment above), so
                 // the code is genuinely no longer needed by the time this runs.
                 viewModel.viewModelScope.launch {
+                    // Inactivity alarm around the tier write (RunViewModel.rearmInactivityAlarm).
+                    viewModel.rearmInactivityAlarm(atLeast = level)
                     withContext(Dispatchers.IO) { viewModel.vaultSelector.finalizeDbKeyAuthBinding(level) }
+                    viewModel.rearmInactivityAlarm()
                     recoveryCode = ""
                     onSetupComplete(true)
                 }

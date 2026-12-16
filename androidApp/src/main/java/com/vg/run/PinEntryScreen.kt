@@ -142,11 +142,20 @@ fun PinEntryScreen(
                 // low) wipes on next launch instead of granting a free guess.
                 // That cap never shrank, so it is compared as-is.
                 // Short-circuits: the window read is skipped when already maxed.
-                if (persisted >= interruptedWipeAttempts || viewModel.pinAttempts.windowLimitReached()) {
+                // The key-store tokens (AttemptTokens) are a floor restored app
+                // files cannot move: they count only when established, and wipe
+                // only with the credential pair PROVEN present.
+                val tokens = viewModel.attemptTokens.read()
+                if (persisted >= interruptedWipeAttempts ||
+                    AttemptTokens.tokensProveBudgetSpent(
+                        tokens, interruptedWipeAttempts, viewModel.vaultSelector.credentialPairPresence(),
+                    ) ||
+                    viewModel.pinAttempts.windowLimitReached()
+                ) {
                     viewModel.performEmergencyWipe()
                     isWiped = true
                 }
-                persisted
+                AttemptTokens.launchSpent(persisted, tokens)
             } catch (_: KeyUnavailableException) {
                 // Device key transiently unavailable (device locked / Keystore
                 // glitch) — the persisted counter may be intact, so DEFER rather
@@ -155,8 +164,10 @@ fun PinEntryScreen(
                 // for this session; the durable count is re-read once the key is
                 // available again. counterDeferred suppresses the pre-eval write
                 // so we don't clobber the durable count with this 0-based value.
+                // The key-store tokens need no device key, so their floor still
+                // holds this session (DEFER: no wipe on it here).
                 counterDeferred = true
-                0
+                AttemptTokens.launchSpent(0, viewModel.attemptTokens.read())
             } catch (_: PinAttemptsStore.TamperException) {
                 // Tampered counter — treat as adversarial, wipe everything.
                 viewModel.performEmergencyWipe()
@@ -223,7 +234,35 @@ fun PinEntryScreen(
         // unlimited brute force. Writing first (to the counter-only prefs
         // file, so it cannot resurrect credential hashes) makes every attempt
         // cost a durable increment regardless of when the app is killed.
-        val attempt = failedAttempts + 1
+        //
+        // FIRST of all, spend one key-store attempt token (AttemptTokens). A
+        // deleted token does not come back when old app files are put back, so a
+        // restored counter cannot buy more guesses. A spend that cannot be proven
+        // (key-store failure, or nothing left) means NO check this time: nothing
+        // is evaluated, the entry resets.
+        // Before that, when the tokens are not established yet (the first attempt
+        // after the update), establish them from the file counter this screen
+        // actually read — only with the pair PROVEN present, the counter not
+        // deferred and no wipe in this process — so file restores buy nothing from
+        // this first attempt on. Spent = that counter: the wipe point is unchanged.
+        val countSoFar = failedAttempts
+        val counterRead = !counterDeferred
+        val spend = withContext(Dispatchers.IO) {
+            viewModel.attemptTokens.establishBeforeCheck(
+                fileCount = countSoFar,
+                counterRead = counterRead,
+                pairPresence = viewModel.vaultSelector.credentialPairPresence(),
+                wipeBlocked = ProcessWipeLatch.wipedThisProcess || WipeEraseLatch.unresolved,
+            )
+            viewModel.attemptTokens.spend()
+        }
+        if (spend is AttemptTokens.Spend.Refused) {
+            enteredPin = ""
+            passphrase = ""
+            pendingCredential = null
+            return@LaunchedEffect
+        }
+        val attempt = AttemptTokens.attemptNumber(failedAttempts, spend)
         failedAttempts = attempt
         // Skip the durable write while the counter is deferred (transient key
         // unavailability): writing a fresh low count would roll back the real
@@ -241,6 +280,8 @@ fun PinEntryScreen(
                 // key and would fail anyway. Mirrors the tryWrite guard on the Error path.
                 counterDeferred = true
                 failedAttempts = attempt - 1
+                // Nothing was checked: give the token back (best-effort).
+                if (spend is AttemptTokens.Spend.Spent) withContext(Dispatchers.IO) { viewModel.attemptTokens.refund() }
                 enteredPin = ""
                 passphrase = ""
                 pendingCredential = null
@@ -256,8 +297,10 @@ fun PinEntryScreen(
         when (result) {
             is VaultSelector.UnlockResult.Opened -> {
                 // Correct credential within budget (incl. the MAX-th attempt) —
-                // clear the counter and open.
+                // clear the counter, refill the key-store tokens (or establish
+                // them on the first open after the update), and open.
                 viewModel.pinAttempts.reset()
+                withContext(Dispatchers.IO) { viewModel.attemptTokens.refill() }
                 viewModel.onVaultOpened(result.vault)
                 onUnlocked()
             }
@@ -303,6 +346,10 @@ fun PinEntryScreen(
                 // than raising KeyUnavailableException in the coroutine. A stale
                 // increment is re-evaluated on next launch by readAttempts().
                 if (!counterDeferred) withContext(Dispatchers.IO) { viewModel.pinAttempts.tryWrite(attempt - 1) }
+                // The token too (also while counterDeferred: a device-key outage
+                // answers Error, and must not burn the key-store budget). Safe:
+                // unlock() never answers Error after a verifier MISMATCH.
+                if (spend is AttemptTokens.Spend.Spent) withContext(Dispatchers.IO) { viewModel.attemptTokens.refund() }
                 failedAttempts = attempt - 1
                 dotErrorFlash = true
                 scope.launch { playShakeAnimation(shakeOffset) }
@@ -318,6 +365,7 @@ fun PinEntryScreen(
                 // never consume the wipe budget) but latch a message instead of
                 // inviting another identical attempt that cannot possibly succeed.
                 if (!counterDeferred) withContext(Dispatchers.IO) { viewModel.pinAttempts.tryWrite(attempt - 1) }
+                if (spend is AttemptTokens.Spend.Spent) withContext(Dispatchers.IO) { viewModel.attemptTokens.refund() }
                 failedAttempts = attempt - 1
                 permanentKeyLoss = true
                 enteredPin = ""

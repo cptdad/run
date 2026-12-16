@@ -171,12 +171,36 @@ async function androidSdkInt(driver: WebdriverIO.Browser): Promise<number | null
  * path forgot the extra", and a warn-and-continue here produces a whole suite
  * of falsely-passing text assertions (see the header).
  */
+/**
+ * Exempts the app from the phone's "Pause app activity if unused" (the app-op
+ * AUTO_REVOKE_PERMISSIONS_IF_UNUSED = ignore, which is what PackageManager.isAutoRevokeWhitelisted()
+ * is believed to report; UNVERIFIED until proven on a phone), so the app's "The phone may pause
+ * Rún" modal never covers the list in a suite. An uninstall resets the op, and every Android
+ * reset/relaunch path already calls [pinAndroidAppLocale] after the install, so it runs from there
+ * (one place; idempotent; cmd appops targets the CURRENT foreground user, which is user 10 under
+ * run-android-foss-user10.sh). Best-effort: a failure only warns.
+ */
+export async function exemptAndroidAppFromUnusedPause(
+    driver: WebdriverIO.Browser,
+    bundleId = 'com.vg.run',
+): Promise<void> {
+    try {
+        await driver.execute('mobile: shell', {
+            command: 'cmd',
+            args: ['appops', 'set', bundleId, 'AUTO_REVOKE_PERMISSIONS_IF_UNUSED', 'ignore'],
+        })
+    } catch (e: any) {
+        console.warn(`exemptAndroidAppFromUnusedPause(${deviceSerial(driver)}): appops set failed (${e?.message ?? e})`)
+    }
+}
+
 export async function pinAndroidAppLocale(
     driver: WebdriverIO.Browser,
     bundleId = 'com.vg.run',
     deviceTag?: string,
     opts: AndroidLocalePinOptions = {},
 ): Promise<void> {
+    await exemptAndroidAppFromUnusedPause(driver, bundleId)
     const locale = androidLocaleTagFor(deviceTag)
     const sdk = await androidSdkInt(driver)
     let cmdLocale = false

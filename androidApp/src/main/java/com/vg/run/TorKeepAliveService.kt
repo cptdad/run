@@ -66,6 +66,7 @@ class TorKeepAliveService : Service() {
     }
 
     override fun onDestroy() {
+        startPending = false
         if (current === this) current = null
         // Destroyed while still serving the live keep-alive (OS kill path, the
         // FGS task manager): the process may be cached/frozen next, so stop Tor
@@ -142,9 +143,21 @@ class TorKeepAliveService : Service() {
 
         @Volatile private var current: TorKeepAliveService? = null
 
+        /**
+         * True from a successful [start] until the instance's [onDestroy]. The process
+         * end (ProcessEnd) WAITS while it is set: a process killed with a start the
+         * service never answered (startForeground not called yet) would be restarted
+         * by the system to deliver that start, and one killed between a stop and
+         * onDestroy gains nothing by not waiting a main-loop turn. START_NOT_STICKY
+         * already keeps a delivered, stopped service from being restarted.
+         */
+        @Volatile var startPending: Boolean = false
+            private set
+
         /** Requests the foreground service. False when the OS refuses. */
         fun start(context: Context): Boolean = try {
             context.startForegroundService(Intent(context, TorKeepAliveService::class.java))
+            startPending = true
             true
         } catch (e: Exception) {
             // ForegroundServiceStartNotAllowedException (API 31+) / SecurityException.

@@ -9,6 +9,11 @@
     <string name="conversation_fs_stalled_title">Forward Secrecy ist noch nicht aktiviert</string>
     <string name="conversation_fs_stalled_body">Nachrichten an diesen Kontakt sind weiterhin verschlüsselt, aber sie erhalten noch nicht den zusätzlichen Schutz, der frühere Nachrichten schützt, falls später ein Schlüssel offengelegt wird. Das klärt sich normalerweise, sobald der Kontakt antwortet. Besteht das Problem weiterhin, führe die Kopplung erneut durch und lösche dann den alten Kontakt.</string>
     <string name="conversation_ratchet_refused_body">Mit diesem Kontakt konnte kein sicherer Kanal aufgebaut werden. Nachrichten werden nicht gesendet. Führe die Kopplung erneut durch und lösche dann diesen Kontakt.</string>
+    <plurals name="conversation_older_pairing_notice">
+        <item quantity="one">Ältere Kopplung: Dieser Kontakt wird in %1$d Tag entfernt, wenn ihr euch nicht erneut koppelt.</item>
+        <item quantity="other">Ältere Kopplung: Dieser Kontakt wird in %1$d Tagen entfernt, wenn ihr euch nicht erneut koppelt.</item>
+    </plurals>
+    <string name="conversation_older_pairing_notice_soon">Ältere Kopplung: Dieser Kontakt wird bald entfernt, wenn ihr euch nicht erneut koppelt.</string>
     <string name="conversation_secure_channel_lost_body">Der sichere Kanal mit diesem Kontakt ging verloren. Nachrichten werden nicht gesendet. Führe die Kopplung erneut durch und lösche dann diesen Kontakt.</string>
 
     <!-- iOS-only report/block sheet (Guideline 1.2) -->

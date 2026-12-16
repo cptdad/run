@@ -71,6 +71,8 @@ data class EraseResult(val outcome: EraseOutcome, val status: Int) {
         const val STATUS_NO_BRIDGE = -2
         /** A file still present (or its presence unknowable) after the delete. */
         const val STATUS_STILL_PRESENT = -3
+        /** iOS V-04: a directory the vault can live in could not be resolved. */
+        const val STATUS_DIR_UNRESOLVED = -4
         fun unresolved(status: Int = STATUS_NONE) = EraseResult(EraseOutcome.UNRESOLVED, status)
     }
 }

@@ -77,7 +77,7 @@
     <string name="group_notice_left">%1$s покидает группу</string>
     <string name="group_notice_removed">%1$s удалили из группы</string>
     <string name="group_notice_member_fallback">Участник</string>
-    <string name="group_notice_send_not_delivered">Отправленное вами сообщение не было доставлено.</string>
+    <string name="group_notice_send_not_delivered">Отправленное вами сообщение, возможно, не было доставлено.</string>
     <string name="group_member_unnamed">Участник %1$d</string>
     <string name="group_member_you">Вы</string>
     <string name="group_notice_joined">%1$s теперь в группе.</string>

@@ -5,6 +5,11 @@
     <!-- Protection level chooser -->
     <string name="protection_pick_a_level">Wähle eine Stufe, um fortzufahren</string>
     <string name="protection_apply_button">Übernehmen</string>
+    <string name="unused_app_setting_name_a15">App-Verhalten bei Nichtnutzung verwalten</string>
+    <string name="unused_app_setting_name_a13">App-Aktivität bei Nichtnutzung stoppen</string>
+    <string name="unused_app_setting_name_a12">Berechtigungen löschen und Speicherplatz freigeben</string>
+    <string name="unused_app_pause_row_title">Das Telefon kann Rún pausieren</string>
+    <string name="unused_app_pause_row_body">Solange „%1$s“ für Rún aktiv ist, wartet das Löschen nach langer Nichtnutzung eventuell, bis Rún das nächste Mal geöffnet wird.</string>
     <string name="protection_level_accessibility_label">Schutzstufe %1$s</string>
 
     <!-- Device base security panel -->

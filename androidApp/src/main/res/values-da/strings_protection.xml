@@ -10,6 +10,11 @@
     <!-- Protection level chooser (ProtectionLevelScreen.kt / ProtectionLevelView.swift) -->
     <string name="protection_pick_a_level">Vælg et niveau for at fortsætte</string>
     <string name="protection_apply_button">Anvend</string>
+    <string name="unused_app_setting_name_a15">Administrer ubrugt app</string>
+    <string name="unused_app_setting_name_a13">Sæt appaktivitet på pause ved inaktivitet</string>
+    <string name="unused_app_setting_name_a12">Fjern tilladelser, og frigør plads</string>
+    <string name="unused_app_pause_row_title">Telefonen kan sætte Rún på pause</string>
+    <string name="unused_app_pause_row_body">Så længe “%1$s” er slået til for Rún, kan sletningen efter lang tid uden brug vente, til Rún åbnes næste gang.</string>
     <string name="protection_level_accessibility_label">%1$s beskyttelse</string>
 
     <!-- Device base security panel -->

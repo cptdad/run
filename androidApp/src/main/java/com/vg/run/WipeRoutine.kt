@@ -80,6 +80,8 @@ object WipeRoutine {
         RunestoneThemeStore.PREFS_NAME,
         // Plain mode (PlainModeStore): one plain-storage switch, not vault material; a wiped install is off again.
         PlainModeStore.PREFS_NAME,
+        // "The phone may pause Rún" (UnusedAppPause): the one "Not now" flag, plain storage; a wiped install asks again.
+        UnusedAppPause.PREFS_NAME,
     )
 
     /**
@@ -147,6 +149,12 @@ object WipeRoutine {
         // file deletions, so the persisted consensus/guard-state blob is
         // unrecoverable even if the blob deletion further down is interrupted.
         LegacyTorWarmCache.eraseLegacyKeySurface(context)
+        // The wrong-attempt tokens (AttemptTokens): key-store aliases that unwrap
+        // nothing, deleted here so a wiped install keeps no alias that shows it was
+        // set up. Anchor first, so an interrupted delete reads "not established",
+        // never "attempts spent". Pure deletion, never throws; a survivor is
+        // harmless to the next vault (the provision resets the set).
+        AttemptTokens(AndroidAttemptTokenKeys()).eraseAll()
         // The UnifiedPush tier's BOTH Keystore aliases — the connector's
         // `UnifiedPush` (which wraps the stored WebPush PRIVATE keys) and our
         // own `run_up_state_key` (which seals the RFC 8291 p256dh+auth pair in
@@ -308,6 +316,15 @@ object WipeRoutine {
             // key-material-first position; this is the ciphertext half.
             LegacyTorWarmCache.deleteLegacyBlob(context)
         } catch (_: Exception) { /* best-effort */ }
+
+        // The locked-screen inactivity alarm (InactivityAlarm.kt): cancel whatever is
+        // pending, on EVERY wipe path. A pending alarm in the system's alarm list would
+        // itself show that the app was set up; and although a stale one could not wipe
+        // anything (its stamp digest no longer matches — the stamp died with
+        // inactivity_prefs above), it must not outlive the vault. AFTER the
+        // crypto-erase and the file deletes; creates nothing (FLAG_NO_CREATE) and
+        // writes no file, so it is not a write after the erase.
+        InactivityAlarm.cancel(context)
 
         // Background-notification hygiene: remove any delivered
         // "Notification" notification — a post-wipe device must not display

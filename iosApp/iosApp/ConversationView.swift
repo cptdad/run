@@ -24,7 +24,7 @@ import shared
 
 /// Owner request 2026-11-29 (two seconds; lowered to one second 2026-11-30): a NEW sent bubble is drawn one second after the tap, so that people
 /// do not leave the app right after sending. Only the DRAWING waits: the send starts at the tap,
-/// the list entry is appended at once, and the delivered map / re-drive keep using its id.
+/// the list entry is appended at once, and the delivered map keeps using its id.
 /// Android twin: `SENT_BUBBLE_SHOW_DELAY_MS` in SentBubbleHold.kt (keep the two in step).
 let sentBubbleShowDelayNanos: UInt64 = 1_000_000_000
 
@@ -83,6 +83,11 @@ struct ConversationView: View {
     // receive but not send. Re-checked after every poll (the announce is
     // applied by pollMessages), so the send button unlocks on its own.
     @State private var hasOutbound: Bool = true
+    // Older pairing: this contact's pairing kind and the days left before the sunset removes it
+    // (nil = unknown just now), read off the main thread when the conversation opens.
+    // Android sibling: ConversationScreen.kt (olderPairing / olderDaysLeft).
+    @State private var olderPairing: Bool = false
+    @State private var olderDaysLeft: Int? = nil
     // Maximum shield (MaximumShield.kt): this contact reported Maximum and THIS device is at MAXIMUM.
     @State private var maximumShield: Bool = false
     // Mirrors appState.isRelayReachable, but snaps off instantly when the
@@ -102,6 +107,8 @@ struct ConversationView: View {
     // in the body's modifier chain (conversation_report stays the same
     // a11y id on the sheet row; only its downstream action changes).
     @State private var showReportConfirm = false
+    /// The failed sent bubble whose Retry / Delete popup is open (nil = closed).
+    @State private var failedActionId: String? = nil
     // CONVERSATION-SCOPED "I took a screenshot" sender (RÚN-07). Distinct from
     // ScreenshotProtection's app-wide banner (kept, unchanged), which never sends.
     // This screen registers a SCOPE with AppState (onAppear / onDisappear): the
@@ -190,6 +197,11 @@ struct ConversationView: View {
                 } else if appState.forwardSecrecyStalled[contactId] == true {
                     forwardSecrecyStalledNotice
                 }
+                // An older pairing is removed after the sunset unless paired again: one small,
+                // non-interactive line, beside whichever notice above applies.
+                if olderPairing {
+                    olderPairingNotice
+                }
                 messageList
                 Divider().background(Color.runDivider)
                 if !hasOutbound {
@@ -247,6 +259,7 @@ struct ConversationView: View {
         }
         .onAppear  {
             refreshMaximumShield()
+            refreshOlderPairing()
             LogBuffer.shared.append(level: "D", tag: "Chat", message: "conversation opened torConnected=\(appState.isTorConnected) relayReachable=\(appState.isRelayReachable)")
             refreshHasOutbound()
             // Evaluate forwardSecrecyStalled on open. The
@@ -285,6 +298,21 @@ struct ConversationView: View {
                             AbuseReport.compose(contactAlias: contactAlias(), contactId: contactId)
                         },
                         .secondary(L10n.commonCancel) { },
+                    ])
+        // Retry / Delete on a failed sent bubble (Android twin: the popup in ConversationScreen.kt;
+        // ids failed_bubble_actions / failed_bubble_retry / failed_bubble_delete).
+        .runeDialog(isPresented: Binding(get: { failedActionId != nil },
+                                         set: { if !$0 { failedActionId = nil } }),
+                    a11yId: "failed_bubble_actions",
+                    actions: [
+                        // The dialog clears its binding before an action runs, so the id is
+                        // captured here (at body time), not read from the state in the action.
+                        RuneDialogAction(L10n.commonRetry, a11yId: "failed_bubble_retry") { [id = failedActionId] in
+                            if let id { retryFailedSend(id) }
+                        },
+                        RuneDialogAction(L10n.commonDelete, color: .runeDanger, a11yId: "failed_bubble_delete") { [id = failedActionId] in
+                            if let id { deleteFailedBubble(id) }
+                        },
                     ])
         .onDisappear {
             if let token = screenshotScopeToken {
@@ -410,18 +438,6 @@ struct ConversationView: View {
         .ignoresSafeArea()
         // No container animation here: the only animated layer is the lit stone's
         // explicit 0.6 s opacity fade on litVisible above (fixed frame, so no zoom).
-        // A transport-back re-drive landed a parked send of THIS conversation
-        // (AppState.redrivenMessageIds, delivered on main): flip the bubble to
-        // delivered. Idempotent and NOT consuming — the send loop that owns the
-        // id still reads the set (duplicate guard) and removes it when it ends.
-        // Android sibling: the re-drive callback's deliveredIds[id] = true.
-        .onReceive(appState.$redrivenMessageIds) { ids in
-            guard !ids.isEmpty else { return }
-            for idx in messages.indices where messages[idx].isSent && !messages[idx].delivered && ids.contains(messages[idx].id) {
-                let m = messages[idx]
-                messages[idx] = ChatMessage(id: m.id, text: m.text, isSent: true, delivered: true, failed: false, timestamp: m.timestamp)
-            }
-        }
         .onAppear { litVisible = appState.isRelayReachable }
         // See ContactListView for why this is .onReceive and not .onChange.
         .onReceive(appState.$isRelayReachable) { reachable in
@@ -481,6 +497,44 @@ struct ConversationView: View {
             .accessibilityIdentifier("secure_channel_lost_notice")
     }
 
+    private var olderPairingNotice: some View {
+        Text(olderPairingNoticeText)
+            .font(.runeCaption2)
+            .foregroundColor(Color.runTextSecondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Color.runSurface)
+            .accessibilityIdentifier("conversation_older_pairing_notice")
+    }
+
+    private var olderPairingNoticeText: String {
+        if let days = olderDaysLeft, days > 0 { return L10n.conversationOlderPairingNotice(days) }
+        return L10n.conversationOlderPairingNoticeSoon
+    }
+
+    /// Reads the contact's pairing kind (the row flag, by the shared rule) and the days left,
+    /// off the main thread. The source record's secret is wiped at once.
+    private func refreshOlderPairing() {
+        guard let vault = appState.vault else { return }
+        let id = contactId
+        Task.detached(priority: .userInitiated) {
+            let record = vault.getContact(contactId: id)
+            let older = record.map { ContactPairing.shared.isOlder(record: $0) } ?? false
+            record?.sharedSecret.secureWipe()
+            var days: Int? = nil
+            if older {
+                let state = OlderPairingSunset.shared.state(vault: vault, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+                days = state.daysLeft.map { $0.intValue }
+            }
+            await MainActor.run {
+                olderPairing = older
+                olderDaysLeft = days
+            }
+        }
+    }
+
     private var ratchetRefusedNotice: some View {
         Text(L10n.conversationRatchetRefusedBody)
             .font(.runeCaption2)
@@ -516,7 +570,10 @@ struct ConversationView: View {
                         } else {
                             MessageBubble(message: msg)
                                 .id(msg.id)
-                                .holdToPeek(timePeek, millis: msg.timestamp)
+                                .holdToPeek(timePeek, millis: msg.timestamp, perform: {
+                                    // Only a FAILED sent bubble offers Retry / Delete.
+                                    if msg.isSent && msg.failed { failedActionId = msg.id }
+                                })
                         }
                     }
                 }
@@ -743,28 +800,51 @@ struct ConversationView: View {
         messages.append(ChatMessage(id: msgId, text: text, isSent: true, delivered: false, failed: false, timestamp: Int64(Date().timeIntervalSince1970 * 1000)))
         heldSent.hold(msgId)   // drawn after the hold (1 s); the send below starts now
         LogBuffer.shared.append(level: "D", tag: "Chat", message: "displayed sent message (pending relay)")
+        startSend(msgId: msgId, text: text)
+    }
 
+    /// Manual Retry on a FAILED sent bubble: the same bubble goes back to pending and its own
+    /// text is sent again through the same path a fresh send uses. No second bubble, no `hold`.
+    /// Android twin: the Retry action of the undelivered-bubble popup in ConversationScreen.kt.
+    private func retryFailedSend(_ id: String) {
+        guard appState.isTorConnected,
+              let idx = messages.firstIndex(where: { $0.id == id }),
+              messages[idx].isSent, messages[idx].failed else { return }
+        let text = messages[idx].text
+        messages[idx] = ChatMessage(id: id, text: text, isSent: true, delivered: false, failed: false,
+                                    timestamp: messages[idx].timestamp)
+        isSending = true
+        startSend(msgId: id, text: text)
+    }
+
+    /// Delete on a failed sent bubble. A failed bubble has no send loop running (the loop's
+    /// epilogue sets `failed` only after it returned), so there is nothing to cancel.
+    private func deleteFailedBubble(_ id: String) {
+        guard let idx = messages.firstIndex(where: { $0.id == id }), messages[idx].failed else { return }
+        messages.remove(at: idx)
+    }
+
+    private func startSend(msgId: String, text: String) {
         // The session this send belongs to, captured at tap time. The send Task is
         // NOT cancelled on disappear (see .onDisappear: a send must survive leaving
         // the conversation), so it can outlive a lock or a wipe. What stops it there
         // is this epoch plus isUnlocked, checked before every attempt and before the
         // epilogue's contactId-keyed writes: a send that straddles a lock is never
-        // re-parked or re-planted after the lock's scrub (Android: sessionStillCurrent).
-        let sendEpoch = TransportFailedSends.companion.shared.sessionEpoch
+        // re-planted after the lock's scrub (Android: sessionStillCurrent).
+        let sendEpoch = SendSession.companion.shared.sessionEpoch
         let task = Task { @MainActor in
             // The shared 1:1 delivery loop (AppState.runDirectSendLoop): the P1-1
             // ratchet-refusal gate first (zero HTTP), then up to 3 jittered attempts.
-            // The bubble id is the re-drive token: a transport-class failure parks
-            // this text for the transport-back re-drive, and the bubble flips through
-            // appState.redrivenMessageIds (onReceive below) if the re-drive lands it.
-            let result = await appState.runDirectSendLoop(contactId: contactId, text: text, redriveToken: msgId,
+            // A failed send is a failed bubble; nothing keeps the text for a later
+            // automatic attempt.
+            let result = await appState.runDirectSendLoop(contactId: contactId, text: text,
                                                           sessionEpoch: sendEpoch, logTag: "Chat", what: "send")
             if result == .cancelled { return }
             if result == .sessionEnded { isSending = false; return }
             let success = result == .delivered
             if Task.isCancelled { return }
             // The session ended while the loop ran (lock / wipe): write nothing back —
-            // no flag refresh under this contactId, no bubble or re-drive-set update.
+            // no flag refresh under this contactId, no bubble update.
             guard appState.isSendSessionCurrent(sendEpoch) else { isSending = false; return }
             if success {
                 LogBuffer.shared.append(level: "D", tag: "Chat", message: "sent message delivered")
@@ -780,11 +860,9 @@ struct ConversationView: View {
             // ratchet blob, independent of anything this send did.
             appState.refreshRatchetRefused(contactId: contactId)
             appState.refreshSecureChannelLost(contactId: contactId)
-            // Update delivery status in memory. Never DOWNGRADE: a transport-back
-            // re-drive may have flipped this bubble to delivered (onReceive above)
-            // while the last attempt was still in flight.
+            // Update delivery status in memory.
             if let idx = messages.firstIndex(where: { $0.id == msgId }) {
-                let landed = success || messages[idx].delivered || appState.redrivenMessageIds.contains(msgId)
+                let landed = success || messages[idx].delivered
                 messages[idx] = ChatMessage(
                     id: msgId,
                     text: text,
@@ -794,9 +872,6 @@ struct ConversationView: View {
                     timestamp: messages[idx].timestamp
                 )
             }
-            // This loop owned the id's duplicate guard; a re-drive landing AFTER this
-            // point re-inserts it for the onReceive flip (lock() clears the set).
-            appState.redrivenMessageIds.remove(msgId)
             isSending = false
         }
         sendTasks.append(task)

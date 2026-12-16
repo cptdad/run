@@ -9,6 +9,11 @@
     <string name="conversation_fs_stalled_title">Forward secrecy aún no se ha activado</string>
     <string name="conversation_fs_stalled_body">Los mensajes a este contacto siguen cifrados, pero todavía no cuentan con la protección adicional que mantiene a salvo los mensajes anteriores si una clave se expone más adelante. Esto suele resolverse en cuanto responda. Si persiste, vuelve a emparejarlo y elimina después el contacto antiguo.</string>
     <string name="conversation_ratchet_refused_body">No se ha podido establecer un canal seguro con este contacto. Los mensajes no se están enviando. Vuelve a emparejarlo y elimina después este contacto.</string>
+    <plurals name="conversation_older_pairing_notice">
+        <item quantity="one">Emparejamiento antiguo: este contacto se eliminará dentro de %1$d día si no vuelves a emparejar.</item>
+        <item quantity="other">Emparejamiento antiguo: este contacto se eliminará dentro de %1$d días si no vuelves a emparejar.</item>
+    </plurals>
+    <string name="conversation_older_pairing_notice_soon">Emparejamiento antiguo: este contacto se eliminará pronto si no vuelves a emparejar.</string>
     <string name="conversation_secure_channel_lost_body">Se perdió el canal seguro con este contacto. Los mensajes no se están enviando. Vuelve a emparejarlo y elimina después este contacto.</string>
 
     <!-- iOS-only report/block sheet (Guideline 1.2) -->

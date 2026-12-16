@@ -11,9 +11,10 @@
 Messages are never written to disk — the store listing says so, `VaultDatabase` exposes no message method, and nothing has inserted one since 2026-05-24. But that change removed the **writer** and left the **table**, so the claim was true of the code and false of the data: a vault provisioned by a pre-2026-05-24 build and never wiped still held every message row it ever received, encrypted under a key one compelled PIN recovers. Schema **v9** destroys it, on both platforms, on the first open after the update.
 
 - **Android** — `DATABASE_VERSION` 8 → 9. The `oldVersion < 9` step in `DatabaseManager.onUpgrade` turns `secure_delete` ON first (it is consulted at FREE time, so the pages the drop frees are zeroed as they are freed, not merely unlinked) and then runs `DROP TABLE IF EXISTS Messages`. The VACUUM that returns those pages to the OS **cannot** run there — SQLite forbids VACUUM inside a transaction and `SQLiteOpenHelper` wraps `onUpgrade` in one — so the helper records `droppedLegacyMessagesTable` and `init` issues the VACUUM as its very last statement, after the open has committed. `MigrationBundleCodec.CURRENT_SCHEMA` moves with the version (`MigrationSchemaPinTest` fails the build otherwise); the device-move bundle never carried messages, so a v9 bundle is byte-compatible with a v8 importer, which will nevertheless answer the conservative `SCHEMA_TOO_NEW` — non-destructive, and it tells the user to update the new phone.
-- **iOS** — there is no `user_version` counter (the schema is idempotent-create), so the DROP *is* the migration and it replaces the `CREATE TABLE IF NOT EXISTS messages` that used to stand there. `createTables` probes `sqlite_master` for the table and only when it is present does it `DROP` + `VACUUM`, outside any transaction (`createTables` is called from `init`, never from `withTransaction`) and before `init`'s second `protectDbFiles`, which re-protects the sidecars the rewrite materialises. Absent ⇒ both are skipped, so a fresh vault never pays for a whole-file rewrite on launch.
+- **iOS** — there is no `user_version` counter (the schema is idempotent-create), so the DROP *is* the migration and it replaces the `CREATE TABLE IF NOT EXISTS messages` that used to stand there. `createTables` (right after `_meta` exists) probes `sqlite_master` for the table and only when it is present does it `DROP` + `VACUUM`, outside any transaction (`createTables` is called from `init`, never from `withTransaction`) and before `init`'s second `protectDbFiles`, which re-protects the sidecars the rewrite materialises. Absent ⇒ both are skipped, so a fresh vault never pays for a whole-file rewrite on launch.
+- **A failed VACUUM is retried (K-09, both platforms).** Once the DROP has landed the probe can no longer see the table, so a VACUUM that failed after it (BUSY, no temp space, process death) used to be retried never. Both statements are now checked; the `_meta` singleton `legacy_vacuum_pending` (`LEGACY_VACUUM_PENDING_META_KEY`) is written only AFTER the drop committed and removed only AFTER a VACUUM succeeded, and every open that finds it retries the VACUUM (iOS `dropLegacyMessagesTable`, Android the end of `DatabaseManager.init`). Not carried by a move (no `MoveMetaPolicy` allow prefix matches it), erased by the wipe with every other row. Residual: a marker write that fails AND a VACUUM that then fails too leaves nothing to retry from (one open, two independent failures).
 
-Every step of this is wrapped on both platforms: **a vault that opened is a vault that opened.** A failed VACUUM costs unreclaimed free pages, never an unlock; on iOS a drop that did not land simply re-runs at the next open, because the probe — not a stored version — is the gate. Nothing else moved: `_meta`, `wipeAllTables`, `ratchetMetaKeysForContact`/`GroupMetaKeys` and the `VaultDatabase` interface are untouched (the interface never had a message method to remove), and the two per-contact / wipe-all `DELETE FROM messages` statements simply went away with the table. Do not re-add a message table "just for a cache": `LegacyMessageTableRemovalTest` (JVM source guard over BOTH actuals), `LegacyMessagesMigrationTest` (Android instrumented, real v8 → v9 SQLCipher fixture) and `IosLegacyMessagesDropTest` (iosTest, scripted bridge) exist to catch it.
+Every step of this is wrapped on both platforms: **a vault that opened is a vault that opened.** A failed VACUUM costs unreclaimed free pages, never an unlock; on iOS a drop that did not land simply re-runs at the next open, because the probe — not a stored version — is the gate, and a VACUUM that did not land re-runs from the K-09 marker. Nothing else moved: `_meta`, `wipeAllTables`, `ratchetMetaKeysForContact`/`GroupMetaKeys` and the `VaultDatabase` interface are untouched (the interface never had a message method to remove), and the two per-contact / wipe-all `DELETE FROM messages` statements simply went away with the table. Do not re-add a message table "just for a cache": `LegacyMessageTableRemovalTest` (JVM source guard over BOTH actuals), `LegacyMessagesMigrationTest` (Android instrumented, real v8 → v9 SQLCipher fixture) and `IosLegacyMessagesDropTest` (iosTest, scripted bridge) exist to catch it.
 
 ### What can open the vault (the complete list)
 
@@ -316,7 +317,7 @@ Four rules now, and each is load-bearing:
 
 Every wipe path deleted its keys without looking at the result: iOS discarded the `OSStatus` of `SecItemDelete` on the device key, the Secure Enclave key and the bulk kv sweep (and a null bridge holder skipped the call silently); Android discarded `eraseMasterKey`'s Boolean and swallowed the Lever B `deleteEntry`. Worse than not knowing: `getOrCreateKey` then **reused a surviving device key** for the next setup, so an archived pre-wipe `vlt_c` / `vlt_rc` + `run.db` image stayed decryptable with the old PIN or code. `WipeErase.kt` (commonMain) is the fix, on both platforms.
 
-- **Three outcomes per item** (`EraseOutcome`): `DELETED` (delete succeeded AND a read-back proves it gone), `ALREADY_ABSENT` (read-back: nothing there), `UNRESOLVED` (anything else: refused delete, still visible, a throw, a missing bridge). Items, in crypto-erase-first order (`WipeItem`): device key, hardware key (Secure Enclave / Android auth-bound RSA), the kv sweep (iOS: `com.vg.run.kv` + `com.vg.run.diag`; Android: every `WipeRoutine.PREFS_FILES` file — this is where `vlt_a` / `vlt_c` / `vlt_rc` and the iOS journal live), the iOS block list, the vault files (`run.db` / `run_b.db` + sidecars, in Application Support AND Caches). Swift probes with attribute-only queries (never `kSecReturnData`, never a key reference — no use, no prompt). Android reads aliases back with `containsAlias`; the master key is `UNRESOLVED` while its **alias** survives even if the keyset ciphertext was destroyed (a pre-wipe image of `run_keyset_prefs` would unwrap under it).
+- **Three outcomes per item** (`EraseOutcome`): `DELETED` (delete succeeded AND a read-back proves it gone), `ALREADY_ABSENT` (read-back: nothing there), `UNRESOLVED` (anything else: refused delete, still visible, a throw, a missing bridge). Items, in crypto-erase-first order (`WipeItem`): device key, hardware key (Secure Enclave / Android auth-bound RSA), the kv sweep (iOS: `com.vg.run.kv` + `com.vg.run.diag`; Android: every `WipeRoutine.PREFS_FILES` file — this is where `vlt_a` / `vlt_c` / `vlt_rc` and the iOS journal live), the iOS block list, the vault files (`run.db` / `run_b.db` + sidecars, in Application Support AND Caches; V-04: a directory iOS cannot resolve is `UNRESOLVED` with status `STATUS_DIR_UNRESOLVED` (-4), never skipped as done, while the resolvable one is still cleared in the same pass). Swift probes with attribute-only queries (never `kSecReturnData`, never a key reference — no use, no prompt). Android reads aliases back with `containsAlias`; the master key is `UNRESOLVED` while its **alias** survives even if the keyset ciphertext was destroyed (a pre-wipe image of `run_keyset_prefs` would unwrap under it).
 - **"Absent" is trusted only while protected data is available.** Whether a locked keybag lets `SecItemDelete` / the probe see a `WhenPasscodeSet` item is not established (the doc said `remove` "needs no class key"; `KeychainHelper.kvRemove`'s comment says the delete does not happen), and `errSecItemNotFound` under a locked keybag could be a lie. So while `isProtectedDataAvailable` is false (Swift's snapshot; Android always true) `ALREADY_ABSENT` becomes `UNRESOLVED`, and so does the bulk sweep's "verified empty". The RÚN-02 device procedure measures the real behaviour per key class; until it has run on hardware this stays the conservative rule.
 - **Independent, bounded, idempotent.** Each item is attempted on its own (one failure never skips another), three immediate passes over what is unresolved (owner decision D6), then one pass per trigger: device unlock (`protectedDataDidBecomeAvailable`), app activation / `onResume`, and the Retry button. No timers. A retry touches only unresolved items and costs nothing once complete.
 - **The unresolved state is RAM only** (`WipeEraseLatch`; owner decision D4 — a persistent marker would itself prove use and a wipe). It arms before the first delete: `begin()` hands the wipe a token, and only `finish(token, report)` from that wipe clears the in-flight guard; a retry or the fresh-setup purge records through `recordOutcome`, which is refused while a wipe is in flight (so nothing can drop a running wipe's guard and allow a mint mid-wipe). While unresolved, `WipeErasePolicy` refuses: minting a device key (iOS `getOrCreateKey`, Android `CryptoManager` init — no keyset, no master key), replaying the iOS write journal (`recoverPendingBatch`), opening the old vault (`VaultSelector.unlock` / `recoverWithCode` answer the neutral, never-counted `Error`), and any provision. Distinct from Android's one-way `ProcessWipeLatch` and from the deniable black cover.
@@ -327,6 +328,46 @@ Every wipe path deleted its keys without looking at the result: iOS discarded th
 - **Debug probe** (device procedure only, compiled out of release): `--test-wipe-probe` logs `dk / se / kv count / diag count / bl / db / pending / report` (flags, counts and OSStatus numbers — never key material) to LogBuffer and the `wipe_probe` element; `--test-wipe-after-ms=<n>` (≤ 25 000) arms one wipe inside a background task so it can run on a locked phone — deniable, or NON-deniable with `--test-wipe-nondeniable`.
 - **Residuals, stated plainly.** (a) A wipe whose key deletes AND file unlink fail, followed by process death before any retry, leaves the old vault openable after relaunch — accepted under D4 (no marker); the orphan / residue rules and the wrong-PIN retrigger cover the partial cases. (b) A sweep that failed with the journal surviving is replayed at the next launch's first `KeyValueStore()` (before the launch checks), after which the orphan / residue rules see the credentials and erase them. (c) OS-managed copies (Keychain DB pages, SE metadata, freed flash blocks) are outside app control. (d) The locked-keybag `SecItemDelete` behaviour is unmeasured until the device procedure runs.
 
+### The wrong-attempt counter is anchored in the key store on Android (2026-12-10)
+
+**The weakness (reproduced 2026-12-09, Samsung A20e + A13, debug build via `run-as`).** `PinAttemptsStore`'s counter, its 24 h window and the "established" marker all live in app files on Android (`pin_attempts_prefs`, marker in `vault_selector_prefs`). Copy the app's files, burn wrong attempts, put the copy back: the AEAD blobs still decrypt (same device key, no freshness) and the counter is low again — 18 wrong PINs against a budget of 10, no wipe. The plain `"1"` markers can also simply be edited out of the XML, which turns an absent counter into establish-on-read. On a release build the file write needs root or an exploit.
+
+**The anchor: `AttemptTokens` (commonMain policy, `AndroidAttemptTokenKeys` = AndroidKeyStore).** Ten key-store aliases (`TOKEN_COUNT` = `MOST_LENIENT_MAX_ATTEMPTS`, pinned) plus an anchor alias, held by the system key-store daemon outside the app's data directory, so a restored or edited file state cannot bring a deleted key back. The keys are never used for crypto; only their existence counts, so they carry no `setUnlockedDeviceRequired`, no auth and no StrongBox (a spend or refund must not fail together with the device key).
+- **Spend, then check.** The lock screen (`PinEntryScreen`, which is also the MAXIMUM re-auth prompt) and the recovery-code screen (`RecoveryEntryScreen`) delete one token and read it back gone BEFORE the file counter write and BEFORE `unlock` / `recoverWithCode`. A spend that cannot be proven (store failure, nothing left) runs no check at all. The attempt number is `max(file counter + 1, spent tokens)`, so the wipe still fires at the same budget per tier on an honest run, and a restored low file counter does not lower it. `AttemptTokenSpendFirstSourceTest` pins the order and a census of every file that calls `vaultSelector.unlock(` / `recoverWithCode(` (the setup screen's call checks a credential it just set).
+- **Refill / refund.** A successful open (both screens and the provision) re-creates the missing tokens, then the anchor; if the set cannot be completed the anchor is REMOVED, so an anchor never stands over a partial set. The non-counting outcomes (`Error`, `RecoveryRequired`, an attempt aborted before the check) re-create one token — safe because `unlock` / `recoverWithCode` never answer `Error` after a credential or code MISMATCH (`evalCredential` throws `KeyUnavailableException` only before it compares). `Denied` never refunds.
+- **Launch re-trigger.** Next to the file counter's `persisted >= interruptedWipeAttempts`, both screens wipe when `tokensProveBudgetSpent`: anchor present, spent tokens ≥ the interrupted-wipe threshold, AND `credentialPairPresence() == true`.
+- **Established BEFORE the first check, not after the first open (2026-12-10).** The store updates the app in the background, and a seized phone is never unlocked by its owner again, so establish-on-success left every updated phone open to unlimited file restores until its next unlock (reproduced: 13 wrong PINs, no wipe). Now both screens call `AttemptTokens.establishBeforeCheck` right before the spend, from the count the screen itself read, and only when `mayEstablishBeforeCheck` sees every input positive: no anchor, the file counter really read (not `counterDeferred`), `credentialPairPresence() == true`, no wipe in this process (`ProcessWipeLatch`) and no unresolved erase (`WipeEraseLatch`), and a count below `TOKEN_COUNT` (zero tokens would refuse every check without ever wiping; such a count is wiped by the launch file rule first anyway). Order: delete every leftover alias and read it back gone (else give up), create tokens `count … TOKEN_COUNT−1` (the shape that many spends leave), read the count back as exactly `TOKEN_COUNT − count`, anchor LAST; a failure removes the anchor. So spent = the file counter at that moment: the attempt number `max(file counter + 1, spent)` equals the file rule's, and the launch token re-trigger right after an establish fires exactly when the file rule does (a counter at the threshold is wiped by the file rule before the keypad, so it never reaches an establish). A kill before the anchor reads `NotEstablished` (the next attempt erases the strays and re-establishes); a kill after the anchor and before the spend reads exactly the file counter. Tokens are minted per `TOKEN_COUNT`, not per tier: the tier budget is applied to the attempt number, so a MAXIMUM vault still wipes at 5. `prepareFreshProvision`, the provision refill and `WipeRoutine` are unchanged (an establish needs the pair proven present, which an empty install never has).
+- **Ambiguous states, never a wipe.** No anchor (an install from before this change, a fresh vault, an interrupted establish, a refill that could not complete) ⇒ `NotEstablished`: the file counter alone, exactly the old rule, until the establish above runs at the next credential check; where it cannot (a deferred counter, an ambiguous pair, a key-store failure) the next successful open establishes (refill; no lockout). A key-store read that throws ⇒ `Unknown`: no wipe and no check. A device-key outage at launch (`counterDeferred`) still reads the token floor but never wipes on it. A pair that is not PROVEN present never wipes on token evidence. A kill between spend and check costs that attempt (it stays spent), never a free guess.
+- **Erase.** `WipeRoutine` deletes every alias right after the checked key erase (anchor first, so an interrupted delete reads "not established"); `prepareFreshProvision` deletes leftovers on a provably empty install (pair confirmed absent, no vault file), and the provision's refill resets them anyway.
+- **What it does NOT stop, stated plainly.** Code running as the app uid (an exploit; on a debug build possibly `run-as`, not tested) can create keys in the app's key-store namespace. Root can restore the key-store daemon's own database: the public API (android-37.2) has no rollback-resistant key deletion, so on every Android device a root attacker who restores that database gets the deleted tokens back — and root can also skip the counter in-process or grind the credential offline (CR-1). Against them the boundary is Argon2id and the credential's strength. Also not covered: an OLDER authenticated `vlt_lvl` restored from a time the vault was at a gentler tier still selects that tier's budget (up to 10, the token count), which needs a file copy taken before the tier change. On a phone updated from a build without tokens, an attacker who resets the file counter before the FIRST credential check after the update gets one fresh budget for the tier (5 on MAXIMUM, 10 at most) instead of what was left; from that check on, restores buy nothing. A phone kept from receiving the update runs the old build and has no anchor at all. A file state whose counter cannot be read (`counterDeferred`) is not established on; the vault unlock needs the same device key, so no credential is checked then either. The 24 h window cap and the change-PIN / move-export counters (in-session only, the vault already open) stay file-based.
+- **Residual (same as before the change).** A correct credential on the very last allowed attempt followed by a process kill in the moment before the refill (or a refill AND its anchor removal both failing) reads as "budget spent" at the next launch and wipes — the file counter had the identical window before `reset()`.
+- **iOS needs none of this.** The counter, window and marker are Keychain items (`WhenPasscodeSetThisDeviceOnly`, not in backups), outside the app container, so a container restore cannot roll them back. A backup restore brings no `WhenPasscodeSet` item and no `run.db` (excluded from backup), so nothing opens. A jailbreak that restores the Keychain database rolls them back — the same root residual as Android.
+
+**The inactivity deadline is unchanged, on purpose** (its locked-screen alarm, added the same day, is described in the next section). Its stamp is refreshed only on a real unlock, so a restored file state can only bring an OLDER stamp (closer to the wipe). The file-level lever is editing the plain `inactivity_armed_v1` marker out of `vault_selector_prefs` and deleting the stamp, which reads as establish-on-read and restarts the clock; that needs a file write (root on release). A weaker attacker already defeats the deadline without any write (review 2026-11-06, S2 F5): with the device passcode, turn off automatic time, set the clock just after the seizure and reboot (the reboot drops the uptime anchor; Android offers no app-usable trusted clock). A key-store marker would close only the stronger attacker's route, so none was added.
+
+### The inactivity wipe fires on a locked Android phone (2026-12-10)
+
+**Before:** the inactivity wipe ran only from `MainActivity.onCreate` on an unlocked phone, so a seized phone kept powered and locked never wiped. **Now (Android only; owner order — iOS has no guaranteed background execution and keeps the launch check only):** every real vault unlock arms ONE `AlarmManager` alarm for the window's deadline; it fires on a powered, LOCKED phone without Rún being opened and crypto-erases through `WipeRoutine`. The launch check stays as the backstop. Code: `InactivityAlarm.kt` (arm, cancel, receiver), the pure `InactivityAlarmPolicy` (unit-pinned by `InactivityAlarmPolicyTest`, false-wipe cases first; wiring by `InactivityAlarmSourceTest`).
+
+- **Arm.** `InactivityWipe.recordUnlock` (the single vault-open callback) arms strictly AFTER the stamp commit; a failed commit CANCELS instead (the stored stamp is then the previous unlock's, and an alarm for it would fire a window after that earlier unlock). Window = the launch check's mapping (`thresholdMsOrNull`, 7-day default; `Damaged` ⇒ MAXIMUM), except that an `Unreadable` tier arms with the LONGEST window (late, never early). Every tier write in the session is wrapped (`RunViewModel.rearmInactivityAlarm`): before the write with the longer of the old and new window, after it with the stored one, so a process death between write and re-arm can only leave a late alarm. The window is never "turned off" (always on per tier).
+- **One slot, so every arm supersedes the previous one.** One `PendingIntent` identity (explicit component, fixed action, one request code; mode and facts ride in extras), `FLAG_UPDATE_CURRENT`; `AlarmManager.set*` cancels the previous alarm for the same `IntentSender`. Every wipe cancels it (`WipeRoutine`, after the crypto-erase; `FLAG_NO_CREATE`, no file write).
+- **What the receiver decides with, without any key** (the stamp cannot be decrypted while locked — unlocked-device-required device key): (1) *identity* — the alarm carries a SHA-256 of the stored stamp CIPHERTEXT; every unlock re-seals the stamp under a fresh AEAD nonce, so an alarm from an earlier unlock, a wiped vault or a vault set up again after a wipe never matches; (2) *time* — `ELAPSED_REALTIME_WAKEUP` (kernel uptime incl. deep sleep; nothing the holder can set; never survives a reboot, so arm and fire share a boot); the receiver re-checks `uptime − armUptime ≥ window` (an early delivery re-arms); (3) a vault file must exist. Anything else is IGNORE — the launch check owns deletion tamper and the backward-clock verdict, which this path never uses. Nothing new is stored on disk.
+- **Reboot.** Alarms do not survive one. `BOOT_COMPLETED` (normal permission `RECEIVE_BOOT_COMPLETED`; delivered only after the first unlock — the app is NOT direct-boot aware and must stay so) runs an evaluation that never wipes: on a still-unlocked screen it decrypts the stamp (throwaway provider, scrubbed) and arms a DEADLINE with the wall-clock remainder held between `SETTLE_MS` (10 min) and the window, plus a wall-clock requirement: at the fire BOTH the uptime since that arm and the wall deadline must have passed. So "deadline already passed at boot" wipes about 10 minutes after the boot-time evaluation, not at the instant of boot, where a lost RTC or a not-yet-received network time is most likely; a clock that reads EARLY re-arms (at most one window ahead), never wipes. A screen already locked again, or a busy key, arms an hourly EVALUATE retry in the same slot; a stamp that does not decrypt on a usable key is left to the launch check.
+- **App update:** nothing added. `AlarmManagerService` keeps a package's alarms across an update (`ACTION_PACKAGE_REMOVED` with `EXTRA_REPLACING` is skipped); only a reboot, a force-stop or an uninstall drops them. Not measured on a device.
+- **Timing / worst case.** API 31+: `setAndAllowWhileIdle` (no permission; fires in Doze). The platform documents delivery within an hour of the trigger on Android 12+ unless battery restrictions apply; allow-while-idle alarms are spaced (about every minute, in Doze up to ~15 min per the API docs). API 30: `setExactAndAllowWhileIdle`, which needs no permission there (`SCHEDULE_EXACT_ALARM` exists from API 31) and avoids API 30's inexact window of up to 75 % of the delay (days for a 7-day alarm). No exact-alarm permission in any manifest. Not measured beyond the platform documentation.
+- **What works on a locked (after-first-unlock) phone.** Deleting AndroidKeystore entries is not gated by `setUnlockedDeviceRequired` (that governs USE of the key) and every key delete in `WipeRoutine` is read back (`containsAlias`); an unproven delete is `UNRESOLVED` (RÚN-02), never claimed done. Credential-encrypted files stay accessible after the first unlock until reboot. `WipeRoutine` needs no Activity / ViewModel: the cover and navigation are not involved; the push teardown runs (Firebase calls are network-bound and best-effort, the synchronous sweep stands alone); an unresolved erase stays RAM-only and is retried on the next foreground of the same process, else handled at the next launch by the orphan / residue rules (D4).
+- **What a file image learns:** nothing new — no file or key is added. The alarm's facts live in `system_server`; the system's alarm list (`dumpsys alarm`, adb shell or root) shows a pending alarm for the app and its trigger time, from which the last unlock follows within the tier's window. Cancelled at every wipe.
+- **What it does not stop, stated plainly:**
+  - A phone powered off and never unlocked again (BFU): nothing of Rún runs; at-rest crypto is the protection. If it is later unlocked, the boot evaluation re-arms; the launch check also runs on the next launch.
+  - A device-passcode holder who force-stops Rún (cancels the alarm; a stopped app also gets no `BOOT_COMPLETED`): the launch check still fires when Rún is next launched — unless the clock was set back first.
+  - Booting to safe mode (a reboot: the alarm is gone, third-party apps do not run), setting the clock to just after the last unlock and booting normally: the boot re-arm and the launch check both read that clock and keep postponing (no false wipe either). Same for turning automatic time off and rebooting.
+  - Root / code as the app's uid: can cancel the alarm, edit the files, or skip the check; the boundary stays Argon2id and the credential.
+  - The platform's unused-app hibernation (Android 12+, "Pause app activity if unused", on by default, after roughly three months without use) can stop the app, which cancels the alarm — relevant to PRIVATE (90 d) and CASUAL (180 d), not to MAXIMUM (7 d). The launch check still fires on the next launch. Not measured.
+    - What the app does about it (Android only, since 2026-12-10): on Secure (PRIVATE) and Decent (CASUAL), on Android 12+ (API 31) only (Android 11 revokes permissions of unused apps but never stops them, so nothing asks there), after unlock, when `PackageManager.isAutoRevokeWhitelisted()` says the phone may pause Rún, the contact list shows one modal (after the other startup notices; it is a local warning, so it also shows with no network, and it is evaluated again after every tier write) that asks the person to turn the setting off, with "Open settings" (the app details page) and "Not now" (one plain-storage boolean, `UnusedAppPause`, reset by a wipe). The protection-level settings screen shows a persistent row with the same button while the setting is on, whatever "Not now" said. Decision: pure `UnusedAppPausePolicy`. The text quotes ANDROID'S OWN name of the switch for the phone's version (`settingNames`: "Remove permissions and free up space" on 12, "Pause app activity if unused" on 13 and 14, "Manage app if unused" on 15+; a Pixel on Android 17 showed the last one), and those names are the system's labels in every language (`unused_app_setting_name_*`, read out of the system packages of a Pixel and a Samsung with `aapt2 dump resources`; Somali has no system translation and carries the English ones) — never reworded by a translator. The names are resolved in the PHONE'S language, not the app's (`UnusedAppPause.settingNameTexts`; when two names coincide in a language, the third is the example; a phone language the app does not ship gets the app's language rather than the English default, `UnusedAppPausePolicy.labelLanguageFor`, which also reads a phone's "no" from the "nb" folder), once per context and configuration (`rememberUnusedAppSettingNames`). A maker's own skin may still call it something else. What remains: the person can decline or never see the modal; an unknown state (the call failed) never asks; MAXIMUM never asks (7 d); the "Restricted" battery mode is a separate cause, still open; whether the phone reports the exemption exactly as the setting shows it on every OEM is not measured. iOS has no background alarm and no such system setting.
+  - A process the alarm finds with the PIN screen visible (a launch before the deadline, still on screen after it) is wiped underneath it — the deadline really passed; what that screen shows afterwards is not tested.
+  - The boot evaluation decrypts the stamp with a throwaway device-key provider on an unlocked screen; like the launch check, `wipeKey()` only drops the reference. Since 2026-12-10 the receiver ends its process once `onReceive` has returned (the alarm it arms is set synchronously before that; the broadcast is finished in the same main-thread message): `ProcessEnd.afterAlarmWork` in a `finally`, trigger `ALARM_WORK_DONE`; it is the only system-started code that opens the device key (see "Ending the Android process after the app leaves the screen"). A process the alarm WIPED in follows the unchanged rule: it waits for the push SDK's late passes, and stays while the erase is unresolved.
+- **Debug proof hook** (debug builds only; the release `TestHooks` returns null): `--el TEST_INACTIVITY_ALARM_WINDOW_MS <n>` on a launch intent replaces the window of every alarm ARMED from then on (not the launch check's), kept in the debug-only `e2e_test_hooks` prefs; `0` or a `TEST_WIPE` launch without it clears it.
+
 > Note: Rún previously shipped a second "decoy" vault for plausible deniability. That feature was **removed**. `VaultSelector` retains a one-time purge of leftover decoy credential/DB-key blobs and the wipe paths still delete a stale `run_b.db`, so installs provisioned before the removal are cleaned up — don't reintroduce decoy code paths.
 
 ## Relay & message protocol (`MessageManager`)
@@ -335,7 +376,7 @@ Custom **capability-based** HTTP API on the relay (not REST-conventional):
 
 - Inboxes are PoW-minted (`mintInboxPair`, bounded grind budget). Each holds an opaque `inboxId` plus a read and a write **capability** (bearer tokens), not a guessable id+secret.
 - `POST /inbox/{id}` — send (requires `X-Write-Capability`). `GET /inbox/{id}?lease=1` — poll (requires `X-Read-Capability`); since 2026-11-03 it LEASES and deletes nothing — `POST /ack` deletes (see "Retrieve-ack" below). The bare `GET /inbox/{id}` still deletes at fetch on the relay (every released client) and is never used by the app any more. `PUT /inbox/{id}/read-capability` / `.../write-capability` — rotation (both require the **read** cap). Caps are validated for control chars + length before they enter any header (CRLF/header-injection guard).
-- Wire format (legacy/fallback path): AES-256-GCM with `key = sha256(sharedSecret)` and AEAD context `sha256(key + "message-aead")` as AAD. Layout `IV(12) ‖ ct ‖ tag(16)`. NOTE: this static-key path has NO forward secrecy (compromise of `sharedSecret` decrypts all past + future static-key blobs); the "epoch" (`messageEpoch`) is an anti-replay tag, not a rekey. **BUT the Double Ratchet IS wired for the text channel** (`RatchetManager`, `MessageManager` send/receive) — once engaged (self-describing wire + first-inbound-gated enablement) the text channel has forward secrecy; the static envelope above is the legacy/pre-ratchet fallback, not the whole story. Precisely, for a **legacy contact** (every contact made before the one-time bootstrap, every pairing with an older build, every introduction where either side lacks `bv`): its texts ride the static envelope **until the first inbound text from the peer** — unbounded for a peer that never sends (a one-directional conversation stays on the static envelope for as long as it stays one-directional); the shared secret stays at rest for every pairing regardless, so this adds no forensic exposure beyond what the pairing already carries. **A v3 contact (`ContactRecord.ratchetBootstrapV3`) never uses the static envelope for text (1:1 or group), the inbox announce or the sealed control kinds** — its ratchet exists from birth on both sides and `dr-on` is written by the pairing transaction; only the chatty control kinds (`act`, `screenshot`, `plvl`, `chlost`) stay static, keyed by `sha256` of the row's stored secret (`ss'` / `ss_ref`). See "The one-time ratchet bootstrap ("v3") for NEW pairings" below.
+- Wire format (legacy/fallback path): AES-256-GCM with `key = sha256(sharedSecret)` and AEAD context `sha256(key + "message-aead")` as AAD. Layout `IV(12) ‖ ct ‖ tag(16)`. NOTE: this static-key path has NO forward secrecy (compromise of `sharedSecret` decrypts all past + future static-key blobs); the "epoch" (`messageEpoch`) is an anti-replay tag, not a rekey. **BUT the Double Ratchet IS wired for the text channel** (`RatchetManager`, `MessageManager` send/receive) — once engaged (self-describing wire + first-inbound-gated enablement) the text channel has forward secrecy; the static envelope above is the legacy/pre-ratchet fallback, not the whole story. Precisely, for a **legacy contact** (every contact made before the one-time bootstrap, every pairing with an older build, every introduction where either side lacks `bv` — none is made any more, and the existing ones are deleted 30 days on unless paired again: "Older pairings: sunset"): its texts ride the static envelope **until the first inbound text from the peer** — unbounded for a peer that never sends (a one-directional conversation stays on the static envelope for as long as it stays one-directional); the shared secret stays at rest for every pairing regardless, so this adds no forensic exposure beyond what the pairing already carries. **A v3 contact (`ContactRecord.ratchetBootstrapV3`) never uses the static envelope for text (1:1 or group), the inbox announce or the sealed control kinds** — its ratchet exists from birth on both sides and `dr-on` is written by the pairing transaction; only the chatty control kinds (`act`, `screenshot`, `plvl`, `chlost`) stay static, keyed by `sha256` of the row's stored secret (`ss'` / `ss_ref`). See "The one-time ratchet bootstrap ("v3") for NEW pairings" below.
 - Anti-replay: a per-contact **monotonic counter + epoch** are sealed inside the AEAD; receive enforces strict-monotonic after an in-drain sort, top-level JSON is parsed depth-1 to block poisoning, and legacy no-counter envelopes are hard-dropped.
 - **Two more AEAD-bound fields beyond counter+epoch** (both enforced on receive, not merely parsed — `AntiSpliceReplayTest` covers each end-to-end):
   - `"ch"` — **channel tag** (`"m"` main / `"c"` control / `"g"` group text — see the third-inbox-pair section below). Each of the pairing's inboxes keeps an INDEPENDENT counter space, so without this a relay could move an authentic blob between them and it would pass the replay check. Once a peer has been seen tagging, an untagged blob from it is dropped as a downgrade; a genuinely legacy peer never sets that marker and stays accepted.
@@ -1096,7 +1137,7 @@ Two consequences to know:
   | v3 channel-lost notice (`chlost`) | not sent; stays owed | not sent |
   | Maximum level notice (`plvl`) | contact skipped without spending a pass attempt; marker left unset | same |
 
-- **Already bounded, unchanged.** 1:1 text (a 404 is `FAILED`, never parked for the transport re-drive); group text
+- **Already bounded, unchanged.** 1:1 text (the attempts inside one send call only; see the next bullet); group text
   (one send + the one text-inbox fallback, then the user-visible undelivered mark); `act` and screenshot notices
   (one POST, no retry); the pairing-time inbox announce (3 attempts) and the group-inbox backfill announce
   (`grp-ann/`, 4 attempts ≥ 24 h apart); the hash-mismatch re-roster (driven by the member's own traffic, 10 min per
@@ -1106,6 +1147,36 @@ Two consequences to know:
   starts a new introduction to such a contact sends its two offers once; the next sweep ends it. A relay that keeps
   answering our own inboxes while answering 404 for one peer inbox for two hours is believed — that is the
   definition of "gone" the relay gives us.
+- **Failed 1:1 texts are not re-sent automatically (removed 2026-12-09, owner decision).** A text whose send failed
+  (transport or otherwise) is a failed bubble with the manual Retry, nothing more: no ledger, no transport-back
+  re-drive. The old RAM ledger kept the plaintext after the user had left the conversation, which contradicts "leave
+  the chat and the messages are gone". What remains is the SEND-SESSION epoch (`SendSession`, `sessionEpoch` /
+  `beginSession()` / `endSession()`): every send, 1:1 and group, captures it when it starts and checks it before each
+  attempt and before it writes back, and every lock / wipe seam ends the session, so a send still in flight when the
+  vault locks does nothing afterwards. Deleting an undelivered bubble cancels its send (Android). A send with no
+  transport fails at once on both platforms: Android when there is no manager (`mm == null`), iOS when the path
+  monitor's current path is unsatisfied (`AppState.phoneKnownOffline`, read before each attempt of
+  `runDirectSendLoop`; unknown is not offline). Without it an iPhone waited out every attempt, about six minutes,
+  with Send locked meanwhile.
+- **A send cut short by leaving the app is announced once (`InterruptedSend`, owner order 2026-12-10).** Because nothing
+  re-sends and no text is kept, a send that was still running when the user left is lost, and the user is told. The
+  mark is two vault `_meta` singletons that hold NO content and NO identifier (no contact id, group id, text or
+  time): `send_in_flight_v1`, a decimal count of sends in flight, and `send_interrupted_v1`, the flag "1" meaning the
+  modal is owed. A 1:1 or group send `begin`s before its first attempt and `end`s only when its outcome is known
+  while its own session is still the current one (delivered, or failed with the bubble marked failed); a cancelled
+  send (lock / wipe), a moved epoch or a send of an ended session never ends it, so the count survives. At the
+  next unlock `settleAtUnlock` (Android `RunViewModel.onVaultOpened`, iOS `IosAppController.adoptOpenedVault`,
+  right after `SendSession.beginSession()` and before any manager exists) turns a count above zero into the flag
+  (flag written FIRST, then the count reset, so a crash in between shows the modal rather than losing it). The
+  contact list shows a non-dismissable modal ("Important!" / "You left the app before a message was sent. Note how
+  the message bubble goes from transparent to opaque once the message has gone out.", one OK button,
+  ids `send_interrupted_alert` / `send_interrupted_ok`) while the flag is set, and the button deletes it. Neither key
+  travels in a device move (no allowed prefix matches; pinned in `MoveMetaPolicyPinTest`) and neither is per-contact
+  residue. The user's OWN cancel is a known outcome and clears the mark: on Android deleting a bubble whose send is still
+  running (`cancelUndeliveredSend` takes the mark the cancelled job still owes, exactly once; the lock's
+  `cancelInFlightSends` does not), on iOS a cancelled send Task (only blocking the contact from the conversation
+  cancels one; a lock or a wipe ends the session instead, and `endSendMark` stays behind the session check). Tests: `InterruptedSendTest`,
+  `InterruptedSendWiringSourceTest`.
 - **Tests.** `PeerInboxGoneTest.kt` (commonTest: policy, referral re-drives, brick-safety — an emptied relay, a
   transport failure, a recovered inbox — and the sibling loops), `GroupInviteRedriveTest`.
 
@@ -1790,6 +1861,15 @@ section 5.4 lists what can still be lost); the decisions and accepted costs are 
 stateful client), `GroupV2Hookup.kt` (glue); `GroupManager.kt` stays the one entry point both platforms call and
 routes each group id to v1 or v2. Not released and the relay part not deployed as of this section's date.
 
+**Message content is never persisted, sealed or not (owner directive 2026-12-09).** No text of a relay-group
+message — plain or sealed, sent or received — is ever written to the vault or anywhere else on disk. A send in
+flight is marked in the group record by a COUNT only (`undelivered`, raised in the commit before the post and
+lowered in the commit after it); the sealed bytes live in RAM for that one post call and are wiped after it. A
+session that ends between the two commits leaves exactly one "A message you sent may not have been delivered."
+and nothing is ever posted again. Before 2026-12-09 the record kept the sealed bytes of a send in flight
+(`pendingPosts`); such a record still reads, loses the bytes at the first unlock of a newer build, and counts each
+of those posts once (below, "Send and receive persistence order").
+
 - **Which kind a new group gets: always a relay group (decided 2026-11-28).** There is no capability advert and
   no per-contact check (the first implementation's `"g2"` envelope field and its `dr-rxseen-g2` / `dr-rxseen-g2step`
   latch were removed before release; every send assembly is again exactly the `cr`-only one). `GroupManager.createGroup(name,
@@ -1816,7 +1896,7 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
 
   | Key | Holds |
   |---|---|
-  | `grp_v2s:<groupId>` | The whole coupled state of one group (`GroupV2State`): own slot, member key pair, member capability, delivery inbox id + read capability; roster version, members (slot, public key), admin slot and pinned admin key, name, hand-off records; admin capability, its pending replacement and the kept handed value (5.3); the admin's invite records; the write-ahead records (pending roster blob, ≤ 8 pending posts as ciphertext, the admin self-heal); members lost by the relay; contact links; the serialized chain state (bounded at 24 MiB, a theoretical ceiling). **Format 2** (2026-11-28) adds per invite the time its `g2inv` last left, and per group the time of the last `g2join` announce, the admin's **removal intents** (≤ 63 member public keys, S-M3) and the **undelivered count** (≤ 255, S-M4). **Format 3** (2026-11-29) adds the **departed names**: public key + display name of members a roster dropped (since format 4, revision 5, the name the phone shows for them, never a nickname), kept while a held (current or kept superseded) version still lists the key, so their queued messages and leaving notices show that name and member id after the advance (≤ 64; pruned on install and at unlock). Formats 1 and 2 still read (the new fields take their defaults: last send = invite creation, announce 0, no intents, count 0, no departed names) and are rewritten as format 3 on the next commit |
+  | `grp_v2s:<groupId>` | The whole coupled state of one group (`GroupV2State`): own slot, member key pair, member capability, delivery inbox id + read capability; roster version, members (slot, public key), admin slot and pinned admin key, name, hand-off records; admin capability, its pending replacement and the kept handed value (5.3); the admin's invite records; the write-ahead records (pending roster blob, the admin self-heal; no message bytes: the old "pending posts" slot is written empty, see below); members lost by the relay; contact links; the serialized chain state (bounded at 24 MiB, a theoretical ceiling). **Format 2** (2026-11-28) adds per invite the time its `g2inv` last left, and per group the time of the last `g2join` announce, the admin's **removal intents** (≤ 63 member public keys, S-M3) and the **undelivered count** (≤ 255, S-M4). **Format 3** (2026-11-29) adds the **departed names**: public key + display name of members a roster dropped (since format 4, revision 5, the name the phone shows for them, never a nickname), kept while a held (current or kept superseded) version still lists the key, so their queued messages and leaving notices show that name and member id after the advance (≤ 64; pruned on install and at unlock). Formats 1 and 2 still read (the new fields take their defaults: last send = invite creation, announce 0, no intents, count 0, no departed names) and are rewritten as format 3 on the next commit |
   | `grp_v2i:<groupId>:<contactId>` | A received invite parked for consent, or the tombstone of one the user declined (same key, same 7-day lapse) |
   | `grp_v2c:<opId>` | A create in flight (≤ 8): caps, member key pair and minted inbox chosen before the first request |
   | `grp_v2a:<opId>` | Abandon marker of a create that must not be finished later (`createOrAbandon`) |
@@ -1899,22 +1979,46 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   PUT, a roster rebuilt after a `409` or a refused PUT, the sweep's re-roster, a heal, a renewal. The intent is dropped
   only when an installed roster no longer lists the member (also when the relay lost the slot and the sweep dropped
   it), or when this phone stops being admin. `OK` = committed now; `PENDING` = the intent is durable and the sweep
-  finishes it (the façade reports both as done). The screens stop listing the member at once; a hand-off first
+  finishes it (the façade reports both as done). The member list (`memberNames`) stops listing the member at once, but the admin's group info shows the member as "Being removed" until the roster is installed (G-01, below); a hand-off first
   finishes every open intent (`RETRY_LATER` until then).
-- **Send and receive persistence order.** *Send:* sealing advances the own chain; the chain state and the sealed
-  ciphertext (`pendingPosts`) go in **one commit before the post**; a transport failure repeats the same bytes; a
-  `409` advances and seals again (≤ 3 rounds); a generic `404` is checked before anything is decided (state read with
-  the member capability, then the admin capability, then a peek of the own inbox: refused ⇒ inbox lost ⇒
-  `NEEDS_INVITE`, answered ⇒ `REMOVED`). At resume a pending post is re-posted only if its version is still current and
-  it is ≤ 10 minutes old; otherwise it is dropped and reported as "not delivered" (`SEND_NOT_DELIVERED`) — only the
-  ciphertext was kept, so it cannot be sealed again (contract 5.4). **The report is durable** (review S-M4): the
-  drop and `undelivered + 1` are one commit; every drain shows one `SEND_NOT_DELIVERED` per count, and only that
-  drain's `commit()` lowers the count, so a lock, an eviction, a session end or an abandoned drain shows it again
-  later. A post the relay answered `202` whose written-ahead copy could not be cleared (the vault refused the write) is
-  noted in RAM (SHA-256 of the blob, ≤ 64, scrubbed with the session) and dropped silently at resume, never reported
-  as not delivered; a session end before that resume is the remaining false-alarm case. A `429`, `507`, `503` or
-  transport failure at resume keeps the post written ahead. The façade repeats a send only after a deferred
-  advance (nothing was posted); any other retry could duplicate a post whose answer was lost. *Receive:* a leased
+  **No send under a roster that still lists the member (G-01, 2026-12-09).** Until the roster without the member is
+  installed, the held roster still wraps for it. The admin's phone knows of the intent, so `sendLocked` first tries to
+  finish it (`adminRefreshLocked`) and seals nothing while `removals` is not empty (`RETRY_LATER`: the text is shown as
+  not sent, nothing is marked in flight). A text sealed before the removal and cut off by the app closing is never
+  posted at all (since 2026-12-09 no bytes are kept to post; it counts as "may not have been delivered"), so the old
+  resume-time hold is gone with the re-post. Texts and screenshot notices alike. The limit that stays: the OTHER members' phones do not know of the intent before the
+  roster reaches them, so their texts still reach the member until then (`GroupV2PendingRemovalSendTest`).
+  The admin's group info lists such a member as "Being removed" (`membersBeingRemoved`, dimmed, no actions) until the roster is installed; `memberNames` and the header counts keep meaning "members who stay".
+- **Send and receive persistence order.** *Send:* sealing advances the own chain; the chain state and an
+  **in-flight mark** (`undelivered + 1`, a count: no bytes, no length, no time) go in **one commit before the post**,
+  so a chain key is never used twice; the sealed bytes stay in RAM for this post call only (wiped after it) and are
+  never written anywhere (message content is never persisted, owner directive 2026-12-09). A transport failure
+  repeats the same bytes WITHIN the call; a `409` advances and seals again (≤ 3 rounds); a generic `404` is checked
+  before anything is decided (state read with the member capability, then the admin capability, then a peek of the
+  own inbox: refused ⇒ inbox lost ⇒ `NEEDS_INVITE`, answered ⇒ `REMOVED`). Whatever the outcome, the mark is lowered
+  in the commit that follows the post, and the outcome is reported to the sender (refusals and transport failures as
+  "not sent"). **No automatic re-post, ever:** a session that ends between the two commits (process death, lock)
+  leaves the mark, which IS the durable report — the relay may or may not have taken the post, so the system note is
+  "A message you sent may not have been delivered." (`SEND_NOT_DELIVERED`). **The report is durable** (review S-M4):
+  every drain shows one `SEND_NOT_DELIVERED` per count, and only that drain's `commit()` lowers the count, so a lock,
+  an eviction, a session end or an abandoned drain shows it again later. A post whose mark the vault refused to lower
+  (the write after the post failed) is noted in RAM (a count per group, ≤ 64 groups, scrubbed with the session) and
+  taken back out of the count by the next send, resume or drain of that group in the same session
+  (`settleSendMarks`), so it is never reported; a session end before that is the remaining false-alarm case (it says
+  "may not", which stays true). **Legacy records:** a build before 2026-12-09 kept the sealed bytes of a send in
+  flight in the record's "pending posts" slot (≤ 8). The slot keeps its place and format numbers (no format change):
+  this build always writes it with count 0, so an older build that reads a newer record (device move back, downgrade)
+  sees "nothing pending" plus the count, and shows the count as its "not delivered" note — nothing is misparsed. A
+  non-empty slot written by an older build still reads (strict layout checks unchanged): the decoder wipes the bytes
+  and adds each post to `undelivered` (RAM `legacyPosts`), and `GroupV2Manager.unlock` — run at every unlock for
+  every group, whatever its status, without a transport — rewrites the record at once, so the bytes leave the vault
+  at the first unlock of the new build. Such a post is never posted. Both platforms open the vault with
+  `PRAGMA secure_delete = ON` (`DatabaseManager` init, `IosVaultDatabase` init), so that `INSERT OR REPLACE` of the
+  `_meta` row zeroes the old cell and the overflow pages it frees as they are freed; the rollback journal holds the
+  old (encrypted) page images only during that commit (Android DELETE journal, iOS TRUNCATE with
+  `journal_size_limit=0`, RUN-02). File-system and flash blocks below SQLite are not erased (RUN-02 residual (b)).
+  The façade repeats a send only after a deferred advance (nothing was posted); any other retry could duplicate a
+  post whose answer was lost. *Receive:* a leased
   retrieve of the delivery inbox is opened against a **copy** of the chain state; on a screen drain the messages are
   shown first, then `commit()` re-applies the processed blobs to the live chain state, persists (one commit), and only
   then acknowledges them (`POST /ack`); `abandon()` releases the lease. A blob of a newer version advances to that
@@ -1998,7 +2102,7 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
   **The loud count (2026-12-03, production 2.0.4: a group lit at launch by a friend's tag post alone).** A peek
   answer may carry `"loud"` next to `"pending"` (RELAY_SPEC 3.5 / 3.6): the visible blobs posted WITHOUT
   `X-No-Push`. Kinds 4, 5 and 6 are the only group posts sent with `X-No-Push` (`postSilentLocked`) and exactly the
-  kinds `isSilentKind` never shows; kinds 1, 2, 3 and the pending-post re-sends go without it. `MessageManager`
+  kinds `isSilentKind` never shows; kinds 1, 2 and 3 go without it. `MessageManager`
   parses it (`BatchPeekOutcome.Counts.loudByInboxId`, `peekInboxRefCounts`; `byInboxId` / `peekInboxRef` keep their
   meaning): only a JSON integer token (`0` or `[1-9][0-9]*`) with 0 ≤ L ≤ pending counts, anything else (an older
   relay, a string, a fraction, an exponent, a sign, a leading zero, a negative or too large value, a `status` item) is "not known". With L known for a member inbox IN the group
@@ -2169,7 +2273,11 @@ routes each group id to v1 or v2. Not released and the relay part not deployed a
 - **iOS.** `SwiftDatabaseBridge.open` — after the key is proven, so the key PROBE (`iosProbeVaultKey`, same function)
   can never flip the file back to WAL — sets `sqlite3_busy_timeout(2500)`, `PRAGMA journal_mode=TRUNCATE` and
   `PRAGMA journal_size_limit=0`. TRUNCATE rather than DELETE because the 0-byte `-journal` keeps its inode, so the
-  NSFileProtectionComplete + backup exclusion `protectDbFiles` sets on it persist; `iosPrecreateProtectedJournal`
+  NSFileProtectionComplete + backup exclusion `protectDbFiles` sets on it persist (V-02: `iosProtectVaultDbFiles`
+  reads BOTH back per existing file — the class from the attributes, the exclusion through a fresh NSURL — and
+  returns OK / ABSENT / NOT_CONFIRMED per kind; one count-only line `V-02 vault file protection not confirmed:
+  class=N backup=N files=N` when anything is not confirmed, never a failed open; it re-runs at every open and key
+  probe; `VaultFileProtectionReport`); `iosPrecreateProtectedJournal`
   creates it Complete-class before SQLite first does (never over an existing file — that could be a hot journal; a
   0-byte journal is inert). Leaving WAL checkpoints and unlinks a `-wal`/`-shm` left by a pre-RUN-02 build or an
   unclean exit, at that open. `IosVaultDatabase` READS THE MODE BACK in `init` before any write
@@ -2328,8 +2436,10 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   idempotent `ALTER` loop as the earlier columns; the INSERT names the column only for a v3 row; the row reader treats
   a missing column as legacy, `0`/`1` as such, and any other value as an unreadable row (dropped — never "legacy").
   Deliberately NOT a `_meta` marker: iOS `getMeta` answers null on a read error, which would fail toward legacy, i.e.
-  toward the static envelope. Every row written before v11 reads false: **existing contacts keep the legacy rules for
-  life** — nothing migrates, no existing ratchet blob changes, re-pairing is the only way to move a contact to v3.
+  toward the static envelope. Every row written before v11 reads false: **an existing contact keeps the legacy rules
+  for as long as it exists** — nothing migrates, no existing ratchet blob changes, re-pairing is the only way to move a
+  contact to v3; and since the older-pairing sunset (section "Older pairings: sunset", below) an older contact that is
+  not paired again is deleted 30 days after this phone first saw it under a build with the sunset.
 - **What the UI shows (RÚN-03, owner decision 2026-11-23; replaces the earlier "no screen shows the flag", D3).**
   Both contact menus show "Current" / "Older pairing" with one line of explanation, and "How to pair again" (a generic
   guide) for an older one; the contact list shows ONE dismissible banner while at least one listed contact is older;
@@ -2344,7 +2454,7 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   `add_contact/replace/{contactId}` + `AddContactScreen(replacingContactId)`, iOS `AddContactView(replacingContactId:)`).
   The pairing runs exactly as for a new contact: `PairingSession.save` with a NEW random contact id. **Order is
   load-bearing: the new contact is saved FIRST and its pairing COMPLETE, the old one deleted AFTER** — only when the
-  shared rule `PairAgain.retireDue` holds: a save outcome `PairAgain.replacesOld` accepts (`SAVED_V3`, `SAVED_LEGACY`),
+  shared rule `PairAgain.retireDue` holds: a save outcome `PairAgain.replacesOld` accepts (`SAVED_V3` only since the sunset),
   the screen at its Done step, NOT waiting for the other phone's scan-back (`addContactDoneState` /
   `scanBackNeeded`), and NOT `announcePending`: the phone that scanned the other one's FULL code hands its own inboxes
   over in the inbox announce, and until the relay has accepted that announce the other phone cannot complete the
@@ -2369,8 +2479,15 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   lost with it (the confirmation says so). While this phone waits for the scan-back, "Cancel pairing" and a key-confirmation
   failure + "Start again" delete the half-made NEW contact as in a plain Add contact; the old contact is still
   there (it is not retired before the pairing is complete), and "Start again" clears the recorded outcome. The
-  carry-over stays on the screen so the next attempt gets the name and note. A `SAVED_LEGACY` outcome on the
-  add-contact screen shows "ask them to update, then pair again" (`ContactPairing.savedAsOlder`). Groups: in relay groups
+  carry-over stays on the screen so the next attempt gets the name and note. **Never a weaker pairing — and since
+  the sunset never an older one at all:** `PairingSession.save` refuses EVERY peer code without a one-time key
+  BEFORE anything is decoded, written or spent (`OLDER_REFUSED`: nothing saved, the old contact untouched, the
+  session still usable; a plain Add contact and "Pair again" alike). D-02 (2026-12-09, same day) first refused it
+  only when the contact being paired again was current (`requireCurrent` / `PairAgain.requiresCurrent`); the sunset
+  removed that parameter (it would always be true). `PairingSaveOutcome.SAVED_LEGACY` and
+  `ContactPairing.savedAsOlder` remain, deprecated and never returned / always false, only so screens still
+  switching over them compile. Second guard at the delete: `PairAgain.retire` keeps a current contact when the new
+  one's row says older (a new older row can now only come from a device-move import). Groups: in relay groups
   (2.0.1+) the membership is untouched — it does not depend on a pairing, and nothing is sent to the group;
   `PairingSession.save` marks the contact gain (`GroupV2ContactGain`), the old contact's delete drops its links and
   the contact tags re-prove the link to the new contact later (the person may show unnamed for a while, over an hour;
@@ -2430,9 +2547,10 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   code shapes carry `"ek"` (43-char canonical base64url, 32 bytes), appended after `rv` (`buildSecretOnlyV3` /
   `buildFullV3`); presence IS the capability, there is no version field. `PairingPayload.parse` rejects the whole code
   (the existing "invalid code") for an `ek` that is present but malformed, low-order, or equal to our own; absence is
-  never a rejection. `PairingSession.save` calls `savePairedContactV3` iff the PEER's parsed code carries `ek`, else the
-  untouched `savePairedContact` — so each side decides from the other side's code, at its own save, and computes
-  `S = X25519(e_mine, e_peer)` there. `ss_halves` (what a legacy row stores) is here only the HKDF salt and the
+  never a rejection. `PairingSession.save` calls `savePairedContactV3` iff the PEER's parsed code carries `ek`; a code
+  without it is refused (`OLDER_REFUSED`, nothing written or spent) since the older-pairing sunset — before it, the
+  legacy `savePairedContact` ran, which no production path calls any more — so each side decides from the other
+  side's code, at its own save, and computes `S = X25519(e_mine, e_peer)` there. `ss_halves` (what a legacy row stores) is here only the HKDF salt and the
   order-bit input; the row stores `ss'`. **Ephemeral material:** the private key exists only in Kotlin memory, never on
   disk; `takePrivateKeyForSave` hands it to `bootstrap` once, which wipes it on every path; a v3 save consumes it on
   every outcome (also `InboxInUse` / `WriteFailed`), so a second save in the session answers `START_AGAIN`, never a
@@ -2443,8 +2561,9 @@ serialization, unchanged — it already serializes both v3 initial states) and N
 - **Introductions: who does what.** Each introducee stages `bv = "3"` in its `ref_p` record at `stageAccept`
   (`StoredAccept.bootstrapV3`, written only when set); every send of its accept — the first, a Retry, a sweep redrive —
   is built from that stored record (`acceptBodyOf`), so the bytes never change across restarts or app updates. **v3
-  iff our stored `bv` AND the peer's accept carries `"bv":"3"`**; a `ref_p` an older build staged has no `bv` and stays
-  legacy. An older introducee ignores the extra field (by-name parser); an introducer of any version relays the body
+  iff our stored `bv` AND the peer's accept carries `"bv":"3"`**; anything else (an older peer, or a `ref_p` an older
+  build staged without `bv`) is REFUSED at finalize since the older-pairing sunset — no legacy contact (section "Older
+  pairings: sunset"). An older introducee ignores the extra field (by-name parser); an introducer of any version relays the body
   verbatim. At finalize: `ecdh = x25519EcdhChecked(our ephemeral priv, peer pk)`, `ss_ref = HKDF(ecdh,
   "run-referral-v1|" + introId)` (unchanged, stored on the row), `S_ref = HKDF(ecdh, "run-referral-drboot-v3|" +
   introId)` (never stored), then `derive(ikm = S_ref, salt = ss_ref, T over the two accept pks)`; no `ss'` — the row
@@ -2518,7 +2637,9 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   to decrypt (it never reaches the announce lock); the v3 side shows "pairing didn’t work" after the grace. The
   legacy side is never told (the pending v3 side has no route to it) and its texts are dropped. If the legacy side is
   the pending one it cannot open the v3 side’s ratchet announce and keeps waiting (no verdict exists for a legacy
-  contact). Introductions have no screen that reads `dr-kc`.
+  contact). Since the older-pairing sunset the "legacy side" here can only be a phone on a build before it (this
+  build refuses the stripped code at its save), so on a phone with this build the split ends with the stripped side
+  holding nothing. Introductions have no screen that reads `dr-kc`.
 - **A relay 404 on a v3 send.** `sendOverTextRatchet` encrypts and PERSISTS the chain advance before the POST, so a
   404 leaves the chain advanced (the peer will see one skipped key); it sets `SendStatus.inboxGone` and returns
   `false`, and the v3 branch returns `false` (the send fails visibly) and logs that the ratchet send did not land (relay refused it
@@ -2557,9 +2678,9 @@ serialization, unchanged — it already serializes both v3 initial states) and N
 
   | | new ↔ new | new ↔ older build | older ↔ older |
   |---|---|---|---|
-  | QR pairing | v3 on both | legacy on both (the older parser ignores `ek`; the older code has none) | legacy |
-  | Introduction | v3 iff both stored `bv` and both accepts carry it | legacy on both | legacy |
-  | Contact made before the update | legacy for life | legacy for life | legacy for life |
+  | QR pairing | v3 on both | REFUSED on the new side since the sunset (`OLDER_REFUSED`); the older build may save a contact that never hears back | legacy |
+  | Introduction | v3 iff both stored `bv` and both accepts carry it | REFUSED on the new side since the sunset (terminal handshake failure); the older side may commit | legacy |
+  | Contact made before the update | legacy until paired again; deleted by the sunset after 30 days | same | legacy (older builds have no sunset) |
   | Move to an older build | `SCHEMA_TOO_NEW` once a v3 contact (or a `bv` `ref_p`) exists; else works | — | unchanged |
   | Lost / corrupt ratchet state | `dr-lost` → pair again, peer told via `chlost` | legacy `onCorruptReinit` (unchanged) | unchanged |
 
@@ -2578,13 +2699,85 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   (`vouchedByContactId`), checks the static text blobs its lock dropped on the message inbox
   (`referralPeerProvablyLegacy`: authenticates under `ss_ref` and passes every legacy-drain check) and latches
   `dr-lost` — positive evidence; the plaintext is never surfaced, stored or notified. The legacy side is never told.
-  Stripped on both sides ⇒ two legacy contacts, no warning. (g) Not established: chip-level remanence of superseded
+  Stripped on both sides ⇒ two legacy contacts, no warning. **Since the older-pairing sunset** the side that loses
+  `bv` refuses the finalize when it runs this build (no contact, nothing static ever sent), so (f) remains only
+  against a peer on a build before it; stripped on both sides between two phones with this build ⇒ no contact on
+  either side. (g) Not established: chip-level remanence of superseded
   states, the iOS SQLCipher binary (manifest only), an on-device iOS residue run for a vault upgraded from WAL.
 - **Tests.** `RatchetBootstrapV3Test`, `RatchetBootstrapForwardSecrecyTest` (derivation oracle,
   `support/V3BootstrapOracle`), `RatchetV3MessageRulesTest`, `RatchetV3NoInitTest`, `PairingPayloadV3Test`,
   `PairingSessionTest`, `ReferralBootstrapV3Test`, `ReferralBootstrapV3CoverageTest`, `RatchetMetaCleanupTest`,
   `MoveManagerTest`, `MigrationSchemaPinTest`, `IosContactV3FlagTest` (iosTest), and the legacy control
   `RatchetBootstrapRecoverabilityTest`.
+
+### Older pairings: sunset (owner order 2026-12-09)
+
+Owner order, verbatim: "Alla gamla parningar som är osäkra ska bli deprecated och raderas om de inte har parats om
+inom 30 dagar" — every older pairing is deprecated and is DELETED unless it has been paired again within 30 days.
+Code: `OlderPairingSunset.kt` (commonMain); the refusals in `PairingSession.save` and
+`ReferralManager.finalizeFromPeerAcceptInner`. This closes review finding **D-01** (an older contact may ship a
+first message over the static envelope, no forward secrecy): after the sunset no older contact is left, and none can
+be made.
+
+- **What is older.** `ContactRecord.ratchetBootstrapV3 == false` (`ContactPairing.kindOf`) — the persisted row flag,
+  never a `_meta` marker and never `MessageManager.isRatchetBootstrapV3`.
+- **No new older pairing, anywhere.** `PairingSession.save` refuses every peer code without the one-time key
+  (`ephemeralPubB64 == null`) → `OLDER_REFUSED`, before anything is decoded, written or spent; the session stays
+  usable. This covers both scan orders: the pending side and the scan-back side each save from the OTHER phone's
+  code, and the inbox announce only completes a contact that a save already made (it never creates one). An
+  introduction that does not come out v3 on this side (the peer's accept has no `bv`, or our `ref_p` was staged by a
+  build without it) ends through the handshake's existing TERMINAL failure (`settleIntroLocked(dropVaultRecords =
+  true)`, the same exit as INBOX_IN_USE): no contact, no inbox row, no ratchet marker, `ref_p` (with the one-time
+  private key) / `ref_a` / `ref_o` deleted, the introId tombstoned so a re-delivered accept is dropped. Group
+  introductions use the same finalize. The peer is not told (an older build would ignore anything sent); an older
+  peer may hold a contact on its side that never hears back. The only remaining production insert of an older row is
+  the device-move import (`MigrationBundle` / `VaultSnapshotIo` carry the flag unchanged); `PairingVault
+  .savePairedContact` has no production caller any more (tests model older builds with it). Debug-only exception: the
+  iOS `--test-seed-contacts` launch argument (DEBUG builds) inserts fake older rows, which the sunset then deletes.
+- **The clock: ONE deadline per vault.** `older_pairing_sunset_v1` = decimal epoch-ms, established on read (by
+  `OlderPairingSunset.state` or `.sweep`) the first time an unlocked session of a build with the sunset finds at least
+  one older contact: now + 30 days. Per phone, not per contact; a contact made older later (move import) shares it,
+  and once no older contact is left the key is deleted, so a later one gets its own 30 days. `state` gives the screens
+  `(olderCount, daysLeft)` (ceil days, never below 0; null when there is no older contact or the deadline is unknown).
+- **The sweep = the manual delete.** Once `now >= deadline`, `OlderPairingSunset.sweep` deletes each older contact
+  exactly as "Delete contact" / `PairAgain.retire` do: `deleteContactAndPurgeRelay` (local delete first — the gate —
+  through the shared purge lists, then a best-effort relay DELETE of its inbound inboxes) and then
+  `forgetContactInRelayGroups`. With no transport (`messageManager == null`) only the local delete runs and the relay
+  inboxes are left to expire — as for a manual delete without Tor; with no `GroupManager` the relay-group links are not
+  touched — as on the manual path. Like the manual delete (and unlike Pair again's retire), an unfinished relay-group
+  invite with the contact does NOT block it: the user was told for 30 days; `forgetContact` withdraws that invite (a
+  person who already answered it is taken back out of the group) and a join this phone made through the contact loses
+  its inviter link. `older_pairing_removed_v1` is incremented by the number deleted (best effort, after the deletes)
+  for a one-time "removed" notice; `acknowledgeRemoved` deletes it.
+- **Brick-safety / never delete on doubt.** The sweep deletes only when (a) the deadline was READ and parses (digits
+  only, no sign, no leading zero), (b) `now >= deadline`, (c) the contact's record was re-read just before its delete
+  and says older. An unreadable or unparsable deadline, an unreadable contact list, or a failed record read ⇒ that
+  contact (or the whole sweep) is skipped and nothing is written; a skipped contact keeps the deadline for the next
+  sweep. An ABSENT deadline is never due: it is established and the sweep returns 0 — and "absent" needs positive
+  evidence, because iOS `getMeta` answers null on a read error: the key scan (`metaKeysOrNull`, a `count(*)`-checked
+  scan on iOS) must have answered and not list the key. A deadline further than 30 days + 1 day ahead (the clock was
+  set back after it was stored, or garbage) is neither acted on nor rewritten. Only contacts are ever deleted: the
+  sweep never touches the vault, its keys or the wipe path. Concurrency: one process-wide lock guards the deadline and
+  count writes and a "sweep running" flag; it is never held across a delete or a relay call. A second sweep while one
+  runs (unlock + contact-list load) returns 0, and `state` only reads then, so nothing is deleted or counted twice.
+- **Keys.** Both are vault singletons with no contact id: no purge classifier matches them (pinned), a contact delete
+  does not reset them, the vault wipe erases them with every `_meta` row. Neither travels in a device move (no
+  `MoveMetaPolicy` allowed prefix matches them; `MoveMetaPolicyPinTest`): the new phone starts its own 30 days for the
+  older contacts it imported.
+- **Accepted limits.** (1) The phone's clock is the only clock: a user who moves it FORWARD makes the sweep due early
+  (the contacts are deleted; nothing else). Moving it back delays it, and a stored deadline more than 31 days ahead is
+  ignored until the clock catches up. (2) iOS reads a failed contact-list read as an empty list, which drops the
+  deadline (no older contact seen); the next good read establishes a fresh 30 days — later, never earlier. (3) A peer
+  that never updates keeps a dead contact on its side: this phone refuses to pair with it and, after the sunset, has
+  deleted its side. (4) No restore: a deleted contact (and its unopened messages) is gone; the person must be paired
+  again in person. (5) The "removed" count is written after the deletes; a crash between them loses the notice, not a
+  contact.
+- **Tests.** `OlderPairingSunsetTest` (establish-on-read, the countdown, due / not due, every doubt case, the
+  reentrant second sweep, keys vs classifiers / move / wipe), `PairingSessionTest` + `PairAgainFlowTest` (the QR
+  refusal, nothing written or spent), `ReferralBootstrapV3Test` + `ReferralBootstrapV3CoverageTest` (introduction
+  refusal, stripped `bv`), `MoveMetaPolicyPinTest`. The general referral suites written before the sunset drive the
+  handshake with hand-built accepts without `bv`; they run through `support/preSunsetReferralManager` (the
+  `ReferralManager` test-seam constructor), which finalizes as a build before the sunset did.
 
 ### The Android crypto-erase is verified and double-killed; the Tink keyset is classified by its bytes (2026-09-08)
 
@@ -3314,6 +3507,34 @@ lines in the connection log). A held Tor is silent, so every hold over ~130 s di
 decides (shared `TorEventIdleRead`, `TorEventIdleReadTest`): a failed read that waited its whole timeout
 is the timeout, one that comes back at once is a broken stream. iOS has no such socket (the controller's
 event tap).
+*Network back: ask the relay now (2026-12-09, owner order; uncoded — no telemetry change).* After an
+outage nothing sent a relay request once Tor's network access was back: the session waited for its next
+scheduled health probe (8–12 s) or control sweep (60–90 s idle), while Tor answered within 1–3 s of a
+request (A20e, nine rounds after ~320 s cuts: the first request left 1.5–11.7 s after the `=0`, every one
+answered). Shared rule `NetworkBackAsk` (commonMain, `NetworkBackAskTest`): when Tor's network access is
+back on and the SOCKS port re-pointed — the hold's end (Android: inside `followPhoneNetwork`'s
+non-cancellable step after `switchNetworkOn`; iOS: when `readBackMovedSocksPort` concludes), or a restore
+without a hold whose action completed its toggle (Android: after `kickForNetworkRestore`; iOS: when its
+readback concludes) or skipped it because a guard was already up — the session's WAITING loops send their
+next request now: the relay check's sleep is ended (Android: a `CompletableDeferred` raced with the
+delay; iOS: the sleep runs in a child task that is cancelled) and the control loop's idle wait is woken
+through `UnreadSweepWake.networkBack` (same floor and IDLE-only rule as "back to the list"; dropped while
+a sweep runs). No request of its own, no timer, no retry: a request in flight is left alone (the port
+re-point's new-circuit abort already re-sends it), and a woken request that fails leaves the schedule,
+the 20 s Tor restart and the 90 s reopen text as they were. One ask per restore event (a restore that
+finds the hold already ended — `TOR_NETWORK_ON` — does not ask again); never with the network down, Tor
+not Connected, the port blocked, or no open session. An open conversation already polls every 0.5–1.2 s
+and is not touched. Phrase (tag `NetRestore`, both platforms): "network back: asking the relay now".
+Measured the same evening (dev relay; seconds from the `=0` reply to the first relay answer, the first
+answer from the woken request in every Android round): Samsung A20e, contact list, 84 s cut: 2.6, 2.2,
+1.7, 2.2, 1.8 s; 240 s cut: 2.0, 1.6 s; re-check path (`TEST_MISS_NETWORK_RESTORE`): 2.2 s (6.0 s from
+the new default network); no Tor restart (was 2.5–11.7 s after ~320 s cuts). iPhone 12, ~90 s cut:
+plain-mode chat open, 2.3, 2.5 and 6.7 s, the first answer from the woken probe; three rounds in a
+row 30–33 s, where the woken probe and its retry each timed out (10 s budget) and the first answer came
+after the stall watch's NEWNYM — the unexplained slow mode (2) above, which a control build without the
+ask showed the same evening too (3.2, 3.3 and 30.5 s, two probe timeouts and a NEWNYM in the slow one);
+contact list, one round, 4.5 s. On iPhone the gain is small: without the ask the first probe after a
+restore already came ~3 s after the `=0`.
 *Known residual:* guard failures recorded in the fraction of a second between the network going and the
 `=1` landing (and any outage that starts while Tor is still bootstrapping); that restore then behaves as
 before — the Android 20 s Tor restart and the iPhone 90 s reopen text stay as the safety nets (they
@@ -3750,6 +3971,202 @@ other launch" report).
   (the app is visible and in use), but the first background after the cap has run out exits at
   once, as before 2026-10-23. MAXIMUM never keeps. Wipes never keep.
 
+### Ending the Android process after the app leaves the screen (2026-12-10)
+
+**Before:** backgrounding ran the whole-session teardown (`MainActivity.onStop` →
+`finishAndRemoveTask` → `RunViewModel.onCleared` → `lockSession(stopTor = true)`), and then the
+process stayed CACHED until the OS reclaimed it. A phone review (Samsung A20e + A13, debug build)
+found such a process alive 12+ minutes after a lock and after a wrong-PIN wipe, with freed heap of
+the session still readable: message text (sent, received, draft), a group name, a contact alias,
+and copies of the device key inside Tink's objects. `CryptoProvider.wipeKey()` only drops the
+reference; nothing in Java can overwrite those bytes. Ending the process is what clears them.
+
+**Rule now, every tier:** once the app has left the screen, the process ends as soon as no Tor is
+kept warm for it. One kill site, `ProcessEnd.kt`; the decision is the pure `ProcessEndPolicy.decide`
+(unit-pinned by `ProcessEndPolicyTest`, wiring and the device-key census by `ProcessEndSourceTest`).
+Three triggers, identical rule:
+- `SESSION_TEARDOWN` — the last statement of `RunViewModel.onCleared`, after `lockSession`
+  stopped Tor or handed it to the keep-alive. Covers MAXIMUM, every wipe, Tor not Connected /
+  held off / mid internal retry, external proxy mode, no Tor at all, and every teardown source
+  (background, Lever C, the multi-window and paused-cover teardowns, a retired vault handle, the
+  forced-tier BACK). `onCleared` never runs on a configuration change.
+- `KEEP_ALIVE_ENDED` — `TorKeepAlive.expire` (the window's timer, `Service.onTimeout`, the
+  service destroyed by the OS), after the kept Tor's blocking `stop()` and the service release.
+  A warm return adopts the Tor and keeps the process; the next background starts again.
+- `ALARM_WORK_DONE` — the `finally` of `InactivityAlarmReceiver.onReceive`, on every path (boot
+  evaluation, evaluate retry, deadline: ignore, re-arm or wipe). The work runs synchronously in
+  `onReceive`; the broadcast is taken with `goAsync()` and `ProcessEnd` keeps it OPEN while the
+  decision waits on bounded work, then finishes it on every path — EXACTLY ONCE (one owner, `HeldBroadcast`, a locked once-
+  guard): a second `finish()` that defers behind `QueuedWork` throws "Broadcast already finished"
+  on the queued-work thread, outside any catch, which a phone showed as a crash at launch when the
+  alarm receiver ran inside a just-launched UI process. Why the hold (Pixel 7, Android 17, push
+  on, 2026-12-10): after a deadline wipe the push late passes hold the wait for ~11–18 s
+  (`VendorPush`: settle ≤ 8 s, then passes at 1/4/10 s); the receiver had already returned, the
+  process was CACHED, and the cached-apps freezer (on by default, 10 s debounce,
+  `CachedAppOptimizer`) froze it mid-wait, so the waiter never ran again and the process that had
+  opened the device key stayed for minutes. A process running a receiver is at foreground adj
+  (`OomAdjuster`, adj type "broadcast") and is never frozen. Push off (passes ≤ 10 s) and Android
+  11 (no freezer) never hit it. After the finish, `PendingResult.finish()` may still defer telling
+  the system while `QueuedWork` holds pending `SharedPreferences.apply()` writes, so this trigger
+  also WAITs (for at most the same 20 s) until the system no longer reports the process below cached
+  importance, i.e. the broadcast is finished. **The alarm's request never gives up (2026-12-10,
+  phone finding).** "Below cached" also covers ANOTHER component running in the process: on a
+  Pixel a push wake after a force-stop got `BOOT_COMPLETED` in the same process (Android 15+
+  sends it to an app leaving the stopped state, so the alarm cancelled by the force-stop is armed
+  again), the receiver read the stamp, and the end landed 19 s later, 23 ms after the push's 20 s
+  service binding went. One more push would have renewed the binding past the 20 s give-up and
+  left the device key in a cached process. So for this trigger only
+  (`ProcessEndPolicy.givesUpAtDeadline`): once 20 s have passed SINCE ITS OWN BROADCAST WAS FINISHED
+  (`Inputs.waitedOut`; not since the request: the hold may have used those 20 s, and a kill inside a
+  deferred finish would lose the pending preference writes) another running component no longer
+  postpones the end (a running push callback of ours still does, for its few milliseconds), and the
+  waiter keeps polling, once a second, only for our own bounded work. The held broadcast itself is
+  finished about 20 s after the request at the latest even when the one worker is busy with an
+  earlier request (a main-thread timer, so late by whatever the main thread is late; one owner,
+  `HeldBroadcast`, so still exactly one finish, and its time is what the 20 s count from). Known limit,
+  unchanged: own cleanup that outlasts the hold in a process nothing else keeps active can be
+  frozen with it (cached-apps freezer) until the system thaws or reclaims the process.
+  **Phone proof (Pixel 7, same day).** Force-stop, then three pushes ~7 s apart (bindings active
+  for 33–34 s after the process start). Build 12ad0c88: no end, the process alive 60 s after the
+  last binding, a complete memory image holds the device key (2 of 2). With this rule: the process
+  ends itself 21.5–21.6 s after its start with bindings still active (3 of 3); the system restarts
+  it for the still-bound push service, that process receives `BOOT_COMPLETED` once more (so it
+  reads the stamp again) and ends itself 33–51 ms after the last binding went; nothing is alive
+  60 s later. One push only: the end 0.1 s after its binding went. A push to a process that ended
+  on its own (app not stopped) gets no `BOOT_COMPLETED`, loads no key and is left cached. Why the
+  restarted process is sent `BOOT_COMPLETED` again is not established. Stock Android does not
+  deliver a push to a force-stopped app at all (A20e), so there the first start after a force-stop
+  is the user opening the app. The app on screen or a kept Tor still
+  answer STAY (a UI session then owns the process and ends it by its own rule). A session
+  teardown or keep-alive end still gives up after 20 s. While the alarm broadcast is open, a session
+  teardown or keep-alive end in the same process waits for it too (`alarmBroadcastOpen`). Were the process to die before that, the platform marks the
+  broadcast's delivery to it as failed and moves on (`BroadcastQueueModernImpl
+  .onApplicationCleanupLocked` → `finishReceiverActiveLocked(…, DELIVERY_FAILURE, …)`, Android 15):
+  no redelivery and no bad-process mark, but writes still queued in the process would be lost.
+
+**Processes the system starts without showing the app never load the device key.** A push wake
+(FCM or UnifiedPush), the clipboard clear and every library component (the push SDKs' own
+receivers, `FirebaseInitProvider`) run `RunApplication.onCreate` and their callback, and none of
+that opens the device key, so such a process holds nothing of the vault and may stay cached like
+any app's. The only system-started code that reads with the device key is the inactivity-alarm
+receiver (the boot evaluation's sealed stamp read), and that is why it ends its own process. The
+Debug mode consent (a device-key AEAD blob) used to be read in `RunApplication.onCreate`, i.e. in
+every process; it is now read at the start of a UI session (`MainActivity.onCreate`, after the
+wipe-cover check, once per process) and again at vault open (`DebugMode.reapplyPersisted`).
+`ProcessEndSourceTest` holds the census: every `CryptoProvider` construction in the app is on an
+allow-list with its reason (the ViewModel and `MainActivity`: UI session; `InactivityWipe`: the
+launch check, called from `MainActivity` only, and the boot evaluation, called from the alarm
+receiver only; `RunPushService.onUnregistered` and `UnifiedPushSupport.destroyLocalPushIdentity`:
+`clearLevel(…, vault = null)`, which with no vault has no epoch to advance and never seals or
+opens, and the provider is lazy, so the key is not loaded). `RunApplication`, `RunFcmService`,
+both `VendorPush` flavours, `ClipboardClearReceiver` and `TorKeepAliveService` may not touch it.
+
+**What a push-started process still holds** (no vault, no SQLCipher key, no device-key keyset,
+no contact, message or relay capability): the notification level and the Firebase token cache it
+reads from plain app files; the wake's own intent (contentless: message id, sender id); the replay
+guard's RAM ring (a hash of the wake key and times); for UnifiedPush, the connector's registration
+row (endpoint URL, distributor) and, while it decrypts a wake, the WebPush private key and auth
+secret, unwrapped from the connector's own Keystore alias `UnifiedPush` (not the device key; in
+the app files only wrapped), plus the decrypted fixed plaintext `{"type":"wake"}`; on a new
+endpoint, the endpoint's public key and auth secret before they are sealed under
+`run_up_state_key`.
+
+**The decision** (in this order): STAY while a Tor is kept, an Activity instance exists in the
+process, the system reports the process at foreground importance (`getMyMemoryState`; a launch
+already decided but not yet delivered — the iOS re-tap trap), or an instrumentation runner shares
+the process. WAIT (polled off the main thread, at most 20 s; the alarm receiver's request never gives up, see below) while a wipe is in flight, the push
+SDK's late delete passes run (`VendorPush.lateSweepsPending`; ending inside them would make their
+bounded residue permanent), the keep-alive service has a start or stop not yet finished
+(`TorKeepAliveService.startPending`: a kill before it answered `startForegroundService` would make
+the system restart the process to deliver it), a Tor child is not proven gone (`TorChildLedger`:
+every spawned child until reaped, and every start attempt in flight, which covers the spawn
+window), or one of OUR push callbacks is running in this process (`ProcessEnd.pushCallback`, a
+counter around `RunFcmService.handleIntent` and every `RunPushService` callback: a session
+teardown or keep-alive end never kills a banner being posted; it requests no end; checked last, so
+it only turns an END into a WAIT). Without a push callback running, every trigger decides exactly as the phone-proven rule of 895a8014 (pinned over
+every input combination; the alarm trigger adds only its broadcast wait). STAY when a wipe's erase is unresolved (RÚN-02: that state is RAM only
+and its retry runs on this process's next foreground). Otherwise END. A WAIT that runs out keeps
+the process, never kills.
+
+**Never a visible process.** The final step is ONE main-thread message that re-reads every input
+and calls `Process.killProcess(myPid())` in the same message, so no Activity callback can run
+between the visibility check and the kill. The waiting thread stops early when an Activity
+appears. Every request is decided on ONE worker thread, one after the other (each on its own; no
+verdicts are merged), and the worker holds still until the main-thread step has run (no timeout,
+so a late main thread never orphans that step's verdict), so no two
+decisions sample the system state at once. A WAIT at the main-thread step (a push callback began
+in the gap) goes back to waiting against the request's ORIGINAL 20 s deadline (the alarm's request: without one), so the process still
+ends once the callback is done. Each poll reads `getMyMemoryState` once. That call is served from a process-wide cache
+(`RateLimitingCache(10 ms, 2)` in the platform sources: at most two real reads per 10 ms window,
+otherwise the cached sample), so the final step is posted at least 12 ms after the waiter's last
+read and its own read is a real one (unless two other reads in this process land in its window:
+the value is then at most ~10 ms old). Residual window: a launch that system_server decides
+between the importance read and the SIGKILL (well under a millisecond on the main thread). What
+Android does with such a launch (relaunch in a fresh process, or drop it so the user taps again)
+is not measured. SIGKILL, not `exitProcess`: no shutdown hook or library callback runs after the
+decision. It is not a force-stop: alarms (the clipboard clear, the inactivity alarm) stay
+scheduled, posted notifications stay, and push wakes still start a fresh process (a force-stop
+would block both).
+
+**Absolute cap on the keep-alive.** Each background arms a new window, so quick returns to the PIN
+screen could keep the last unlocked session's freed heap alive indefinitely. Like iOS, the window
+is now `min(120 s, cap left)` with `RESIDUE_CAP_MS` = 120 s measured from the lock of the LAST
+UNLOCKED session (`TorKeepAliveHolder.noteUnlockedSessionLocked`, from `lockSession`); a
+background that ends an unlocked session starts the cap afresh; under 5 s left the keep-alive
+refuses and the process ends with the teardown. A process that never held an unlocked session is
+bounded per stretch only (`TorKeepAlive.windowFor`, pinned in `TorKeepAliveTest`). Android does not
+end the window at a device lock (iOS does) and does not end it early when the kept Tor dies; both
+stay inside the 120 s.
+
+**After a wipe** the next teardown ends the process (a wipe never keeps Tor). The deniable black
+cover (`ProcessWipeCover`) only has to hold while visible and through a rotation; a relaunch shows
+set-up, as on iOS and as on API 33+ release builds already did through
+`revokeSelfPermissionsOnKill`. Nothing after a wipe depends on the process outliving its own
+background except the two cases the decision waits or stays for (push late passes, unresolved
+erase). A wipe by the inactivity alarm follows the same rule.
+
+**Costs of this design.** Debug mode lines from a push handled while no UI session exists are not
+recorded, nor (in a release build with Debug mode on) lines logged in a fresh process before
+`MainActivity.onCreate` (the `RunApplication.onCreate` steps). The inactivity alarm stays armed
+after its process ends (a kill is not a force-stop); after a reboot it is armed without the app
+being opened, and then the process ends. A push or clipboard process stays cached as long as the
+system keeps it, holding only the list above.
+
+**Accepted residuals (owner, 2026-12-10).**
+- A push the library has acknowledged but not yet handed to our callback at the instant an
+  already-pending teardown, keep-alive end or alarm end decides: that one banner can be lost (the
+  message itself stays on the relay; the unread dot shows at the next open). Same window as in
+  895a8014.
+- The cached-apps freezer still applies to the two session triggers: Home pressed within ~8 s of a
+  wipe with push on (late passes still running) can leave that process frozen until the system
+  reclaims it. The alarm path is not affected (its broadcast stays open).
+- No relay-side push deregistration runs on the alarm (or launch) wipe path, by design (it would
+  need its own Tor after the wipe). If the Firebase `deleteToken()` / installation delete cannot
+  finish (offline phone; its wait is capped at 8 s), the token may stay registered with Google and
+  the relay: a wake for it posts no banner (the notification level was erased with the vault), the
+  next process clears the SDK's token cache (its restore marker was deleted), and the relay entry
+  dies with the inbox.
+- The push replay guard's 10 s cool-down is RAM only and dies with a process that ends by our hand,
+  so a second wake inside those 10 s can alert again. The same holds when Android itself kills the
+  cached process.
+
+- **Residue, stated plainly (Android):**
+  - MAXIMUM, any wipe, no keep-alive armed: the process ends right after the teardown, normally
+    within a fraction of a second of `onCleared` (a Tor `stop()` blocks ≤ 3 s inside the teardown;
+    after a wipe or a push opt-out the push SDK's late passes can hold it up to ~18 s, cap 20 s).
+  - CASUAL / PRIVATE with the keep-alive armed: the process holds a LOCKED app (no vault handle, no
+    SQLCipher key, no Tink/`CryptoProvider` reference, no managers, maps scrubbed), the parked Tor
+    child, and the freed heap of the last unlocked session, for at most 120 s after that session's
+    lock, across any number of quick returns; then the kept Tor is stopped and the process ends.
+  - Not covered: the cached-apps freezer can freeze a background process before a WAIT finishes;
+    it then ends when thawed or reclaimed. A process the rule keeps (unresolved erase, a WAIT that
+    ran out, the system still reporting the app on screen) stays as before this change. Process
+    death leaves the system's own exit record (`ApplicationExitInfo`), as every LMK kill does.
+  - What cannot be zeroed in a kept process: the AES-256 keyset inside Tink (`KeysetHandle`
+    protobuf `ByteString`s, the primitive's `SecretKeySpec` / Conscrypt cipher state) and the
+    `SharedPreferences` in-memory copy of the Keystore-WRAPPED keyset. The only raw key bytes the
+    app itself holds on this path (`readPersistedKeysetBytes`) are already zeroed after use.
+
 ### Connect-time telemetry: four anonymous numbers + a coded timeline, once per session, Debug mode only (2026-09-11, `log` 2026-09-14, `reveal` 2026-09-15, consent gate 2026-11-03)
 
 The ONE thing this app ever tells the relay about itself — and since 2026-11-03 **only while the
@@ -3814,7 +4231,8 @@ byte-for-byte by `ConnectTelemetryTest` (72 tests).
   it stays scoped exactly like the anchor (the previous session's report cannot still be sleeping
   in its jitter then: `lock()` cancelled it at `.background`). **Android
   must not** (fixed 2026-10-23): its anchor and report latch are `RunViewModel` fields, i.e. per
-  SESSION, and a surviving process — always with the bounded Tor keep-alive, often without it —
+  SESSION, and a surviving process — with the bounded Tor keep-alive (since 2026-12-10 the
+  process ends whenever none is kept, "Ending the Android process" above) —
   sends a second session's report, which used to carry the FIRST session's reveal measured
   against the first session's anchor (read as `secs` after a fast first session — the floor — or as
   the first session's slow reveal). Android now keeps `revealElapsedMsThisSession` (set through

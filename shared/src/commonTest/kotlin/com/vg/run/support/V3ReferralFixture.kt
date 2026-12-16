@@ -12,6 +12,8 @@ package com.vg.run
  * one recording leasing relay.
  *
  * Models: staging (with or without the `bv` decision — [ReferralManager.simulatePreBootstrapV3BuildForTest]),
+ * finalizing like a build before the older-pairing sunset (`preSunset`; this build refuses an
+ * introduction without the one-time key exchange),
  * the verbatim relay, a relay that strips or rewrites one accept (pass a body).
  * Does NOT model: the introducer's own vault or its control sends (the accept bodies are
  * handed over directly), the PoW mint (the minted pairs are fixed).
@@ -97,11 +99,15 @@ internal class V3Referral(
             ids: List<String> = listOf(IN_B, CTL_B, IN_C, CTL_C),
             // Mint the optional GROUP inbox too (B: GRP_B, C: GRP_C).
             withGrp: Boolean = false,
+            // Both sides finalize like a build before the older-pairing sunset (2026-12-09): an
+            // introduction without the one-time key exchange commits an OLDER contact instead
+            // of being refused. A [bLegacy]/[cLegacy] side always behaves so.
+            preSunset: Boolean = false,
         ): V3Referral {
             fun side(name: String, legacy: Boolean, wrap: (InMemoryVault) -> VaultDatabase, ib: String, cib: String, inner: InMemoryVault, gib: String?): ReferralSide {
                 inner.insertContact(ContactRecord(INTRODUCER, generateSecureRandom(32), 0, "Alice", 0L))
                 val vault = wrap(inner)
-                val rm = ReferralManager(vault) { null }
+                val rm = ReferralManager(vault, preSunset) { null }
                 rm.simulatePreBootstrapV3BuildForTest = legacy
                 rm.handleControl(INTRODUCER, MessageManager.CONTROL_KIND_REFERRAL_OFFER, referralOfferJson(introId, "Running Fox"))
                 val kp = x25519GenerateKeypair()
@@ -122,8 +128,8 @@ internal class V3Referral(
         }
 
         /** Staged and both accepts relayed verbatim: both sides finalized. */
-        fun pair(bLegacy: Boolean = false, cLegacy: Boolean = false): V3Referral =
-            stage(bLegacy, cLegacy).also { it.deliverToB(); it.deliverToC() }
+        fun pair(bLegacy: Boolean = false, cLegacy: Boolean = false, preSunset: Boolean = false): V3Referral =
+            stage(bLegacy, cLegacy, preSunset = preSunset).also { it.deliverToB(); it.deliverToC() }
 
         /** A v3 referral in which side B took the given role (a coin flip per introduction). */
         fun pairWithBAs(bob: Boolean): V3Referral {

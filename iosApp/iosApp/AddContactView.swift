@@ -158,10 +158,6 @@ struct AddContactView: View {
     // NOT terminal: the 1 Hz poll keeps running and clears it again if the pairing
     // completes after all; only the user's "Start again" tap deletes anything.
     @State private var pairingFailed = false
-    // RÚN-03: this session's save came out as an OLDER pairing (the other phone's code
-    // had no one-time key — its app is older): the done step says "ask them to update,
-    // then pair again". Android sibling: AddContactSessionViewModel.savedOlderPairing.
-    @State private var savedOlderPairing = false
 
     // Hidden 5-taps-within-3s gesture that reveals the no-camera paste exchange.
     @State private var pasteTapCount = 0
@@ -774,20 +770,6 @@ struct AddContactView: View {
                         .font(.runeFootnote)
                         .foregroundColor(Color.runTextPrimary.opacity(0.85))
                         .accessibilityIdentifier("add_done_alias")
-                }
-                if savedOlderPairing {
-                    // RÚN-03: a NEW pairing that came out as an older one. Shown in both
-                    // done states; the contact itself works. Android sibling: DoneStep.
-                    Text(L10n.addContactOlderPairingNote)
-                        .font(.runeFootnote)
-                        .foregroundColor(Color.runTextPrimary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Color.runSurface)
-                        .cornerRadius(10)
-                        .padding(.horizontal)
-                        .accessibilityIdentifier("add_contact_older_pairing_note")
                 }
                 if scanBackNeeded {
                     // Scan-first role: we scanned their secret-only code, so
@@ -1477,6 +1459,16 @@ struct AddContactView: View {
             myGrpInboxId: grpMinted?.inboxId,
             myGrpReadCap: grpMinted?.readCapability)
 
+        if outcome == PairingSaveOutcome.olderRefused {
+            // Their app is older (new contact or pair again): nothing was saved and an existing
+            // contact is untouched. Drop the scan (the scanner shows again) and say why.
+            LogBuffer.shared.append(level: "W", tag: "Contacts", message: "pairing refused — the peer's code would give an older pairing")
+            peerScan = nil
+            peerInbox = nil
+            errorMessage = L10n.addContactPairAgainOlderRefused
+            if step == .finishing { step = .scan }
+            return
+        }
         if outcome == PairingSaveOutcome.inboxInUse {
             // The vault REFUSED the add: one of the peer's inbox ids is already owned
             // by a contact we hold. Nothing was written; the scan is kept for a retry.
@@ -1504,8 +1496,6 @@ struct AddContactView: View {
         }
         // savedV3 / savedLegacy: the success path.
         LogBuffer.shared.append(level: "D", tag: "Contacts", message: "contact added")
-        // RÚN-03: an older pairing again (their app is older) — the done-step note.
-        savedOlderPairing = ContactPairing.shared.savedAsOlder(outcome: outcome)
         // Pair again: the new contact exists; the old one goes once the pairing is complete
         // (pairAgainRetireDue), through the SAME full delete path as the manual "Delete contact".
         pairAgainSavedOutcome = outcome
@@ -1717,7 +1707,6 @@ struct AddContactView: View {
         pairing = nil
         peerScan = nil
         pairingFailed = false
-        savedOlderPairing = false
         pairAgainSavedOutcome = nil
         pairAgainAnnouncePending = false
         mintState = .waitingForRelay

@@ -120,14 +120,21 @@ fun RecoveryEntryScreen(
                 // A persisted count already at/over budget means a previous wipe was
                 // interrupted (force-quit mid-wipe, or a force-quit after a pre-eval
                 // increment maxed it): re-trigger the wipe and never render the form.
-                if (persisted >= interruptedWipeAttempts || viewModel.pinAttempts.windowLimitReached()) {
+                // Same key-store token floor as the lock screen (AttemptTokens).
+                val tokens = viewModel.attemptTokens.read()
+                if (persisted >= interruptedWipeAttempts ||
+                    AttemptTokens.tokensProveBudgetSpent(
+                        tokens, interruptedWipeAttempts, viewModel.vaultSelector.credentialPairPresence(),
+                    ) ||
+                    viewModel.pinAttempts.windowLimitReached()
+                ) {
                     viewModel.performEmergencyWipe()
                     isWiped = true
                 }
-                persisted
+                AttemptTokens.launchSpent(persisted, tokens)
             } catch (_: KeyUnavailableException) {
                 counterDeferred = true
-                0
+                AttemptTokens.launchSpent(0, viewModel.attemptTokens.read())
             } catch (_: PinAttemptsStore.TamperException) {
                 viewModel.performEmergencyWipe()
                 isWiped = true
@@ -152,13 +159,35 @@ fun RecoveryEntryScreen(
             // Back re-reads it (no reset). Skip the write while deferred (key outage):
             // recoverWithCode needs the same key and fails closed anyway, and a fresh
             // low count would roll back the durable value.
-            val attempt = failedAttempts + 1
+            // FIRST: spend one key-store attempt token (AttemptTokens), shared with
+            // the lock screen. Unprovable spend ⇒ no check at all this time.
+            // Not established yet ⇒ establish from the file counter read here first,
+            // under the same conditions as the lock screen (AttemptTokens.establishBeforeCheck).
+            val countSoFar = failedAttempts
+            val counterRead = !counterDeferred
+            val spend = withContext(Dispatchers.IO) {
+                viewModel.attemptTokens.establishBeforeCheck(
+                    fileCount = countSoFar,
+                    counterRead = counterRead,
+                    pairPresence = viewModel.vaultSelector.credentialPairPresence(),
+                    wipeBlocked = ProcessWipeLatch.wipedThisProcess || WipeEraseLatch.unresolved,
+                )
+                viewModel.attemptTokens.spend()
+            }
+            if (spend is AttemptTokens.Spend.Refused) {
+                error = attemptRecordFailedError
+                processing = false
+                return@launch
+            }
+            val attempt = AttemptTokens.attemptNumber(failedAttempts, spend)
             failedAttempts = attempt
             if (!counterDeferred) {
                 val wrote = withContext(Dispatchers.IO) { viewModel.pinAttempts.tryWrite(attempt) }
                 if (!wrote) {
                     counterDeferred = true
                     failedAttempts = attempt - 1
+                    // Nothing was checked: give the token back (best-effort).
+                    if (spend is AttemptTokens.Spend.Spent) withContext(Dispatchers.IO) { viewModel.attemptTokens.refund() }
                     error = attemptRecordFailedError
                     processing = false
                     return@launch
@@ -170,6 +199,7 @@ fun RecoveryEntryScreen(
             when (outcome) {
                 is VaultSelector.UnlockResult.Opened -> {
                     viewModel.pinAttempts.reset()
+                    withContext(Dispatchers.IO) { viewModel.attemptTokens.refill() }
                     viewModel.onVaultOpened(outcome.vault)
                     onRecovered()
                 }
@@ -208,6 +238,7 @@ fun RecoveryEntryScreen(
                     if (!counterDeferred) {
                         withContext(Dispatchers.IO) { viewModel.pinAttempts.tryWrite(attempt - 1) }
                     }
+                    if (spend is AttemptTokens.Spend.Spent) withContext(Dispatchers.IO) { viewModel.attemptTokens.refund() }
                     failedAttempts = attempt - 1
                     error = genericRecoveryError
                     processing = false

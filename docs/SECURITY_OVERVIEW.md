@@ -183,9 +183,15 @@ credential and recovery blobs) and then deletes the files. What remains on disk 
 no key. A wipe also clears Debug mode, the external proxy setting and the in-memory contact data,
 and it sends a best-effort, non-blocking request asking the relay to forget push registrations.
 
-Wipes happen on the inactivity and wrong-attempt limits above. The inactivity wipe runs the next
-time the app is opened after the limit has passed, on an unlocked phone; nothing erases the vault
-while the app is never opened. You can also trigger one after
+Wipes happen on the inactivity and wrong-attempt limits above. On Android the inactivity wipe
+runs when the limit passes, also while the phone is locked and Rún is not opened: every unlock of
+the vault sets one system alarm for the limit, and after a restart the alarm is set again once the
+phone has been unlocked. Usually it runs within an hour of the limit (on Android 12 and later the
+system documents that bound, Doze aside); after a restart where the limit has already passed, about
+ten minutes after that first unlock. It cannot run while the phone is switched off or not yet
+unlocked after a restart, and it does not run if the app was force-stopped or the system paused it
+as unused; then, as on iPhone, it runs the next time the app is opened after the limit, on an
+unlocked phone. On iPhone nothing erases the vault while the app is never opened. You can also trigger one after
 moving to a new phone, or when a vault file has no credential left to open it ("Erase and start
 over"). A wipe or tamper decision is only made on positive evidence. A missing or unreadable value
 that could come from an old install or an interrupted setup is repaired, never treated as grounds
@@ -554,8 +560,11 @@ These are open gaps and accepted trade-offs. Each line says what it means for yo
 - **File timestamps show roughly when you last used the app.** The file that records your last
   unlock is encrypted, but the filesystem's modification time is not, and an image can read it.
 - **An examiner can read that timestamp and set the phone's clock to just after it**, so the
-  inactivity wipe does not fire. The inactivity wipe works against neglect, not against a careful
-  examiner.
+  inactivity wipe does not fire. On Android, someone who knows the phone's passcode can also
+  force-stop Rún, which cancels its alarm, or restart the phone with the clock set back. The
+  inactivity wipe works against neglect, not against a careful examiner.
+- **The system's alarm list shows when the Android alarm will go off**, and with it roughly when
+  the vault was last unlocked. It can be read over USB debugging or with root access.
 - **The names of stored items reveal your settings.** Even without any key, an examiner can tell
   whether the hardware-bound key is in use and whether a recovery code exists. A one-byte marker
   showing which wrapping scheme is used is also unencrypted.

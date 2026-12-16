@@ -48,12 +48,14 @@ internal fun loadContactListSnapshot(
     val known = contacts.map { it.contactId }.toSet()
     val maximumIds = (maximumShield?.claimedContactIds() ?: emptySet()).filter { it in known }.toSet()
     val lostIds = contacts.filter { secureChannelLost(it.contactId) }.map { it.contactId }.toSet()
-    // RÚN-03: the pairing kind rides in each projected item (from the row flag, before
-    // the secret wipe above); the banner's one global dismissal flag is read here.
-    val bannerDismissed = OlderPairingBanner.isDismissed(vault)
+    // The pairing kind rides in each projected item (from the row flag, before the secret
+    // wipe above); the sunset state (count + days left) and the unacknowledged removals are
+    // read here, off the main thread.
+    val olderPairing = OlderPairingSunset.state(vault)
+    val olderRemoved = OlderPairingSunset.removedCount(vault)
     // The headings ride in the same snapshot, so the list and its arrangement are read together.
     val headings = ListHeadings.read(vault)
-    return ContactListSnapshot(contacts, groups, staleIds, pendingIds, maximumIds, lostIds, bannerDismissed, headings)
+    return ContactListSnapshot(contacts, groups, staleIds, pendingIds, maximumIds, lostIds, olderPairing, olderRemoved, headings)
 }
 
 /** One edit of the contact list's headings (the long-press menus and the heading row). */
@@ -86,13 +88,6 @@ internal fun applyHeadingEdit(vault: VaultDatabase?, edit: HeadingEdit): Boolean
     }
     return result != null
 }
-
-/**
- * RÚN-03: records the older-pairing banner's dismissal (one global `_meta` flag, not
- * carried by a move, erased by a wipe). Never throws.
- */
-internal fun dismissOlderPairingBanner(vault: VaultDatabase?): Boolean =
-    vault != null && OlderPairingBanner.dismiss(vault)
 
 /**
  * Persists a mnemonic change. ContactEdits.updateMnemonic re-reads the row and

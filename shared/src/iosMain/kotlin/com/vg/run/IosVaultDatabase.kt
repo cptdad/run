@@ -80,29 +80,64 @@ internal fun iosDeleteVaultFiles() {
  * NSFileProtectionComplete + backup exclusion for the vault DB and every sidecar.
  * See [IosVaultDatabase.protectDbFiles] for the full rationale; it lives at top level so the key probe, which never constructs the class, can
  * apply the same protection to any sidecar its open materialises.
+ *
+ * V-02: both results used to be discarded. Now each file is probed first; for one
+ * that exists (or whose presence is unknowable) both are set and then READ BACK —
+ * the protection class from the file's attributes, the backup exclusion through a
+ * FRESH NSURL (an instance caches the value it just set). The per-file outcome per
+ * kind is OK / ABSENT (no such file: not a failure) / NOT_CONFIRMED. Reporting
+ * only: the caller logs [VaultFileProtectionReport.warnLine] (counts only) and the
+ * open goes on — this re-runs at every open and every key probe. Never throws.
  */
-internal fun iosProtectVaultDbFiles(dbPath: String) {
+internal fun iosProtectVaultDbFiles(dbPath: String): VaultFileProtectionReport {
     val fm = NSFileManager.defaultManager
+    val protectionClass = ArrayList<FileProtectionReadBack>()
+    val backupExclusion = ArrayList<FileProtectionReadBack>()
     // -journal is included: if a rollback journal is ever
     // materialised (journal_mode fallback / interrupted txn) it holds pre-image
     // ciphertext pages and must be NSFileProtectionComplete + backup-excluded like
-    // the other sidecars. setAttributes/setResourceValue on an absent file is a
-    // harmless no-op (error ignored), so listing it unconditionally is safe.
+    // the other sidecars. A CONFIRMED-absent one is skipped and reported ABSENT.
     for (suffix in VaultFiles.SIDECAR_SUFFIXES) {
         val path = "$dbPath$suffix"
-        fm.setAttributes(
-            mapOf<Any?, Any?>(NSFileProtectionKey to NSFileProtectionComplete),
-            ofItemAtPath = path,
-            error = null
-        )
-        // Exclude from backups. A no-op on a not-yet-created sidecar (the
-        // error is ignored, mirroring setAttributes above).
-        NSURL.fileURLWithPath(path).setResourceValue(
-            NSNumber.numberWithBool(true),
-            forKey = NSURLIsExcludedFromBackupKey,
-            error = null
-        )
+        val presence = try { iosPathPresence(path) } catch (_: Throwable) { null }
+        if (presence != false) {
+            try {
+                fm.setAttributes(
+                    mapOf<Any?, Any?>(NSFileProtectionKey to NSFileProtectionComplete),
+                    ofItemAtPath = path,
+                    error = null
+                )
+            } catch (_: Throwable) { }
+            try {
+                NSURL.fileURLWithPath(path).setResourceValue(
+                    NSNumber.numberWithBool(true),
+                    forKey = NSURLIsExcludedFromBackupKey,
+                    error = null
+                )
+            } catch (_: Throwable) { }
+        }
+        protectionClass += classifyFileProtection(presence, presence == true && iosProtectionClassIsComplete(path))
+        backupExclusion += classifyFileProtection(presence, presence == true && iosIsExcludedFromBackup(path))
     }
+    return VaultFileProtectionReport(protectionClass, backupExclusion)
+}
+
+/** V-02 read-back: the file's protection class is exactly NSFileProtectionComplete. */
+internal fun iosProtectionClassIsComplete(path: String): Boolean = try {
+    val want = NSFileProtectionComplete
+    val got = NSFileManager.defaultManager.attributesOfItemAtPath(path, null)?.get(NSFileProtectionKey) as? String
+    want != null && got == want
+} catch (_: Throwable) { false }
+
+/** V-02 read-back: a FRESH NSURL (no cached value) reports the backup exclusion as set. */
+internal fun iosIsExcludedFromBackup(path: String): Boolean = try {
+    val values = NSURL.fileURLWithPath(path).resourceValuesForKeys(listOf(NSURLIsExcludedFromBackupKey), null)
+    (values?.get(NSURLIsExcludedFromBackupKey) as? NSNumber)?.boolValue == true
+} catch (_: Throwable) { false }
+
+/** V-02: the one count-only line when a protection pass was not fully confirmed. */
+internal fun logVaultFileProtection(report: VaultFileProtectionReport) {
+    report.warnLine()?.let { platformLogWarn("IosVaultDB", it) }
 }
 
 /**
@@ -188,8 +223,8 @@ internal fun iosProbeVaultKey(dbKey: ByteArray): Boolean {
             // rollback, its `PRAGMA journal_mode=TRUNCATE` — RUN-02) may have
             // materialised or rewritten a sidecar, and a probe must never leave an
             // unprotected, backed-up sidecar holding vault pages. A no-op on files
-            // that already exist / never appeared.
-            iosProtectVaultDbFiles(dbPath)
+            // that never appeared. V-02: read back and reported, never a "no".
+            logVaultFileProtection(iosProtectVaultDbFiles(dbPath))
             if (rc == 0) {
                 val rows = bridge.query("SELECT count(*) AS n FROM sqlite_master", NSMutableArray())
                 val objects = if (rows.count.toInt() > 0)
@@ -365,8 +400,9 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
 
         // Re-apply protection now that createTables() has materialised the
         // journal sidecar (and the pages it held during those writes) — or, in the
-        // WAL-fallback case, the -wal/-shm.
-        protectDbFiles(dbPath)
+        // WAL-fallback case, the -wal/-shm. V-02: this final pass's read-back is the
+        // one reported (counts only); a not-confirmed file never fails the open.
+        logVaultFileProtection(protectDbFiles(dbPath))
     }
 
     // -----------------------------------------------------------------------
@@ -492,21 +528,22 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
      * identical set. Its open can roll back a hot journal or (on a not-yet-converted
      * pre-RUN-02 vault) touch a `-wal`/`-shm`, outside this guard otherwise.
      */
-    private fun protectDbFiles(dbPath: String) = iosProtectVaultDbFiles(dbPath)
+    private fun protectDbFiles(dbPath: String): VaultFileProtectionReport = iosProtectVaultDbFiles(dbPath)
 
     private fun createTables() {
         exec("CREATE TABLE IF NOT EXISTS contacts (contact_id TEXT PRIMARY KEY, shared_secret TEXT NOT NULL, trust_level INTEGER NOT NULL DEFAULT 0, alias TEXT NOT NULL DEFAULT '', alias_last_rotated INTEGER NOT NULL DEFAULT 0, mnemonic TEXT NOT NULL DEFAULT '', outbound_counter INTEGER NOT NULL DEFAULT 0, inbound_counter INTEGER NOT NULL DEFAULT 0, inbound_epoch TEXT NOT NULL DEFAULT '', outbound_ctl_counter INTEGER NOT NULL DEFAULT 0, inbound_ctl_counter INTEGER NOT NULL DEFAULT 0, vouched_by_contact_id TEXT, vouched_at INTEGER NOT NULL DEFAULT 0, outbound_grp_counter INTEGER NOT NULL DEFAULT 0, inbound_grp_counter INTEGER NOT NULL DEFAULT 0, ratchet_v3 INTEGER NOT NULL DEFAULT 0)")
         exec("CREATE TABLE IF NOT EXISTS inbox_ids (inbox_id TEXT PRIMARY KEY, contact_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, direction TEXT NOT NULL, cap TEXT)")
         // NO message table (v9, 2026-09-15) — messages are never written to disk.
-        // The line that used to stand here CREATEd one; it is now the DROP that
-        // erases what pre-2026-05-24 builds put in it. See [dropLegacyMessagesTable].
-        dropLegacyMessagesTable()
+        // A CREATE of one used to stand here; [dropLegacyMessagesTable] now erases
+        // what pre-2026-05-24 builds put in it. It runs right after `_meta` exists
+        // below (K-09: it keeps its pending-VACUUM marker there).
         // v6 — group chat (client-side only). "contact_groups" not "groups":
         // GROUPS is an SQLite keyword (window functions). Created unconditionally
         // here, like the rest.
         exec("CREATE TABLE IF NOT EXISTS contact_groups (group_id TEXT PRIMARY KEY, name TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 1, admin_member_id TEXT NOT NULL, my_member_id TEXT NOT NULL, created_at INTEGER NOT NULL)")
         exec("CREATE TABLE IF NOT EXISTS group_members (group_id TEXT NOT NULL, member_id TEXT NOT NULL, contact_id TEXT, added_at INTEGER NOT NULL, tags TEXT NOT NULL DEFAULT '', PRIMARY KEY (group_id, member_id))")
         exec("CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT)")
+        dropLegacyMessagesTable()
         migrateContactsSchema()
     }
 
@@ -533,17 +570,44 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
      * that opened is a vault that opened. If the DROP itself did not land, the probe
      * simply finds the table again on the next open and retries; that self-healing is
      * the payoff of having no version counter.
+     *
+     * K-09: the probe cannot see the OTHER half. Once the DROP has landed the table is
+     * gone, so a VACUUM that failed after it (BUSY, no temp space, process death) used
+     * to be retried never, leaving the freed pages in the file's freelist. Both
+     * statements are now checked, and a `_meta` marker
+     * ([LEGACY_VACUUM_PENDING_META_KEY]) is written only AFTER the DROP succeeded and
+     * removed only AFTER a VACUUM succeeded; every open with the marker present
+     * retries the VACUUM. That is why this runs after `_meta` exists. A vault that
+     * never had the table and has no marker pays one indexed `_meta` read. Honest
+     * limit: if the marker write itself fails and the VACUUM then fails too, nothing
+     * records it (the next open sees neither the table nor the marker).
      */
     private fun dropLegacyMessagesTable() {
         try {
             val present = queryRows(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'messages'"
             ).isNotEmpty()
-            if (!present) return
-            exec("DROP TABLE IF EXISTS messages")
-            exec("VACUUM")
+            if (present) {
+                execChecked("DROP TABLE IF EXISTS messages")
+                // The DROP landed: arm the retry BEFORE the VACUUM can fail. Its own
+                // failure must not stop the VACUUM attempt that follows.
+                try {
+                    execChecked(
+                        "INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)",
+                        LEGACY_VACUUM_PENDING_META_KEY, "1",
+                    )
+                } catch (_: Throwable) { }
+            } else {
+                val pending = queryRows(
+                    "SELECT value FROM _meta WHERE key = ?", LEGACY_VACUUM_PENDING_META_KEY
+                ).isNotEmpty()
+                if (!pending) return
+            }
+            execChecked("VACUUM")
+            execChecked("DELETE FROM _meta WHERE key = ?", LEGACY_VACUUM_PENDING_META_KEY)
         } catch (_: Throwable) {
-            // Best-effort residue cleanup; never a reason to refuse the vault.
+            // Best-effort residue cleanup; never a reason to refuse the vault. A failed
+            // DROP is found again by the probe, a failed VACUUM by the marker.
         }
     }
 

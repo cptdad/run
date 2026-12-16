@@ -14,7 +14,7 @@ Settings -> External proxy: a host and a port.
 - If the proxy is unreachable the app fails closed. Messaging stops. It does not fall back to the embedded Tor or to a direct connection.
 - Connect telemetry is not sent in this mode.
 - A wipe clears the setting.
-- LAN hosts show a warning. The hop from the phone to the proxy is plain TCP on your LAN. Whoever can see your LAN sees that hop. The relay requests on it are plain HTTP, but the message bodies are the app's own end-to-end-encrypted blobs. An observer on that hop sees request metadata (method, path, sizes, timing) and encrypted bodies. Onward encryption exists only if the proxy is Tor. The proxy is trusted to be Tor.
+- LAN hosts show a warning. The hop from the phone to the proxy is plain TCP on your LAN. Whoever can see your LAN sees that hop. The relay requests on it are plain HTTP, but the message bodies are the app's own end-to-end-encrypted blobs. An observer on that hop sees request metadata (method, path, sizes, timing), the access tokens (inbox capabilities) the requests carry, the push registration, and the text of a bug report you choose to send; message bodies stay encrypted. With a captured access token an observer can read from or write to that inbox at the relay, which is what the in-app warning says. Onward encryption exists only if the proxy is Tor. The proxy is trusted to be Tor.
 
 Push notifications are separate. FCM and UnifiedPush on Android, and APNs on iOS, are OS channels that run in other processes (Google Play services, the UnifiedPush distributor, Apple's `apsd`). They do not go through this proxy and this setting does not affect them.
 

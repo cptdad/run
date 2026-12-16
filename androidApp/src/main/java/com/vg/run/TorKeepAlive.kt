@@ -13,6 +13,11 @@ package com.vg.run
 // onion-descriptor cache (a v3 descriptor is never cached on disk), so the
 // first relay request goes straight to intro/rendezvous.
 //
+// The PROCESS ends when the keep-alive ends without reuse (2026-12-10,
+// ProcessEnd.kt): `expire` reports it, after the kept Tor child is stopped. A
+// warm return adopts the Tor and keeps the process; the next background starts
+// the same rule again, inside the absolute [TorKeepAlive.RESIDUE_CAP_MS].
+//
 // What is kept: the Tor CHILD PROCESS only (guards, consensus, descriptor
 // cache, circuits — all of which already survive on disk or are pure network
 // state). What is NOT kept: the vault, any key, any MessageManager, any
@@ -53,9 +58,14 @@ package com.vg.run
  * @param releaseService drops the foreground service that keeps the process
  *   alive; called exactly once per arm, whichever way the keep-alive ends.
  * @param nowMs a SLEEP-INCLUSIVE clock (`SystemClock.elapsedRealtime` in
- *   production). [reclaim] refuses a keeper older than [keepAliveMs] on it, so
+ *   production). [reclaim] refuses a keeper older than its arm's window on it, so
  *   the bound holds in wall time even if [schedule]'s uptime-based timer was
  *   stretched by deep sleep (review 2026-11-06, S2 F4).
+ * @param onEndedWithoutReuse called at the end of [expire] (timer, OS service end),
+ *   AFTER the kept Tor was stopped and the service released: the keep-alive ended
+ *   and nobody came back. Production hands it to `ProcessEnd` (2026-12-10), the
+ *   same seam the session teardown uses. Never called by [reclaim] (a new session
+ *   is starting) nor by [discard] (a wipe, inside a session).
  */
 class TorKeepAlive<T : Any>(
     private val schedule: (delayMs: Long, action: () -> Unit) -> (() -> Unit),
@@ -64,6 +74,7 @@ class TorKeepAlive<T : Any>(
     private val releaseService: () -> Unit,
     private val keepAliveMs: Long = KEEP_ALIVE_MS,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val onEndedWithoutReuse: () -> Unit = {},
 ) {
 
     enum class State { IDLE, ARMED, PARKED }
@@ -79,6 +90,9 @@ class TorKeepAlive<T : Any>(
         data object Cold : Reclaim<Nothing>()
     }
 
+    // @Volatile: the process end (ProcessEnd) reads [state] from its waiting
+    // thread; every WRITE still happens on the main thread.
+    @Volatile
     var state: State = State.IDLE
         private set
 
@@ -86,6 +100,8 @@ class TorKeepAlive<T : Any>(
     private var cancelTimer: (() -> Unit)? = null
     /** [nowMs] at the current [arm]; meaningful only while not IDLE. */
     private var armedAtMs: Long = 0L
+    /** The current arm's window (≤ [keepAliveMs]); meaningful only while not IDLE. */
+    private var armedWindowMs: Long = keepAliveMs
 
     /** Latched when a keep-alive ends WITHOUT reuse; consumed by [reclaim] so
      *  the next session's panel can say why it is starting cold. */
@@ -97,12 +113,14 @@ class TorKeepAlive<T : Any>(
      * false (and changes nothing) unless IDLE — a second arm without an
      * intervening reclaim/expiry is a lifecycle the app does not produce, and
      * refusing is the conservative answer (the caller stops Tor as before).
+     * [windowMs] is this arm's window ([windowFor]; never above [keepAliveMs]).
      */
-    fun arm(): Boolean {
+    fun arm(windowMs: Long = keepAliveMs): Boolean {
         if (state != State.IDLE) return false
         state = State.ARMED
         armedAtMs = nowMs()
-        cancelTimer = schedule(keepAliveMs) { expire() }
+        armedWindowMs = windowMs.coerceIn(0L, keepAliveMs)
+        cancelTimer = schedule(armedWindowMs) { expire() }
         return true
     }
 
@@ -134,7 +152,7 @@ class TorKeepAlive<T : Any>(
     fun reclaim(isUsable: (T) -> Boolean): Reclaim<T> {
         val tor = parked
         val wasArmed = state != State.IDLE
-        val overAge = wasArmed && nowMs() - armedAtMs > keepAliveMs
+        val overAge = wasArmed && nowMs() - armedAtMs > armedWindowMs
         if (wasArmed) endArm()
         if (tor != null) {
             if (!overAge && isUsable(tor)) {
@@ -155,8 +173,9 @@ class TorKeepAlive<T : Any>(
     /**
      * The keep-alive window is over (main-Looper timer) or the OS ended the
      * service (`Service.onTimeout`, `onDestroy`). Stops the parked child the
-     * ordinary way — working dirs preserved, exactly like the old teardown.
-     * Idempotent.
+     * ordinary way — working dirs preserved, exactly like the old teardown —
+     * then reports [onEndedWithoutReuse] (the process end, 2026-12-10).
+     * Idempotent: a second call finds IDLE and reports nothing.
      */
     fun expire() {
         if (state == State.IDLE) return
@@ -164,6 +183,7 @@ class TorKeepAlive<T : Any>(
         endArm()
         expiredSinceReclaim = true
         if (tor != null) stopTor(tor)
+        onEndedWithoutReuse()
     }
 
     /**
@@ -189,6 +209,34 @@ class TorKeepAlive<T : Any>(
     companion object {
         /** THE keep-alive window, measured from backgrounding. One constant. */
         const val KEEP_ALIVE_MS: Long = 120_000L
+
+        /**
+         * ABSOLUTE residue cap (2026-12-10, the Android sibling of iOS
+         * `RESIDUE_CAP_SEC`): a process that held an UNLOCKED session stays alive
+         * invisible at most this long after that session's lock, however many quick
+         * returns re-arm the window in between. Equal to [KEEP_ALIVE_MS], so an
+         * ordinary background from an unlocked session keeps its full window, and a
+         * bounce through the PIN screen only gets what is left of it.
+         */
+        const val RESIDUE_CAP_MS: Long = KEEP_ALIVE_MS
+
+        /** Below this much cap left the keep-alive refuses: the process ends at once. */
+        const val MIN_WINDOW_MS: Long = 5_000L
+
+        /**
+         * This arm's window, or null = refuse (the teardown stops Tor and the process
+         * ends with it). [sessionUnlockedNow]: the session being backgrounded is
+         * unlocked, so its lock happens moments from now and the cap starts NOW (the
+         * arm runs in onStop, before onCleared's lock). Otherwise the cap runs from
+         * [lastUnlockedLockAtMs], the lock of the last unlocked session of this
+         * process; null there (no unlocked session ever) = only the per-stretch window
+         * bounds it, as on iOS — there is no unlocked-session residue to bound.
+         */
+        fun windowFor(nowMs: Long, sessionUnlockedNow: Boolean, lastUnlockedLockAtMs: Long?): Long? {
+            if (sessionUnlockedNow || lastUnlockedLockAtMs == null) return KEEP_ALIVE_MS
+            val left = RESIDUE_CAP_MS - (nowMs - lastUnlockedLockAtMs).coerceAtLeast(0L)
+            return if (left < MIN_WINDOW_MS) null else minOf(KEEP_ALIVE_MS, left)
+        }
 
         /**
          * Connection-log panel phrases (fixed text, no identifier, deliberately

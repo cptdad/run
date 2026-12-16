@@ -125,19 +125,26 @@
     <string name="contact_list_reset_relay_button">Réinitialiser l\'accès au relais</string>
     <string name="contact_list_delete_contact_button">Supprimer le contact</string>
     <string name="contact_list_pairing_label">Appairage</string>
-    <string name="contact_list_pairing_current">Actuel</string>
-    <string name="contact_list_pairing_current_note">Établi avec les deux applis à jour. Rien à faire.</string>
     <string name="contact_list_pairing_older">Ancien appairage</string>
-    <string name="contact_list_pairing_older_note">Établi avec une ancienne version de Rún. Mettre l\'appli à jour n\'y change rien ; s\'appairer à nouveau, si.</string>
+    <plurals name="contact_list_pairing_older_note_days">
+        <item quantity="one">Créé avec une ancienne version de Rún. Ce contact sera supprimé dans %1$d jour si vous ne vous appairez pas à nouveau.</item>
+        <item quantity="other">Créé avec une ancienne version de Rún. Ce contact sera supprimé dans %1$d jours si vous ne vous appairez pas à nouveau.</item>
+    </plurals>
+    <string name="contact_list_pairing_older_note_soon">Créé avec une ancienne version de Rún. Ce contact va bientôt être supprimé si vous ne vous appairez pas à nouveau.</string>
     <string name="contact_list_pair_again_button">Comment s\'appairer à nouveau</string>
-    <string name="contact_list_pair_again_why">Maintenez un contact appuyé pour voir quel appairage il utilise.\n\nAvec un ancien appairage, quelqu\'un qui a enregistré vos messages pendant leur trajet et obtient plus tard la clé de cet appairage — depuis l\'un de vos deux téléphones ou, si vous vous êtes appairés en personne, depuis une photo des deux codes — pourrait lire vos premiers messages échangés (jusqu\'à ce que vous ayez tous deux écrit), ainsi que certains messages de groupe et de présentation. Des messages enregistrés ne suffisent pas à eux seuls. Les messages suivants sont protégés de la même façon qu\'avec un appairage actuel.\n\nS\'appairer à nouveau ne protège que les messages envoyés après.</string>
-    <string name="contact_list_pair_again_steps">1. Mettez tous les deux Rún à jour.\n2. Retrouvez-vous. Chacun maintient appuyé le contact de l\'autre et choisit S\'appairer à nouveau.\n3. Scannez les codes l\'un de l\'autre, comme lors de votre premier appairage.\n4. Le contact garde son nom et sa note de mémoire et reçoit de nouvelles clés. Vérifiez qu\'il affiche « Actuel » dans son menu et que les messages passent dans les deux sens.</string>
+    <string name="contact_list_pair_again_why">Les contacts avec un ancien appairage sont supprimés 30 jours après la première ouverture de cette version de Rún, sauf si vous vous appairez à nouveau.\n\nMaintenez un contact appuyé pour voir quel appairage il utilise.\n\nAvec un ancien appairage, quelqu\'un qui a enregistré vos messages pendant leur trajet et obtient plus tard la clé de cet appairage — depuis l\'un de vos deux téléphones ou, si vous vous êtes appairés en personne, depuis une photo des deux codes — pourrait lire vos premiers messages échangés (jusqu\'à ce que vous ayez tous deux écrit), ainsi que certains messages de groupe et de présentation. Des messages enregistrés ne suffisent pas à eux seuls. Les messages suivants sont protégés de la même façon qu\'avec un appairage actuel.\n\nS\'appairer à nouveau ne protège que les messages envoyés après.</string>
+    <string name="contact_list_pair_again_steps">1. Mettez tous les deux Rún à jour.\n2. Retrouvez-vous. Chacun maintient appuyé le contact de l\'autre et choisit S\'appairer à nouveau.\n3. Scannez les codes l\'un de l\'autre, comme lors de votre premier appairage.\n4. Le contact garde son nom et sa note de mémoire et reçoit de nouvelles clés. Vérifiez qu\'il n\'affiche plus « Ancien appairage » dans son menu et que les messages passent dans les deux sens.</string>
     <string name="contact_list_pair_again_groups">Les groupes que vous partagez restent tels quels. Là, la personne peut apparaître sans nom pendant un moment ; cela peut prendre plus d\'une heure.</string>
     <string name="contact_list_pair_again_action">S\'appairer à nouveau</string>
     <string name="contact_list_pair_again_confirm_title">S\'appairer à nouveau avec %1$s ?</string>
     <string name="contact_list_pair_again_confirm_message">Vous devez être au même endroit, et chacun de vous choisit S\'appairer à nouveau sur le contact de l\'autre. Scannez les codes l\'un de l\'autre, comme lors de votre premier appairage.\n\nLe contact garde son nom et sa note de mémoire et reçoit de nouvelles clés. Les groupes que vous partagez restent tels quels ; là, la personne peut apparaître sans nom pendant un moment, et cela peut prendre plus d\'une heure. Les messages de ce contact que vous n\'avez pas encore ouverts sont perdus. Cette action est irréversible.</string>
     <string name="contact_list_pair_again_kept_title">L\'ancien contact est toujours là</string>
     <string name="contact_list_pair_again_kept_message">Le nouvel appairage est enregistré, mais l\'ancien contact n\'a pas été supprimé. Vous avez maintenant deux contacts pour la même personne. Si une invitation de groupe entre vous n\'est pas terminée, attendez d\'abord que la personne invitée soit dans le groupe, ou refusez ou retirez l\'invitation. Ensuite, quand les messages fonctionnent avec le nouveau, supprimez l\'ancien.</string>
+    <string name="send_interrupted_title">Important !</string>
+    <string name="unused_app_pause_body">Votre téléphone met en pause les applis qui n\'ont pas été utilisées depuis quelques mois. Une appli en pause ne peut pas garder son minuteur, si bien que Rún ne pourrait pas s\'effacer tout seule sur un téléphone verrouillé quand votre niveau de protection l\'exige.\n\nDésactivez « %1$s » pour Rún dans les paramètres du téléphone. Sur certains téléphones, ce réglage porte un autre nom, par exemple « %2$s ».</string>
+    <string name="unused_app_pause_open_settings">Ouvrir les paramètres</string>
+    <string name="unused_app_pause_not_now">Pas maintenant</string>
+    <string name="send_interrupted_body">Vous avez quitté l\'application avant l\'envoi d\'un message. Remarquez comment la bulle du message passe de transparente à opaque une fois le message parti.</string>
     <string name="contact_list_pair_again_blocked_message">Une invitation de groupe entre vous et %1$s n\'est pas encore terminée. Répondez-y ou retirez-la, puis choisissez S\'appairer à nouveau.</string>
 
     <!-- Personal-memory (mnemonic) edit dialog -->
@@ -164,8 +171,14 @@
         <item quantity="other">%1$d contacts doivent être réappairés. Touchez pour les ajouter à nouveau.</item>
     </plurals>
     <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">%1$d contact utilise un ancien appairage. Touchez pour voir comment s\'appairer à nouveau.</item>
-        <item quantity="other">%1$d contacts utilisent un ancien appairage. Touchez pour voir comment s\'appairer à nouveau.</item>
+        <item quantity="one">Les contacts avec un ancien appairage sont supprimés dans %1$d jour si vous ne vous appairez pas à nouveau.</item>
+        <item quantity="other">Les contacts avec un ancien appairage sont supprimés dans %1$d jours si vous ne vous appairez pas à nouveau.</item>
+    </plurals>
+    <string name="contact_list_older_pairing_banner_soon">Les contacts avec un ancien appairage vont bientôt être supprimés. Appairez-vous à nouveau pour les garder.</string>
+    <string name="contact_list_older_removed_title">Contacts supprimés</string>
+    <plurals name="contact_list_older_removed_body">
+        <item quantity="one">%1$d contact avec un ancien appairage a été supprimé. Appairez-vous à nouveau avec cette personne pour lui parler.</item>
+        <item quantity="other">%1$d contacts avec un ancien appairage ont été supprimés. Appairez-vous à nouveau avec eux pour leur parler.</item>
     </plurals>
     <string name="connect_log_title">Journal de connexion</string>
 

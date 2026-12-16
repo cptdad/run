@@ -47,19 +47,24 @@ import kotlinx.coroutines.withContext
 // own Tor circuit, so the relay can correlate a batch with the session that
 // sent it. That is inherent — the logs describe that session — which is why the
 // body carries nothing the relay does not already see from the connection, and
-// why [DebugLogUploader.session] is a per-PROCESS random value that is never
-// persisted and never derived from anything about the device.
+// why [DebugLogUploader.session] is a random value drawn per CONSENT PERIOD that
+// is never persisted and never derived from anything about the device.
 //
-// TWO THINGS THE SESSION TAG DOES THAT THE CIRCUIT DOES NOT, stated plainly:
+// WHAT THE SESSION TAG DOES THAT THE CIRCUIT DOES NOT, stated plainly:
 //   • It RE-JOINS BATCHES ACROSS A CIRCUIT ROTATION. A NEWNYM (the self-heal
 //     ladder issues them) gives the next batch a different exit path and a
 //     different-looking connection, but the SAME `session` value, so the relay
 //     can still link the batches before and after the rotation into one run.
-//     That is what the tag is for — it is also exactly what it costs.
-//   • It SURVIVES A CONSENT TOGGLE WITHIN ONE PROCESS. Turning Debug mode off
-//     and back on again does not re-roll it (it is drawn once, at class init),
-//     so the relay sees the two stretches as one run rather than two. Only a
-//     process restart draws a new tag.
+//     That is what the tag is for — it is also exactly what it costs, and it
+//     holds for ONE consent period only.
+//   • T-02: it does NOT survive a consent toggle any more. Every consent-on (the
+//     user's own, or the persisted consent re-applied to a process that was not
+//     logging) starts a new CONSENT PERIOD ([DebugLogUploader.beginConsentPeriod]):
+//     a fresh tag AND a fresh time origin (so neither `t0` nor the `+SSSSS.mmm`
+//     offsets continue across it), with the cursor at the end of the stream. A
+//     batch whose period changed while it was being collected is DROPPED unsent,
+//     so no batch carries one period's tag with another period's lines. What
+//     still links the batches of ONE period is the tag (by design) and the circuit.
 //
 // TIME ON THE WIRE. The uploaded lines do NOT carry the device's wall clock:
 // [DebugLogUploader] rewrites every line's `HH:MM:SS.mmm` prefix to `+SSSSS.mmm`
@@ -291,7 +296,8 @@ object DebugMode {
         if (read.state == SealedPrefState.UNREADABLE) return PERSISTED_UNREADABLE
         if (!(read.proven && read.value == ON_VALUE)) return PERSISTED_OFF
         if (!LoggingState.enabled) {
-            DebugLogUploader.resetCursor()
+            // T-02: logging turns on here, so this is a new consent period too.
+            DebugLogUploader.beginConsentPeriod()
             LoggingState.enabled = true
         }
         return PERSISTED_ON
@@ -325,7 +331,9 @@ object DebugMode {
                 // the consent dialog is only reachable from an UNLOCKED, open
                 // session, which is exactly when the device key works.
             }
-            DebugLogUploader.resetCursor()
+            // T-02: a consent-on is a new consent period — new tag, new time origin,
+            // cursor at the end of the stream (consent is not retroactive).
+            DebugLogUploader.beginConsentPeriod()
             LoggingState.enabled = true
             return true
         }
@@ -1269,8 +1277,9 @@ object DebugLogRedactor {
  * distinguishable by their offset from the relay's own clock, and that offset
  * follows a device across sessions); relative offsets keep everything a
  * developer actually reads — ordering, gaps, how long a bootstrap took. The
- * origin is per-PROCESS, RAM-only, and deliberately NOT reset by a consent
- * toggle (a second stretch of logging in one process stays on one time base).
+ * origin is RAM-only and per CONSENT PERIOD (T-02): every consent-on clears it,
+ * so a second stretch of logging in one process starts its own time base and
+ * cannot be lined up with the first through `t0` or the offsets.
  * A line whose time-of-day is SMALLER than the origin's is a midnight wrap and
  * counts as the next day (+86400). Lines with no recognised clock prefix go
  * unchanged. The relay accepts `t0` as an optional integer.
@@ -1341,18 +1350,24 @@ object DebugLogUploader {
     const val SESSION_CHARS: Int = SESSION_BYTES * 2
 
     /**
-     * A random 8-character lowercase-hex tag, drawn ONCE per process from the
-     * CSPRNG and never persisted.
+     * A random 8-character lowercase-hex tag, drawn from the CSPRNG once per
+     * CONSENT PERIOD (T-02: anew at every [beginConsentPeriod], and lazily on first
+     * use in a process) and never persisted.
      *
      * It exists so an operator looking at several devices uploading at the same
-     * time can read ONE app run in order. It is NOT a device identifier and
-     * must never become one: it is not derived from anything about the device,
-     * it is not written to disk, it changes on every launch, and it dies with
-     * the process. 32 bits is deliberately small — it only has to separate a
-     * handful of concurrent runs, and a wider value would start to look like a
-     * durable handle.
+     * time can read ONE stretch of logging in order. It is NOT a device identifier
+     * and must never become one: it is not derived from anything about the device,
+     * it is not written to disk, it changes on every launch and every consent-on,
+     * and it dies with the process. 32 bits is deliberately small — it only has to
+     * separate a handful of concurrent runs, and a wider value would start to look
+     * like a durable handle.
      */
-    val session: String by lazy { buildSessionTag() }
+    val session: String
+        get() {
+            originLock.withLock { sessionTag }?.let { return it }
+            val drawn = buildSessionTag()
+            return originLock.withLock { sessionTag ?: drawn.also { sessionTag = it } }
+        }
 
     /**
      * Lazy AND non-throwing: the iOS [generateSecureRandom] fails CLOSED
@@ -1430,6 +1445,18 @@ object DebugLogUploader {
     private var originMsOfDay = -1
     private var originEpochMs = 0L
 
+    /**
+     * T-02: the consent period's tag (null until first drawn) and a counter bumped at
+     * every [beginConsentPeriod], both under [originLock] with the origin above — the
+     * tag and the time origin ARE the period. [flushTo] reads the counter before it
+     * reads the cursor and again after the batch is built, and drops a batch whose
+     * period changed in between.
+     */
+    private var sessionTag: String? = null
+    private var periodGeneration = 0L
+
+    private fun periodGenerationNow(): Long = originLock.withLock { periodGeneration }
+
     /** `t0`'s granularity. A minute is coarse enough not to be a clock sample. */
     internal const val T0_GRANULARITY_SECONDS: Long = 60
 
@@ -1457,6 +1484,26 @@ object DebugLogUploader {
             cursor = now
             periodicFailures = 0
             periodicRetryAtMs = 0L
+        }
+    }
+
+    /**
+     * T-02: starts a new consent period — called at every consent-on
+     * ([DebugMode.setEnabled] on, and [DebugMode.reapplyPersisted] when it turns
+     * logging on). The cursor moves to the end of the stream FIRST (consent is not
+     * retroactive), then the tag is re-drawn and the time origin cleared (re-pinned
+     * by the period's first line), and the period counter bumped so an in-flight
+     * [flushTo] that collected under the previous period drops its batch. The tag is
+     * random, never derived from anything; nothing here is persisted.
+     */
+    fun beginConsentPeriod() {
+        resetCursor()
+        val drawn = buildSessionTag()
+        originLock.withLock {
+            sessionTag = drawn
+            originMsOfDay = -1
+            originEpochMs = 0L
+            periodGeneration++
         }
     }
 
@@ -1526,16 +1573,24 @@ object DebugLogUploader {
         if (reason == REASON_PERIODIC && cursorLock.withLock { currentTimeMillis() < periodicRetryAtMs }) return false
         if (!tryBeginFlush()) return true
         try {
+            // T-02: the period is read BEFORE the cursor ([beginConsentPeriod] moves
+            // the cursor first and bumps the period last) and again after the build.
+            // Unchanged ⇒ every collected line, the tag and the origin belong to one
+            // period. Changed ⇒ the batch is dropped unsent: its lines are the ended
+            // period's (or straddle both), and the new period's cursor is already past
+            // them. Returns true — nothing failed, there is just nothing to send.
+            val period = periodGenerationNow()
             val at = cursorLock.withLock { cursor }
             // Non-suspending: a CancellationException cannot be raised here, so
             // catching Exception around it cannot swallow one.
             val built = try {
-                buildBatch(platform, ConnectTelemetry.sanitizeAppVersion(app), reason, collect(at))
+                buildBatch(platform, ConnectTelemetry.sanitizeAppVersion(app), reason, collect(at), period = period)
             } catch (e: Exception) {
                 platformLogWarn("DebugLog", "batch build failed: ${e::class.simpleName}")
                 return false
             }
             val batch = built ?: return true
+            if (periodGenerationNow() != period) return true
             if (transport == null || relayBaseUrl.isEmpty()) return false
             val sent = withContext(ioDispatcher) { postBatch(transport, relayBaseUrl, batch.body) }
             if (!sent) {
@@ -1759,6 +1814,9 @@ object DebugLogUploader {
         // Injectable so a test can pin "now" next to the pinned origin; production
         // takes the clock. Both the origin pin and every offset resolve against it.
         nowMs: Long = currentTimeMillis(),
+        // T-02: the consent period [flushTo] collected under (null = the current one).
+        // Only that period's origin may be pinned by these lines; see [establishOrigin].
+        period: Long? = null,
     ): Batch? {
         // Nothing pending, or nothing pending that is worth a POST (see
         // [PendingLine.worthATick]) ⇒ no batch at all. `none` also covers the
@@ -1788,7 +1846,7 @@ object DebugLogUploader {
 
         val redacted = ArrayList<String>(slice.size)
         for (p in slice) redacted.add(DebugLogRedactor.redactLine(p.formatted))
-        val origin = establishOrigin(redacted, nowMs)
+        val origin = establishOrigin(redacted, nowMs, period)
         val rendered = ArrayList<String>(slice.size)
         for (r in redacted) rendered.add(clipLine(toRelativeTime(r, origin, nowMs)))
         val t0 = originEpochSeconds()
@@ -1823,8 +1881,17 @@ object DebugLogUploader {
      * [originEpochMs] is reconstructed from that line's OWN time-of-day rather
      * than read off the clock at batch time, so `t0` names the origin instant
      * even if the first batch is built a while after the line was written.
+     *
+     * T-02: with a [period], the origin is pinned only while that period is still
+     * current — a batch collected under an ended period must not pin the NEW
+     * period's origin to one of its lines (it is dropped unsent by [flushTo]).
      */
-    internal fun establishOrigin(lines: List<String>, nowMs: Long = currentTimeMillis()): Int = originLock.withLock {
+    internal fun establishOrigin(
+        lines: List<String>,
+        nowMs: Long = currentTimeMillis(),
+        period: Long? = null,
+    ): Int = originLock.withLock {
+        if (period != null && period != periodGeneration) return@withLock -1
         if (originMsOfDay < 0) {
             for (line in lines) {
                 val ms = clockMsOfDay(line)

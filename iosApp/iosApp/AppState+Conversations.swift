@@ -8,8 +8,6 @@ import Combine
 // send / delete-contact / reset-relay-access API, the RETRIEVE-ACK pending drains
 // (1:1 and group), the group unread refresh, the screenshot-notice surfaces, and
 // the Groups API (create / poll / send / read / leave / members / admin / invites).
-// Only the stored `redrivenMessageIds` set stays in AppState.swift (extensions
-// cannot add stored properties).
 // Extension members of the @MainActor AppState class stay main-actor isolated.
 // The androidApp source guards read AppState.swift + every AppState+*.swift
 // together (SourceScan.kt `iosAppStateSources()`), so their whole-file checks
@@ -20,58 +18,36 @@ extension AppState {
     // MARK: - Messaging (1:1 send, delete, reset relay access)
 
     /// One send attempt, classified (SendOutcome: SENT / TRANSPORT_FAILED / FAILED).
-    /// [redriveToken] = the UI bubble id: a transport-class failure under it is
-    /// PARKED (TransportFailedSends, 15 min, RAM-only) for the transport-back
-    /// re-drive, a later success under it un-parks, and the same id on every
-    /// attempt upserts the one entry. No transport at all (Tor up, manager not
-    /// wired yet) parks directly, exactly like Android's
-    /// sendMessageInBackground `messageManager == null` branch. nil token = the
-    /// old never-parks contract.
-    ///
-    /// [sessionEpoch] = `TransportFailedSends.shared.sessionEpoch` captured by the
-    /// CALLER when the user tapped Send (before its `Task {`): a send loop that
-    /// outlives a lock / wipe must not re-park its plaintext + contactId into the
-    /// ledger after the lock's endSession() — the epoch-carrying `record` refuses an
-    /// epoch that has ended (Android: sendMessageInBackground's captured epoch).
-    func sendMessage(contactId: String, text: String, redriveToken: String? = nil, sessionEpoch: Int64) async -> SendOutcome {
+    /// Nothing is kept for a later automatic attempt: a failed send is a failed
+    /// bubble (removed 2026-12-09, owner decision). No transport at all (Tor up,
+    /// manager not wired yet) fails at once, exactly like Android's
+    /// sendMessageInBackground `messageManager == null` branch.
+    func sendMessage(contactId: String, text: String) async -> SendOutcome {
         let msgManager = controller.messageManager
-        // Fires on the re-drive's (Kotlin Default) thread — hop before touching
-        // the @Published set.
-        let onRedriven: (() -> Void)? = redriveToken.map { token in
-            { [weak self] in hopToMain { self?.redrivenMessageIds.insert(token) } }
-        }
         return await Task.detached(priority: .userInitiated) { () -> SendOutcome in
-            guard let msgManager else {
-                if let redriveToken {
-                    TransportFailedSends.companion.shared.record(
-                        token: redriveToken, contactId: contactId, plaintext: text,
-                        noPush: false, onRedriven: onRedriven, sessionEpoch: sessionEpoch)
-                    return SendOutcome.transportFailed
-                }
-                return SendOutcome.failed
-            }
+            guard let msgManager else { return SendOutcome.transportFailed }
             // noPush: false — today's behavior (relay pushes iff the peer's
             // destination inbox has a registered token; docs/RELAY_SPEC.md (push)).
             return msgManager.sendMessageWithOutcome(
-                contactId: contactId, plaintext: text, noPush: false,
-                redriveToken: redriveToken, onRedriven: onRedriven)
+                contactId: contactId, plaintext: text, noPush: false)
         }.value
     }
 
     /// True while the session a send started in is still the live one: the vault
-    /// is unlocked AND no lock / wipe has bumped the TransportFailedSends epoch
+    /// is unlocked AND no lock / wipe has bumped the SendSession epoch
     /// since [sendEpoch] was captured (Android: RunViewModel.sessionStillCurrent).
     /// Send loops check it before every attempt and before their epilogue's
     /// contactId-keyed writes.
     func isSendSessionCurrent(_ sendEpoch: Int64) -> Bool {
-        isUnlocked && TransportFailedSends.companion.shared.sessionEpoch == sendEpoch
+        isUnlocked && SendSession.companion.shared.sessionEpoch == sendEpoch
     }
 
     /// Positive evidence only (MessageManager.noteTransportLost — never a probe
-    /// miss): true once the live transport is known dead, so a 3-attempt send loop
-    /// stops after the attempt in flight and leaves the parked send to the re-drive.
+    /// miss): true once the live transport is known dead (or there is no manager at
+    /// all), so a 3-attempt send loop stops after the attempt in flight and the
+    /// bubble shows not delivered.
     func isTransportLost() -> Bool {
-        controller.messageManager?.isTransportLost() ?? false
+        controller.messageManager?.isTransportLost() ?? true
     }
 
     /// How a 1:1 delivery loop ended. `.sessionEnded`: a lock / wipe ended the session
@@ -86,14 +62,12 @@ extension AppState {
     /// private reply also uses). The ratchet-refusal gate comes first (P1-1 step B: a
     /// durable role-collision refusal makes ZERO HTTP attempts). Then up to
     /// [directSendMaxAttempts] attempts with a random 1–5 s backoff that hides retry
-    /// cadence from a network observer. It stops early on a landed re-drive (a further
-    /// attempt would be a duplicate) or on positive transport-death evidence (never a
-    /// probe miss: the parked send waits for the transport-back re-drive). Every
-    /// attempt re-checks [isSendSessionCurrent]. No epilogue: the flag refreshes and
-    /// bubble updates stay with the caller. [redriveToken] = the UI bubble id (see
-    /// [sendMessage]); [logTag] / [what] only word the log lines (counts only, never
+    /// cadence from a network observer. It stops early on positive transport-death
+    /// evidence (never a probe miss). Every attempt re-checks [isSendSessionCurrent].
+    /// No epilogue: the flag refreshes and bubble updates stay with the caller.
+    /// [logTag] / [what] only word the log lines (counts only, never
     /// an identifier).
-    func runDirectSendLoop(contactId: String, text: String, redriveToken: String,
+    func runDirectSendLoop(contactId: String, text: String,
                            sessionEpoch: Int64, logTag: String, what: String) async -> DirectSendLoopResult {
         let maxRetries = AppState.directSendMaxAttempts
         if controller.ratchetRefused(contactId: contactId)
@@ -102,22 +76,38 @@ extension AppState {
                 message: "\(what) refused — secure channel not established, 0 attempts made")
             return .failed
         }
+        // The content-free "a send is in flight" mark (InterruptedSend): set before the first
+        // attempt, cleared by endSendMark ONLY when the outcome is known while this send's
+        // session is still current. A moved epoch (lock / wipe) returns without it, so the
+        // next unlock says the send was cut short. A cancelled Task is the user's own act
+        // (blocking the contact from the conversation is the only thing that cancels a send
+        // Task), so its outcome is known and the mark is cleared. Android:
+        // sendMessageInBackground + cancelUndeliveredSend.
+        let markVault: VaultDatabase? = isSendSessionCurrent(sessionEpoch) ? controller.vault : nil
+        if let markVault { InterruptedSend.shared.begin(vault: markVault) }
         for attempt in 1...maxRetries {
-            if Task.isCancelled { return .cancelled }
+            if Task.isCancelled {
+                endSendMark(markVault, sessionEpoch)
+                return .cancelled
+            }
             guard isSendSessionCurrent(sessionEpoch) else { return .sessionEnded }
-            // A transport-back re-drive landed the parked attempt during the
-            // backoff: delivered, and another attempt would be a duplicate.
-            if redrivenMessageIds.contains(redriveToken) { return .delivered }
-            // The same token on every attempt ⇒ one ledger entry; the bubble flips
-            // through redrivenMessageIds if the re-drive lands it.
-            let outcome = await sendMessage(contactId: contactId, text: text,
-                                            redriveToken: redriveToken, sessionEpoch: sessionEpoch)
-            if outcome == SendOutcome.sent { return .delivered }
+            // The phone has no network at all, known for a fact: no attempt can succeed and
+            // each one would only wait out its timeouts (about six minutes for the three,
+            // measured on an iPhone SE 2026-12-10, with Send locked meanwhile). Fail now;
+            // the bubble's manual Retry owns recovery. Android: a send with no transport
+            // (`mm == null`) fails at once the same way.
+            if phoneKnownOffline {
+                LogBuffer.shared.append(level: "W", tag: logTag,
+                    message: "\(what) loop stopped before attempt \(attempt) — phone has no network")
+                break
+            }
+            let outcome = await sendMessage(contactId: contactId, text: text)
+            if outcome == SendOutcome.sent { endSendMark(markVault, sessionEpoch); return .delivered }
             LogBuffer.shared.append(level: "W", tag: logTag,
                 message: "\(what) attempt \(attempt)/\(maxRetries) failed")
             if outcome == SendOutcome.transportFailed, isTransportLost() {
                 LogBuffer.shared.append(level: "W", tag: logTag,
-                    message: "\(what) loop stopped after \(attempt) attempt(s) — transport known down, parked for the transport-back re-drive")
+                    message: "\(what) loop stopped after \(attempt) attempt(s) — transport known down")
                 break
             }
             if attempt < maxRetries {
@@ -125,18 +115,27 @@ extension AppState {
                 try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
             }
         }
+        endSendMark(markVault, sessionEpoch)
         return .failed
     }
 
-    /// NO-PARK (2026-10-06): a private reply from a GROUP screen to one member — the
+    /// Clears the in-flight mark of a send whose outcome is known: only while the session the
+    /// send started in is still the current one (a lock or a wipe leaves the mark). Never
+    /// from a `defer`. Never throws.
+    private func endSendMark(_ markVault: VaultDatabase?, _ sendEpoch: Int64) {
+        guard let markVault, isSendSessionCurrent(sendEpoch) else { return }
+        InterruptedSend.shared.end(vault: markVault)
+    }
+
+    /// A private reply from a GROUP screen to one member — the
     /// EXISTING 1:1 send (no new wire format) through [runDirectSendLoop], then the
     /// same post-send flag refreshes as the 1:1 screen. True = the relay accepted it.
     /// [sessionEpoch]: captured at tap time by the caller, exactly as for
-    /// [sendMessage]; once the session it started in has ended the refreshes are
-    /// skipped, so a lock / wipe mid-backoff neither re-parks the reply nor re-plants
-    /// the contactId into the notice maps.
-    func sendPrivateReply(contactId: String, text: String, redriveToken: String, sessionEpoch: Int64) async -> Bool {
-        let result = await runDirectSendLoop(contactId: contactId, text: text, redriveToken: redriveToken,
+    /// [runDirectSendLoop]; once the session it started in has ended the refreshes are
+    /// skipped, so a lock / wipe mid-backoff does not re-plant the contactId into the
+    /// notice maps.
+    func sendPrivateReply(contactId: String, text: String, sessionEpoch: Int64) async -> Bool {
+        let result = await runDirectSendLoop(contactId: contactId, text: text,
                                              sessionEpoch: sessionEpoch, logTag: "GroupChat", what: "private reply")
         guard result != .sessionEnded, isSendSessionCurrent(sessionEpoch) else { return false }
         refreshForwardSecrecyStalled(contactId: contactId)
@@ -213,7 +212,7 @@ extension AppState {
         // Establish the Block set on this ON-DEMAND path too, so an
         // early conversation open (before the background loop's first tick, ~3–7 s
         // post-unlock) doesn't poll a blocked contact's inbox unfiltered.
-        groupManager?.blockedContacts = { BlockStore.blocked() }
+        groupManager?.blockedContacts = { BlockStore.blockedOrUnknown() }
         return await Task.detached(priority: .background) {
             groupManager?.pollDirectPending(contactId: contactId)
         }.value
@@ -316,6 +315,14 @@ extension AppState {
         }.value
     }
 
+    /// G-01: the members of a relay group whose removal is still under way (admin only). Off main like [relayGroupMembers].
+    func relayGroupMembersBeingRemoved(groupId: String) async -> [GroupV2MemberInfo] {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            (gm?.relayGroupMembersBeingRemoved(groupId: groupId) ?? []) as [GroupV2MemberInfo]
+        }.value
+    }
+
     /// Local status of a relay group (no relay call, but takes the group's lock → off main).
     func relayGroupStatus(groupId: String) async -> GroupV2GroupStatus? {
         let gm = controller.groupManager
@@ -378,7 +385,7 @@ extension AppState {
         // Opening a group with a blocked co-member must not poll
         // their inbox — set the Block set on this on-demand path (the background loop
         // may not have run yet). GroupManager then skips blocked members.
-        gm?.blockedContacts = { BlockStore.blocked() }
+        gm?.blockedContacts = { BlockStore.blockedOrUnknown() }
         return await Task.detached(priority: .background) {
             gm?.pollGroupPending(groupId: groupId)
         }.value
@@ -395,11 +402,21 @@ extension AppState {
         if items.contains(where: { $0.isGroupEcho }) { refreshGroupUnreadCounts() }
     }
 
-    func sendGroupMessage(groupId: String, text: String) async -> GroupSendResult? {
+    /// K-03: bound to the unlocked session that queued it ([sendEpoch], captured by the
+    /// caller at the tap, same rule as `sendPrivateReply`): a send whose session has
+    /// ended (lock / wipe) is never started, and the caller re-checks before writing back.
+    func sendGroupMessage(groupId: String, text: String, sessionEpoch sendEpoch: Int64) async -> GroupSendResult? {
+        guard isSendSessionCurrent(sendEpoch) else { return nil }
+        // The in-flight mark spans the whole fan-out (see runDirectSendLoop): cleared only when
+        // the result is known in the still-current session. Android: sendGroupMessageInBackground.
+        let markVault = controller.vault
+        if let markVault { InterruptedSend.shared.begin(vault: markVault) }
         let gm = controller.groupManager
-        return await Task.detached(priority: .userInitiated) {
+        let result = await Task.detached(priority: .userInitiated) {
             gm?.sendGroupMessage(groupId: groupId, text: text)
         }.value
+        endSendMark(markVault, sendEpoch)
+        return result
     }
 
     /// Clears a contact's unread badge the instant its conversation opens.

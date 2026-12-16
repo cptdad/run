@@ -1,0 +1,6 @@
+• L'app se ferme désormais complètement peu après que vous l'avez quittée.
+• Le compteur d'essais erronés est mieux protégé contre la restauration des fichiers de l'app.
+• Les messages en échec ne sont plus renvoyés d'eux-mêmes.
+• Les contacts marqués « Ancien appairage » sont supprimés après 30 jours, sauf nouvel appairage.
+• Au retour du réseau, l'app se reconnecte plus vite.
+• Correctifs de sécurité et du point non lu ; un groupe où vous êtes invité n'affiche plus « 0 membres ».

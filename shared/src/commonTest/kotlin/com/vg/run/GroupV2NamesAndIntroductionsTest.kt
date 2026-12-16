@@ -380,7 +380,7 @@ class GroupV2IntroductionPolicyTest {
         w.deliver()
         // … and sends N a group offer naming X.
         var mmAsked = 0
-        val rm = ReferralManager(n.vault) { mmAsked++; null }
+        val rm = preSunsetReferralManager(n.vault) { mmAsked++; null }
         rm.groupIntroductions = n.mgr
         rm.handleControl(n.contactOf(m), MessageManager.CONTROL_KIND_REFERRAL_OFFER, groupOfferJson("refused1", "Calm Fox", gid, x.pub(gid)))
         assertNull(rm.groupOfferAlias(gid, x.pub(gid)), "a parked invite alone admits no offer")
@@ -413,7 +413,7 @@ class GroupV2IntroductionPolicyTest {
         val w = GroupV2World()
         val (a, x, n) = w.phones("A", "X", "N")
         val gid = w.formGroup(a, listOf(x, n))
-        val rm = ReferralManager(n.vault) { null }
+        val rm = preSunsetReferralManager(n.vault) { null }
         rm.groupIntroductions = n.mgr
         rm.handleControl(n.contactOf(a), MessageManager.CONTROL_KIND_REFERRAL_OFFER, groupOfferJson("lv1", "Calm Fox", gid, x.pub(gid)))
         assertNotNull(rm.groupOfferAlias(gid, x.pub(gid)), "held")
@@ -531,7 +531,7 @@ class ReferralGroupOfferTest {
     fun groupOffers_overEightFromOneIntroducer_areNotDropped_andCarryTheGroup() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "admin", "Admin")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         rm.groupIntroductions = FakePolicy()
         repeat(12) { rm.handleControl("admin", offerKind, groupOfferJson("go$it", "Swift Hare", gid, pub(it))) }
         val shown = rm.pendingOffers()
@@ -544,7 +544,7 @@ class ReferralGroupOfferTest {
         rm.handleControl("admin", offerKind, groupOfferJson("dup", "Swift Hare", gid, pub(3)))
         assertTrue(rm.pendingOffers().none { it.introId == "dup" })
         // Survives a restart with its group fields.
-        val again = ReferralManager(vault) { null }
+        val again = preSunsetReferralManager(vault) { null }
         again.groupIntroductions = FakePolicy()
         assertEquals(12, again.pendingOffers().count { it.groupId == gid })
     }
@@ -553,7 +553,7 @@ class ReferralGroupOfferTest {
     fun groupOffers_areBoundedByTheGroupSize() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "admin", "Admin")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         rm.groupIntroductions = FakePolicy()
         repeat(ReferralManager.MAX_GROUP_OFFERS_PER_GROUP + 5) { rm.handleControl("admin", offerKind, groupOfferJson("b$it", "Swift Hare", gid, pub(it))) }
         assertEquals(ReferralManager.MAX_GROUP_OFFERS_PER_GROUP, rm.pendingOffers().size)
@@ -563,7 +563,7 @@ class ReferralGroupOfferTest {
     fun aRefusedOrMalformedGroupOffer_leavesNoTrace() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "member", "Member")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         rm.groupIntroductions = FakePolicy(admit = false)
         rm.handleControl("member", offerKind, groupOfferJson("r1", "Swift Hare", gid, pub(1)))
         rm.groupIntroductions = FakePolicy()
@@ -572,7 +572,7 @@ class ReferralGroupOfferTest {
         assertTrue(rm.pendingOffers().isEmpty())
         assertTrue(metaKeysStartingWith(vault, ReferralMetaKeys.OFFER_PREFIX).isEmpty())
         // No relay groups at all: refused too.
-        val bare = ReferralManager(vault) { null }
+        val bare = preSunsetReferralManager(vault) { null }
         bare.handleControl("member", offerKind, groupOfferJson("r4", "Swift Hare", gid, pub(1)))
         assertTrue(bare.pendingOffers().isEmpty())
     }
@@ -581,7 +581,7 @@ class ReferralGroupOfferTest {
     fun heldOffers_areNotShown_droppedOnes_go_andADeclineKeepsTheAlias() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "admin", "Admin")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         val policy = FakePolicy(decision = GroupOfferDecision.HOLD)
         rm.groupIntroductions = policy
         rm.handleControl("admin", offerKind, groupOfferJson("h1", "Swift Hare", gid, pub(1)))
@@ -593,7 +593,7 @@ class ReferralGroupOfferTest {
         assertEquals(listOf("h2"), rm.pendingOffers().map { it.introId }, "a declined group offer is not shown again")
         assertEquals("Swift Hare", rm.groupOfferAlias(gid, pub(1)), "the member keeps the offer's alias (6.2)")
         // Survives a restart as declined.
-        val again = ReferralManager(vault) { null }
+        val again = preSunsetReferralManager(vault) { null }
         again.groupIntroductions = policy
         assertEquals(listOf("h2"), again.pendingOffers().map { it.introId })
         assertEquals("Swift Hare", again.groupOfferAlias(gid, pub(1)))
@@ -610,7 +610,7 @@ class ReferralGroupOfferTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "admin", "Admin")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         val policy = FakePolicy()
         rm.groupIntroductions = policy
         rm.handleControl("admin", offerKind, groupOfferJson("fin1", "Swift Hare", gid, pub(5)))
@@ -630,7 +630,7 @@ class ReferralGroupOfferTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = ReferralManager(vault) { null }
+        val rm = preSunsetReferralManager(vault) { null }
         val policy = FakePolicy()
         rm.groupIntroductions = policy
         rm.handleControl("alice", offerKind, referralOfferJson("ord1", "Carol"))
@@ -701,7 +701,7 @@ class ReferralGroupIntroducerTest {
         if (!aeadUp()) return
         val f = GtIntroducer()
         f.http.script(httpAccepted(), httpAccepted(), httpAccepted(), httpAccepted())
-        val rm = ReferralManager(f.vault) { f.mgr }
+        val rm = preSunsetReferralManager(f.vault) { f.mgr }
         assertEquals(GroupV2IntroStart.STARTED, rm.startGroupReferral(gid, "bb", pub(1), "cc", pub(2)))
         assertEquals(2, f.http.calls.size)
         assertTrue(f.http.calls.all { it.headers["X-No-Push"] == "1" }, "a group introduction's offers carry X-No-Push")
@@ -715,7 +715,7 @@ class ReferralGroupIntroducerTest {
         if (!aeadUp()) return
         val f = GtIntroducer()
         f.http.script(httpAccepted(), httpAccepted())
-        val rm = ReferralManager(f.vault) { f.mgr }
+        val rm = preSunsetReferralManager(f.vault) { f.mgr }
         assertEquals(GroupV2IntroStart.STARTED, rm.startGroupReferral(gid, "bb", pub(1), "cc", pub(2)))
         assertEquals(2, f.http.calls.size)
         // The offer body (sealed on the wire) carries the group id and the OTHER party's member key.
@@ -732,7 +732,7 @@ class ReferralGroupIntroducerTest {
         assertEquals(gid, s.groupId)
         assertTrue(s.pubA!!.contentEquals(pub(1))); assertTrue(s.pubB!!.contentEquals(pub(2)))
         // No transport: try later.
-        assertEquals(GroupV2IntroStart.RETRY, ReferralManager(f.vault) { null }.startGroupReferral(gid, "bb", pub(3), "cc", pub(4)))
+        assertEquals(GroupV2IntroStart.RETRY, preSunsetReferralManager(f.vault) { null }.startGroupReferral(gid, "bb", pub(3), "cc", pub(4)))
         // Same contact twice: never.
         assertEquals(GroupV2IntroStart.NEVER, rm.startGroupReferral(gid, "bb", pub(1), "bb", pub(2)))
     }
@@ -741,7 +741,7 @@ class ReferralGroupIntroducerTest {
     fun groupIntroductions_haveTheirOwnCapOf512() {
         if (!aeadUp()) return
         val f = GtIntroducer()
-        val rm = ReferralManager(f.vault) { f.mgr }
+        val rm = preSunsetReferralManager(f.vault) { f.mgr }
         // Unscripted sends fail: the sessions are still durable (redriven later).
         for (i in 0 until ReferralManager.MAX_GROUP_INTRO_SESSIONS) {
             assertEquals(GroupV2IntroStart.STARTED, rm.startGroupReferral(gid, "bb", pub(2 * i), "cc", pub(2 * i + 1)))
@@ -760,7 +760,7 @@ class ReferralGroupIntroducerTest {
         if (!aeadUp()) return
         val f = GtIntroducer()
         f.http.script(httpAccepted(), httpAccepted(), httpAccepted(), httpAccepted())
-        val rm = ReferralManager(f.vault) { f.mgr }
+        val rm = preSunsetReferralManager(f.vault) { f.mgr }
         val events = ArrayList<ReferralRelayEvent>()
         rm.onIntroRelayed = { events.add(it) }
         assertEquals(GroupV2IntroStart.STARTED, rm.startGroupReferral(gid, "bb", pub(1), "cc", pub(2)))
