@@ -267,7 +267,9 @@ class TorKeepAlive<T : Any>(
          * unlocked-device-required, so a power-button lock racing onStop reads
          * this) falls back to [sessionTierAllowed], the same decision taken from
          * an authenticated read at this session's unlock; null (no unlock this
-         * session) refuses.
+         * session) refuses. A [sessionTierAllowed] of false refuses whatever the live
+         * read says: the session is on the passphrase tier, or its tier is being
+         * written right now and the live read may still show the old one.
          */
         fun shouldKeepAlive(
             isWipe: Boolean,
@@ -276,7 +278,7 @@ class TorKeepAlive<T : Any>(
             liveTier: ProtectionLevelRead,
             sessionTierAllowed: Boolean?,
         ): Boolean {
-            if (isWipe || !torConnected || !notKnownWedged) return false
+            if (isWipe || !torConnected || !notKnownWedged || sessionTierAllowed == false) return false
             return when (liveTier) {
                 is ProtectionLevelRead.Unreadable -> sessionTierAllowed == true
                 else -> tierAllowsKeepAlive(liveTier)

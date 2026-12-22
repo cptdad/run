@@ -1,6 +1,6 @@
-• Die App beendet sich jetzt kurz nach dem Verlassen ganz.
-• Der Fehlversuchszähler ist besser gegen das Wiederherstellen der App-Dateien geschützt.
-• Fehlgeschlagene Nachrichten werden nicht mehr von selbst neu gesendet.
+• Auf Maximum ersetzen eigene Tasten von Rún die Telefontastatur; kein Debug-Modus.
+• Die App beendet sich kurz nach dem Verlassen, auf Maximum bei jeder Sperre.
+• Kopieren oder Ausschneiden eines Entwurfs fragt erst nach.
 • Kontakte mit „Ältere Kopplung“ werden nach 30 Tagen entfernt, außer ihr koppelt neu.
-• Ist das Netz zurück, verbindet sich die App schneller.
-• Korrekturen für Sicherheit und Ungelesen-Punkt; eine Gruppe, in die du eingeladen bist, zeigt nicht mehr „0 Mitglieder“.
+• Fehlgeschlagene Nachrichten werden nicht von selbst neu gesendet.
+• Schnellere Neuverbindung; Sicherheitskorrekturen.

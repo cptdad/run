@@ -69,7 +69,7 @@ class ProcessEndSourceTest {
             "after the platform's cache window",
             wait.contains("}, ProcessEndPolicy.finalReadDelayMs(since))"),
         )
-        assertTrue(wait.contains("verdict = endIfStillAllowed(trigger, deadline)"))
+        assertTrue(wait.contains("settled = endIfStillAllowed(trigger, deadline)"))
         assertFalse("the waiting thread never kills", wait.contains("killProcess"))
     }
 
@@ -84,11 +84,17 @@ class ProcessEndSourceTest {
         assertFalse("the deadline is never renewed", wait.contains("WAIT_MAX_MS"))
         assertTrue("the final check is never orphaned: no timeout", wait.contains("done.await()\n"))
         assertFalse(processEnd.contains("FINAL_STEP_AWAIT_MS"))
-        assertTrue("only a WAIT loops", wait.contains("if (verdict != ProcessEndPolicy.Verdict.WAIT) return\n"))
-        assertTrue(
-            "and, except for the alarm's request, only with time left",
-            wait.contains("if (givesUp && SystemClock.elapsedRealtime() >= deadline) return"),
-        )
+        // Only a WAIT with time left loops (the alarm's request: any WAIT). Whether the time
+        // is up is read ONCE, in the final step, from the same inputs that admit the next
+        // screen: a second clock read on the waiting thread could give up between the two
+        // and leave every later open refused.
+        assertTrue(wait.contains("if (settled) return\n"))
+        assertFalse("the waiting thread reads no clock of its own after the final step", wait.substringAfter("done.await()").contains("elapsedRealtime"))
+        assertTrue("a final step that failed ends the request", wait.contains("var settled = true\n"))
+        val final = functionBody(processEnd, "private fun endIfStillAllowed(trigger: ProcessEndPolicy.Trigger, deadline: Long): Boolean")
+        assertTrue(final.trimEnd().removeSuffix("}").trimEnd().endsWith(
+            "return verdict != ProcessEndPolicy.Verdict.WAIT || (i.waitedOut && ProcessEndPolicy.givesUpAtDeadline(trigger))",
+        ))
         assertFalse("pushCallbackEnded requests nothing", functionBody(processEnd, "internal fun pushCallbackEnded()").contains("afterTeardown"))
     }
 
@@ -141,13 +147,18 @@ class ProcessEndSourceTest {
     }
 
     @Test
-    fun theSeamHasExactlyThreeCallers() {
+    fun theSeamHasExactlyFourCallers() {
         val callers = File(repoRoot(), "androidApp/src").walkTopDown()
             .filter { it.isFile && it.extension == "kt" && !it.path.contains("/test/") && !it.path.contains("/androidTest") }
             .flatMap { f -> Regex("""ProcessEnd\.afterTeardown\(""").findAll(stripComments(f.readText())).map { f.name } }
             .toList().sorted()
-        assertEquals(listOf("RunViewModel.kt", "TorKeepAliveHolder.kt"), callers)
-        // The third is ProcessEnd's own afterAlarmWork (an unqualified call).
+        assertEquals(listOf("MainActivity.kt", "RunViewModel.kt", "TorKeepAliveHolder.kt"), callers)
+        // MainActivity's is for the two screens that have no ViewModel whose onCleared would
+        // ask: the one that closed itself, and the one that drew only the wipe cover.
+        val destroyed = functionBody(SourcePins.stripped(main + "MainActivity.kt"), "    override fun onDestroy() {")
+        assertTrue(destroyed.contains("if (closedAsSecondScreen || (showsOnlyWipeCover && !isChangingConfigurations)) {"))
+        assertTrue(destroyed.contains("ProcessEnd.afterTeardown(application, ProcessEndPolicy.Trigger.SESSION_TEARDOWN)"))
+        // The fourth is ProcessEnd's own afterAlarmWork (an unqualified call).
         val alarm = functionBody(processEnd, "fun afterAlarmWork(context: Context, pending: BroadcastReceiver.PendingResult?)")
         assertTrue(alarm.contains("afterTeardown(app, ProcessEndPolicy.Trigger.ALARM_WORK_DONE, pending)"))
         val call = Regex("""(?<![\w.])afterTeardown\(""")
@@ -169,7 +180,22 @@ class ProcessEndSourceTest {
         val onStop = functionBody(activity, "override fun onStop()")
         val guard = onStop.indexOf("if (!isChangingConfigurations) {")
         assertTrue("onStop's teardown stays behind the configuration-change guard", guard >= 0 && onStop.indexOf("finishAndRemoveTask()") > guard)
-        assertFalse("MainActivity never calls the seam itself", activity.contains("ProcessEnd."))
+        // MainActivity touches ProcessEnd in exactly two places, both for the screen that
+        // closed itself in a single-session process: the guard in onCreate (never on a
+        // configuration change: lastNonConfigurationInstance == null) and that one
+        // instance's request in onDestroy.
+        assertEquals(2, Regex("""ProcessEnd\.""").findAll(activity).count())
+        assertTrue(activity.contains("if (lastNonConfigurationInstance == null && ProcessEnd.refusesNewScreen) {"))
+        val destroyed = functionBody(activity, "    override fun onDestroy() {")
+        assertTrue(
+            destroyed.indexOf("if (closedAsSecondScreen || (showsOnlyWipeCover && !isChangingConfigurations)) {") in
+                0 until destroyed.indexOf("ProcessEnd.afterTeardown("),
+        )
+        assertEquals(1, Regex("""closedAsSecondScreen = true""").findAll(activity).count())
+        // The cover-only screen is marked where the cover is drawn, and nowhere else.
+        val cover = functionBody(activity, "    private fun renderProcessWipeCoverIfArmed(): Boolean {")
+        assertTrue(cover.indexOf("if (ProcessWipeCover.armed) {") in 0 until cover.indexOf("showsOnlyWipeCover = true"))
+        assertEquals(1, Regex("""showsOnlyWipeCover = true""").findAll(activity).count())
     }
 
     @Test
@@ -417,5 +443,73 @@ class ProcessEndSourceTest {
         val wrap = functionBody(processEnd, "internal inline fun <T> pushCallback(block: () -> T): T")
         assertTrue(wrap.indexOf("pushCallbackBegan()") in 0 until wrap.indexOf("return block()"))
         assertTrue(wrap.indexOf("} finally {") in 0 until wrap.indexOf("pushCallbackEnded()"))
+    }
+
+    // ------------------------------------------------ one session per process
+
+    /**
+     * The flag is set on the main thread BEFORE a credential check starts, in each of
+     * the three screens that check one before a vault is open: nothing of a session can
+     * be in this process's memory while the flag is still false, whether or not the
+     * screen lives to see the check's answer.
+     */
+    @Test
+    fun aCredentialCheck_isNotedBeforeItStarts_inEveryPreUnlockSink() {
+        val sinks = mapOf(
+            "PinEntryScreen.kt" to "viewModel.vaultSelector.unlock(credential)",
+            "PinSetupScreen.kt" to "viewModel.vaultSelector.setRealCredential(credential, level.usesPassphrase, baseLevel)",
+            "RecoveryEntryScreen.kt" to "viewModel.vaultSelector.recoverWithCode(submittedCode, submittedCredential)",
+        )
+        for ((file, check) in sinks) {
+            val src = SourcePins.stripped(main + file)
+            val note = src.indexOf("ProcessEnd.noteCredentialCheck()")
+            assertEquals("$file: noted once", 1, src.split("ProcessEnd.noteCredentialCheck()").size - 1)
+            assertTrue("$file: before the check", note in 0 until src.indexOf(check))
+            // Nothing suspends between the start of that path and the note.
+            val pathStart = listOf("LaunchedEffect(pendingCredential) {", "suspend fun provisionAndFinish(credential: String) {", "scope.launch {")
+                .map { src.lastIndexOf(it, note) }.max()
+            assertTrue("$file: the path's start is found", pathStart >= 0)
+            assertFalse("$file: nothing suspends before the note", src.substring(pathStart, note).contains("withContext("))
+        }
+        // No other file checks a credential against a vault that is not open yet.
+        val opens = Regex("""vaultSelector\.(unlock|recoverWithCode|setRealCredential)\(""")
+        assertEquals(sinks.keys, appSources().filter { opens.containsMatchIn(it.readText()) }.map { it.name }.toSet())
+        assertFalse("the flag is never cleared", processEnd.contains("credentialChecked = false\n    }"))
+        val inputs = functionBody(processEnd, "private fun inputs(trigger: ProcessEndPolicy.Trigger, deadline: Long): ProcessEndPolicy.Inputs")
+        assertTrue(inputs.contains("credentialChecked = credentialChecked,"))
+        // The one exception is a Tor kept for a return; no tier is read at the refusal.
+        assertTrue(processEnd.contains("get() = credentialChecked && !endOutOfReach && !underInstrumentation && !TorKeepAliveHolder.isKeeping"))
+        // An app whose process cannot end must not close on every open: the refusal stops
+        // once an end has proved out of reach, decided where the verdict is acted on.
+        val final = functionBody(processEnd, "private fun endIfStillAllowed(")
+        assertTrue(final.contains("if (ProcessEndPolicy.endOutOfReach(i, trigger, verdict)) endOutOfReach = true"))
+        assertEquals(1, Regex("endOutOfReach = true").findAll(processEnd).count())
+        // That admission is for the return that needs it, not for the life of the process:
+        // the next credential check takes it back, so the session it opens ends its process
+        // like any other. Nothing else clears it.
+        val note = functionBody(processEnd, "fun noteCredentialCheck()")
+        assertTrue(note.indexOf("credentialChecked = true") in 0 until note.indexOf("endOutOfReach = false"))
+        assertEquals(2, Regex("endOutOfReach = false").findAll(processEnd).count())
+    }
+
+    @Test
+    fun aNewScreenWhereACredentialWasChecked_closesBeforeItShowsAnything() {
+        val activity = SourcePins.stripped(main + "MainActivity.kt")
+        val created = functionBody(activity, "    override fun onCreate(savedInstanceState: Bundle?) {")
+        val guard = created.indexOf("if (lastNonConfigurationInstance == null && ProcessEnd.refusesNewScreen) {")
+        assertTrue("the guard is there, and a configuration change is not a new screen", guard >= 0)
+        assertTrue("first thing after super.onCreate", created.indexOf("super.onCreate(savedInstanceState)") in 0 until guard)
+        for (later in listOf("setContent {", "assertKdfBuildIntegrity(", "viewModel")) {
+            val at = created.indexOf(later)
+            assertTrue("$later comes after the guard", at < 0 || at > guard)
+        }
+        val body = created.substring(guard).substringBefore("\n        }")
+        assertTrue(
+            "an erase still owed is retried here: this screen never reaches onResume, where that retry lives",
+            body.indexOf("if (WipeEraseLatch.unresolved) WipeRoutine.retryPendingErase(applicationContext) {}") in 0 until body.indexOf("finishAndRemoveTask()"),
+        )
+        assertTrue(body.contains("closedAsSecondScreen = true"))
+        assertTrue(body.contains("finishAndRemoveTask()"))
+        assertTrue(body.trimEnd().endsWith("return"))
     }
 }

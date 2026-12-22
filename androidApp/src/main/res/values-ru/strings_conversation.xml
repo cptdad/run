@@ -25,4 +25,7 @@
     <string name="conversation_screenshot_warning_banner">⚠ Снимок экрана сохранён в Фото — это изображение НЕ зашифровано и может синхронизироваться с iCloud.</string>
     <string name="conversation_group_echo_label">Сообщение в группе %1$s</string>
     <string name="conversation_group_echo_open">Открыть группу</string>
+    <string name="conversation_copy_warning_title">Скопировать в буфер обмена?</string>
+    <string name="conversation_copy_warning_body">Буфер обмена находится вне Rún. Другие приложения и ваша клавиатура, возможно, смогут прочитать текст, и он может остаться там после блокировки или стирания Rún.</string>
+    <string name="conversation_key_new_line">Новая строка</string>
 </resources>

@@ -51,8 +51,10 @@ import com.vg.run.ui.theme.RunGrey
 import com.vg.run.ui.theme.RunSurface
 import com.vg.run.ui.theme.RunWhite
 import com.vg.run.ui.theme.RuneDanger
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,6 +94,13 @@ fun MoveToNewDeviceScreen(
     /** The wipe landed; the vault is gone and setup is the only place left. */
     onWiped: () -> Unit,
 ) {
+    // Upright through the whole move (PortraitHold.kt). The credential step of a vault with a
+    // passphrase shows the own keys, which need it; if the hold ended with that step, a phone
+    // lying down would turn right as the export starts, and the stop that comes with a turn
+    // drops the one-time permission the credential check had just given. Not asked of the
+    // vault's kind: that read answers "PIN" when the store cannot be read for a moment, and
+    // the credential step reads it again, so the two could disagree.
+    HoldPortraitWhileShown()
     val state by viewModel.moveManager.exportState.collectAsState()
     // The explainer is skipped for the frozen entry and consumed once tapped.
     // rememberSaveable is deliberate: a rotation mid-export must not drop the
@@ -279,8 +288,15 @@ private fun MoveCredentialPage(
     onCancel: () -> Unit,
     onWiped: () -> Unit,
 ) {
+    // This PAGE owns the typed credential; the screen around it stays for the QR pages.
+    SweepWhenCredentialScreenLeaves()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val isPassphrase = remember { viewModel.vaultSelector.isPassphraseMode() }
+    // The passphrase is typed on the app's own keys (PassphraseKeys.kt); a vault not yet
+    // proven typeable on them may ask for the phone's keyboard, for this visit only.
+    val ownKeyboardProven = remember { OwnKeyboardStore.proven(context) }
+    var phoneKeyboard by remember { mutableStateOf(false) }
     var enteredPin by remember { mutableStateOf("") }
     var enteredPhrase by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -294,6 +310,7 @@ private fun MoveCredentialPage(
             val outcome = viewModel.verifyMoveExportAuth(credential)
             when (outcome) {
                 MoveExportAuth.Outcome.OK -> {
+                    if (isPassphrase) withContext(Dispatchers.IO) { OwnKeyboardStore.noteAccepted(context, credential) }
                     enteredPin = ""
                     enteredPhrase = ""
                     onVerified()
@@ -316,6 +333,10 @@ private fun MoveCredentialPage(
                     busy = false
                 }
             }
+        }.invokeOnCompletion {
+            // BACK can take this page away while the check still runs (it is not interrupted) and
+            // still holds the credential: ask again when the job itself is done with it.
+            LockMemorySweep.afterCredentialReleased()
         }
     }
 
@@ -345,6 +366,8 @@ private fun MoveCredentialPage(
                 fieldTag = "passphrase_field",
                 enabled = !busy,
                 isError = errorFlash,
+                ownKeyboard = !phoneKeyboard,
+                phoneKeyboard = phoneKeyboard,
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -353,6 +376,17 @@ private fun MoveCredentialPage(
             testTag = "credential_continue",
             onClick = { submit(enteredPhrase) },
         )
+        if (!phoneKeyboard) {
+            Spacer(Modifier.height(12.dp))
+            PassphraseKeysArea(
+                value = enteredPhrase,
+                onValueChange = { enteredPhrase = it },
+                enabled = !busy,
+                onDone = { submit(enteredPhrase) },
+                offerPhoneKeyboard = !ownKeyboardProven,
+                onUsePhoneKeyboard = { enteredPhrase = ""; phoneKeyboard = true },
+            )
+        }
     } else {
         PinDotRow(filledCount = enteredPin.length, errorFlash = errorFlash, shakeOffset = shakeOffset)
         Spacer(Modifier.height(24.dp))
@@ -389,6 +423,8 @@ private fun MoveStatusPage(status: String) {
  */
 @Composable
 private fun MoveReadyPage(viewModel: RunViewModel, handle: MoveHandle) {
+    // The QR text is the read capability plus the one-time code: garbage once this page is gone.
+    SweepWhenCredentialScreenLeaves()
     val context = LocalContext.current
     val handleText = remember(handle) { MoveHandleCodec.toQrText(handle) }
     val qrBudgetPx = qrBudgetPx(260.dp)

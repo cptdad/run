@@ -418,6 +418,10 @@ enum L10n {
     static var conversationBlockAction: String { NSLocalizedString("conversation_block_action", value: "Block", comment: "") }
     /// en: "Contact"
     static var conversationContactFallback: String { NSLocalizedString("conversation_contact_fallback", value: "Contact", comment: "") }
+    /// en: "The clipboard is outside Rún. Other apps and your keyboard may be able to read the text, and it can stay there after Rún is locked or wiped."
+    static var conversationCopyWarningBody: String { NSLocalizedString("conversation_copy_warning_body", value: "The clipboard is outside Rún. Other apps and your keyboard may be able to read the text, and it can stay there after Rún is locked or wiped.", comment: "") }
+    /// en: "Copy to the clipboard?"
+    static var conversationCopyWarningTitle: String { NSLocalizedString("conversation_copy_warning_title", value: "Copy to the clipboard?", comment: "") }
     /// en: "Messages to this contact are still encrypted, but they don't yet get the extra protection that keeps past messages safe if a key is later exposed. This usually clears once they reply. If it persists, pair again, then delete the old contact."
     static var conversationFsStalledBody: String { NSLocalizedString("conversation_fs_stalled_body", value: "Messages to this contact are still encrypted, but they don't yet get the extra protection that keeps past messages safe if a key is later exposed. This usually clears once they reply. If it persists, pair again, then delete the old contact.", comment: "") }
     /// en: "Forward secrecy hasn't engaged"
@@ -426,6 +430,8 @@ enum L10n {
     static func conversationGroupEchoLabel(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("conversation_group_echo_label", value: "Group message in %1$@", comment: ""), p1) }
     /// en: "Open group"
     static var conversationGroupEchoOpen: String { NSLocalizedString("conversation_group_echo_open", value: "Open group", comment: "") }
+    /// en: "New line"
+    static var conversationKeyNewLine: String { NSLocalizedString("conversation_key_new_line", value: "New line", comment: "") }
     /// en (other): "Older pairing: this contact is removed in %1$d days unless you pair again."
     static func conversationOlderPairingNotice(_ n: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("conversation_older_pairing_notice", comment: ""), n) }
     /// en: "Older pairing: this contact is about to be removed unless you pair again."
@@ -554,8 +560,8 @@ enum L10n {
     static var gatePasscodeWarningOpenSettings: String { NSLocalizedString("gate_passcode_warning_open_settings", value: "Open Settings", comment: "") }
     /// en: "No device passcode"
     static var gatePasscodeWarningTitle: String { NSLocalizedString("gate_passcode_warning_title", value: "No device passcode", comment: "") }
-    /// en: "Passphrase check in %1$d…"
-    static func gateReauthCountdown(_ p1: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("gate_reauth_countdown", value: "Passphrase check in %1$lld…", comment: ""), p1) }
+    /// en: "Rún closes in %1$d…"
+    static func gateReauthCountdown(_ p1: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("gate_reauth_countdown", value: "Rún closes in %1$lld…", comment: ""), p1) }
     /// en: "not delivered to %1$d"
     static func groupDeliveryNotDelivered(_ p1: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("group_delivery_not_delivered", value: "not delivered to %1$lld", comment: ""), p1) }
     /// en: "Add member"
@@ -978,6 +984,10 @@ enum L10n {
     static var pinHardwareLockNotEnabledMessage: String { NSLocalizedString("pin_hardware_lock_not_enabled_message", value: "Your phone didn’t confirm the hardware key, so your vault is set up at a lower protection level. You can turn it on later from Settings.", comment: "") }
     /// en: "Hardware lock not enabled"
     static var pinHardwareLockNotEnabledTitle: String { NSLocalizedString("pin_hardware_lock_not_enabled_title", value: "Hardware lock not enabled", comment: "") }
+    /// en: "Shift"
+    static var pinKeyShift: String { NSLocalizedString("pin_key_shift", value: "Shift", comment: "") }
+    /// en: "Space"
+    static var pinKeySpace: String { NSLocalizedString("pin_key_space", value: "Space", comment: "") }
     /// en: "This device has a vault, but no PIN or passphrase is stored for it, so nothing can open it. Its contents cannot be recovered."
     static var pinOrphanedVaultNotice: String { NSLocalizedString("pin_orphaned_vault_notice", value: "This device has a vault, but no PIN or passphrase is stored for it, so nothing can open it. Its contents cannot be recovered.", comment: "") }
     /// en: "Passphrase"
@@ -1016,6 +1026,8 @@ enum L10n {
     static var pinStrengthTooWeak: String { NSLocalizedString("pin_strength_too_weak", value: "Too weak", comment: "") }
     /// en: "Unlock"
     static var pinUnlockButton: String { NSLocalizedString("pin_unlock_button", value: "Unlock", comment: "") }
+    /// en: "Use the phone’s keyboard"
+    static var pinUsePhoneKeyboard: String { NSLocalizedString("pin_use_phone_keyboard", value: "Use the phone’s keyboard", comment: "") }
     /// en: "Use recovery code"
     static var pinUseRecoveryCode: String { NSLocalizedString("pin_use_recovery_code", value: "Use recovery code", comment: "") }
     /// en: "Can’t unlock? Use recovery code"
@@ -1140,8 +1152,8 @@ enum L10n {
     static var protectionTierNamePrivate: String { NSLocalizedString("protection_tier_name_private", value: "Secure", comment: "") }
     /// en: "Six digit pin code for opening Rún. Can be brute forced by forensic tools in hours, so Rún relies fully on the phone protection. On Android, keyboard suggestions and emoji stay on, so the keyboard may learn words you type."
     static var protectionTierTaglineCasual: String { NSLocalizedString("protection_tier_tagline_casual", value: "Six digit pin code for opening Rún. Can be brute forced by forensic tools in hours, so Rún relies fully on the phone protection. On Android, keyboard suggestions and emoji stay on, so the keyboard may learn words you type.", comment: "") }
-    /// en: "A long passphrase instead of a pin code — strong enough that no forensic tool can brute force it, even from an unlocked phone. The keyboard runs in password mode: nothing you type is learned or suggested, and on Android the emoji key is unavailable. Contacts who also use Maximum can see that you do."
-    static var protectionTierTaglineMaximum: String { NSLocalizedString("protection_tier_tagline_maximum", value: "A long passphrase instead of a pin code — strong enough that no forensic tool can brute force it, even from an unlocked phone. The keyboard runs in password mode: nothing you type is learned or suggested, and on Android the emoji key is unavailable. Contacts who also use Maximum can see that you do.", comment: "") }
+    /// en: "A long passphrase instead of a pin code — strong enough that no forensic tool can brute force it, even from an unlocked phone. Text is typed on Rún's own keys instead of the phone's keyboard, so the keyboard never learns or suggests what you type. Contacts who also use Maximum can see that you do."
+    static var protectionTierTaglineMaximum: String { NSLocalizedString("protection_tier_tagline_maximum", value: "A long passphrase instead of a pin code — strong enough that no forensic tool can brute force it, even from an unlocked phone. Text is typed on Rún's own keys instead of the phone's keyboard, so the keyboard never learns or suggests what you type. Contacts who also use Maximum can see that you do.", comment: "") }
     /// en: "Six digit pin code, but the vault key is sealed in the phone's security chip and released only by your fingerprint or face. A seized phone resists forensic brute-forcing even if its passcode is cracked. On Android, keyboard suggestions and emoji stay on, so the keyboard may learn words you type."
     static var protectionTierTaglinePrivate: String { NSLocalizedString("protection_tier_tagline_private", value: "Six digit pin code, but the vault key is sealed in the phone's security chip and released only by your fingerprint or face. A seized phone resists forensic brute-forcing even if its passcode is cracked. On Android, keyboard suggestions and emoji stay on, so the keyboard may learn words you type.", comment: "") }
     /// en: "Choose protection level against forensic attacks"

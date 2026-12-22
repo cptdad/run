@@ -86,6 +86,7 @@ fun ProtectionLevelMigrationScreen(
     onDone: () -> Unit,
 ) {
     val vs = viewModel.vaultSelector
+    val context = androidx.compose.ui.platform.LocalContext.current
     // Chosen tier the user tapped + the tier actually persisted for it — they
     // diverge when PRIVATE was chosen but Lever B isn't on yet, or MAXIMUM was
     // chosen but the credential isn't a passphrase yet (see
@@ -108,8 +109,15 @@ fun ProtectionLevelMigrationScreen(
             // an AEAD-authenticated `phrase` counts as "passphrase already set"
             // ([ProtectionUpgradePlan]); anything unproven persists the honest
             // CASUAL and points at Settings, whose credential chain heals vlt_m.
+            // Also unproven: a passphrase the app's keys are not proven to type (the
+            // Maximum level never starts with "Use the phone's keyboard").
             val mustRotateCredential =
-                ProtectionUpgradePlan.needsCredentialChange(level, vs.credentialKindProven())
+                ProtectionUpgradePlan.needsCredentialChange(
+                    level,
+                    vs.credentialKindProven(),
+                    ProtectionUpgradePlan.alreadyOn(level, vs.protectionLevelProven()),
+                    OwnKeyboardStore.proven(context),
+                )
             val persistedLevel = migrationPersistedLevel(
                 level,
                 leverBEnabled = vs.isDbKeyAuthBound(),

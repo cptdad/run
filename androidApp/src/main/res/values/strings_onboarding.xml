@@ -57,6 +57,11 @@
     <string name="pin_setup_confirm_passphrase">Confirm your passphrase</string>
     <string name="pin_setup_passphrase_hint">Six or so random words. Typed at every unlock — there is no PIN and no biometric shortcut. That’s the point.</string>
     <string name="pin_passphrase_placeholder_reenter">Re-enter passphrase</string>
+    <!-- The passphrase is typed on keys the app draws itself. This link is offered only while the app does not yet know that its keys can type this passphrase. -->
+    <string name="pin_use_phone_keyboard">Use the phone’s keyboard</string>
+    <!-- Screen-reader names of two keys on the app's own passphrase keyboard. -->
+    <string name="pin_key_shift">Shift</string>
+    <string name="pin_key_space">Space</string>
     <string name="pin_confirm_button">Confirm</string>
 
     <!-- Change PIN / credential -->
@@ -73,7 +78,7 @@
     <string name="gate_compromised_continue">I understand — continue</string>
 
     <!-- Launch gates: lock / re-auth countdown overlay -->
-    <string name="gate_reauth_countdown">Passphrase check in %1$d…</string>
+    <string name="gate_reauth_countdown">Rún closes in %1$d…</string>
     <string name="gate_lock_countdown">Locking in %1$d…</string>
     <string name="gate_lock_countdown_tap_to_stay">Tap anywhere to stay unlocked</string>
 

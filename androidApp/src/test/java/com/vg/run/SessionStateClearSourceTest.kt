@@ -52,13 +52,15 @@ class SessionStateClearSourceTest {
             "    fun saveContactMnemonicInBackground(",
             "    fun rollContactAliasInBackground(",
         )) {
-            assertTrue("$sig must run on IO", vm.bodyOf(sig).contains("viewModelScope.launch(Dispatchers.IO)"))
+            val body = vm.bodyOf(sig)
+            // launchInSession starts on IO (pinned in SendSessionLockWiringSourceTest).
+            assertTrue("$sig must run on IO", body.contains("viewModelScope.launch(Dispatchers.IO)") || body.contains("launchInSession {"))
         }
         val decline = vm.bodyOf("    fun declineReferralOfferInBackground(")
         assertTrue(
             "the decline refreshes the consent state BEFORE the screen's onDone, so the dialog " +
                 "cannot re-present the just-declined offer",
-            decline.indexOf("refreshPendingConsent()") in 0 until decline.indexOf("onDone()"),
+            decline.indexOf("refreshPendingConsent()") in 0 until decline.indexOf("report(onDone)"),
         )
     }
 

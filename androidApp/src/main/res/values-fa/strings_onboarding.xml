@@ -43,6 +43,9 @@
     <string name="pin_setup_confirm_passphrase">عبارت عبور خود را تأیید کنید</string>
     <string name="pin_setup_passphrase_hint">حدود شش واژهٔ تصادفی. در هر بار باز کردن قفل باید تایپ شود — نه PIN در کار است و نه میان‌بر بیومتریک. نکته دقیقاً همین است.</string>
     <string name="pin_passphrase_placeholder_reenter">عبارت عبور را دوباره وارد کنید</string>
+    <string name="pin_use_phone_keyboard">از صفحه‌کلید گوشی استفاده کنید</string>
+    <string name="pin_key_shift">شیفت</string>
+    <string name="pin_key_space">فاصله</string>
     <string name="pin_confirm_button">تأیید</string>
 
     <!-- Change PIN / credential -->
@@ -59,7 +62,7 @@
     <string name="gate_compromised_continue">متوجه‌ام — ادامه</string>
 
     <!-- Launch gates: lock / re-auth countdown overlay -->
-    <string name="gate_reauth_countdown">بررسی عبارت عبور در %1$d…</string>
+    <string name="gate_reauth_countdown">بسته شدن Rún در %1$d…</string>
     <string name="gate_lock_countdown">قفل شدن در %1$d…</string>
     <string name="gate_lock_countdown_tap_to_stay">برای باز ماندن قفل، جایی از صفحه ضربه بزنید</string>
 

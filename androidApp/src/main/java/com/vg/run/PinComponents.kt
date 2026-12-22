@@ -241,13 +241,16 @@ internal fun KeypadButton(
 /**
  * Secure free-text credential field for passphrase mode.
  *
- * Security: `KeyboardType.Password` + autoCorrect=false keep the passphrase
- * out of IME learning/prediction dictionaries (the same no-IME-learning
- * discipline used for contact mnemonics), and `PasswordVisualTransformation`
- * masks it on screen. Unlike the PIN keypad this necessarily uses the system
- * keyboard — a hostile third-party IME could observe input, which is already
- * true for every other text the user types into the app and is out of scope
- * (the threat here is the SEIZED device, not a live keylogger).
+ * [ownKeyboard] true (every place the passphrase is typed, see PassphraseKeys.kt): the
+ * field is a row of dots fed by the app's own keys; no input method is started, so the
+ * passphrase never reaches the phone's keyboard, whose process keeps what was typed after
+ * Rún's has ended.
+ *
+ * [ownKeyboard] false: a text field on the phone's keyboard. Left for the recovery screen
+ * and for a vault whose passphrase holds a character the app's keys cannot type.
+ * `KeyboardType.Password` + autoCorrect=false keep the passphrase out of IME
+ * learning/prediction dictionaries (the same no-IME-learning discipline used for contact
+ * mnemonics), and `PasswordVisualTransformation` masks it on screen.
  */
 @Composable
 fun PassphraseInputField(
@@ -258,7 +261,20 @@ fun PassphraseInputField(
     enabled: Boolean = true,
     isError: Boolean = false,
     onDone: (() -> Unit)? = null,
+    ownKeyboard: Boolean = false,
+    phoneKeyboard: Boolean = false,
 ) {
+    if (ownKeyboard) {
+        OwnKeyboardPassphraseField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = placeholder,
+            fieldTag = fieldTag,
+            enabled = enabled,
+            isError = isError,
+        )
+        return
+    }
     // The passphrase must be typed by hand, character by character (2026-11-09 user
     // directive): no Paste INTO the field, and — because a secret sitting on the
     // clipboard is a seize-and-extract target — no Copy / Cut / Select-all OUT of it.
@@ -276,6 +292,10 @@ fun PassphraseInputField(
     // and DialogInteraction.kt (AutofillOptOutSourceTest).
     // The programmatic path the device e2e suites use (Appium setValue) goes through
     // NEITHER gate, so this change does not touch them.
+    // [phoneKeyboard]: the user chose the phone's keyboard on a level whose fields are
+    // otherwise typed on the app's keys (OwnKeysInput.kt). Without it this field, too, is
+    // typed on the app's keys there (the recovery screen's new passphrase).
+    PhoneKeyboard(allowed = phoneKeyboard) {
     CompositionLocalProvider(LocalTextToolbar provides NoClipboardTextToolbar) {
         OutlinedTextField(
             value = value,
@@ -316,6 +336,7 @@ fun PassphraseInputField(
                 }
                 .semantics { testTag = fieldTag },
         )
+    }
     }
 }
 

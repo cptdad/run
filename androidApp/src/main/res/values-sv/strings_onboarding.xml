@@ -56,6 +56,9 @@
     <string name="pin_setup_confirm_passphrase">Bekräfta din lösenfras</string>
     <string name="pin_setup_passphrase_hint">Ungefär sex slumpmässiga ord. Skrivs in vid varje upplåsning — ingen PIN-kod och ingen biometrisk genväg. Det är hela poängen.</string>
     <string name="pin_passphrase_placeholder_reenter">Ange lösenfrasen igen</string>
+    <string name="pin_use_phone_keyboard">Använd telefonens tangentbord</string>
+    <string name="pin_key_shift">Skift</string>
+    <string name="pin_key_space">Mellanslag</string>
     <string name="pin_confirm_button">Bekräfta</string>
 
     <!-- Byt PIN-kod / inloggning -->
@@ -74,7 +77,7 @@
     <!-- Startspärr: varning om att lämna på fel sätt -->
 
     <!-- Startspärr: nedräkning för låsning / ny autentisering -->
-    <string name="gate_reauth_countdown">Lösenfraskontroll om %1$d…</string>
+    <string name="gate_reauth_countdown">Rún stängs om %1$d…</string>
     <string name="gate_lock_countdown">Låser om %1$d…</string>
     <string name="gate_lock_countdown_tap_to_stay">Tryck var som helst för att förbli upplåst</string>
 

@@ -212,11 +212,19 @@ class TorDataDirPreservationSourceTest {
     fun iosControllerWipe_stillDeletesTheTorDir() {
         val src = File(repoRoot(), "shared/src/iosMain/kotlin/com/vg/run/IosAppController.kt").readText()
         val fn = src.functionBody("    fun emergencyWipe() {")
+        // Stage 2, G2: the delete is CHECKED now (WipeResidueItem.TOR_DIR through
+        // IosWipeResidueStore, read back), replacing the unchecked deleteTorData().
         assertTrue(
-            "IosAppController.emergencyWipe must still call deleteTorData() — it is the only " +
-                "Tor cleanup on the three launch-time wipe paths (reinstall-over-Keychain, " +
-                "orphaned credentials, 7-day inactivity), none of which stop a daemon",
-            fn.contains("deleteTorData()"),
+            "IosAppController.emergencyWipe must still delete the Tor dir (the checked TOR_DIR residue " +
+                "item) — it is the only Tor cleanup on the three launch-time wipe paths " +
+                "(reinstall-over-Keychain, orphaned credentials, 7-day inactivity), none of which stop a daemon",
+            Regex("""WipeResidueEraser\.run\(residueStore, listOf\([^)]*WipeResidueItem\.TOR_DIR""").containsMatchIn(fn),
+        )
+        val store = File(repoRoot(), "shared/src/iosMain/kotlin/com/vg/run/IosWipeResidueStore.kt").readText()
+        assertTrue(
+            "the TOR_DIR item must delete <Caches>/tor and read it back",
+            store.contains("WipeResidueItem.TOR_DIR -> iosDeletePathChecked(torDir())") &&
+                store.contains("NSCachesDirectory") && store.contains("\"\$it/tor\""),
         )
     }
 

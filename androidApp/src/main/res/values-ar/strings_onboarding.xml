@@ -43,6 +43,9 @@
     <string name="pin_setup_confirm_passphrase">أكّد عبارة المرور</string>
     <string name="pin_setup_passphrase_hint">ست كلمات عشوائية تقريبًا. تكتبها عند كل فتح للقفل — فلا رمز PIN ولا اختصار بالبصمة أو الوجه. وهذا هو المقصود تمامًا.</string>
     <string name="pin_passphrase_placeholder_reenter">أعد إدخال عبارة المرور</string>
+    <string name="pin_use_phone_keyboard">استخدم لوحة مفاتيح الهاتف</string>
+    <string name="pin_key_shift">مفتاح العالي</string>
+    <string name="pin_key_space">مسافة</string>
     <string name="pin_confirm_button">تأكيد</string>
 
     <!-- Change PIN / credential -->
@@ -59,7 +62,7 @@
     <string name="gate_compromised_continue">أفهم ذلك — متابعة</string>
 
     <!-- Launch gates: lock / re-auth countdown overlay -->
-    <string name="gate_reauth_countdown">التحقق من عبارة المرور خلال %1$d…</string>
+    <string name="gate_reauth_countdown">سيُغلق Rún خلال %1$d…</string>
     <string name="gate_lock_countdown">القفل خلال %1$d…</string>
     <string name="gate_lock_countdown_tap_to_stay">انقر في أي مكان لإبقاء القفل مفتوحًا</string>
 

@@ -4,6 +4,35 @@ Status: IMPLEMENTED (shipped; design accepted 2026-08-21). Requirement (2026-08-
 on the MAXIMUM protection level the user must re-enter the passphrase after a **random** time
 while actively using the app — **at least once every ten minutes** — independent of inactivity.
 
+## 0. Change 2026-12-18: the lock closes the app
+
+Owner decision. Everything below that describes the fired lock as IN-PROCESS
+(the passphrase screen appears in the running app, Tor is kept and adopted by
+the re-unlock) is history. Since this change:
+
+- The vault still locks ON the deadline, through the same primitive.
+- Then the app leaves the screen and the process ends. Android: the Activity's
+  watchdog and the `reauthLocked` collector both call `finishAndRemoveTask()`,
+  exactly like the idle lock; the teardown stops Tor and `ProcessEnd` ends the
+  process. iPhone: `AppState.lockInForegroundScene` asks the system to send the
+  app to the Home Screen when `IosAppController.lockEndsProcess()` (the tier
+  gate of §2 without the debug-build switch, so the idle lock is covered too),
+  and the ordinary `.background` path stops Tor and exits; if the scene has not
+  left the screen after 1.5 s the process exits where it stands.
+- The next launch is an ordinary cold start: passphrase, fresh Tor.
+
+Why: measured on phones, a lock that keeps the process leaves the session's
+text in that process's memory. On Android the copies exist when an
+accessibility client reads the screen and no collection reaches them; on the
+iPhone the system's text layout and the interface framework keep them, once the
+typed passphrase too, and the platform has no collection to ask for. Only the
+end of the process answers for every such copy, so on the passphrase tier a
+locked vault never shares a process with the session it ended.
+
+Cost, accepted by the owner: the re-check closes the app in the middle of use
+every 3 to 10 minutes and Tor connects again each time; the iPhone app closes
+itself, which Apple's guidelines advise against.
+
 ## 1. Existing machinery this plugs into
 
 Tier / credential rules (commonMain)

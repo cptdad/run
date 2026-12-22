@@ -749,6 +749,8 @@ fun AddContactScreen(
             // as ConversationScreen); FinishingStep's own navigationBarsPadding
             // is then a no-op because this one consumes the inset.
             .navigationBarsPadding()
+            // Room for the app's keys (or the phone's keyboard) under the note and code fields.
+            .typingPadding()
     ) {
         // Header with back arrow. The surface colour extends behind the status
         // bar via statusBarsPadding() (was a fixed 36.dp spacer that guessed the
@@ -1944,6 +1946,7 @@ private fun CodeExchangeTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center

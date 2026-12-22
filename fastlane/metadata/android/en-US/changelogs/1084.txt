@@ -1,6 +1,6 @@
-• The app now closes completely soon after you leave it.
-• The wrong-attempt count is better protected against restoring the app's files.
-• Failed messages are no longer re-sent by themselves.
+• On Maximum, Rún's own keys replace the phone's keyboard; no Debug mode.
+• The app closes soon after you leave it, and on Maximum at every lock.
+• Copying or cutting a draft asks first.
 • Contacts marked “Older pairing” are removed after 30 days unless you pair again.
-• When the network is back, the app reconnects sooner.
-• Security and unread-dot fixes; an invited group no longer shows “0 members”.
+• Failed messages are not re-sent by themselves.
+• Faster reconnect; security fixes.

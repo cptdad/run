@@ -81,7 +81,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• The app now closes completely soon after you leave it.\n• The wrong-attempt count is better protected against restoring the app's files.\n• Failed messages are no longer re-sent by themselves.\n• Contacts marked “Older pairing” are removed after 30 days unless you pair again.\n• When the network is back, the app reconnects sooner.\n• Security and unread-dot fixes; an invited group no longer shows “0 members”.",
+      "en": "• On Maximum, Rún's own keys replace the phone's keyboard; no Debug mode.\n• The app closes soon after you leave it, and on Maximum at every lock.\n• Copying or cutting a draft asks first.\n• Contacts marked “Older pairing” are removed after 30 days unless you pair again.\n• Failed messages are not re-sent by themselves.\n• Faster reconnect; security fixes.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },
@@ -902,6 +902,14 @@
       "en": "Contact",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "conversation_copy_warning_body": {
+      "en": "The clipboard is outside Rún. Other apps and your keyboard may be able to read the text, and it can stay there after Rún is locked or wiped.",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "conversation_copy_warning_title": {
+      "en": "Copy to the clipboard?",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "conversation_fs_stalled_body": {
       "en": "Messages to this contact are still encrypted, but they don't yet get the extra protection that keeps past messages safe if a key is later exposed. This usually clears once they reply. If it persists, pair again, then delete the old contact.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -916,6 +924,10 @@
     },
     "conversation_group_echo_open": {
       "en": "Open group",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "conversation_key_new_line": {
+      "en": "New line",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "conversation_older_pairing_notice_soon": {
@@ -1171,7 +1183,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "gate_reauth_countdown": {
-      "en": "Passphrase check in %1$d…",
+      "en": "Rún closes in %1$d…",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "group_delivery_not_delivered": {
@@ -2022,6 +2034,14 @@
       "en": "Hardware lock not enabled",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
+    "pin_key_shift": {
+      "en": "Shift",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "pin_key_space": {
+      "en": "Space",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
     "pin_orphaned_vault_notice": {
       "en": "This device has a vault, but no PIN or passphrase is stored for it, so nothing can open it. Its contents cannot be recovered.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
@@ -2096,6 +2116,10 @@
     },
     "pin_unlock_button": {
       "en": "Unlock",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "pin_use_phone_keyboard": {
+      "en": "Use the phone’s keyboard",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "pin_use_recovery_code": {
@@ -2347,7 +2371,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "protection_tier_tagline_maximum": {
-      "en": "A long passphrase instead of a pin code — strong enough that no forensic tool can brute force it, even from an unlocked phone. The keyboard runs in password mode: nothing you type is learned or suggested, and on Android the emoji key is unavailable. Contacts who also use Maximum can see that you do.",
+      "en": "A long passphrase instead of a pin code — strong enough that no forensic tool can brute force it, even from an unlocked phone. Text is typed on Rún's own keys instead of the phone's keyboard, so the keyboard never learns or suggests what you type. Contacts who also use Maximum can see that you do.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "protection_tier_tagline_private": {

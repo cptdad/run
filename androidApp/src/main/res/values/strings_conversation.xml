@@ -39,4 +39,13 @@
     <string name="conversation_group_echo_label">Group message in %1$s</string>
     <string name="conversation_group_echo_open">Open group</string>
 
+    <!-- Asked before Copy / Cut of a draft in the message field; Continue does it, Cancel
+         leaves the draft as it was (DraftCopyWarning.kt / ComposerTextField in UIComponents.swift) -->
+    <string name="conversation_copy_warning_title">Copy to the clipboard?</string>
+    <string name="conversation_copy_warning_body">The clipboard is outside Rún. Other apps and your keyboard may be able to read the text, and it can stay there after Rún is locked or wiped.</string>
+
+    <!-- Screen-reader name of the key on the app's own keyboard (Maximum level, Android) that
+         starts a new line in a message (MessageKeys.kt) -->
+    <string name="conversation_key_new_line">New line</string>
+
 </resources>

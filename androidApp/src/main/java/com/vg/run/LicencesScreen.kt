@@ -91,6 +91,7 @@ fun LicencesScreen(onClose: () -> Unit) {
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        EndTextInputOnPause()   // a dialog is its own window (EndTextInputOnPause.kt)
         Column(
             modifier = Modifier
                 .fillMaxSize()

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -112,7 +111,7 @@ fun CreateGroupScreen(
             .navigationBarsPadding()
             // Keep the Create button above the soft keyboard while the name
             // field is focused (caught by groups.spec.ts on device).
-            .imePadding()
+            .typingPadding()
     ) {
         // Header bar.
         Row(

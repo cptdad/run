@@ -27,5 +27,8 @@
     <string name="conversation_screenshot_warning_banner">⚠ Screenshot in „Fotos“ gespeichert — dieses Bild ist NICHT verschlüsselt und kann mit iCloud synchronisiert werden.</string>
     <string name="conversation_group_echo_label">Gruppennachricht in %1$s</string>
     <string name="conversation_group_echo_open">Gruppe öffnen</string>
+    <string name="conversation_copy_warning_title">In die Zwischenablage kopieren?</string>
+    <string name="conversation_copy_warning_body">Die Zwischenablage liegt außerhalb von Rún. Andere Apps und deine Tastatur können den Text möglicherweise lesen, und er kann dort bleiben, auch nachdem Rún gesperrt oder gelöscht wurde.</string>
+    <string name="conversation_key_new_line">Neue Zeile</string>
 
 </resources>

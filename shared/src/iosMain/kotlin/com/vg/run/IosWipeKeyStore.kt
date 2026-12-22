@@ -68,7 +68,7 @@ private fun isNoSuchFile(e: NSError): Boolean {
 }
 
 /** Removes [path]; returns null on success, else the NSError code. */
-private fun removePath(path: String): Int? = memScoped {
+internal fun removePath(path: String): Int? = memScoped {
     val err = alloc<ObjCObjectVar<NSError?>>()
     if (NSFileManager.defaultManager.removeItemAtPath(path, err.ptr)) null else (err.value?.code?.toInt() ?: -1)
 }

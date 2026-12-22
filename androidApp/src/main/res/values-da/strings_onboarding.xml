@@ -45,6 +45,9 @@
     <string name="pin_setup_confirm_passphrase">Bekræft din adgangssætning</string>
     <string name="pin_setup_passphrase_hint">Cirka seks tilfældige ord. Den skal skrives ved hver oplåsning — der er ingen PIN og ingen biometrisk genvej. Det er hele pointen.</string>
     <string name="pin_passphrase_placeholder_reenter">Gentag adgangssætning</string>
+    <string name="pin_use_phone_keyboard">Brug telefonens tastatur</string>
+    <string name="pin_key_shift">Skift</string>
+    <string name="pin_key_space">Mellemrum</string>
     <string name="pin_confirm_button">Bekræft</string>
 
     <!-- Change PIN / credential -->
@@ -61,7 +64,7 @@
     <string name="gate_compromised_continue">Jeg forstår — fortsæt</string>
 
     <!-- Launch gates: lock / re-auth countdown overlay -->
-    <string name="gate_reauth_countdown">Tjek af adgangssætning om %1$d…</string>
+    <string name="gate_reauth_countdown">Rún lukker om %1$d…</string>
     <string name="gate_lock_countdown">Låser om %1$d…</string>
     <string name="gate_lock_countdown_tap_to_stay">Tryk et vilkårligt sted for at forblive låst op</string>
 

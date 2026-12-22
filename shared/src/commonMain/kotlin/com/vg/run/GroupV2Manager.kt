@@ -876,10 +876,15 @@ internal class GroupV2Manager(
         }
     }
 
-    private inline fun <T> retrying(block: () -> RelayGroupResult<T>): RelayGroupResult<T> {
-        var r = block()
-        var n = 1
-        while (r is RelayGroupResult.Transport && n < TRANSPORT_ATTEMPTS) { r = block(); n++ }
+    /**
+     * Repeats a relay call that got no answer. With [ep] (K-03: the posts, which carry sealed
+     * message bytes) no attempt, the first included, starts once the session that sealed them has
+     * ended (lock / wipe). One already on the wire cannot be recalled.
+     */
+    private inline fun <T> retrying(ep: Long? = null, block: () -> RelayGroupResult<T>): RelayGroupResult<T> {
+        var r: RelayGroupResult<T> = RelayGroupResult.Transport
+        var n = 0
+        while (r is RelayGroupResult.Transport && n < TRANSPORT_ATTEMPTS && (ep == null || alive(ep))) { r = block(); n++ }
         return r
     }
 
@@ -3589,7 +3594,7 @@ internal class GroupV2Manager(
             val r = try {
                 if (!commit(ctx, ep)) return out(GroupV2SendStatus.FAILED)
                 checkpoint("send.sealed")
-                retrying { api.post(st.groupId, st.ownSlot, st.memberCap, sealed.version, sealed.blob) }
+                retrying(ep) { api.post(st.groupId, st.ownSlot, st.memberCap, sealed.version, sealed.blob) }
             } finally {
                 sealed.blob.secureWipe()
             }
@@ -3797,9 +3802,12 @@ internal class GroupV2Manager(
                         // message after it is named by the link it makes). Idempotent: the drain's
                         // commit applies it again in the same commit as the chain advance; an
                         // abandoned drain leaves only authenticated, correct links in RAM.
-                        if (isSilentKind(res.kind)) applySilentLocked(ctx, res, copy)
-                        toItem(ctx, copy, res, lb.ids?.getOrNull(i) ?: "", messages, events)
-                        res.payload.secureWipe()
+                        try {
+                            if (isSilentKind(res.kind)) applySilentLocked(ctx, res, copy)
+                            toItem(ctx, copy, res, lb.ids?.getOrNull(i) ?: "", messages, events)
+                        } finally {
+                            res.payload.secureWipe()   // K-06: also when either throws
+                        }
                     }
                 }
                 i++
@@ -3957,7 +3965,7 @@ internal class GroupV2Manager(
                 as? GroupV2SealResult.Sealed ?: return false
             if (!commit(ctx, ep)) return false
             checkpoint("tags.sealed")
-            val r = retrying { api.post(st.groupId, st.ownSlot, st.memberCap, sealed.version, sealed.blob, noPush = true) }
+            val r = retrying(ep) { api.post(st.groupId, st.ownSlot, st.memberCap, sealed.version, sealed.blob, noPush = true) }
             when (r) {
                 is RelayGroupResult.Ok -> return true
                 is RelayGroupResult.Conflict -> {

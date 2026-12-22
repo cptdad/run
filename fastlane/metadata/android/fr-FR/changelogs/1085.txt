@@ -1,0 +1,6 @@
+• Sur Maximum, les touches propres à Rún remplacent le clavier du téléphone ; pas de mode débogage.
+• L'app se ferme peu après votre départ, et sur Maximum à chaque verrouillage.
+• Copier ou couper un brouillon demande confirmation.
+• Les contacts marqués « Ancien appairage » sont supprimés après 30 jours, sauf nouvel appairage.
+• Les messages en échec ne sont plus renvoyés seuls.
+• Reconnexion plus rapide ; correctifs de sécurité.

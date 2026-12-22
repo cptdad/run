@@ -139,6 +139,18 @@ object IosUserDefaultsKeys {
      */
     const val PLAIN_MODE = "plain_mode_on"
 
+    /**
+     * "The passphrase fits the app's own keys" (`OwnKeyboardStore`,
+     * PassphraseKeyboardView.swift): one Boolean, written only after a passphrase was
+     * accepted. Plain storage by design: the lock screen reads it before anything is
+     * unlocked, to decide whether the phone's keyboard is still offered. It says nothing
+     * about the passphrase itself, but a wiped install has proven nothing about any
+     * passphrase, so every sweep removes it. Written only after a set-up, so the launch
+     * pass on an empty install removes it too. Never read through `KeyValueStore`, so
+     * being on this list opens no fallback for it.
+     */
+    const val OWN_KEYBOARD_PROVEN = "own_keyboard_proven"
+
     val all: List<String> = listOf(
         CREDENTIAL_VERIFIER,
         PIN_FAILED_ATTEMPTS_LEGACY,
@@ -208,6 +220,7 @@ object IosUserDefaultsKeys {
         VaultStoreKeys.REMOVED_LEGACY_DECOY_DBKEY,
         RUNESTONE_THEME,
         PLAIN_MODE,
+        OWN_KEYBOARD_PROVEN,
     )
 
     private val allSet: Set<String> = all.toSet()

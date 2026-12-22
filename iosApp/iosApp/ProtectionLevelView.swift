@@ -562,6 +562,11 @@ struct RecoveryEntryView: View {
     private let backoffTick = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
 
     private var passphraseMode: Bool { appState.controller.isPassphraseMode() }
+    /// "Use the phone's keyboard" for the current passphrase (see the credential field):
+    /// offered on the level typed on the app's keys, until those are proven on this phone.
+    /// Read once per visit (onAppear), not on every keystroke: both reads go to the Keychain.
+    @State private var offerPhoneKeyboard = false
+    @State private var phoneKeyboard = false
     private var maxAttempts: Int { Int(appState.controller.maxConsecutiveAttempts()) }
 
     /// Durable read of the SAME consecutive-attempt counter PinEntryView owns
@@ -613,10 +618,16 @@ struct RecoveryEntryView: View {
             _ = appState.controller.pinAttempts.tryWrite(count: Int32(attemptCount))
         }
 
-        appState.recoverWithCode(code.trimmingCharacters(in: .whitespacesAndNewlines), credential: credential) { outcome in
+        // What was submitted, read once: the fields may be cleared while the attempt runs.
+        let submitted = credential
+        let passphrase = passphraseMode
+        appState.recoverWithCode(code.trimmingCharacters(in: .whitespacesAndNewlines), credential: submitted) { outcome in
             switch outcome {
             case .opened:
                 appState.controller.pinAttempts.reset()
+                // An accepted passphrase, as at the lock screen: note whether the app's
+                // keys can type it.
+                if passphrase { OwnKeyboardStore.noteAccepted(submitted) }
                 onRecovered()
             case .denied:
                 let windowExhausted = appState.controller.pinAttempts.recordWrongAttemptInWindowAndCheckLimit()
@@ -680,7 +691,18 @@ struct RecoveryEntryView: View {
 
                 PassphraseField(placeholder: passphraseMode ? L10n.pinPassphrasePlaceholder : L10n.protectionCredentialTypePin,
                                 text: $credential, identifier: "recovery_credential_input",
-                                disabled: processing || backoff.active, onSubmit: attempt)
+                                disabled: processing || backoff.active, onSubmit: attempt,
+                                phoneKeyboard: phoneKeyboard)
+                // The CURRENT passphrase, as on the lock screen: until the app's keys are
+                // proven on this phone it may hold a character they cannot type, so the
+                // phone's keyboard is offered for this one field. The recovery code stays
+                // on the app's keys (OwnKeysInput.swift).
+                if offerPhoneKeyboard && !phoneKeyboard {
+                    Button(L10n.pinUsePhoneKeyboard) { credential = ""; phoneKeyboard = true }
+                        .disabled(processing)
+                        .font(.runeFootnote).foregroundColor(.runTextSecondary)
+                        .accessibilityIdentifier("use_phone_keyboard")
+                }
 
                 if let error = error {
                     Text(error).font(.runeCaption).foregroundColor(.runError).multilineTextAlignment(.center)
@@ -714,6 +736,7 @@ struct RecoveryEntryView: View {
             .padding(.horizontal, 28).padding(.top, 40).padding(.bottom, 24)
         }
         .onAppear {
+            offerPhoneKeyboard = passphraseMode && appState.controller.ownKeysComposer() && !OwnKeyboardStore.proven()
             recoveryAttempts = readAttempts()
             backoff.start(ms: CredentialPolicy.shared.launchBackoffMs(persistedFailedAttempts: Int32(recoveryAttempts)))
         }
@@ -903,9 +926,10 @@ struct ProtectionLevelSettingsView: View {
         // non-passphrase target anyway, so no decision changes.
         let usesPassphrase = (level == "maximum")
         let usesLeverB = (level == "private")
-        let needPassphrase = usesPassphrase && ProtectionUpgradePlan.shared.needsCredentialChangeForStorage(
-            targetStorageValue: level,
-            credentialKindProven: appState.controller.credentialKindProven()
+        // Also when the passphrase is kept from before and the app's keys are not proven to
+        // type it: the Maximum level never starts with "Use the phone's keyboard".
+        let needPassphrase = usesPassphrase && appState.controller.levelChangeNeedsNewCredential(
+            level: level, ownKeysProven: OwnKeyboardStore.proven()
         )
         let needPin = !usesPassphrase && appState.controller.isPassphraseMode()
         let doEnableLeverB = usesLeverB && !appState.biometricUnlockEnabled
@@ -1280,9 +1304,8 @@ struct ProtectionLevelMigrationView: View {
         // second `vlt_m` decrypt. The `usesPassphrase &&` prefix short-circuits the
         // remaining read for a PIN tier, so this screen now does at most ONE.
         let usesPassphrase = (level == "maximum")
-        let mustRotateCredential = usesPassphrase && ProtectionUpgradePlan.shared.needsCredentialChangeForStorage(
-            targetStorageValue: level,
-            credentialKindProven: appState.controller.credentialKindProven()
+        let mustRotateCredential = usesPassphrase && appState.controller.levelChangeNeedsNewCredential(
+            level: level, ownKeysProven: OwnKeyboardStore.proven()
         )
         let honest = mustRotateCredential
             ? "casual"

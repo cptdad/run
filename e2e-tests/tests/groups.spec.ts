@@ -1,3 +1,4 @@
+import { readIosSettingsSheet } from '../helpers/iosSettingsSheet'
 import { Ids, byId } from '../helpers/AccessibilityIds'
 import {
     enterPin,
@@ -39,16 +40,27 @@ async function openSettingsMenuItem(itemId: string): Promise<void> {
             // waitForExist, not waitForDisplayed: a disabled row is still in the
             // tree, and iOS 26 SwiftUI can report list rows visible=false anyway.
             await item.waitForExist({ timeout: 8_000 })
+            // The guard closes the sheet when it covers the prompt (iPhone): the poll then
+            // ends at once and the menu is opened again, with no outside tap in between.
+            let menuClosed = false
             await browser.waitUntil(async () => {
                 // The first relay answer fires the one-shot push prompt (08c3d446):
                 // a modal Dialog over the OPEN menu that no outside-tap dismisses —
                 // race it the way relay-loss.spec.ts's analogous wait does.
                 await dismissPostConnectModalsIfPresent(150)
+                // Only a page snapshot without the sheet says that the guard closed it: a row
+                // lookup that failed also answers "absent" (helpers/iosSettingsSheet.ts).
+                if (browser.isIOS && !(await item.isExisting().catch(() => true))
+                    && readIosSettingsSheet(await browser.getPageSource().catch(() => undefined)) === 'gone') {
+                    menuClosed = true
+                    return true
+                }
                 return item.isEnabled()
             }, {
                 timeout: 60_000, interval: 500,
                 timeoutMsg: `"${itemId}" never became enabled — app did not see the mock relay as reachable`,
             })
+            if (menuClosed) continue
             await item.click()
             return
         } catch {

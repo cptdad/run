@@ -146,8 +146,12 @@ class WipeEraseCheckedSourceTest {
         val init = manager.substring(manager.indexOf("    init {"))
         assertTrue(
             "the Android keyset/master key must not be (re)created while an erase is unresolved",
-            init.indexOf("WipeErasePolicy.mayMintDeviceKey()") in 0 until init.indexOf("ensureMasterKey()"),
+            init.indexOf("WipeErasePolicy.mayMintDeviceKey()") in 0 until init.indexOf("loadKeysetHandle(context)"),
         )
+        // V-03: the two places inside the load that could create a key gate again
+        // (MasterKeyMigrationWiringSourceTest pins them in detail).
+        val load = functionBody(manager, "private fun loadKeysetHandle(context: Context): KeysetHandle", "CryptoManager.kt")
+        assertTrue(load.indexOf("WipeErasePolicy.mayMintDeviceKey()") in 0 until load.indexOf("generateMasterKey("))
     }
 
     @Test

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -32,9 +31,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,7 +52,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -121,11 +116,15 @@ import kotlinx.coroutines.CancellationException
 //     display list for the duration of the conversation: sent messages are
 //     added on send, received messages are appended as they arrive from the
 //     poll loop. If the device is seized after the user closes the
-//     conversation, no messages remain anywhere — the in-memory copies are
-//     lost when the Activity is destroyed.
+//     conversation, no messages remain in the app's storage. The in-memory
+//     texts are Strings: dropped with the screen, but they cannot be
+//     overwritten and stay in RAM until GC or the end of the process.
 //
-//   • The text input uses BasicTextField with no system-level autocomplete,
-//     spelling suggestions, or clipboard history integration. The input
+//   • The text input is a BasicTextField. On the Maximum level it is typed on
+//     the app's own keys (MessageKeys.kt); on the other levels what the user
+//     types passes through their keyboard app. Copy / Cut of a draft puts it on the system
+//     clipboard once the user has agreed to it (DraftCopyWarning); the app
+//     controls neither of those copies. The input
 //     field is rendered as a simple dark surface that blends with the theme.
 //
 //   • Messages are distinguished as sent (right, darker bubble) vs received
@@ -192,6 +191,7 @@ fun ConversationScreen(
     // NO-PARK: a GROUP_ECHO bubble's "Open group" — navigates the way the contact list does.
     onOpenGroup: (String) -> Unit = {},
 ) {
+    SweepWhenConversationLeaves()   // its texts are garbage once it is gone, vault open or not (LockMemorySweep.kt)
     val vault = viewModel.vault ?: return
     // Captured once for use inside non-composable closures below (LaunchedEffect
     // bodies run as plain coroutines, not composables, so they cannot call
@@ -291,7 +291,8 @@ fun ConversationScreen(
     }
 
     // In-memory message list. Security purpose: messages are never persisted to
-    // disk. This list is the only place they exist — it is cleared when the
+    // disk. This list is the screen's own copy (Compose's text layout and a running
+    // send hold others, all in RAM) — it is cleared when the
     // composable leaves the composition (i.e. when the user navigates away or
     // the Activity is destroyed).
     val messages = remember { mutableStateListOf<DisplayMessage>() }
@@ -616,7 +617,7 @@ fun ConversationScreen(
             .semantics { testTagsAsResourceId = BuildConfig.DEBUG }
             .testTag("conversation_view")
             .background(RunBlack)
-            .imePadding()
+            .typingPadding()
     ) {
         val artLevel = viewModel.vaultSelector.displayProtectionLevel()
         // Dim runestone — base layer.
@@ -893,19 +894,16 @@ fun ConversationScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Text input — keyboard privacy scales with the protection tier (user
-            // decision, option 3; see ComposerKeyboardPolicy). At MAXIMUM (strict)
-            // this stays KeyboardType.Password, which puts the IME in a
-            // no-suggestions / no-personalised-learning mode so plaintext message
-            // words are NOT retained in the keyboard's learned dictionary (which
-            // lives outside the app sandbox and survives a wipe) — but
-            // Gboard/Samsung Keyboard both also drop the emoji key in password
-            // mode. CASUAL/PRIVATE get KeyboardType.Text with autocorrect off, so
-            // the emoji key stays; KeyboardOptions cannot ask for
+            // Text input: which keyboard depends on the protection level (see
+            // ComposerKeyboardPolicy). At MAXIMUM (strict) the message is typed on the
+            // app's OWN keys and the phone's keyboard is never connected (MessageKeys.kt):
+            // a keyboard is another app, and what it was handed stays in its memory after
+            // this app has closed. CASUAL/PRIVATE keep the phone's keyboard in plain-text
+            // mode with autocorrect off; KeyboardOptions cannot ask for
             // IME_FLAG_NO_PERSONALIZED_LEARNING / TYPE_TEXT_FLAG_NO_SUGGESTIONS, so
             // the [NoPersonalizedLearning] wrapper adds both to the EditorInfo
             // (a hint a third-party IME may ignore). Text stays visible either
-            // way — no PasswordVisualTransformation is set.
+            // way: no PasswordVisualTransformation is set.
             val strictKeyboard = viewModel.strictComposerKeyboard
             Box(
                 modifier = Modifier
@@ -921,28 +919,17 @@ fun ConversationScreen(
                         color = RunGrey
                     )
                 }
-                // keepSuggestions: the composer keeps the suggestion strip and glide typing;
-                // only the learning flag is added (secret fields also drop suggestions).
-                NoPersonalizedLearning(keepSuggestions = true) {
-                    BasicTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
+                // Copy / Cut of a draft asks first; Continue is what writes the clipboard.
+                DraftCopyWarning(text = inputText, onTextChange = { inputText = it }) { onValueChange ->
+                    MessageField(
+                        text = inputText,
+                        onValueChange = onValueChange,
+                        // The Maximum level: typed on the app's own keys (MessageKeys.kt), never
+                        // on the phone's keyboard. Otherwise the phone's keyboard in plain-text
+                        // mode with autocorrect off. Text stays visible either way: not masked.
+                        ownKeys = strictKeyboard,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = RunWhite),
-                        cursorBrush = SolidColor(RunWhite),
-                        singleLine = false,
-                        maxLines = 4,
-                        // strictKeyboard: Password (no suggestions/learning, no emoji key).
-                        // Otherwise: plain text with autocorrect off (emoji key present),
-                        // plus the no-learning/no-suggestions flags from the
-                        // NoPersonalizedLearning wrapper. Text stays visible either way — not masked.
-                        keyboardOptions = if (strictKeyboard) {
-                            KeyboardOptions(keyboardType = KeyboardType.Password)
-                        } else {
-                            KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("message_input")
+                        testTag = "message_input",
                     )
                 }
             }
@@ -975,12 +962,10 @@ fun ConversationScreen(
                     knownIds.add(msgId)
                     inputText = ""
                     // The system clipboard is NOT cleared
-                    // here any more. The app has no copy-message affordance, so it never
-                    // put message content on the clipboard — blanking it on every send
-                    // protected nothing this app created while destroying whatever the
+                    // here any more: blanking it on every send destroyed whatever the
                     // user had copied from somewhere else (a URL, an address, a password
-                    // on its way to a manager). If a copy feature is ever added, clear
-                    // only the clip the app itself set.
+                    // on its way to a manager). A draft the user copied after the warning
+                    // (DraftCopyWarning) is theirs to keep there.
 
                     // Send on the VIEWMODEL scope (not this screen's scope): the POST
                     // must survive the user leaving the conversation right after tapping

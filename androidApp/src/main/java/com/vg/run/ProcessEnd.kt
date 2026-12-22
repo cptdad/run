@@ -60,6 +60,49 @@ object ProcessEnd {
     /** Activity instances created and not yet destroyed, in this process. */
     private val liveActivities = AtomicInteger(0)
 
+    @Volatile
+    private var credentialChecked = false
+
+    /**
+     * A passphrase or PIN is about to be checked against the vault in this process
+     * (unlock, set-up, recovery). Called on the main thread BEFORE the check starts,
+     * so it is true before anything of a session can be in this process's memory,
+     * whether or not the screen lives to see the check's answer. Never cleared: only a
+     * new process is clean.
+     *
+     * A check also takes back the admission an end out of reach gave ([endOutOfReach]):
+     * that let ONE return in, to a process that could not end then. The session this
+     * check may open is answered for by an end like any other, and what stood in the
+     * way may be gone by its close.
+     */
+    fun noteCredentialCheck() {
+        credentialChecked = true
+        endOutOfReach = false
+    }
+
+    /**
+     * True when a NEW screen must not be shown in this process: a credential was
+     * checked in it ([noteCredentialCheck]) and no Tor is kept warm for a return. What
+     * a session leaves in this process's memory is answered for by the end of the
+     * process alone, and a user who opens the app again before that end has arrived
+     * (measured 0.6 to 2.2 s after the app closes) must not get a second session, or a
+     * lock screen, beside the first one's memory. [MainActivity] closes itself in
+     * onCreate and asks for the end again; the user's next open starts a fresh process.
+     *
+     * The one exception is the bounded Tor keep-alive: a return while it holds a Tor is
+     * the warm return it exists for, and its own end ends the process. Which sessions
+     * get one is the keep-alive gate's decision at that background (never the passphrase
+     * tier), so no tier is read here. Not under instrumentation (never ended), and not
+     * once an end has proved out of reach in this process ([endOutOfReach]): a screen
+     * that closes itself is only right where the process then ends.
+     */
+    val refusesNewScreen: Boolean
+        get() = credentialChecked && !endOutOfReach && !underInstrumentation && !TorKeepAliveHolder.isKeeping
+
+    /** Set by [endIfStillAllowed] ([ProcessEndPolicy.endOutOfReach]); cleared by the next credential check only. */
+    @Volatile
+    private var endOutOfReach = false
+
     /** Our push callbacks ([pushCallback]) running right now, in this process. */
     private val pushCallbacksRunning = AtomicInteger(0)
 
@@ -277,10 +320,10 @@ object ProcessEnd {
             }
             val since = lastImportanceReadAt.let { if (it < 0) null else SystemClock.elapsedRealtime() - it }
             val done = CountDownLatch(1)
-            var verdict = ProcessEndPolicy.Verdict.STAY
+            var settled = true
             main.postDelayed({
                 try {
-                    verdict = endIfStillAllowed(trigger, deadline)
+                    settled = endIfStillAllowed(trigger, deadline)
                 } finally {
                     done.countDown()
                 }
@@ -293,17 +336,23 @@ object ProcessEnd {
             } catch (_: InterruptedException) {
                 return
             }
-            // A WAIT at the final step (a push callback began in the gap): back to waiting
-            // against the ORIGINAL deadline, so the process still ends once it is done.
-            if (verdict != ProcessEndPolicy.Verdict.WAIT) return
-            if (givesUp && SystemClock.elapsedRealtime() >= deadline) return
+            // A WAIT at the final step with time left (a push callback began in the gap):
+            // back to waiting against the ORIGINAL deadline, so the process still ends once
+            // it is done. Whether the time is up is the final step's reading alone: the
+            // same reading that admits the next screen, so a request never gives up
+            // without that.
+            if (settled) return
         }
     }
 
-    /** MAIN thread: fresh inputs (one real system-state read), then the kill in the same message. */
-    private fun endIfStillAllowed(trigger: ProcessEndPolicy.Trigger, deadline: Long): ProcessEndPolicy.Verdict {
+    /**
+     * MAIN thread: fresh inputs (one real system-state read), then the kill in the same
+     * message. False = still waiting with time left; true = this request is over.
+     */
+    private fun endIfStillAllowed(trigger: ProcessEndPolicy.Trigger, deadline: Long): Boolean {
         val i = inputs(trigger, deadline)
         val verdict = ProcessEndPolicy.decide(i)
+        if (ProcessEndPolicy.endOutOfReach(i, trigger, verdict)) endOutOfReach = true
         when (verdict) {
             ProcessEndPolicy.Verdict.END -> {
                 LogBuffer.append("D", "ProcessEnd", "app off screen and no Tor kept - ending the process")
@@ -322,7 +371,7 @@ object ProcessEnd {
                 },
             )
         }
-        return verdict
+        return verdict != ProcessEndPolicy.Verdict.WAIT || (i.waitedOut && ProcessEndPolicy.givesUpAtDeadline(trigger))
     }
 
     /** ONE snapshot: one system-state read per decision round. */
@@ -353,6 +402,7 @@ object ProcessEnd {
                 importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED,
             alarmBroadcastOpen = alarmBroadcast.get(),
             waitedOut = SystemClock.elapsedRealtime() >= deadline,
+            credentialChecked = credentialChecked,
         )
     }
 

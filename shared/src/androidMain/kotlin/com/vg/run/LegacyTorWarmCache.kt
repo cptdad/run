@@ -107,6 +107,17 @@ object LegacyTorWarmCache {
     }
 
     /**
+     * Read-back for [deleteLegacyBlob] (the wipe's residue check): true only when
+     * neither the blob nor its `.tmp` exists. A throw is "not proven". Creates nothing.
+     */
+    fun legacyBlobGone(context: Context): Boolean = try {
+        !File(context.filesDir, LEGACY_BLOB_FILE_NAME).exists() &&
+            !File(context.filesDir, "$LEGACY_BLOB_FILE_NAME.tmp").exists()
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
      * ONE-TIME (per install, effectively per launch and idempotent) destruction of
      * every retired warm-cache artifact. Modelled on
      * [NotificationPollStore.purgeLegacyCapabilityMirror] and on the other

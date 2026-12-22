@@ -631,6 +631,25 @@ class VaultSelector internal constructor(
 
 
     /**
+     * The stored level when it is PROVEN: an authenticated blob holding a level this build
+     * knows. Null for everything else (never chosen, legacy cleartext or a plant, an
+     * unknown token, a damaged blob, a device-key outage).
+     *
+     * Not [protectionLevelForEnforcement]: that reader answers MAXIMUM for an
+     * unauthenticated or unknown value, which is the safe side for a timer and the wrong
+     * side for the one question asked here, "was this vault already on that level"
+     * ([ProtectionUpgradePlan.alreadyOn]): a fallback must not pass for a vault that was.
+     */
+    fun protectionLevelProven(): ProtectionLevel? = try {
+        val read = readSelectorMetaRaw(VaultStoreKeys.PROTECTION_LEVEL)
+        if (read != null && read.authenticated) ProtectionLevel.fromStorageOrNull(read.value) else null
+    } catch (_: KeyUnavailableException) {
+        null
+    } catch (_: SelectorMetaDamagedException) {
+        null
+    }
+
+    /**
      * The persisted protection tier, or null for a legacy install provisioned
      * before the slider. A lenient read for display/routing only: destructive
      * enforcement (auto-lock, self-wipe thresholds) reads

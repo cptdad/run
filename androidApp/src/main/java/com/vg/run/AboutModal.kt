@@ -69,6 +69,7 @@ fun AboutModal(onClose: () -> Unit) {
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        EndTextInputOnPause()   // a dialog is its own window (EndTextInputOnPause.kt)
         // Separate window — reading the carousel must not read as idle to the
         // Lever-C auto-lock (60 s on MAXIMUM).
         Box(Modifier.keepUnlockedOnInteraction()) {

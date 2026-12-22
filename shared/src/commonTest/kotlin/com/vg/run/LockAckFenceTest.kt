@@ -35,6 +35,50 @@ class LockAckFenceTest {
         assertEquals(1, h.relay.total(LA_IN_A), "the wire is still on the relay for the next session")
     }
 
+    // A drain still waiting for the relay when the session ends opens nothing: no text comes
+    // back, the counter baseline stays, the blob stays on the relay. Both message formats, and
+    // both ways a session ends (the manager scrubbed; only the process-wide receive state ended).
+    @Test
+    fun aDrainInFlightWhenTheSessionEnds_decryptsNothing() {
+        if (!legacyEnvelopeCryptoUp()) return
+        for (ratchet in listOf(false, true)) for (scrub in listOf(true, false)) {
+            val h = LaHarness(ratchet = ratchet)
+            assertTrue(h.bobMgr.sendMessage(LA, "synthetic, in flight"))
+            val baseline = h.textBaseline()
+            val state = h.ratchetState()
+            h.relay.beforeGet = { url ->
+                if ("/inbox/$LA_IN_A?" in url) {
+                    if (scrub) h.aliceMgr.scrubInMemory() else MessageManager.endProcessReceiveSession()
+                }
+            }
+            val case = "ratchet=$ratchet scrub=$scrub"
+            assertEquals(emptyList(), h.aliceMgr.pollMessages(LA), "nothing is opened after the session: $case")
+            h.relay.beforeGet = null
+            assertEquals(baseline, h.textBaseline(), case)
+            assertEquals(state, h.ratchetState(), case)
+            assertEquals(1, h.relay.total(LA_IN_A), "kept for the next session: $case")
+        }
+    }
+
+    // A sweep prepares every request first and runs them a few at a time: one still queued when
+    // the session ends is never made, so nothing is leased away from the next session.
+    @Test
+    fun aQueuedDrainWhoseSessionEnded_asksTheRelayForNothing() {
+        if (!legacyEnvelopeCryptoUp()) return
+        for (scrub in listOf(true, false)) {
+            val h = LaHarness(ratchet = false)
+            assertTrue(h.bobMgr.sendMessage(LA, "synthetic, queued"))
+            val prepared = h.aliceMgr.prepareDrain(LA, MessageManager.Chan.MAIN)!!
+            if (scrub) h.aliceMgr.scrubInMemory() else MessageManager.endProcessReceiveSession()
+            var asked = 0
+            h.relay.beforeGet = { asked++ }
+            assertEquals(null, h.aliceMgr.fetchDrain(prepared))
+            h.relay.beforeGet = null
+            assertEquals(0, asked, "scrub=$scrub")
+            assertEquals(1, h.relay.visible(LA_IN_A), "still there for the next session")
+        }
+    }
+
     // lock() scrubs twice (the fence, then endSessionRam): the scrub is idempotent.
     @Test
     fun theTeardownScrub_isIdempotent() {

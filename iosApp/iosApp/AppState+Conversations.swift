@@ -240,6 +240,7 @@ extension AppState {
     /// the vault.
     func refreshGroupUnreadCounts() {
         guard let gm = controller.groupManager else { return }
+        let session = conversationPollToken
         Task.detached(priority: .utility) { [weak self] in
             let readStamp = ReadStamps.shared.current()
             var counts: [String: Int] = [:]
@@ -247,7 +248,7 @@ extension AppState {
                 counts[k] = (v as? Int) ?? ((v as? NSNumber)?.intValue ?? 0)
             }
             await MainActor.run {
-                guard let self, self.isUnlocked else { return }
+                guard let self, self.isConversationPollCurrent(session) else { return }
                 self.setGroupDots(self.currentGroupDots(counts, since: readStamp), why: UnreadDotLog.shared.SHOWN_ELSEWHERE)
             }
         }

@@ -93,7 +93,8 @@ class IosLogHygieneSourceTest {
         assertTrue("the copy button has its own id", src.contains(".accessibilityIdentifier(\"connect_log_copy\")"))
         val ui = swift("UIComponents.swift")
         val copy = functionBody(ui, "static func copy(_ value: String, expiresAfter:", "UIComponents.swift")
-        assertTrue("SensitivePasteboard stays local-only", copy.contains(".localOnly: true"))
-        assertTrue("SensitivePasteboard sets an OS expiry", copy.contains(".expirationDate:"))
+        assertTrue("SensitivePasteboard stays local-only", copy.contains("[.localOnly: true]"))
+        assertTrue("SensitivePasteboard sets the OS expiry it is given", copy.contains("options[.expirationDate] ="))
+        assertTrue("the log copy gives one", Regex("""copyableText\(lines\),\s*expiresAfter: \d+""").containsMatchIn(src))
     }
 }

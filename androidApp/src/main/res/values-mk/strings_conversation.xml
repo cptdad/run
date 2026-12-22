@@ -23,4 +23,7 @@
     <string name="conversation_screenshot_warning_banner">⚠ Снимката од екранот е зачувана во Photos — таа слика НЕ Е шифрирана и може да се синхронизира со iCloud.</string>
     <string name="conversation_group_echo_label">Порака од група во %1$s</string>
     <string name="conversation_group_echo_open">Отвори ја групата</string>
+    <string name="conversation_copy_warning_title">Да се копира во таблата со исечоци?</string>
+    <string name="conversation_copy_warning_body">Таблата со исечоци е надвор од Rún. Други апликации и вашата тастатура можеби ќе можат да го прочитаат текстот, а тој може да остане таму и откако Rún ќе се заклучи или избрише.</string>
+    <string name="conversation_key_new_line">Нов ред</string>
 </resources>

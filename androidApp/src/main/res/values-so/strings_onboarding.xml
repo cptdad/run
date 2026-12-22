@@ -36,6 +36,9 @@
     <string name="pin_setup_confirm_passphrase">Xaqiiji weedhdaada sirta ah</string>
     <string name="pin_setup_passphrase_hint">Lix eray oo random ah ama wax ku dhow. Waxaa lagu qoraa mar kasta oo la furayo — ma jiro PIN, mana jiro jid gaaban oo biometric ah. Taasi waa ujeeddada.</string>
     <string name="pin_passphrase_placeholder_reenter">Mar kale geli weedhda sirta ah</string>
+    <string name="pin_use_phone_keyboard">Isticmaal kiiboodhka taleefanka</string>
+    <string name="pin_key_shift">Shift</string>
+    <string name="pin_key_space">Meel bannaan</string>
     <string name="pin_confirm_button">Xaqiiji</string>
     <string name="pin_change_enter_current_passphrase">Geli weedhda sirta ah ee hadda jirta</string>
     <string name="pin_change_enter_current_pin">Geli PIN-ka hadda jira</string>
@@ -46,7 +49,7 @@
     <string name="gate_compromised_body">Qalabkani wuxuu u muuqdaa mid la root gareeyay. Rún ma dammaanad qaadi karto ammaanka fariimahaaga marka qalabku uu yahay mid la jebiyey.</string>
     <string name="gate_compromised_body_jailbroken">Qalabkani wuxuu u muuqdaa mid la jailbreak gareeyay. Rún ma dammaanad qaadi karto ammaanka fariimahaaga marka qalabku uu yahay mid la jebiyey.</string>
     <string name="gate_compromised_continue">Waan fahmay — sii wad</string>
-    <string name="gate_reauth_countdown">Hubinta weedhda sirta ah %1$d gudahood…</string>
+    <string name="gate_reauth_countdown">Rún wuu xidhmayaa %1$d gudahood…</string>
     <string name="gate_lock_countdown">Wuu xidhmayaa %1$d gudahood…</string>
     <string name="gate_lock_countdown_tap_to_stay">Taabo meel kasta si aad u sii furnaato</string>
     <string name="gate_passcode_warning_title">Qalabku passcode ma leh</string>

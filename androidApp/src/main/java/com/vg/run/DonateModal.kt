@@ -65,6 +65,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun DonateModal(onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose) {
+        EndTextInputOnPause()   // a dialog is its own window (EndTextInputOnPause.kt)
         // Separate window — taps here don't reach Activity.onUserInteraction,
         // so without this the Lever-C auto-lock could close the app mid-tip-flow.
         Box(Modifier.keepUnlockedOnInteraction()) {

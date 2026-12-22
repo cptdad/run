@@ -27,5 +27,8 @@
     <string name="conversation_screenshot_warning_banner">⚠ Skjermbildet er lagret i Bilder – det bildet er IKKE kryptert og kan synkroniseres til iCloud.</string>
     <string name="conversation_group_echo_label">Gruppemelding i %1$s</string>
     <string name="conversation_group_echo_open">Åpne gruppen</string>
+    <string name="conversation_copy_warning_title">Kopiere til utklippstavlen?</string>
+    <string name="conversation_copy_warning_body">Utklippstavlen ligger utenfor Rún. Andre apper og tastaturet ditt kan kanskje lese teksten, og den kan bli liggende der etter at Rún er låst eller slettet.</string>
+    <string name="conversation_key_new_line">Ny linje</string>
 
 </resources>

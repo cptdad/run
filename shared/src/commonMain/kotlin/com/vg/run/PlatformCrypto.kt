@@ -227,6 +227,8 @@ fun padMessage(plaintext: ByteArray): ByteArray {
     var bucket = PAD_MIN
     while (bucket < totalNeeded && bucket < PAD_MAX) bucket *= 2
 
+    // Before the plaintext is copied: if the generator fails, no second copy exists (K-06).
+    val randomPad = generateSecureRandom(bucket - totalNeeded)
     val padded = ByteArray(bucket)
     // 4-byte big-endian length prefix
     padded[0] = (plaintext.size shr 24).toByte()
@@ -235,7 +237,6 @@ fun padMessage(plaintext: ByteArray): ByteArray {
     padded[3] = (plaintext.size).toByte()
     plaintext.copyInto(padded, destinationOffset = 4)
     // Fill remaining bytes with random to prevent pattern detection
-    val randomPad = generateSecureRandom(bucket - totalNeeded)
     randomPad.copyInto(padded, destinationOffset = totalNeeded)
     return padded
 }

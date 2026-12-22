@@ -213,7 +213,8 @@ class LegacyHealLeaseTest {
         }
         val d = h.aliceRecv.pollMessagesPending(LA)
         h.la.relay.beforeGet = null
-        assertEquals(listOf("hi"), d.messages.map { it.text }, "precondition: blobs came back under a lease")
+        assertEquals(0, h.la.relay.visible(LA_IN_A), "precondition: served and leased")
+        assertEquals(emptyList(), d.messages, "and nothing of it is opened in the ended session")
         assertFalse(TextLeaseLedger.blocksHeal(LA, Long.MIN_VALUE))
         d.abandon()
     }

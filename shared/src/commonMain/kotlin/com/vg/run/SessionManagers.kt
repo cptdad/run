@@ -24,6 +24,8 @@ class SessionManagers(
  */
 fun createSessionManagers(
     vault: VaultDatabase,
+    // Injectable for tests; production has the one process-wide session.
+    session: SendSession = SendSession.shared,
     // Runs the EAGER group-inbox establishment OFF the critical path (durability
     // half of the group unread-dot fix): the platform hands a background-coroutine
     // launcher cancelled with the session (Android `viewModelScope`, iOS
@@ -62,8 +64,14 @@ fun createSessionManagers(
     //
     // [isMoveFrozen] fails toward FROZEN on a vault read error, so the failure mode
     // is a paused poll cycle, never an un-gated one.
+    //
+    // SESSION GATE (K-03), at the same point: [messageManagerProvider] hands out the app's
+    // CURRENT MessageManager, so a job of an ended session that asked after the next unlock
+    // would get the new session's. These managers are built after beginSession(); once their
+    // session has ended they get no transport at all.
+    val ownEpoch = session.sessionEpoch
     val gatedProvider: () -> MessageManager? = {
-        if (isMoveFrozen(vault)) null else messageManagerProvider()
+        if (session.sessionEpoch != ownEpoch || isMoveFrozen(vault)) null else messageManagerProvider()
     }
     val groupManager = GroupManager(vault, gatedProvider)
     groupManager.groupBackfillLauncher = groupBackfillLauncher

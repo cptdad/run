@@ -544,9 +544,14 @@ final class AppState: ObservableObject {
         // Every stored property is set from here on, and nothing below has written
         // published state yet (runLaunchSecurityChecks can wipe → torState).
         installChildForwarders()
+        // On the Maximum level every text field is typed on the app's own keys
+        // (OwnKeysInput.swift). The level is read when a field asks for its keyboard.
+        OwnKeysInput.strict = { [weak self] in self?.controller.ownKeysComposer() ?? true }
+        OwnKeysInput.install()
         // Debug mode's persisted choice — see the @Published declaration above.
         // Never throws.
         debugMode = controller.isDebugModeEnabled()
+        holdDebugModeToLevel()
         // Relay URL is compiled into the shared module from relay.properties
         // at the repo root. Simulator override (localhost:8080) is handled
         // inside RelayConfig.ios.kt via SIMULATOR_DEVICE_NAME env detection.
@@ -974,6 +979,9 @@ final class AppState: ObservableObject {
         } else if isConfigured {
             LogBuffer.shared.append(level: "D", tag: "AppState", message: "inactivity wipe check passed")
         }
+        // Stage 2, G2: the next-start retry of a wipe's non-key residue — provably
+        // empty install only, no wipe in this process, before Tor can start.
+        controller.sweepWipeResidueAtLaunch(protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable)
         // RÚN-02: any launch-time wipe above whose erase is not confirmed lands on
         // the "finishing the erase" screen (D1) instead of setup.
         eraseUnresolved = !controller.wipeEraseComplete()
@@ -1756,6 +1764,12 @@ final class AppState: ObservableObject {
     // is reflected immediately, before the settings sheet is ever opened.
     @Published var debugMode = false
 
+    /// Debug mode does not exist on the Maximum level (DebugModePolicy, commonMain): false
+    /// hides the settings row. Set by [holdDebugModeToLevel] wherever the level is known
+    /// anew (start, vault open, a level write) and each time the settings sheet opens, so
+    /// a read that failed earlier never leaves the row hidden (or shown) for good.
+    @Published var debugModeOffered = false
+
     // First-open push-notification prompt: set by [unlock] / [recoverWithCode]
     // from the shared, one-shot `consumePushPromptOnce()` vault-meta latch
     // (PushPromptOnboarding.kt in commonMain) — true only on the very first
@@ -2280,6 +2294,9 @@ final class AppState: ObservableObject {
     /// The `.opened` branch of unlock(), on the main actor right after the vault opened.
     private func didOpenVault() {
         self.isUnlocked = true
+        // Debug mode follows the level of the vault just opened, whether or not a
+        // transport ever comes up (startRelayCheck asks again before it re-applies).
+        holdDebugModeToLevel()
         refreshSendInterruptedOwed()
         // A successful unlock is a stronger proof the vault exists than
         // anything `isConfigured` was previously derived from, and it is
@@ -2459,10 +2476,54 @@ final class AppState: ObservableObject {
     /// and MAXIMUM's no-keep-alive rule applies on the `.background` that follows
     /// (handleSceneEnteredBackground: armTorKeepAliveOnBackground refuses → stop()
     /// + recycle). Never used on a `.background` path.
+    ///
+    /// On the passphrase tier the app then LEAVES THE SCREEN (owner decision 2026-12-18):
+    /// a lock never shares a process with the session it ended. Measured on a phone: after
+    /// an in-scene lock a conversation's text was still in the process's memory (kept by
+    /// the system's text layout and the interface framework), once the passphrase too, and
+    /// this platform has no collection to ask for. Only the end of the process answers
+    /// for it, and the `.background` that follows ends it (ContentView's
+    /// handleSceneEnteredBackground: this tier keeps no Tor → stop + recycle).
     func lockInForegroundScene() {
+        let endsProcess = controller.lockEndsProcess()   // read while the vault is still open
         lockStaysInForegroundScene = true
         defer { lockStaysInForegroundScene = false }
         lock()
+        if endsProcess { leaveScreenAfterInSceneLock() }
+    }
+
+    /// The session generation the last such lock left behind (lock() moves it on).
+    private var inSceneLockEndedGeneration: UInt64?
+
+    /// True from an in-scene lock that must end the process until a new session opens.
+    /// ContentView's `.background` handler exits on it: its own reasons to exit (a Tor
+    /// that ran and was stopped, the external proxy) are absent in a process where Tor
+    /// never started, and that process must end all the same.
+    var processMustEndAfterInSceneLock: Bool {
+        !isUnlocked && inSceneLockEndedGeneration == sessionGeneration
+    }
+
+    /// How long the app may still be on the screen after it asked to leave it before the
+    /// process is ended where it stands.
+    private static let inSceneLockExitFallbackSeconds: TimeInterval = 1.5
+
+    /// Sends the app to the Home Screen the way the Home gesture does, so the ordinary
+    /// `.background` path ends the process while the app is invisible. If the scene has
+    /// not left the screen in time (behind the app switcher or a system prompt the
+    /// request is not honoured), the process ends where it stands: a vanished app is the
+    /// accepted cost, a locked vault beside the old session's memory is not.
+    private func leaveScreenAfterInSceneLock() {
+        LogBuffer.shared.append(level: "W", tag: "AppState", message: "in-scene lock on the passphrase tier — leaving the screen")
+        inSceneLockEndedGeneration = sessionGeneration
+        // The message is named by its bare name: it is the application's own, and no
+        // networking type has any part in it.
+        UIControl().sendAction(Selector(("suspend")), to: UIApplication.shared, for: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.inSceneLockExitFallbackSeconds) { [weak self] in
+            guard let self, !self.isUnlocked else { return }
+            guard UIApplication.shared.applicationState != .background else { return }
+            TorManager.shared.stop()
+            exit(0)
+        }
     }
 
     /// Locks the vault without wiping data; forces credential re-entry. Swift half:
@@ -2801,7 +2862,52 @@ final class AppState: ObservableObject {
     // apply flow on false: proceeding would rotate the credential
     // / toggle Lever B to match the NEW tier while the persisted level and every
     // enforcement timer stayed at the OLD one, silently.
-    func setProtectionLevel(_ level: String) -> Bool { controller.setProtectionLevel(level: level) }
+    //
+    // The Tor keep-alive's session answer belongs to the old level: after the write it is
+    // the answer of the level now stored, or a session that moved to the passphrase tier
+    // could still keep a Tor (and with it the process) where the level reads Unreadable.
+    func setProtectionLevel(_ level: String) -> Bool {
+        let written = controller.setProtectionLevel(level: level)
+        if isUnlocked { sessionTierAllowsKeepAlive = controller.torKeepAliveTierAllowsAuthenticated() }
+        // The level now stored decides about Debug mode too: moving to Maximum ends it.
+        holdDebugModeToLevel()
+        return written
+    }
+
+    /// Holds Debug mode to the level now stored: on the Maximum level it is revoked, its
+    /// upload loop stops and the settings row goes. Called at start, at vault open and
+    /// after every level write. Android twin: `RunViewModel.holdDebugModeToLevel`.
+    func holdDebugModeToLevel() {
+        let owed = controller.debugModeRevocationOwed()
+        let allowed = controller.enforceDebugModeLevel()
+        debugModeOffered = allowed
+        if !allowed || (owed && !controller.debugModeRevocationOwed()) {
+            // Off: the level forbids it or cannot be read, or a switch-off that the store
+            // had refused (the row kept showing ON for it, setDebugMode) was written at
+            // this check.
+            // The loop is left running: with `debugMode` off it uploads nothing and only
+            // re-reads the consent, which answers "off" on Maximum and "retry" while the
+            // level cannot be read, so a read that failed for a moment mends itself.
+            if debugMode { debugMode = false }
+        } else if !debugMode && isUnlocked && controller.reapplyDebugModeAfterUnlock() {
+            // Allowed again after such a read: the consent that was kept is back, with
+            // its loop (reapplyDebugModeAfterUnlock only ever turns it on, and never
+            // while a revocation is owed).
+            debugMode = true
+            startDebugLogLoop()
+        }
+    }
+
+    /// `controller.reapplyDebugModeAfterUnlock()` for a caller outside [holdDebugModeToLevel].
+    /// That call asks the level again, and asking retries a switch-off the store had refused.
+    /// When the retry is written HERE, no later check sees it as owed, so this is where the
+    /// row and the upload gate go off with it; before, they stayed on for the whole session.
+    func reapplyDebugModeAfterUnlockPublishingASwitchOff() -> Bool {
+        let owed = controller.debugModeRevocationOwed()
+        let on = controller.reapplyDebugModeAfterUnlock()
+        if owed && !controller.debugModeRevocationOwed() && debugMode { debugMode = false }
+        return on
+    }
 
     /// Level-aware provision (slider). Sets credential mode + level in one write;
     /// heavy — off-main; completion on main. `false` when nothing was provisioned:
@@ -2924,6 +3030,8 @@ final class AppState: ObservableObject {
             hopToMain {
                 if outcome == .opened {
                     self.isUnlocked = true
+                    // Parity with didOpenVault(): Debug mode follows the level.
+                    self.holdDebugModeToLevel()
                     self.refreshSendInterruptedOwed()
                     // Parity with didOpenVault() — assigned PROMPTLY.
                     self.installReferralSessionHooks()
@@ -5159,7 +5267,10 @@ final class AppState: ObservableObject {
         // switch are TWO reads (RunApp.init vs AppState.init) — a successful
         // flag read says nothing about whether LoggingState got turned on.
         // reapplyDebugModeAfterUnlock is idempotent and only ever flips OFF→ON.
-        if controller.reapplyDebugModeAfterUnlock() {
+        // Not on the Maximum level: a consent kept from a lower level is revoked first,
+        // and reapplyDebugModeAfterUnlock answers false there.
+        holdDebugModeToLevel()
+        if reapplyDebugModeAfterUnlockPublishingASwitchOff() {
             let wasOff = !debugMode
             debugMode = true
             if wasOff {
@@ -5195,6 +5306,8 @@ final class AppState: ObservableObject {
         // Captured on Main, used off-main in onComplete below (the control loop
         // calls groupUnreadCounts() off-main the same way).
         let gm = controller.groupManager
+        // The session these peeks belong to: an answer after a lock lights no dot in the next one.
+        let session = sessionGeneration
         // Before any of the prime's peeks: a count above 0 for a contact read after
         // this is out of date (ReadStamps; Android sibling:
         // RunViewModel.startUnreadPrime).
@@ -5204,7 +5317,7 @@ final class AppState: ObservableObject {
             // hop to Main before touching @Published state, same idiom as
             // unlock()'s DispatchQueue.global → DispatchQueue.main hop above.
             hopToMain {
-                guard self.isUnlocked else { return }
+                guard self.isPollSessionCurrent(session) else { return }
                 // Function-type args box their Ints in the ObjC export, so n
                 // arrives as KotlinInt (NSNumber) — unbox, don't Int(n).
                 let count = Int(truncating: n)
@@ -5249,7 +5362,7 @@ final class AppState: ObservableObject {
                 groupUnread[k] = (v as? Int) ?? ((v as? NSNumber)?.intValue ?? 0)
             }
             hopToMain {
-                guard let self, self.isUnlocked else { return }
+                guard let self, self.isPollSessionCurrent(session) else { return }
                 // Once per session the line is written also when no dot changed: a session
                 // with no other dot line then still says what the list showed.
                 self.setGroupDots(self.currentGroupDots(groupUnread, since: primedStamp),
@@ -5283,7 +5396,8 @@ final class AppState: ObservableObject {
             // inbox and drop any invite/referral-offer/inbox-announce from a blocked
             // sender. pollGroup/pollMessages ALSO set it defensively (belt-and-braces
             // against a re-created groupManager). Re-set each cycle too.
-            controller.groupManager?.blockedContacts = { BlockStore.blockedOrUnknown() }   // G-03: nil = unreadable
+            let firstManager = await self.sessionGroupManager(pollSession)
+            firstManager?.blockedContacts = { BlockStore.blockedOrUnknown() }   // G-03: nil = unreadable
             try? await Task.sleep(nanoseconds: UInt64.random(in: 3_000_000_000...7_000_000_000))
             while !Task.isCancelled {
                 // pollAllControls returns true when a control batch was
@@ -5291,8 +5405,14 @@ final class AppState: ObservableObject {
                 // changed vault contents with no navigation. Nudge the
                 // contact list to re-query (same fix as Android's
                 // vaultEvents; caught by the 3-emulator group e2e suite).
-                controller.groupManager?.blockedContacts = { BlockStore.blockedOrUnknown() }   // G-03: nil = unreadable
-                let received = controller.groupManager?.pollAllControls() == true
+                // The session's OWN manager, read on main under the session check and used for
+                // the whole cycle: after a lock and a new unlock `controller.groupManager` is
+                // the next session's, and this loop has no business there.
+                guard let gm = await self.sessionGroupManager(pollSession) else { return }
+                gm.blockedContacts = { BlockStore.blockedOrUnknown() }   // G-03: nil = unreadable
+                let received = gm.pollAllControls()
+                // The sweep blocks for seconds: the session may have ended meanwhile.
+                guard await self.sessionGroupManager(pollSession) != nil else { return }
                 if received {
                     await MainActor.run {
                         NotificationCenter.default.post(name: .contactsChanged, object: nil)
@@ -5317,13 +5437,14 @@ final class AppState: ObservableObject {
                 // refreshPushRegistrationIfNeeded's kdoc). No-op unless push is
                 // opted in and a token is cached; cheap in-memory diff otherwise.
                 await MainActor.run {
+                    guard self.isPollSessionCurrent(pollSession) else { return }
                     self.refreshPushRegistrationIfNeeded()
                 }
                 // Same cadence/scope: a non-destructive /peek sweep driving the
                 // per-contact unread badge — group-adjusted (group texts riding a
                 // contact's inbox are subtracted off and attributed to the group
                 // dot instead) — plus the per-group unread counts.
-                if let gm = controller.groupManager {
+                do {
                     // Kotlin Map<String,Int> bridges with boxed (NSNumber) values
                     // — same unwrap the old peekUnreadCounts sweep used.
                     func intMap<V>(_ counts: [String: V]) -> [String: Int] {
@@ -5398,8 +5519,7 @@ final class AppState: ObservableObject {
                 // …OR a group conversation is on screen (the fourth arming condition,
                 // 2026-10-01 — GroupManager.setGroupConversationForeground): THIS cycle
                 // only, never the persistent window, so the peek-before-drain stays on.
-                let converging = received || (controller.groupManager?.hasUnresolvedMembers() == true) ||
-                    (controller.groupManager?.isGroupConversationForeground() == true)
+                let converging = received || gm.hasUnresolvedMembers() || gm.isGroupConversationForeground()
                 // No-transport fallback: the same 60–90 s idle window
                 // controlPollDelayMs would return, kept in lockstep with
                 // MessageManager.CONTROL_POLL_IDLE_* and with Android's sibling.
@@ -5420,7 +5540,7 @@ final class AppState: ObservableObject {
                     remaining -= slice
                     // fastWantedNow: opening a group conversation mid-sleep ends an
                     // IDLE wait within one slice (same mechanism as the scan-back arm).
-                    let fastWanted = controller.groupManager?.isGroupConversationForeground() == true
+                    let fastWanted = gm.isGroupConversationForeground()
                     if controller.messageManager?.controlPollIdleWaitShouldEnd(
                         chosenDelayMs: delayMs, fastWantedNow: fastWanted
                     ) == true { break }
@@ -5434,6 +5554,12 @@ final class AppState: ObservableObject {
     /// lock / wipe has bumped [sessionGeneration] since. Main actor only.
     private func isPollSessionCurrent(_ token: UInt64) -> Bool {
         !Task.isCancelled && isUnlocked && token == sessionGeneration
+    }
+
+    /// The group manager of the session [token] started in, nil once that session is over.
+    /// `controller.groupManager` alone would hand an old loop the NEXT session's manager.
+    private func sessionGroupManager(_ token: UInt64) -> GroupManager? {
+        isPollSessionCurrent(token) ? controller.groupManager : nil
     }
 
     /// RÚN-05: the session a conversation screen's poll loop started in. Captured once
@@ -5731,9 +5857,13 @@ final class AppState: ObservableObject {
         #if DEBUG
         // DEBUG builds only: in a release build with Debug mode on, a line naming the
         // wipe in the kept-alive deniable process would be the evidence itself.
-        LogBuffer.shared.append(level: "W", tag: "AppState", message: eraseConfirmed
-            ? "emergency wipe complete — keys, credential items and vault files confirmed erased"
-            : "emergency wipe: erase NOT confirmed — retrying on device unlock / app activation")
+        // "complete" needs the non-key residue too (stage 2, G2), which has no
+        // in-process retry; eraseUnresolved above stays keyed on the key erase alone.
+        LogBuffer.shared.append(level: "W", tag: "AppState", message: controller.wipeFullyConfirmed()
+            ? "emergency wipe complete — keys, credential items, vault files and residue confirmed erased"
+            : !eraseConfirmed
+                ? "emergency wipe: erase NOT confirmed — retrying on device unlock / app activation"
+                : "emergency wipe: keys and vault files confirmed; residue NOT confirmed — checked again at the next start")
         refreshWipeProbe("after-wipe")
         #endif
     }
@@ -5793,6 +5923,9 @@ final class AppState: ObservableObject {
         RunestoneThemeStore.shared.forget()
         // Plain mode (plain UserDefaults, also on IosUserDefaultsKeys.all): a wiped install is off again.
         PlainModeStore.shared.forget()
+        // "The passphrase fits the app's own keys" (plain UserDefaults, also on
+        // IosUserDefaultsKeys.all): a wiped install has proven nothing about any passphrase.
+        OwnKeyboardStore.forget()
         // Phase-3 (docs/RELAY_SPEC.md (push)): reset the Tier-2 opt-in on every wipe path
         // too — a wiped device must come back up at the Tier-0 default, same as
         // fresh install. (The actual server-side token cleanup, when reachable,
@@ -6159,6 +6292,11 @@ final class AppState: ObservableObject {
     /// (the caller must then neither stop Tor nor exit); false = today's
     /// immediate teardown applies.
     func armTorKeepAliveOnBackground() -> Bool {
+        // An in-scene lock that must end the process keeps no Tor: a kept Tor skips the
+        // exit in ContentView's `.background` handler, and the locked process would stay
+        // beside the old session's memory (the level can read differently here than it
+        // did at that lock).
+        if processMustEndAfterInSceneLock { return false }
         let tor = TorManager.shared
         var torConnected = false
         // A Tor held off for lack of network (TorNetworkHold) is not kept warm —

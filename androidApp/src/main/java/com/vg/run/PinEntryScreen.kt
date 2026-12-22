@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,6 +56,7 @@ fun PinEntryScreen(
     onUseRecoveryCode: () -> Unit = {},
     onVaultErased: () -> Unit = {}
 ) {
+    SweepWhenCredentialScreenLeaves()   // the typed credential is garbage once this screen is gone (LockMemorySweep.kt)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -81,6 +81,14 @@ fun PinEntryScreen(
     // attempt counting, backoff and wipe logic below are IDENTICAL for both —
     // the credential is just a string to VaultSelector.
     val passphraseMode = remember { viewModel.vaultSelector.isPassphraseMode() }
+    // Upright for as long as a passphrase is asked for (PortraitHold.kt), not only while the
+    // own keys show: "Use the phone's keyboard" takes the keys away, and a hold that went
+    // with them would turn a phone lying down, which rebuilds this screen with the keys back.
+    if (passphraseMode) HoldPortraitWhileShown()
+    // The passphrase is typed on the app's own keys (PassphraseKeys.kt). A vault not yet
+    // proven typeable on them may ask for the phone's keyboard, for this visit only.
+    val ownKeyboardProven = remember { OwnKeyboardStore.proven(context) }
+    var phoneKeyboard by remember { mutableStateOf(false) }
     // Per-level wrong-tries wipe threshold for a NEW attempt (threat-level
     // slider); a legacy vault with no chosen level keeps the current
     // CredentialPolicy default, an UNREADABLE stored level (transient device-key
@@ -226,6 +234,8 @@ fun PinEntryScreen(
 
     LaunchedEffect(pendingCredential) {
         val credential = pendingCredential ?: return@LaunchedEffect
+        // Before anything of the check starts (ProcessEnd.refusesNewScreen).
+        ProcessEnd.noteCredentialCheck()
 
         // Persist the incremented counter SYNCHRONOUSLY *before*
         // evaluating the credential. unlock() is slow KDF work off-thread
@@ -300,7 +310,11 @@ fun PinEntryScreen(
                 // clear the counter, refill the key-store tokens (or establish
                 // them on the first open after the update), and open.
                 viewModel.pinAttempts.reset()
-                withContext(Dispatchers.IO) { viewModel.attemptTokens.refill() }
+                withContext(Dispatchers.IO) {
+                    viewModel.attemptTokens.refill()
+                    // An accepted passphrase tells whether the app's own keys can type it.
+                    if (passphraseMode) OwnKeyboardStore.noteAccepted(context, credential)
+                }
                 viewModel.onVaultOpened(result.vault)
                 onUnlocked()
             }
@@ -404,7 +418,7 @@ fun PinEntryScreen(
                 // bottom-anchored keypad/buttons above the 3-button navigation
                 // bar and the soft keyboard — same idiom as ConversationScreen.
                 .navigationBarsPadding()
-                .imePadding()
+                .typingPadding()
                 .padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -431,6 +445,8 @@ fun PinEntryScreen(
                                 pendingCredential = passphrase
                             }
                         },
+                        ownKeyboard = !phoneKeyboard,
+                        phoneKeyboard = phoneKeyboard,
                     )
                 }
                 Spacer(Modifier.height(16.dp))
@@ -446,6 +462,21 @@ fun PinEntryScreen(
                     Text(stringResource(R.string.pin_unlock_button), color = if (pendingCredential == null && !backoff.active) RunWhite else RunGrey)
                 }
                 Spacer(Modifier.weight(1f))
+                if (!phoneKeyboard) {
+                    PassphraseKeysArea(
+                        value = passphrase,
+                        onValueChange = { passphrase = it },
+                        enabled = pendingCredential == null && !backoff.active,
+                        onDone = {
+                            if (passphrase.isNotEmpty() && pendingCredential == null && !backoff.active) {
+                                pendingCredential = passphrase
+                            }
+                        },
+                        offerPhoneKeyboard = !ownKeyboardProven,
+                        onUsePhoneKeyboard = { passphrase = ""; phoneKeyboard = true },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
             } else {
                 // Dots above the stone.
                 PinDotRow(

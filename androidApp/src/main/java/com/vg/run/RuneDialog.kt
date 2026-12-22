@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -145,10 +144,14 @@ internal fun RuneScrimOverlay(
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .background(RunBlack.copy(alpha = SCRIM_ALPHA))
             .clickable(onClick = onDismiss)
-            .then(if (imePadding) Modifier.imePadding() else Modifier),
+            .then(if (imePadding) Modifier.typingPadding() else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        RuneCard(modifier = cardModifier, content = content)
+        // With a text field in it, the card scrolls in what the keys leave of a short window.
+        RuneCard(
+            modifier = if (imePadding) Modifier.verticalScroll(rememberScrollState()).then(cardModifier) else cardModifier,
+            content = content,
+        )
     }
 }
 
@@ -195,13 +198,20 @@ fun RuneDialogMessage(text: String, modifier: Modifier = Modifier) {
  * — keep the two in step.
  */
 @Composable
-fun RuneCardBody(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun RuneCardBody(
+    modifier: Modifier = Modifier,
+    // false where the card around it owns the one scroll (a dialog being typed in, the
+    // edit-note overlay): a body that scrolled by itself would keep the actions below it
+    // out of reach until its own end.
+    scrolls: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
+    val scroll = rememberScrollState()
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = maxHeight)
-            .verticalScroll(rememberScrollState())
+            .then(if (scrolls) Modifier.heightIn(max = maxHeight).verticalScroll(scroll) else Modifier)
             .padding(horizontal = 24.dp, vertical = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -352,28 +362,62 @@ fun RuneDialog(
             dismissOnClickOutside = onDismissRequest != null,
         ),
     ) {
+        // A dialog is its own window: a text field in it must give up the keyboard on
+        // pause here, the Activity's own clear does not reach it (EndTextInputOnPause.kt).
+        EndTextInputOnPause()
+        RuneDialogCard(
+            // A Dialog is its own window, so taps in here never reach
+            // Activity.onUserInteraction — without this, interacting with any
+            // modal reads as idle and the Lever-C auto-lock closes the app
+            // mid-use. Hooked at the shared chrome so every RuneDialog gets it.
+            modifier.keepUnlockedOnInteraction(),
+            title, message, actions, testTag, titleTestTag, messageTestTag, content,
+        )
+    }
+}
+
+/**
+ * What a [RuneDialog] shows in its window: the card, with its own held input session and
+ * its own keys (OwnKeysInput.kt): on the Maximum level a text field in it is typed on them.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+internal fun RuneDialogCard(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    message: String? = null,
+    actions: List<RuneDialogAction> = emptyList(),
+    testTag: String? = null,
+    titleTestTag: String? = null,
+    messageTestTag: String? = null,
+    content: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    OwnKeysScope {
         val tag = testTag?.let { Modifier.testTag(it) } ?: Modifier
         RuneCard(
             modifier = modifier
                 .fillMaxWidth()
-                // A Dialog is its own window, so taps in here never reach
-                // Activity.onUserInteraction — without this, interacting with any
-                // modal reads as idle and the Lever-C auto-lock closes the app
-                // mid-use. Hooked at the shared chrome so every RuneDialog gets it.
-                .keepUnlockedOnInteraction()
                 .semantics { testTagsAsResourceId = BuildConfig.DEBUG }
                 .then(tag),
         ) {
-            RuneCardBody {
-                title?.let {
-                    RuneDialogTitle(it, modifier = titleTestTag?.let { t -> Modifier.testTag(t) } ?: Modifier)
+            // The keys (OwnKeysInCard) are measured first; what is above them gets the rest.
+            // While they are up, body and actions scroll as ONE (the body does not scroll by
+            // itself), so in a short window neither the field being typed in nor the
+            // actions can end up out of reach. OwnKeysShortWindowTest holds this.
+            val keysUp = LocalOwnKeysSession.current?.active == true
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                RuneCardBody(scrolls = !keysUp) {
+                    title?.let {
+                        RuneDialogTitle(it, modifier = titleTestTag?.let { t -> Modifier.testTag(t) } ?: Modifier)
+                    }
+                    message?.let {
+                        RuneDialogMessage(it, modifier = messageTestTag?.let { t -> Modifier.testTag(t) } ?: Modifier)
+                    }
+                    content?.invoke(this)
                 }
-                message?.let {
-                    RuneDialogMessage(it, modifier = messageTestTag?.let { t -> Modifier.testTag(t) } ?: Modifier)
-                }
-                content?.invoke(this)
+                RuneActionRow(actions)
             }
-            RuneActionRow(actions)
+            OwnKeysInCard()
         }
     }
 }

@@ -1826,8 +1826,11 @@ struct ContactListView: View {
                     // the resulting uploads are fire-and-forget background
                     // triggers (AppState's debugLog* code), and it must stay
                     // switchable OFF even while the relay is unavailable.
-                    settingsRow(appState.debugMode ? L10n.settingsDebugModeOn : L10n.settingsDebugMode,
-                                "ladybug.fill", "settings_debug_mode") { pick(.debugMode) }
+                    // Not on the Maximum level (AppState.holdDebugModeToLevel).
+                    if appState.debugModeOffered {
+                        settingsRow(appState.debugMode ? L10n.settingsDebugModeOn : L10n.settingsDebugMode,
+                                    "ladybug.fill", "settings_debug_mode") { pick(.debugMode) }
+                    }
                     // External SOCKS proxy mode (docs/external-socks-proxy.md). NOT
                     // relay-gated: it is a local Keychain write that applies at the
                     // next launch, and it must stay reachable exactly when the relay
@@ -1879,6 +1882,8 @@ struct ContactListView: View {
         // (about.spec's `menu_about_info` went red at .medium). Medium stays
         // available by dragging down.
         .presentationDetents([.medium, .large], selection: $settingsSheetDetent)
+        // Debug mode's row follows the level as it reads NOW (not on the Maximum level).
+        .onAppear { appState.holdDebugModeToLevel() }
         .privacyCovered()
     }
 

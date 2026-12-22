@@ -35,7 +35,9 @@ class CryptoManagerKeySpecTest {
 
     private lateinit var context: Context
     private val ctx = "keyspec-test".toByteArray()
-    private val masterKeyAlias = "run_master_key"
+    // V-03: a fresh install provisions the CURRENT slot (the legacy alias is never
+    // used for a new keyset); MasterKeyMigrationTest covers the legacy one.
+    private val masterKeyAlias = CryptoManager.CURRENT_MASTER_KEY_ALIAS
 
     @Before
     fun setUp() {

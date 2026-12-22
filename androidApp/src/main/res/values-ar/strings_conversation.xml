@@ -31,5 +31,8 @@
     <string name="conversation_screenshot_warning_banner">⚠ حُفظت لقطة الشاشة في «الصور» — هذه الصورة غير مشفّرة إطلاقًا وقد تتزامن مع iCloud.</string>
     <string name="conversation_group_echo_label">رسالة مجموعة في %1$s</string>
     <string name="conversation_group_echo_open">فتح المجموعة</string>
+    <string name="conversation_copy_warning_title">هل تريد النسخ إلى الحافظة؟</string>
+    <string name="conversation_copy_warning_body">الحافظة خارج Rún. قد تتمكن تطبيقات أخرى ولوحة المفاتيح لديك من قراءة النص، وقد يبقى هناك بعد قفل Rún أو محوه.</string>
+    <string name="conversation_key_new_line">سطر جديد</string>
 
 </resources>

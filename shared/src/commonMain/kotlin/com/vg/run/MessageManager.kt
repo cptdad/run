@@ -780,6 +780,22 @@ class MessageManager(
     /** The between-attempt backoff of [postWithTransientRetry]; injectable for tests. */
     internal var sendRetrySleep: (Long) -> Unit = { sleepMillis(it) }
 
+    /** The session the sends of this instance belong to; injectable for tests (setting it binds anew). */
+    internal var sendSession: SendSession = SendSession.shared
+        set(value) {
+            field = value
+            ownEpoch = value.sessionEpoch
+        }
+
+    // Bound at CONSTRUCTION, never when a send starts: both platforms build this object after
+    // beginSession(), so a send that was slow to reach its first POST cannot take the NEXT
+    // session's epoch for its own (K-03).
+    @Volatile
+    private var ownEpoch: Long = sendSession.sessionEpoch
+
+    /** True once the unlocked session this instance was built in has ended (lock / wipe). */
+    internal fun sessionEnded(): Boolean = sendSession.sessionEpoch != ownEpoch
+
     /**
      * [sendMessage] with the failure CLASS reported.
      *
@@ -2840,7 +2856,7 @@ class MessageManager(
             val capAdvert = if (simulatePreSealedControlBuildForTest) "" else ""","$CTL_RATCHET_CAP_FIELD":"1""""
             val sizeProbeEnvelope =
                 """{"e":${jsonEscape(epoch)},"c":${Long.MAX_VALUE},"t":${Long.MAX_VALUE},"ch":"$channelTag","di":${jsonEscape(inboxRecord.inboxId)}$capAdvert$extraFieldsJson,"m":${jsonEscape(plaintext)}}"""
-            if (sizeProbeEnvelope.encodeToByteArray().size > MAX_PADDED_PAYLOAD_BYTES) {
+            if (utf8SizeOf(sizeProbeEnvelope) > MAX_PADDED_PAYLOAD_BYTES) {
                 platformLogWarn(LOG_TAG, "message too large to send")
                 return false
             }
@@ -3077,11 +3093,9 @@ class MessageManager(
                 """{"e":${jsonEscape(epoch)},"c":$counter,"t":${roundTimestampToMinute(currentTimeMillis())},"ch":"$channelTag","di":${jsonEscape(inboxRecord.inboxId)}$capAdvert$extraFieldsJson,"m":${jsonEscape(plaintext)}}"""
 
             val encryptedBlob = try {
-                aesGcmEncrypt(
-                    plaintext = padMessage(envelope.encodeToByteArray()),
-                    key = encryptionKey,
-                    associatedData = aeadContext
-                )
+                withPaddedText(envelope) { padded ->
+                    aesGcmEncrypt(plaintext = padded, key = encryptionKey, associatedData = aeadContext)
+                }
             } catch (e: Exception) {
                 platformLogError(LOG_TAG, "encrypt failed: ${e::class.simpleName}")
                 return false
@@ -3102,7 +3116,7 @@ class MessageManager(
             // monotonic counter was sealed + persisted above, so re-POSTing the same
             // blob is replay-safe.
             val result = postWithTransientRetry(url, encryptedBlob, sendHeaders(writeCap, noPush), useChan.logLabel)
-            // Transport-class failure (no HTTP status at all) — the re-drive's input.
+            // Transport-class failure (no HTTP status at all).
             if (result == null) status?.transportFailed = true
             // The relay ACCEPTED an append to this outbound inbox — positive proof it
             // still holds it, so the row's informational lease may be re-stamped. Only on
@@ -3169,6 +3183,13 @@ class MessageManager(
         // on their own; this only caps how long a caller can be made to wait.
         val deadline = currentTimeMillis() + SEND_TRANSIENT_BUDGET_MS
         repeat(SEND_TRANSIENT_ATTEMPTS) { attempt ->
+            // K-03: every attempt, the FIRST included, belongs to the unlocked session this
+            // instance was built in. Once that has ended (lock / wipe) none starts; the one
+            // already on the wire cannot be recalled.
+            if (sessionEnded()) {
+                platformLogWarn(LOG_TAG, "send stopped after ${attempt} attempt(s) ($logLabel): the session ended")
+                return null
+            }
             if (attempt > 0 && currentTimeMillis() >= deadline) {
                 platformLogWarn(
                     LOG_TAG,
@@ -3206,14 +3227,14 @@ class MessageManager(
             // KNOWN-DOWN fail-fast (resilience:tor-death): the owner has told this
             // instance its transport is gone, so the remaining attempts would only
             // hit a dead SOCKS port and spend the budget the user waits on. Stop
-            // after the attempt that just failed — the transport-back re-drive owns
+            // after the attempt that just failed — the user's manual Retry owns
             // recovery. Checked AFTER an attempt, never before the first one, so a
             // stale flag still costs exactly one cheap attempt rather than a
             // silent refusal. Fixed phrase + a count; no identifier.
             if (transportLost) {
                 platformLogWarn(
                     LOG_TAG,
-                    "send stopped after ${attempt + 1} attempt(s) — transport is known down, leaving it to the transport-back re-drive",
+                    "send stopped after ${attempt + 1} attempt(s) — transport is known down",
                 )
                 return null
             }
@@ -4790,15 +4811,17 @@ class MessageManager(
             return false
         }
         val wire = try {
-            ratchetManager.tryEncrypt(
-                contactId, RATCHET_TEXT_CHANNEL, contact.sharedSecret,
-                myInbound, myOutbound, padMessage(envelopeJson.encodeToByteArray()),
-                // null ⇒ the id-order rule, byte-identical to before.
-                selfIsBobOverride = ratchetSelfIsBobOverride(contactId, contact),
-                // v3: never initialise; a missing / unreadable / corrupt state throws
-                // (caught right below ⇒ the send fails, nothing written).
-                noFreshInit = v3,
-            )
+            withPaddedText(envelopeJson) { padded ->
+                ratchetManager.tryEncrypt(
+                    contactId, RATCHET_TEXT_CHANNEL, contact.sharedSecret,
+                    myInbound, myOutbound, padded,
+                    // null ⇒ the id-order rule, byte-identical to before.
+                    selfIsBobOverride = ratchetSelfIsBobOverride(contactId, contact),
+                    // v3: never initialise; a missing / unreadable / corrupt state throws
+                    // (caught right below ⇒ the send fails, nothing written).
+                    noFreshInit = v3,
+                )
+            }
         } catch (e: Exception) {
             platformLogError(LOG_TAG, "ratchet encrypt failed: ${e::class.simpleName}")
             return false
@@ -4819,8 +4842,7 @@ class MessageManager(
         // the chain advance above stands either way.
         notePeerInboxAnswer(contactId, target.inboxId, posted)
         // Transport-class failure: the chain has advanced (the peer will see one
-        // skipped key), and a re-drive is a FRESH encrypt — exactly what a manual
-        // Retry does today.
+        // skipped key); the user's manual Retry is a FRESH encrypt.
         if (posted == null) status?.transportFailed = true
         return posted?.isSuccess == true
     }
@@ -5570,46 +5592,36 @@ class MessageManager(
                     "failed to decrypt ($why)${describeUndecryptableWires(wires, decrypted, notProcessedIdx)}",
             )
         }
-        for ((wireIndex, padded) in decrypted.withIndex()) {
-            if (padded == null) continue
-            val plaintext = try { unpadMessage(padded) } catch (_: Exception) {
-                padded.secureWipe()   // K-06: also on the drop path
-                platformLogWarn(LOG_TAG, "ratchet: padding validation failed"); continue
-            }
-            // K-06: both plaintext byte arrays (the ratchet's output and unpadMessage's
-            // copy) are this drain's own and have no use after the decode, so they are
-            // zeroed right after it, also if it throws. This shortens how long the
-            // plaintext sits in RAM as bytes; the decoded String and everything parsed
-            // from it are immutable copies that stay until GC.
-            val envelopeText = try { plaintext.decodeToString() } finally {
-                plaintext.secureWipe()
-                padded.secureWipe()
+        // K-06: one at a time, each array zeroed as it is read, and the rest too if anything throws.
+        forEachOpenedText(decrypted) { wireIndex, envelopeText ->
+            if (envelopeText == null) {
+                platformLogWarn(LOG_TAG, "ratchet: padding validation failed"); return@forEachOpenedText
             }
             // Same blind spot, one layer in: a decrypted-but-unparseable payload was
             // dropped silently too. It can only come from a peer on a newer envelope
             // format, so it is worth a line and never an error.
             val env = parseEnvelope(envelopeText)
             if (env == null) {
-                platformLogWarn(LOG_TAG, "ratchet drop: envelope did not parse"); continue
+                platformLogWarn(LOG_TAG, "ratchet drop: envelope did not parse"); return@forEachOpenedText
             }
             onEnvelope(env, batchReport.decrypted[wireIndex])
             if (env.groupId != null && !isValidGroupId(env.groupId)) {
-                platformLogWarn(LOG_TAG, "ratchet drop: malformed group id"); continue
+                platformLogWarn(LOG_TAG, "ratchet drop: malformed group id"); return@forEachOpenedText
             }
             if (env.controlKind != null && env.controlKind.length > MAX_CONTROL_KIND_CHARS) {
-                platformLogWarn(LOG_TAG, "ratchet drop: malformed control kind"); continue
+                platformLogWarn(LOG_TAG, "ratchet drop: malformed control kind"); return@forEachOpenedText
             }
             // The GROUP inbox carries group TEXT and nothing else — checked BEFORE
             // the announce branch below, so a routing-rewriting announce can never be
             // applied off the group inbox (the same rule the control inbox applies in
             // reverse). Mirrors the static path's guard in [legacyDropReason].
             if (chan == Chan.GRP && (env.controlKind != null || env.groupId == null)) {
-                platformLogWarn(LOG_TAG, "ratchet drop: non-group-text blob on the group inbox"); continue
+                platformLogWarn(LOG_TAG, "ratchet drop: non-group-text blob on the group inbox"); return@forEachOpenedText
             }
             // A direct inbox announce can also ride the (established) ratchet —
             // and MUST, once the peer's receive lock is armed.
             if (env.controlKind == CONTROL_KIND_INBOX && env.groupId == null) {
-                applyInboxAnnounce(contactId, env.controlBody); continue
+                applyInboxAnnounce(contactId, env.controlBody); return@forEachOpenedText
             }
             // Besides the announce, the control inbox now legitimately carries
             // the integrity-critical control kinds sealed by the ratchet — the referral
@@ -5621,10 +5633,10 @@ class MessageManager(
             // [RatchetReceiveIds] number.
             if (chan == Chan.CTL) {
                 if (!isRatchetSealedControlKind(env.controlKind, groupScoped = env.groupId != null)) {
-                    platformLogWarn(LOG_TAG, "ratchet drop: unsealable ratchet blob on the control inbox"); continue
+                    platformLogWarn(LOG_TAG, "ratchet drop: unsealable ratchet blob on the control inbox"); return@forEachOpenedText
                 }
                 out.add(env.toReceived())
-                continue
+                return@forEachOpenedText
             }
             // 1:1 screenshot notice — applied, never surfaced (mirrors the announce
             // above). Replay protection here is the ratchet's own (one-shot message
@@ -5632,21 +5644,21 @@ class MessageManager(
             // is the sender's minute-rounded capture time, carried through for
             // display only (see noteScreenshotNotice).
             if (env.controlKind == CONTROL_KIND_SCREENSHOT && env.groupId == null) {
-                noteScreenshotNotice(contactId, env.timestamp); continue
+                noteScreenshotNotice(contactId, env.timestamp); return@forEachOpenedText
             }
             // 1:1 Maximum-shield announcement: applied to the vault, never surfaced.
             if (env.controlKind == CONTROL_KIND_PLEVEL && env.groupId == null) {
-                applyMaximumAnnouncement(contactId, env.controlBody); continue
+                applyMaximumAnnouncement(contactId, env.controlBody); return@forEachOpenedText
             }
             // v3 "channel lost" notice: applied (latch), never surfaced. Normally static
             // (the sender's state is gone), accepted here too for symmetry.
             if (env.controlKind == CONTROL_KIND_CHANNEL_LOST && env.groupId == null) {
-                applyChannelLostNotice(contactId); continue
+                applyChannelLostNotice(contactId); return@forEachOpenedText
             }
             if (env.groupId == null && env.controlKind != null &&
                 !isKnownDirectControlKind(env.controlKind)
             ) {
-                platformLogWarn(LOG_TAG, "ratchet drop: unknown direct control"); continue
+                platformLogWarn(LOG_TAG, "ratchet drop: unknown direct control"); return@forEachOpenedText
             }
             val rxId = RatchetReceiveIds.next()
             consumedIds = true
@@ -6239,6 +6251,10 @@ class MessageManager(
 
     /** The ONLY concurrent stage: the GET. Never throws; null = the request failed. */
     internal fun fetchDrain(p: PreparedDrain): HttpResult? {
+        // A request still queued when its session ended is not made: the answer would be
+        // dropped ([finishDrainCoreHoldingSecret]), while the relay would hide the blobs under a
+        // lease (or, without leases, delete them) from the next session.
+        if (acksClosed || !TextLeaseLedger.isCurrentSession(receiveEpoch)) return null
         // BEFORE the GET: the relay starts the lease when it SERVES the request, so a
         // concurrent unread sweep must see this fetch as a possible lease from now on
         // (TextLeaseLedger; resolved in [finishDrainCore]). Never from a closed instance.
@@ -6290,6 +6306,14 @@ class MessageManager(
         // never seen or not readable stays a possible lease (bounded there).
         val mark = p.leaseMark
         val result = fetched ?: run {
+            mark?.let { TextLeaseLedger.resolveUnseen(it) }
+            return DrainOutcome.EMPTY
+        }
+        // The session that asked has ended (lock / wipe) while the GET was out: nothing is
+        // decrypted, written or acked. The relay hands the blobs back once the lease has run
+        // out. Needed above all on iOS, where a closed vault answers "no rows" instead of
+        // throwing and the older envelope's key is already in this drain's hands.
+        if (acksClosed || !TextLeaseLedger.isCurrentSession(receiveEpoch)) {
             mark?.let { TextLeaseLedger.resolveUnseen(it) }
             return DrainOutcome.EMPTY
         }
@@ -6685,10 +6709,7 @@ class MessageManager(
                 if (enc == null || enc.size < AES_GCM_MIN_BLOB_BYTES) return@any false
                 val padded = try { aesGcmDecrypt(ciphertext = enc, key = key, associatedData = aad) } catch (_: Exception) { null }
                     ?: return@any false
-                val env = try {
-                    val plain = unpadMessage(padded)
-                    try { parseEnvelope(plain.decodeToString()) } finally { plain.secureWipe() }
-                } catch (_: Exception) { null } finally { padded.secureWipe() }
+                val env = try { openPaddedText(padded)?.let { parseEnvelope(it) } } catch (_: Exception) { null }
                 val counter = env?.counter
                 env != null && env.epoch != null && counter != null &&
                     env.controlKind == null &&
@@ -7002,14 +7023,13 @@ class MessageManager(
                     continue
                 }
 
-                val plaintextBytes = try {
-                    unpadMessage(paddedBytes)
-                } catch (_: Exception) {
+                val envelopeText = openPaddedText(paddedBytes)   // zeroes [paddedBytes], K-06
+                if (envelopeText == null) {
                     platformLogWarn(LOG_TAG, "Padding validation failed for received blob")
                     continue
                 }
 
-                val env = parseEnvelope(plaintextBytes.decodeToString())
+                val env = parseEnvelope(envelopeText)
 
                 // Hard policy (2026-05-17): a message
                 // without a valid counter+epoch — a legacy/plaintext envelope or

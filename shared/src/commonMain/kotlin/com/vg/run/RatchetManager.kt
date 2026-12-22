@@ -693,7 +693,10 @@ internal class RatchetManager(
         return try {
             val rm = decodeRatchetWire(wireBlob)
             val plain = ratchet.decrypt(rm.header, rm.ciphertext)
-            persist(contactId, channel, ratchet)
+            try { persist(contactId, channel, ratchet) } catch (e: Throwable) {
+                plain.secureWipe()   // K-06: nobody gets it when the advance was not saved
+                throw e
+            }
             plain
         } finally {
             // Same drop-site wipe as [tryEncrypt] — AFTER persist, never before.
@@ -944,6 +947,11 @@ internal class RatchetManager(
                 }
             }
             report?.skippedAfter = ratchet.skippedKeyCount()
+        } catch (e: Throwable) {
+            // K-06: the advance could not be saved (a vault closed by the lock, for one). The
+            // caller gets no plaintext, so what this drain already opened is zeroed here.
+            results.forEach { it?.secureWipe() }
+            throw e
         } finally {
             // Zero the FINAL live ratchet too — the rollback
             // path above already wipes each poisoned one it discards, but the object

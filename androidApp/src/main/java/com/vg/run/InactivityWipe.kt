@@ -63,7 +63,7 @@ import android.content.Context
 // (see below). With NO vault configured a decrypt failure does NOT wipe: that is
 // post-wipe residue, and wiping again would re-arm a wipe-on-every-launch loop.
 // After a wipe NOTHING is re-encrypted here — re-writing the timestamp through the
-// just-erased key would recreate the inactivity_prefs / run_master_key /
+// just-erased key would recreate the inactivity_prefs / master-key alias /
 // run_keyset_prefs artifact trio and seal an undecryptable blob (the CRITICAL).
 //
 // The paragraphs above describe the CONTENT
@@ -223,7 +223,7 @@ object InactivityWipe {
             // DELETED to reset this clock. Start the clock ONLY if a vault actually
             // exists; recording when none does (post-wipe) would re-encrypt through —
             // and so regenerate — the just-erased Keystore master key, recreating the
-            // inactivity_prefs / run_master_key / run_keyset_prefs wipe-fingerprint
+            // inactivity_prefs / master-key alias / run_keyset_prefs wipe-fingerprint
             // trio AND sealing a blob undecryptable under the erased key (the permanent
             // wipe-on-launch loop). Mirrors iOS (records 'now' only when configured).
             if (vaultConfigured(selector)) {

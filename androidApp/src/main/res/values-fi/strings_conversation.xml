@@ -27,5 +27,8 @@
     <string name="conversation_screenshot_warning_banner">⚠ Kuvakaappaus tallennettiin Kuviin — se EI ole salattu ja voi synkronoitua iCloudiin.</string>
     <string name="conversation_group_echo_label">Ryhmäviesti: %1$s</string>
     <string name="conversation_group_echo_open">Avaa ryhmä</string>
+    <string name="conversation_copy_warning_title">Kopioidaanko leikepöydälle?</string>
+    <string name="conversation_copy_warning_body">Leikepöytä on Rún-sovelluksen ulkopuolella. Muut sovellukset ja näppäimistösi saattavat pystyä lukemaan tekstin, ja se voi jäädä sinne senkin jälkeen, kun Rún on lukittu tai pyyhitty.</string>
+    <string name="conversation_key_new_line">Uusi rivi</string>
 
 </resources>

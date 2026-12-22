@@ -90,6 +90,14 @@ internal object ProcessEndPolicy {
          * ANOTHER component (a push binding), which must not keep the device key in memory.
          */
         val waitedOut: Boolean = false,
+        /**
+         * A credential was checked in this process ([ProcessEnd.noteCredentialCheck]),
+         * so a screen the user opens in it afterwards closes itself (unless a Tor is
+         * kept, which is STAY above) and asks for the end again, and right then the
+         * system still counts the process as on screen. With this set that moment is
+         * WAITED out; without it, it means the user is back.
+         */
+        val credentialChecked: Boolean = false,
     )
 
     /**
@@ -124,9 +132,26 @@ internal object ProcessEndPolicy {
      */
     const val FRESH_READ_GAP_MS: Long = 12L
 
+    /**
+     * True when a request has ended WITHOUT the end and nothing says the end will come
+     * by itself: a wait that ran out, or an erase that stays unproven. From then on the
+     * process lets a new screen in again ([ProcessEnd.refusesNewScreen]): a screen that
+     * closes itself only makes sense where the process then ends, and without this an
+     * app whose process cannot end would close on every open. Never for the ordinary
+     * reasons to stay (a live Activity, a kept Tor, a teardown still running).
+     */
+    fun endOutOfReach(i: Inputs, trigger: Trigger, verdict: Verdict): Boolean = when (verdict) {
+        Verdict.END -> false
+        Verdict.WAIT -> i.waitedOut && givesUpAtDeadline(trigger)
+        Verdict.STAY -> i.teardownComplete && !i.keptTor && !i.anyActivityAlive && !i.underInstrumentation &&
+            !i.systemBringingAppForward && i.eraseUnresolved
+    }
+
     fun decide(i: Inputs): Verdict = when {
-        !i.teardownComplete || i.keptTor || i.anyActivityAlive ||
-            i.systemBringingAppForward || i.underInstrumentation -> Verdict.STAY
+        !i.teardownComplete || i.keptTor || i.anyActivityAlive || i.underInstrumentation -> Verdict.STAY
+        // On screen with no Activity: the user coming back (STAY), except where a
+        // credential was checked: there it is the tail of a screen that closed itself.
+        i.systemBringingAppForward -> if (i.credentialChecked) Verdict.WAIT else Verdict.STAY
         i.wipeInFlight || i.pushTeardownPending || i.keepAliveServicePending || i.torChildAlive ||
             (i.receiverRunning && receiverCounts(i)) -> Verdict.WAIT
         i.eraseUnresolved -> Verdict.STAY

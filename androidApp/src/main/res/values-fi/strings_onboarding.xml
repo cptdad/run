@@ -43,6 +43,9 @@
     <string name="pin_setup_confirm_passphrase">Vahvista salalauseesi</string>
     <string name="pin_setup_passphrase_hint">Noin kuusi satunnaista sanaa. Kirjoitat sen joka avauskerralla — PIN-koodia tai biometrista oikotietä ei ole. Juuri se on tarkoitus.</string>
     <string name="pin_passphrase_placeholder_reenter">Syötä salalause uudelleen</string>
+    <string name="pin_use_phone_keyboard">Käytä puhelimen näppäimistöä</string>
+    <string name="pin_key_shift">Vaihto</string>
+    <string name="pin_key_space">Välilyönti</string>
     <string name="pin_confirm_button">Vahvista</string>
 
     <!-- Change PIN / credential -->
@@ -59,7 +62,7 @@
     <string name="gate_compromised_continue">Ymmärrän — jatka</string>
 
     <!-- Launch gates: lock / re-auth countdown overlay -->
-    <string name="gate_reauth_countdown">Salalauseen tarkistus %1$d…</string>
+    <string name="gate_reauth_countdown">Rún sulkeutuu %1$d…</string>
     <string name="gate_lock_countdown">Lukitaan %1$d…</string>
     <string name="gate_lock_countdown_tap_to_stay">Pidä auki napauttamalla mitä tahansa kohtaa</string>
 

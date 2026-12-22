@@ -555,14 +555,31 @@ class DatabaseManager(
         // its own — none of them may fail the open.
         val legacyVacuumPending = reclaimAfterLegacyMessagesDrop ||
             try { getMeta(LEGACY_VACUUM_PENDING_META_KEY) != null } catch (_: Throwable) { false }
+        // Each failure is LOGGED (exception class only, no identifier): a marker write
+        // that fails and a VACUUM that then fails too leave nothing to retry from (the
+        // documented K-09 residual), and that must be visible in a debug log.
         if (legacyVacuumPending) {
             if (reclaimAfterLegacyMessagesDrop) {
-                try { putMeta(LEGACY_VACUUM_PENDING_META_KEY, "1") } catch (_: Throwable) { }
+                try {
+                    putMeta(LEGACY_VACUUM_PENDING_META_KEY, "1")
+                } catch (t: Throwable) {
+                    platformLogWarn("DatabaseManager", "legacy vacuum marker write failed: ${t::class.simpleName}")
+                }
             }
-            try {
+            val vacuumed = try {
                 db.execSQL("VACUUM")
-                deleteMeta(LEGACY_VACUUM_PENDING_META_KEY)
-            } catch (_: Throwable) { }
+                true
+            } catch (t: Throwable) {
+                platformLogWarn("DatabaseManager", "legacy vacuum failed, retried at the next open: ${t::class.simpleName}")
+                false
+            }
+            if (vacuumed) {
+                try {
+                    deleteMeta(LEGACY_VACUUM_PENDING_META_KEY)
+                } catch (t: Throwable) {
+                    platformLogWarn("DatabaseManager", "legacy vacuum marker removal failed: ${t::class.simpleName}")
+                }
+            }
         }
     }
 

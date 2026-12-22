@@ -34,7 +34,8 @@ class ReceiveSessionEpochTest {
         la.relay.beforeGet = { url -> if (url.contains(leaseGet)) MessageManager.endProcessReceiveSession() }
         val d = la.aliceMgr.pollMessagesPending(LA)
         la.relay.beforeGet = null
-        assertEquals(listOf("hi"), d.messages.map { it.text }, "precondition: the drain completed after the end")
+        assertEquals(0, la.relay.visible(LA_IN_A), "precondition: the relay served the blob, under a lease")
+        assertEquals(emptyList(), d.messages, "nothing of it is opened after the end")
         assertEquals(0, MessageManager.pendingLegacyCountForTest(), "a stale manager re-registered a pending drain")
         val before = la.textBaseline()
         la.relay.ackPosts.clear()

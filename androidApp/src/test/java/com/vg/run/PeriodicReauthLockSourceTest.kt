@@ -1,5 +1,6 @@
 package com.vg.run
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,54 +61,82 @@ class PeriodicReauthLockSourceTest {
     // 1. The watchdog must survive its own re-auth fire
     // -----------------------------------------------------------------------
 
-    /**
-     * The sharpest regression this feature can produce, and a SILENT one: the
-     * app keeps working, it just stops locking.
-     *
-     * `autoLockCheck` re-posts itself at the bottom of every ordinary tick and
-     * `return`s early once a deadline fires. That early return is correct for
-     * Lever C — `finishAndRemoveTask()` is destroying the Activity, and
-     * `onResume` will re-post on the next launch — but the re-auth branch keeps
-     * the Activity RESUMED, so nothing else ever posts it again.
-     *
-     * Non-vacuousness: deleting the `postDelayed` line from the re-auth branch
-     * fails this.
-     */
+    // Owner decision 2026-12-18: on the passphrase tier a lock never shares a process with the
+    // session it ended. Measured on phones: after the periodic re-check locked the vault IN the
+    // process, a conversation's text was still in the process's memory (kept by the screen
+    // framework's cache for accessibility clients on Android), and nothing inside a living
+    // process answers for every such copy. So the re-check locks on its deadline and then ends
+    // the task exactly like the idle lock; the teardown ends the process.
     @Test
-    fun reauthFire_rePostsTheSharedWatchdog_soOneReauthDoesNotDisarmBoth() {
+    fun reauthFire_locksOnTheDeadline_thenEndsTheTask_likeTheIdleLock() {
         val fired = activity.functionBody("            if (remainingMs <= 0) {")
+        val reauthArm = fired.substringAfter("if (reauthIsNearer) {").substringBefore("} else {")
+        val idleArm = fired.substringAfter("} else {")
 
-        val reauthAt = fired.indexOf("vm.lockForReauth()")
-        val repostAt = fired.indexOf("autoLockHandler.postDelayed(this,")
-        assertTrue("precondition: the fired branch must call vm.lockForReauth()", reauthAt >= 0)
-        assertTrue(
-            "the re-auth branch must RE-POST the watchdog — it is an IN-PROCESS lock, so " +
-                "onResume (the only other poster) never runs, and returning without a re-post " +
-                "disarms BOTH the periodic re-auth and Lever C for the rest of the foreground " +
-                "session. Fired branch was:\n$fired",
-            repostAt >= 0,
+        val lockAt = reauthArm.indexOf("vm.lockForReauth()")
+        val finishAt = reauthArm.indexOf("finishAndRemoveTask()")
+        assertTrue("the re-check arm must lock the vault itself, on the deadline. Arm was:\n$reauthArm", lockAt >= 0)
+        assertTrue("the re-check arm must end the task, after the lock. Arm was:\n$reauthArm", finishAt > lockAt)
+        assertFalse(
+            "no re-post from either arm: the Activity is going away, and onResume posts a fresh " +
+                "watchdog on the next launch. Fired branch was:\n$fired",
+            fired.contains("autoLockHandler.postDelayed(this,"),
         )
+        assertTrue("the idle arm must still end the task", idleArm.contains("finishAndRemoveTask()"))
+    }
+
+    @Test
+    fun aLockRaisedByTheViewModel_showsTheLockScreen_thenEndsTheTask() {
+        val collector = activity.substringAfter("viewModel.reauthLocked.collect { fired ->").substringBefore("viewModel.consumeReauthLocked()")
+        val navAt = collector.indexOf("navController.resetTo(Routes.PIN)")
+        val finishAt = collector.indexOf("this@MainActivity.finishAndRemoveTask()")
+        assertTrue("the lock screen replaces every screen first, so no frame of the old session is drawn again", navAt >= 0)
+        assertTrue("then the task ends: the backstop's lock must not leave the process alive either", finishAt > navAt)
         assertTrue(
-            "the re-post must follow the lock, inside the re-auth arm — not the Lever-C arm, " +
-                "which is finishing the Activity",
-            repostAt > reauthAt,
-        )
-        assertTrue(
-            "the Lever-C arm must still tear the whole session down",
-            fired.contains("finishAndRemoveTask()"),
-        )
-        assertTrue(
-            "…and the Lever-C arm must NOT re-post: the Activity is going away, and onResume " +
-                "posts a fresh one on the next launch",
-            fired.indexOf("finishAndRemoveTask()") > repostAt,
+            "a wipe's cover must never be navigated away or finished from here",
+            collector.indexOf("!viewModel.wipedThisSession.value && !ProcessWipeCover.armed") in 0 until navAt,
         )
     }
 
-    /**
-     * The re-post is safe only because a locked session is a cheap tick: both
-     * inputs the Runnable reads are nulled by [RunViewModel.lockSession], so
-     * every tick between the lock and the re-unlock short-circuits.
-     */
+    @Test
+    fun iPhone_anInSceneLockOnThePassphraseTier_leavesTheScreen_soTheProcessEnds() {
+        val appState = stripComments(File(repoRoot(), "iosApp/iosApp/AppState.swift").readText())
+        val controller = stripComments(File(repoRoot(), "shared/src/iosMain/kotlin/com/vg/run/IosAppController.kt").readText())
+
+        assertTrue(
+            "the tier gate is the re-check's WITHOUT its debug-build switch: the idle lock takes this path too",
+            Regex("""fun lockEndsProcess\(\): Boolean =\s*ReauthPolicy\.appliesTo\(vaultSelector\.protectionLevelForEnforcement\(\)\)""").containsMatchIn(controller),
+        )
+        val inScene = appState.functionBody("    func lockInForegroundScene() {")
+        val read = inScene.indexOf("let endsProcess = controller.lockEndsProcess()")
+        val lock = inScene.indexOf("\n        lock()\n")
+        val leave = inScene.indexOf("if endsProcess { leaveScreenAfterInSceneLock() }")
+        assertTrue("the level is read before the lock, the app leaves the screen after it. Body was:\n$inScene", read in 0 until lock && lock < leave)
+
+        val leaving = appState.functionBody("    private func leaveScreenAfterInSceneLock() {")
+        val ask = leaving.indexOf("UIControl().sendAction(Selector((\"suspend\")), to: UIApplication.shared, for: nil)")
+        val exit = leaving.indexOf("exit(0)")
+        assertTrue("the app asks to leave the screen, and only then may the process end where it stands", ask in 0 until exit)
+        val fallback = leaving.substring(ask, exit)
+        assertTrue("never while a NEW session is open", fallback.contains("guard let self, !self.isUnlocked else { return }"))
+        assertTrue(
+            "once the scene is in the background the ordinary path owns the exit",
+            fallback.contains("guard UIApplication.shared.applicationState != .background else { return }"),
+        )
+        assertTrue("Tor's state-preserving stop comes before the exit", fallback.contains("TorManager.shared.stop()"))
+        // A process in which Tor never started has none of the background path's own reasons to
+        // exit; the in-scene lock's reason must be one of them, or that process lives on locked.
+        assertTrue(leaving.contains("inSceneLockEndedGeneration = sessionGeneration"))
+        assertTrue(appState.contains("!isUnlocked && inSceneLockEndedGeneration == sessionGeneration"))
+        val background = contentView.functionBody("    private func handleSceneEnteredBackground() {")
+        assertTrue(
+            "the background path must end the process after such a lock",
+            Regex("""if !keepingTor,\s*TorManager\.shared\.relaunchRequired \|\| ExternalProxyMode\.shared\.isExternalThisProcess\s*\|\| appState\.processMustEndAfterInSceneLock \{""").containsMatchIn(background),
+        )
+        assertEquals("the in-scene lock is driven only from ContentView's lockAndResetNavigation",
+            1, Regex("""lockInForegroundScene\(""").findAll(contentView).count())
+    }
+
     @Test
     fun aLockedSessionMakesEveryTickANoOp() {
         val session = viewModel.functionBody("    private fun lockSession(stopTor: Boolean) {")

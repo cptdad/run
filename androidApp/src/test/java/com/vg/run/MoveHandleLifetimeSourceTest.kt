@@ -293,14 +293,15 @@ class MoveHandleLifetimeSourceTest {
         )
         // …and the helper is what keeps it local-only, expiring and self-clearing.
         val swiftHelper = read("iosApp/iosApp/UIComponents.swift")
-            .functionBody("    static func copy(_ value: String, expiresAfter: TimeInterval, clearAfter: TimeInterval?) {")
+            .functionBody("    static func copy(_ value: String, expiresAfter: TimeInterval?, clearAfter: TimeInterval?) {")
         assertTrue(
             "the iOS copy must stay local-only — Universal Clipboard would put the handle on " +
                 "every device on the Apple ID. SensitivePasteboard.copy was:\n$swiftHelper",
-            swiftHelper.contains("UIPasteboard.general.setItems(") && swiftHelper.contains(".localOnly: true"),
+            swiftHelper.contains("UIPasteboard.general.setItems(") && swiftHelper.contains("[.localOnly: true]") &&
+                swiftHelper.contains("options: options)"),
         )
         assertTrue("…and carry an expiration",
-            swiftHelper.contains(".expirationDate: Date().addingTimeInterval(expiresAfter)"))
+            swiftHelper.contains("if let expiresAfter { options[.expirationDate] = Date().addingTimeInterval(expiresAfter) }"))
         assertTrue("…and clear only its own value after clearAfter",
             swiftHelper.contains("if UIPasteboard.general.string == value {") &&
                 swiftHelper.contains("UIPasteboard.general.items = []"))

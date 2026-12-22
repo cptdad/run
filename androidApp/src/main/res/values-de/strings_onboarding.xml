@@ -43,6 +43,9 @@
     <string name="pin_setup_confirm_passphrase">Bestätige deine Passphrase</string>
     <string name="pin_setup_passphrase_hint">Etwa sechs zufällige Wörter. Bei jedem Entsperren einzutippen — es gibt keine PIN und keine biometrische Abkürzung. Genau das ist der Sinn.</string>
     <string name="pin_passphrase_placeholder_reenter">Passphrase erneut eingeben</string>
+    <string name="pin_use_phone_keyboard">Tastatur des Telefons verwenden</string>
+    <string name="pin_key_shift">Umschalttaste</string>
+    <string name="pin_key_space">Leertaste</string>
     <string name="pin_confirm_button">Bestätigen</string>
 
     <!-- Change PIN / credential -->
@@ -59,7 +62,7 @@
     <string name="gate_compromised_continue">Ich verstehe — weiter</string>
 
     <!-- Launch gates: lock / re-auth countdown overlay -->
-    <string name="gate_reauth_countdown">Passphrase-Prüfung in %1$d…</string>
+    <string name="gate_reauth_countdown">Rún schließt sich in %1$d…</string>
     <string name="gate_lock_countdown">Sperrt in %1$d…</string>
     <string name="gate_lock_countdown_tap_to_stay">Tippe irgendwohin, um entsperrt zu bleiben</string>
 

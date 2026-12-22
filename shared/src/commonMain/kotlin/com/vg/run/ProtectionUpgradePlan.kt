@@ -49,6 +49,36 @@ object ProtectionUpgradePlan {
         target?.usesPassphrase == true && credentialKindProven != true
 
     /**
+     * The rule every tier screen asks: [needsCredentialChange] by the credential's kind,
+     * and ALSO a new passphrase when a vault MOVES to a passphrase level with a passphrase
+     * the app's own keys are not proven to type ([ownKeysProven] false: it was last
+     * accepted from the phone's keyboard, in an older version or on a lower level).
+     *
+     * Why (owner 2026-12-20): whoever turns the Maximum level on from now on gets no "Use
+     * the phone's keyboard" at all. That way out is offered while the keys are unproven, so
+     * a vault may not ARRIVE on that level unproven: the new passphrase is chosen on the
+     * app's keys, which proves them. A vault that already IS on the level
+     * ([alreadyOnTarget]) is left alone: it keeps the way out until its passphrase is once
+     * accepted from the app's keys, because taking it away could lock its owner out.
+     */
+    fun needsCredentialChange(
+        target: ProtectionLevel?,
+        credentialKindProven: Boolean?,
+        alreadyOnTarget: Boolean,
+        ownKeysProven: Boolean,
+    ): Boolean = needsCredentialChange(target, credentialKindProven) ||
+        (target?.usesPassphrase == true && !alreadyOnTarget && !ownKeysProven)
+
+    /**
+     * The vault is PROVEN to be on [target] already. [provenLevel] is
+     * [VaultSelector.protectionLevelProven], never the enforcement read: that one answers
+     * MAXIMUM for an unauthenticated or unknown value, and such a fallback must not pass
+     * for a vault that was on the level before.
+     */
+    fun alreadyOn(target: ProtectionLevel?, provenLevel: ProtectionLevel?): Boolean =
+        target != null && provenLevel == target
+
+    /**
      * [needsCredentialChange] over the persisted STORAGE token ("casual" /
      * "private" / "maximum"), for the Swift call sites, which carry the tier as a
      * String throughout. Unknown/absent tokens parse to null — see above.

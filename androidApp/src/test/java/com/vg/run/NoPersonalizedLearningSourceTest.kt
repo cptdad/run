@@ -24,15 +24,19 @@ import java.io.File
 class NoPersonalizedLearningSourceTest {
 
     private companion object {
-        /** Today's count of text-field calls under androidApp/src/main (2026-11). */
-        const val MIN_TEXT_FIELDS = 13
+        /** Today's count of text-field calls under androidApp/src/main (2026-12-19: one message field). */
+        const val MIN_TEXT_FIELDS = 12
+        /** Unique to the message field's phone-keyboard branch in MessageKeys.kt. */
+        const val COMPOSER_ANCHOR = "KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false)"
         val NON_PASSWORD_TYPE = Regex("""KeyboardType\.(Text|Ascii|Uri|Email)\b""")
     }
 
     /** (file, a string unique to the field's call, the field's call token). */
     private val wrappedFields = listOf(
-        Triple("ConversationScreen.kt", ".testTag(\"message_input\")", "BasicTextField("),
-        Triple("GroupConversationScreen.kt", ".testTag(\"group_message_input\")", "BasicTextField("),
+        // Both conversations' message field: suggestions kept on the phone's keyboard
+        // (`keepSuggestions = !ownKeys`; on MAXIMUM no field is connected to the phone's
+        // keyboard at all: OwnKeysInputSourceTest).
+        Triple("MessageKeys.kt", COMPOSER_ANCHOR, "BasicTextField("),
         Triple("CreateGroupScreen.kt", ".testTag(\"group_name_input\")", "BasicTextField("),
         Triple("AddContactScreen.kt", "testTag(\"add_done_mnemonic\")", "BasicTextField("),
         Triple("AddContactScreen.kt", "testTag(\"scan_inject_field\")", "BasicTextField("),
@@ -45,7 +49,7 @@ class NoPersonalizedLearningSourceTest {
     )
 
     /** The message composers: no learning, but suggestions + glide typing kept. */
-    private val composerAnchors = setOf(".testTag(\"message_input\")", ".testTag(\"group_message_input\")")
+    private val composerAnchors = setOf(COMPOSER_ANCHOR)
 
     /** A wrapper opening: `NoPersonalizedLearning {` or `NoPersonalizedLearning(…) {`. */
     private val wrapperOpen = Regex("""NoPersonalizedLearning\s*(\(([^()]*)\))?\s*\{""")
@@ -75,7 +79,7 @@ class NoPersonalizedLearningSourceTest {
             val wrap = enclosingWrapper(src, anchorAt)
             assertTrue("$file: the field `$anchor` must be wrapped in NoPersonalizedLearning { }", wrap != null)
             assertTrue("$file: the wrapper must open BEFORE the field's $call", wrap!!.range.first < callAt)
-            val keepsSuggestions = wrap.groupValues[2].contains("keepSuggestions = true")
+            val keepsSuggestions = wrap.groupValues[2].contains("keepSuggestions")
             if (anchor in composerAnchors) {
                 assertTrue(
                     "$file: the message composer keeps suggestions (only the learning flag)",
@@ -143,13 +147,13 @@ class NoPersonalizedLearningSourceTest {
      * wrapper), so the exemption is pinned to exactly the two composer anchors.
      */
     @Test
-    fun keepSuggestions_wrapsOnlyTheTwoComposers() {
+    fun keepSuggestions_wrapsOnlyTheMessageField() {
         val mainDir = File(repoRoot(), "androidApp/src/main/java")
         val opens = mutableListOf<String>()
         mainDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { f ->
             val src = stripComments(f.readText())
             for (m in wrapperOpen.findAll(src)) {
-                if (!m.groupValues[2].contains("keepSuggestions = true")) continue
+                if (!m.groupValues[2].contains("keepSuggestions")) continue
                 val anchor = composerAnchors.firstOrNull { a ->
                     val at = src.indexOf(a, m.range.last)
                     at >= 0 && enclosingWrapper(src, at)?.range?.first == m.range.first
@@ -158,8 +162,8 @@ class NoPersonalizedLearningSourceTest {
             }
         }
         assertEquals(
-            "exactly two NoPersonalizedLearning(keepSuggestions = true) blocks, one per composer",
-            listOf("ConversationScreen.kt:.testTag(\"message_input\")", "GroupConversationScreen.kt:.testTag(\"group_message_input\")"),
+            "exactly one NoPersonalizedLearning block is told keepSuggestions: the shared message field",
+            listOf("MessageKeys.kt:$COMPOSER_ANCHOR"),
             opens.sorted(),
         )
     }

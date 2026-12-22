@@ -85,6 +85,9 @@ extension AppState {
         debugMode = persisted
         LogBuffer.shared.append(level: "I", tag: "AppState", message: "debug mode set to \(on) (persisted \(persisted))")
         if on && persisted {
+            // A NEW task for a new consent: one kept from before may have settled on "the
+            // consent is off" and would never retry a read again.
+            stopDebugLogLoop()
             startDebugLogLoop()
         } else {
             // OFF was requested ⇒ the loop stops, even in the rare case
@@ -152,7 +155,11 @@ extension AppState {
                     if consentKnownOff { continue }
                     switch controller.reapplyDebugModeTriState() {
                     case 1:
-                        await MainActor.run { self.debugMode = true }
+                        // Published by the level hold ON THE MAIN ACTOR, never from this
+                        // read: the level may have been raised to Maximum while this task
+                        // waited its turn, and the hold asks the level again there, in
+                        // line with every level write. It sets the row with the consent.
+                        await MainActor.run { self.holdDebugModeToLevel() }
                         LogBuffer.shared.append(level: "I", tag: "AppState", message: "debug mode re-applied by the periodic loop after \(readsUnreadable) unreadable + \(readsOff) off read(s)")
                     case 0:
                         readsOff += 1
@@ -162,6 +169,10 @@ extension AppState {
                     }
                     continue
                 }
+                // A consent is in force, so an "off" read earlier in this task is history:
+                // if a level read that fails for a moment switches the mode off again, the
+                // retried read above must run.
+                consentKnownOff = false
                 if readsUnreadable + readsOff > 0 {
                     // Consent arrived by the Settings toggle after the loop had
                     // given up or was still retrying: say what it had seen.
@@ -185,7 +196,15 @@ extension AppState {
                 // only ever turns LoggingState ON) whenever the flag is true
                 // but logging is not.
                 if !LoggingState.shared.enabled {
-                    if controller.reapplyDebugModeAfterUnlock() {
+                    // ON THE MAIN ACTOR, read and result as one step, through the call that
+                    // also takes the row and the gate off when this read writes a switch-off
+                    // the store had refused. The Settings toggle and every level write run
+                    // there too, so this read can never be applied after a switch-off it did
+                    // not see (on this task it could: it read ON, the user switched off, and
+                    // logging came back on). The price is a short Keychain read on the main
+                    // actor once a second, and only in this passing state: the first read
+                    // that succeeds ends it.
+                    if await MainActor.run(body: { self.reapplyDebugModeAfterUnlockPublishingASwitchOff() }) {
                         LogBuffer.shared.append(level: "I", tag: "AppState", message: "logging enabled by the periodic loop — the launch-time read had failed while the later flag read succeeded")
                     } else {
                         continue

@@ -142,6 +142,7 @@ class DebugModeTest {
     fun setUp() {
         savedLogging = LoggingState.enabled
         LoggingState.enabled = true
+        DebugMode.clearRevocationOwedForTest()   // process state: a refused switch-off in one test must not reach the next
         LogBuffer.clear()
         ConnectionLog.clear()
         DebugLogUploader.setCursorForTest(0L)
@@ -152,6 +153,7 @@ class DebugModeTest {
 
     @AfterTest
     fun tearDown() {
+        DebugMode.clearRevocationOwedForTest()
         LogBuffer.clear()
         ConnectionLog.clear()
         LoggingState.enabled = savedLogging

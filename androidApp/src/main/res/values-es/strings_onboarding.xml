@@ -43,6 +43,9 @@
     <string name="pin_setup_confirm_passphrase">Confirma tu frase de contraseña</string>
     <string name="pin_setup_passphrase_hint">Unas seis palabras al azar. Se escribe en cada desbloqueo: no hay PIN ni atajo biométrico. De eso se trata.</string>
     <string name="pin_passphrase_placeholder_reenter">Repite la frase de contraseña</string>
+    <string name="pin_use_phone_keyboard">Usar el teclado del teléfono</string>
+    <string name="pin_key_shift">Mayúsculas</string>
+    <string name="pin_key_space">Espacio</string>
     <string name="pin_confirm_button">Confirmar</string>
 
     <!-- Change PIN / credential -->
@@ -59,7 +62,7 @@
     <string name="gate_compromised_continue">Lo entiendo, continuar</string>
 
     <!-- Launch gates: lock / re-auth countdown overlay -->
-    <string name="gate_reauth_countdown">Se pedirá la frase de contraseña en %1$d…</string>
+    <string name="gate_reauth_countdown">Rún se cierra en %1$d…</string>
     <string name="gate_lock_countdown">Se bloquea en %1$d…</string>
     <string name="gate_lock_countdown_tap_to_stay">Toca en cualquier sitio para seguir desbloqueado</string>
 

@@ -26,7 +26,16 @@ export const APP_BUNDLE_ID = 'com.vg.run'
 /** The prebuilt WDA derivedData the cross suites are built around: built ONCE
  *  here, and the per-device copies the multi3 confs use are seeded from
  *  it (ensurePrebuiltWdaSeeded below). */
-export const PREBUILT_WDA_BASE = '/tmp/wda-cross-ios'
+export const WDA_ROOT = wdaRoot()
+export const PREBUILT_WDA_BASE = `${WDA_ROOT}/wda-cross-ios`
+
+/** Where WebDriverAgent builds live: run-e2e-artifacts/wda-build on the lab's drive (owner
+ *  2026-12-16: nothing on the internal disk), /tmp when there is no such drive or it is not
+ *  mounted. Twins: scripts/runner-logs.mjs (WDA_ROOT) and scripts/fleet-prepare.sh. */
+function wdaRoot(): string {
+    const v = labLogVolume()
+    return v && existsSync(v) ? join(v, 'run-e2e-artifacts', 'wda-build') : '/tmp'
+}
 
 /**
  * RETRY POLICY of every physical cross conf (2026-09-30): THREE attempts per
@@ -87,7 +96,7 @@ const WDA_RUNNER_BINARY = join(
 const WDA_SEED_COMMAND = `cd e2e-tests && xcodebuild build-for-testing \\
   -project node_modules/appium-xcuitest-driver/node_modules/appium-webdriveragent/WebDriverAgent.xcodeproj \\
   -scheme WebDriverAgentRunner -destination generic/platform=iOS \\
-  -derivedDataPath ${PREBUILT_WDA_BASE} -allowProvisioningUpdates \\
+  -derivedDataPath '${PREBUILT_WDA_BASE}' -allowProvisioningUpdates \\
   DEVELOPMENT_TEAM=YOUR_TEAM_ID PRODUCT_BUNDLE_IDENTIFIER=com.vg.run.WebDriverAgentRunner \\
   IPHONEOS_DEPLOYMENT_TARGET=16.0 \\
   GCC_TREAT_WARNINGS_AS_ERRORS=NO 'OTHER_CFLAGS=$(inherited) -Wno-error=reserved-identifier -Wno-reserved-identifier'`
@@ -387,7 +396,7 @@ export function makeIosCaps(suite: {
 export function wdaDerivedDataPath(suite: string, seat: string): string {
     const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
     const slot = process.env.WDIO_POOL_SLOT ?? 0
-    return `/tmp/wda-${slug(suite)}-${slug(seat)}-s${slot}`
+    return `${WDA_ROOT}/wda-${slug(suite)}-${slug(seat)}-s${slot}`
 }
 
 /** Default device lock-screen PIN on the physical test Androids — NOT the app

@@ -27,5 +27,8 @@
     <string name="conversation_screenshot_warning_banner">⚠ Captura guardada en Fotos: esa imagen NO está cifrada y puede sincronizarse con iCloud.</string>
     <string name="conversation_group_echo_label">Mensaje de grupo en %1$s</string>
     <string name="conversation_group_echo_open">Abrir grupo</string>
+    <string name="conversation_copy_warning_title">¿Copiar al portapapeles?</string>
+    <string name="conversation_copy_warning_body">El portapapeles está fuera de Rún. Es posible que otras apps y tu teclado puedan leer el texto, y puede quedarse ahí después de que Rún se bloquee o se borre.</string>
+    <string name="conversation_key_new_line">Nueva línea</string>
 
 </resources>

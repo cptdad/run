@@ -1,6 +1,7 @@
 package com.vg.run
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -30,5 +31,25 @@ class SessionManagersTest {
         // (an unknown/short control body is simply ignored there — no crash).
         managers.groupManager.onReferralControl?.invoke("sender-contact", "unknown-kind", "{}")
         assertTrue(true, "bridge invocation completed without error")
+    }
+
+    // K-03: the provider hands out the app's CURRENT MessageManager. Managers of an ended
+    // session must not be given the next session's: they never even ask for it.
+    @Test
+    fun managersOfAnEndedSession_getNoTransport_evenAfterTheNextUnlock() {
+        val session = SendSession().also { it.beginSession() }
+        val vault = InMemoryVault()
+        var asked = 0
+        val managers = createSessionManagers(vault, session) { asked++; null }
+        managers.groupManager.pollAllControls()
+        assertTrue(asked > 0, "an open session looks its transport up")
+
+        session.endSession()
+        asked = 0
+        managers.groupManager.pollAllControls()
+        assertEquals(0, asked, "locked")
+        session.beginSession()
+        managers.groupManager.pollAllControls()
+        assertEquals(0, asked, "the next session's transport is not handed to the old managers")
     }
 }

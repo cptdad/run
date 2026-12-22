@@ -1,3 +1,4 @@
+import { IOS_SETTINGS_SHEET_DONE, ensureIosSettingsSheetGone } from './iosSettingsSheet'
 import { Ids, byId } from './AccessibilityIds'
 import { passEulaIfPresent, passSetupChooserIfPresent, passPasscodeWarningIfPresent, passProtectionChooserIfPresent } from './EulaHelper'
 
@@ -137,6 +138,7 @@ export async function dismissPushPromptIfPresent(): Promise<void> {
     // silently swallows later taps. Tap, confirm the container left the
     // tree, retap while it hasn't (bounded); log loudly if it never clears.
     try {
+        if (!(await closeIosSettingsSheetOverPrompt())) return
         for (let i = 0; i < 6; i++) {
             const no = await $(byId(Ids.pushPromptNo))
             if (await no.isExisting()) { await no.click() }
@@ -159,6 +161,27 @@ export async function dismissPushPromptIfPresent(): Promise<void> {
     try {
         await browser.waitUntil(async () => !(await modal.isExisting()), { timeout: 2_000, interval: 200 })
     } catch { /* best-effort — the caller's own waits are the real sync point */ }
+}
+
+/**
+ * iPhone only: the push prompt is drawn by the contact list, so an OPEN settings sheet
+ * covers it while its buttons stay in the tree. A tap aimed at "No" then lands on the
+ * sheet: on the simulator (2026-12-20, groups.spec) three such taps opened Language,
+ * picked a language and confirmed the restart, and the app ended itself in Norwegian.
+ * Close the sheet first; the caller's own menu wait opens it again. False = the sheet
+ * is still up: the caller must not tap.
+ */
+async function closeIosSettingsSheetOverPrompt(): Promise<boolean> {
+    if (browser.isAndroid) return true
+    // By page snapshot, not by element lookup: a lookup that failed answers "absent"
+    // (helpers/iosSettingsSheet.ts). Only a snapshot without the sheet lets the caller tap.
+    const outcome = await ensureIosSettingsSheetGone({
+        pageSource: () => browser.getPageSource(),
+        tapDone: async () => { await (await $(byId(IOS_SETTINGS_SHEET_DONE))).click() },
+        pause: async (ms) => { await browser.pause(ms) },
+        log: (line) => console.log(`[guard] ${line}`),
+    })
+    return outcome !== 'unknown'
 }
 
 /**
@@ -203,7 +226,8 @@ export async function dismissPostConnectModalsIfPresent(probeMs = 250): Promise<
     if (promptPresent) {
         console.log('[guard] push prompt present (post-connect poll) — dismissing (No)')
         // VERIFY-UNTIL-GONE, same discipline as dismissPushPromptIfPresent above.
-        for (let i = 0; i < 6; i++) {
+        const clearToTap = await closeIosSettingsSheetOverPrompt()
+        for (let i = 0; clearToTap && i < 6; i++) {
             const no = await $(byId(Ids.pushPromptNo))
             if (await no.isExisting().catch(() => false)) {
                 await no.click().catch(() => { /* raced its own dismissal */ })

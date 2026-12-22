@@ -211,7 +211,7 @@ class PushWakeFreshnessWiringSourceTest {
         )
         assertTrue(
             "the wipe must still delete every listed prefs file",
-            wipeRoutine.contains("PREFS_FILES.forEach { context.deleteSharedPreferences(it) }"),
+            wipeRoutine.contains("PREFS_FILES.forEach { try { context.deleteSharedPreferences(it) } catch (_: Exception) { } }"),
         )
     }
 

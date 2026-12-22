@@ -27,5 +27,8 @@
     <string name="conversation_screenshot_warning_banner">⚠ اسکرین‌شات در «عکس‌ها» ذخیره شد — آن تصویر رمزگذاری نشده است و می‌تواند با iCloud همگام شود.</string>
     <string name="conversation_group_echo_label">پیام گروهی در %1$s</string>
     <string name="conversation_group_echo_open">باز کردن گروه</string>
+    <string name="conversation_copy_warning_title">در کلیپ‌بورد کپی شود؟</string>
+    <string name="conversation_copy_warning_body">کلیپ‌بورد بیرون از Rún است. شاید برنامه‌های دیگر و صفحه‌کلید شما بتوانند متن را بخوانند، و ممکن است پس از قفل شدن یا پاک‌سازی Rún هم آنجا بماند.</string>
+    <string name="conversation_key_new_line">خط جدید</string>
 
 </resources>

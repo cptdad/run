@@ -48,6 +48,10 @@ struct PinEntryView: View {
     // is just a string to the shared VaultSelector. Read once per appearance;
     // the view is recreated on every lock so mode changes are always seen.
     @State private var passphraseMode = false
+    // The passphrase is typed on the app's own keys (PassphraseKeyboardView.swift). A vault not
+    // yet proven typeable on them may ask for the phone's keyboard, for this visit only.
+    @State private var ownKeyboardProven = OwnKeyboardStore.proven()
+    @State private var phoneKeyboard = false
 
     @State private var pin         = ""
     @State private var failedCount = 0
@@ -117,7 +121,8 @@ struct PinEntryView: View {
                             text: $pin,
                             identifier: "passphrase_field",
                             disabled: processing || backoff.active,
-                            onSubmit: { submitPassphrase() }
+                            onSubmit: { submitPassphrase() },
+                            ownKeyboard: !phoneKeyboard, phoneKeyboard: phoneKeyboard
                         )
                         .modifier(ShakeModifier(amount: shakeAmount))
                         .overlay(
@@ -136,6 +141,19 @@ struct PinEntryView: View {
                         .accessibilityIdentifier("unlock_button")
 
                         Spacer()
+
+                        if !phoneKeyboard {
+                            // The notices sit above the keys here, not over them.
+                            unlockFooterNotices
+                            PassphraseKeysArea(
+                                text: $pin,
+                                disabled: processing || backoff.active,
+                                onDone: { submitPassphrase() },
+                                offerPhoneKeyboard: !ownKeyboardProven,
+                                onUsePhoneKeyboard: { pin = ""; phoneKeyboard = true }
+                            )
+                            Spacer().frame(height: 8)
+                        }
                     }
                 } else {
                     VStack(spacing: 0) {
@@ -163,7 +181,9 @@ struct PinEntryView: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) { unlockFooterNotices }
+        .overlay(alignment: .bottom) {
+            if !(passphraseMode && !phoneKeyboard) { unlockFooterNotices }
+        }
         // Named consequence, not an implied one: this is the single place the app
         // deletes a vault on a plain tap, so the alert says "permanently".
         .alert(L10n.pinEraseVaultTitle, isPresented: $confirmErase) {
@@ -189,6 +209,7 @@ struct PinEntryView: View {
         }
         .onAppear {
             passphraseMode = appState.controller.isPassphraseMode()
+            ownKeyboardProven = OwnKeyboardStore.proven()
             failedCount = readAttempts()
             if !isWiped {
                 backoff.start(ms: CredentialPolicy.shared.launchBackoffMs(persistedFailedAttempts: Int32(failedCount)))
@@ -400,6 +421,8 @@ struct PinEntryView: View {
                     // Correct PIN within budget (incl. the MAX-th attempt) —
                     // clear the counter and open.
                     resetAttempts()
+                    // An accepted passphrase tells whether the app's own keys can type it.
+                    if passphraseMode { OwnKeyboardStore.noteAccepted(enteredPin) }
                     processing = false
 
                 case .error:

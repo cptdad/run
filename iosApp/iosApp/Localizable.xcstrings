@@ -18033,6 +18033,172 @@
         }
       }
     },
+    "conversation_copy_warning_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الحافظة خارج Rún. قد تتمكن تطبيقات أخرى ولوحة المفاتيح لديك من قراءة النص، وقد يبقى هناك بعد قفل Rún أو محوه."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udklipsholderen ligger uden for Rún. Andre apps og dit tastatur kan muligvis læse teksten, og den kan blive liggende der, efter at Rún er låst eller slettet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Zwischenablage liegt außerhalb von Rún. Andere Apps und deine Tastatur können den Text möglicherweise lesen, und er kann dort bleiben, auch nachdem Rún gesperrt oder gelöscht wurde."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The clipboard is outside Rún. Other apps and your keyboard may be able to read the text, and it can stay there after Rún is locked or wiped."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El portapapeles está fuera de Rún. Es posible que otras apps y tu teclado puedan leer el texto, y puede quedarse ahí después de que Rún se bloquee o se borre."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "کلیپ‌بورد بیرون از Rún است. شاید برنامه‌های دیگر و صفحه‌کلید شما بتوانند متن را بخوانند، و ممکن است پس از قفل شدن یا پاک‌سازی Rún هم آنجا بماند."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leikepöytä on Rún-sovelluksen ulkopuolella. Muut sovellukset ja näppäimistösi saattavat pystyä lukemaan tekstin, ja se voi jäädä sinne senkin jälkeen, kun Rún on lukittu tai pyyhitty."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le presse-papiers se trouve en dehors de Rún. D'autres apps et votre clavier peuvent éventuellement lire le texte, et il peut y rester après le verrouillage ou l'effacement de Rún."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Таблата со исечоци е надвор од Rún. Други апликации и вашата тастатура можеби ќе можат да го прочитаат текстот, а тој може да остане таму и откако Rún ќе се заклучи или избрише."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utklippstavlen ligger utenfor Rún. Andre apper og tastaturet ditt kan kanskje lese teksten, og den kan bli liggende der etter at Rún er låst eller slettet."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Буфер обмена находится вне Rún. Другие приложения и ваша клавиатура, возможно, смогут прочитать текст, и он может остаться там после блокировки или стирания Rún."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard-ku wuxuu ka baxsan yahay Rún. App-yada kale iyo kiiboodhkaagu waxaa laga yaabaa inay akhriyi karaan qoraalka, wuuna ku sii jiri karaa halkaas ka dib marka Rún la xidho ama la tirtiro."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Urklipp ligger utanför Rún. Andra appar och ditt tangentbord kan eventuellt läsa texten, och den kan finnas kvar där efter att Rún har låsts eller raderats."
+          }
+        }
+      }
+    },
+    "conversation_copy_warning_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هل تريد النسخ إلى الحافظة؟"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiér til udklipsholderen?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In die Zwischenablage kopieren?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy to the clipboard?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Copiar al portapapeles?"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در کلیپ‌بورد کپی شود؟"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopioidaanko leikepöydälle?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copier dans le presse-papiers ?"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Да се копира во таблата со исечоци?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiere til utklippstavlen?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопировать в буфер обмена?"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ma lagu koobiyeeyaa clipboard-ka?"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiera till urklipp?"
+          }
+        }
+      }
+    },
     "conversation_fs_stalled_body": {
       "extractionState": "manual",
       "localizations": {
@@ -18361,6 +18527,89 @@
           "stringUnit": {
             "state": "translated",
             "value": "Öppna gruppen"
+          }
+        }
+      }
+    },
+    "conversation_key_new_line": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سطر جديد"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny linje"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neue Zeile"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New line"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nueva línea"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "خط جدید"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uusi rivi"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nouvelle ligne"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нов ред"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny linje"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новая строка"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sadar cusub"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny rad"
           }
         }
       }
@@ -23875,79 +24124,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "التحقق من عبارة المرور خلال %1$lld…"
+            "value": "سيُغلق Rún خلال %1$lld…"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tjek af adgangssætning om %1$lld…"
+            "value": "Rún lukker om %1$lld…"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Passphrase-Prüfung in %1$lld…"
+            "value": "Rún schließt sich in %1$lld…"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Passphrase check in %1$lld…"
+            "value": "Rún closes in %1$lld…"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Se pedirá la frase de contraseña en %1$lld…"
+            "value": "Rún se cierra en %1$lld…"
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "بررسی عبارت عبور در %1$lld…"
+            "value": "بسته شدن Rún در %1$lld…"
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Salalauseen tarkistus %1$lld…"
+            "value": "Rún sulkeutuu %1$lld…"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vérification de la phrase secrète dans %1$lld…"
+            "value": "Rún se ferme dans %1$lld…"
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Проверка на тајната фраза за %1$lld…"
+            "value": "Rún ќе се затвори за %1$lld…"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Passfrasesjekk om %1$lld…"
+            "value": "Rún lukkes om %1$lld…"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Проверка парольной фразы через %1$lld…"
+            "value": "Rún закроется через %1$lld…"
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hubinta weedhda sirta ah %1$lld gudahood…"
+            "value": "Rún wuu xidhmayaa %1$lld gudahood…"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lösenfraskontroll om %1$lld…"
+            "value": "Rún stängs om %1$lld…"
           }
         }
       }
@@ -41849,6 +42098,172 @@
         }
       }
     },
+    "pin_key_shift": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مفتاح العالي"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skift"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Umschalttaste"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shift"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mayúsculas"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "شیفت"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vaihto"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maj"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Големи букви"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skift"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Верхний регистр"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shift"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skift"
+          }
+        }
+      }
+    },
+    "pin_key_space": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مسافة"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mellemrum"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leertaste"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espacio"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فاصله"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Välilyönti"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espace"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Празно место"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mellomrom"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пробел"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meel bannaan"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mellanslag"
+          }
+        }
+      }
+    },
     "pin_orphaned_vault_notice": {
       "extractionState": "manual",
       "localizations": {
@@ -43422,6 +43837,89 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lås upp"
+          }
+        }
+      }
+    },
+    "pin_use_phone_keyboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "استخدم لوحة مفاتيح الهاتف"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brug telefonens tastatur"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tastatur des Telefons verwenden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use the phone’s keyboard"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar el teclado del teléfono"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "از صفحه‌کلید گوشی استفاده کنید"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Käytä puhelimen näppäimistöä"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utiliser le clavier du téléphone"
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Користете ја тастатурата на телефонот"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk telefonens tastatur"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Использовать клавиатуру телефона"
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Isticmaal kiiboodhka taleefanka"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Använd telefonens tangentbord"
           }
         }
       }
@@ -48578,79 +49076,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "عبارة مرور طويلة بدلًا من رمز PIN — قوية بما يكفي حتى لا تستطيع أي أداة تحليل جنائي كسرها بالقوة الغاشمة، حتى من هاتف غير مقفل. تعمل لوحة المفاتيح في وضع كلمة المرور: لا يُتعلَّم أي شيء مما تكتبه ولا يُقترح، وعلى Android لا يتوفّر مفتاح الرموز التعبيرية. يمكن لجهات الاتصال التي تستخدم \"الحد الأقصى\" أيضًا أن ترى أنك تستخدمه."
+            "value": "عبارة مرور طويلة بدلًا من رمز PIN — قوية بما يكفي حتى لا تستطيع أي أداة تحليل جنائي كسرها بالقوة الغاشمة، حتى من هاتف غير مقفل. تُكتب النصوص على مفاتيح Rún الخاصة بدلًا من لوحة مفاتيح الهاتف، لذا لا تتعلّم لوحة المفاتيح أبدًا ما تكتبه ولا تقترحه. يمكن لجهات الاتصال التي تستخدم \"الحد الأقصى\" أيضًا أن ترى أنك تستخدمه."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "En lang adgangssætning i stedet for en PIN-kode — så stærk, at intet forensisk værktøj kan knække den med brute force, selv fra en oplåst telefon. Tastaturet kører i adgangskodetilstand: intet af det, du skriver, bliver lært eller foreslået, og på Android er emoji-tasten utilgængelig. Kontakter, der også bruger Maksimal, kan se, at du gør det."
+            "value": "En lang adgangssætning i stedet for en PIN-kode — så stærk, at intet forensisk værktøj kan knække den med brute force, selv fra en oplåst telefon. Du skriver på taster, som Rún selv viser, i stedet for på telefonens tastatur, så tastaturet aldrig lærer eller foreslår det, du skriver. Kontakter, der også bruger Maksimal, kan se, at du gør det."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eine lange Passphrase statt eines PIN-Codes — stark genug, dass kein forensisches Werkzeug sie per Brute Force knacken kann, selbst bei einem entsperrten Telefon. Die Tastatur läuft im Passwortmodus: Nichts, was du tippst, wird gelernt oder vorgeschlagen, und unter Android ist die Emoji-Taste nicht verfügbar. Kontakte, die ebenfalls Maximum nutzen, können sehen, dass du es auch tust."
+            "value": "Eine lange Passphrase statt eines PIN-Codes — stark genug, dass kein forensisches Werkzeug sie per Brute Force knacken kann, selbst bei einem entsperrten Telefon. Getippt wird auf eigenen Tasten von Rún statt auf der Tastatur des Telefons, sodass die Tastatur nie lernt oder vorschlägt, was du tippst. Kontakte, die ebenfalls Maximum nutzen, können sehen, dass du es auch tust."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A long passphrase instead of a pin code — strong enough that no forensic tool can brute force it, even from an unlocked phone. The keyboard runs in password mode: nothing you type is learned or suggested, and on Android the emoji key is unavailable. Contacts who also use Maximum can see that you do."
+            "value": "A long passphrase instead of a pin code — strong enough that no forensic tool can brute force it, even from an unlocked phone. Text is typed on Rún's own keys instead of the phone's keyboard, so the keyboard never learns or suggests what you type. Contacts who also use Maximum can see that you do."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Una frase de contraseña larga en lugar de un código PIN, tan fuerte que ninguna herramienta forense puede romperla por fuerza bruta, ni siquiera desde un teléfono desbloqueado. El teclado funciona en modo contraseña: nada de lo que escribes se aprende ni se sugiere, y en Android la tecla de emojis no está disponible. Los contactos que también usan Máximo pueden ver que tú lo usas."
+            "value": "Una frase de contraseña larga en lugar de un código PIN, tan fuerte que ninguna herramienta forense puede romperla por fuerza bruta, ni siquiera desde un teléfono desbloqueado. El texto se escribe con las teclas propias de Rún en lugar del teclado del teléfono, así que el teclado nunca aprende ni sugiere lo que escribes. Los contactos que también usan Máximo pueden ver que tú lo usas."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "به‌جای PIN، یک عبارت عبور بلند — آن‌قدر قوی که هیچ ابزار فارنزیکی نمی‌تواند آن را با جستجوی فراگیر بشکند، حتی از روی گوشی باز. صفحه‌کلید در حالت گذرواژه کار می‌کند: هیچ‌چیزی از آنچه می‌نویسید یاد گرفته یا پیشنهاد نمی‌شود، و در Android کلید ایموجی در دسترس نیست. مخاطبینی که آن‌ها هم از «حداکثر» استفاده می‌کنند می‌توانند ببینند که شما هم از آن استفاده می‌کنید."
+            "value": "به‌جای PIN، یک عبارت عبور بلند — آن‌قدر قوی که هیچ ابزار فارنزیکی نمی‌تواند آن را با جستجوی فراگیر بشکند، حتی از روی گوشی باز. متن با کلیدهای خود Rún تایپ می‌شود، نه با صفحه‌کلید گوشی؛ بنابراین صفحه‌کلید هرگز آنچه را می‌نویسید یاد نمی‌گیرد و پیشنهاد نمی‌دهد. مخاطبینی که آن‌ها هم از «حداکثر» استفاده می‌کنند می‌توانند ببینند که شما هم از آن استفاده می‌کنید."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pitkä salalause PIN-koodin sijaan — niin vahva, ettei mikään forensinen työkalu pysty murtamaan sitä brute force -hyökkäyksellä, ei edes avatusta puhelimesta. Näppäimistö toimii salasanatilassa: mitään kirjoittamaasi ei opita eikä ehdoteta, eikä Androidissa emoji-näppäin ole käytettävissä. Kontaktit, jotka käyttävät myös tasoa Maksimi, näkevät, että sinäkin käytät sitä."
+            "value": "Pitkä salalause PIN-koodin sijaan — niin vahva, ettei mikään forensinen työkalu pysty murtamaan sitä brute force -hyökkäyksellä, ei edes avatusta puhelimesta. Teksti kirjoitetaan Rún-sovelluksen omilla näppäimillä puhelimen näppäimistön sijaan, joten näppäimistö ei koskaan opi eikä ehdota mitään kirjoittamaasi. Kontaktit, jotka käyttävät myös tasoa Maksimi, näkevät, että sinäkin käytät sitä."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Une longue phrase secrète à la place d'un code PIN — assez forte pour qu'aucun outil forensique ne puisse la casser par force brute, même depuis un téléphone déverrouillé. Le clavier passe en mode mot de passe : rien de ce que vous tapez n'est appris ni suggéré, et sur Android la touche emoji est indisponible. Les contacts qui utilisent aussi Maximum peuvent voir que vous l'utilisez."
+            "value": "Une longue phrase secrète à la place d'un code PIN — assez forte pour qu'aucun outil forensique ne puisse la casser par force brute, même depuis un téléphone déverrouillé. Le texte se tape sur les touches propres à Rún au lieu du clavier du téléphone, si bien que le clavier n'apprend ni ne suggère jamais ce que vous tapez. Les contacts qui utilisent aussi Maximum peuvent voir que vous l'utilisez."
           }
         },
         "mk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Долга тајна фраза наместо PIN-код — доволно силна за да не може ниту една форензичка алатка да ја разбие со груба сила, дури и од отклучен телефон. Тастатурата работи во режим за лозинка: ништо од тоа што го пишувате не се учи ниту се предлага, а на Android копчето за емоџи е недостапно. Контактите што исто така користат „Максимално“ можат да видат дека и вие го користите."
+            "value": "Долга тајна фраза наместо PIN-код — доволно силна за да не може ниту една форензичка алатка да ја разбие со груба сила, дури и од отклучен телефон. Текстот се пишува на сопствените копчиња на Rún наместо на тастатурата на телефонот, па тастатурата никогаш не учи и не предлага што пишувате. Контактите што исто така користат „Максимално“ можат да видат дека и вие го користите."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "En lang passfrase i stedet for en PIN-kode – sterk nok til at ingen etterforskningsverktøy kan knekke den med brute force, selv fra en ulåst telefon. Tastaturet kjører i passordmodus: ingenting du skriver blir lært eller foreslått, og på Android er emoji-tasten utilgjengelig. Kontakter som også bruker Maksimal, kan se at du gjør det."
+            "value": "En lang passfrase i stedet for en PIN-kode – sterk nok til at ingen etterforskningsverktøy kan knekke den med brute force, selv fra en ulåst telefon. Du skriver på taster som Rún selv viser, i stedet for på telefonens tastatur, slik at tastaturet aldri lærer eller foreslår det du skriver. Kontakter som også bruker Maksimal, kan se at du gjør det."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Длинная парольная фраза вместо PIN-кода — достаточно надёжная, чтобы её не смог подобрать ни один криминалистический инструмент, даже с разблокированного телефона. Клавиатура работает в режиме пароля: ничего из набранного вами не запоминается и не подсказывается, а на Android клавиша эмодзи недоступна. Контакты, которые тоже используют «Максимальный», видят, что вы им пользуетесь."
+            "value": "Длинная парольная фраза вместо PIN-кода — достаточно надёжная, чтобы её не смог подобрать ни один криминалистический инструмент, даже с разблокированного телефона. Текст набирается на собственных клавишах Rún, а не на клавиатуре телефона, поэтому клавиатура никогда не запоминает и не подсказывает то, что вы набираете. Контакты, которые тоже используют «Максимальный», видят, что вы им пользуетесь."
           }
         },
         "so": {
           "stringUnit": {
             "state": "translated",
-            "value": "Weedh sir ah oo dheer halkii PIN ahaan — mid xoog badan oo aan qalab forensic ah brute force ku jebin karin, xitaa haddii taleefanku furan yahay. Keyboard-ku wuxuu ku shaqeeyaa habka erayga sirta ah: waxa aad qorto lama barto lamana soo jeediyo, Android-kana badhanka emoji-ga lama heli karo. Xiriirada isticmaala Ugu sarreeya sidoo kale way arki karaan inaad adigu isticmaasho."
+            "value": "Weedh sir ah oo dheer halkii PIN ahaan — mid xoog badan oo aan qalab forensic ah brute force ku jebin karin, xitaa haddii taleefanku furan yahay. Qoraalka waxaa lagu qoraa badhamada gaarka u ah Rún halkii laga isticmaali lahaa kiiboodhka taleefanka, sidaa darteed kiiboodhku marnaba ma barto mana soo jeediyo waxa aad qorto. Xiriirada isticmaala Ugu sarreeya sidoo kale way arki karaan inaad adigu isticmaasho."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "En lång lösenfras i stället för en PIN-kod — så stark att inget forensiskt verktyg kan knäcka den med brute force, inte ens från en upplåst telefon. Tangentbordet körs i lösenordsläge: inget du skriver lärs in eller föreslås, och på Android är emoji-tangenten inte tillgänglig. Kontakter som också använder Maximal kan se att du gör det."
+            "value": "En lång lösenfras i stället för en PIN-kod — så stark att inget forensiskt verktyg kan knäcka den med brute force, inte ens från en upplåst telefon. Du skriver på tangenter som Rún själv visar i stället för på telefonens tangentbord, så att tangentbordet aldrig lär sig eller föreslår det du skriver. Kontakter som också använder Maximal kan se att du gör det."
           }
         }
       }

@@ -85,17 +85,50 @@ class IosAppController {
      * this controller exists (reading `AppState`'s `@StateObject` there
      * returns a throwaway instance — see the comment in `RunApp.init()`).
      */
-    fun isDebugModeEnabled(): Boolean = DebugMode.isEnabled(store, crypto)
+    fun isDebugModeEnabled(): Boolean = debugModeAvailable() && DebugMode.isEnabled(store, crypto)
+
+    /**
+     * Debug mode does not exist on the Maximum level ([DebugModePolicy]): false hides the
+     * settings row. Never throws. Android twin: `RunViewModel.debugModeAvailableNow`.
+     */
+    fun debugModeAvailable(): Boolean = try {
+        DebugModePolicy.available(vaultSelector.protectionLevelForEnforcement())
+    } catch (_: Exception) { false }
+
+    /** [DebugMode.isRevocationOwed], for `AppState.holdDebugModeToLevel`. */
+    fun debugModeRevocationOwed(): Boolean = DebugMode.isRevocationOwed
+
+    /**
+     * Holds Debug mode to the level now stored ([DebugMode.enforceLevel]): on Maximum a
+     * consent kept from a lower level is revoked. AppState calls it at start, at vault open
+     * and after a level write, and takes its flag from the answer. Never throws.
+     * @return true when Debug mode may be used on this level.
+     */
+    fun enforceDebugModeLevel(): Boolean = debugModeLevelRule() == DebugModeLevelRule.ALLOWED
+
+    private fun debugModeLevelRule(): DebugModeLevelRule = try {
+        DebugMode.enforceLevel(store, crypto, vaultSelector.protectionLevelForEnforcement())
+    } catch (_: Exception) { DebugModeLevelRule.UNKNOWN }
 
     /**
      * See [DebugMode.reapplyPersisted]: called by AppState once the vault is open
      * (keybag provably unlocked) because the launch-time read can fail on a
      * cold start and is otherwise never repeated. Never throws; only enables.
      */
-    fun reapplyDebugModeAfterUnlock(): Boolean = try { DebugMode.reapplyPersisted(store, crypto) } catch (_: Exception) { false }
+    fun reapplyDebugModeAfterUnlock(): Boolean = try {
+        enforceDebugModeLevel() && DebugMode.reapplyPersisted(store, crypto)
+    } catch (_: Exception) { false }
 
     /** Tri-state sibling for a retrying caller: 1 = on (applied), 0 = off, -1 = unreadable. Never throws. */
-    fun reapplyDebugModeTriState(): Int = try { DebugMode.reapplyPersistedTriState(store, crypto) } catch (_: Exception) { DebugMode.PERSISTED_UNREADABLE }
+    fun reapplyDebugModeTriState(): Int = try {
+        // The level first: on Maximum the answer is a definite off (no retrying), and a
+        // level that cannot be read yet is retried like an unreadable flag.
+        when (debugModeLevelRule()) {
+            DebugModeLevelRule.ALLOWED -> DebugMode.reapplyPersistedTriState(store, crypto)
+            DebugModeLevelRule.FORBIDDEN -> DebugMode.PERSISTED_OFF
+            DebugModeLevelRule.UNKNOWN -> DebugMode.PERSISTED_UNREADABLE
+        }
+    } catch (_: Exception) { DebugMode.PERSISTED_UNREADABLE }
 
     /**
      * See [isDebugModeEnabled]. Never throws.
@@ -106,7 +139,9 @@ class IosAppController {
      * binds the Settings toggle to this return value so the UI can never claim
      * a revocation the next launch will undo.
      */
-    fun setDebugModeEnabled(on: Boolean): Boolean = DebugMode.setEnabled(store, crypto, on)
+    fun setDebugModeEnabled(on: Boolean): Boolean =
+        // Not on the Maximum level: the row is hidden there, and this is the backstop.
+        if (on && !debugModeAvailable()) isDebugModeEnabled() else DebugMode.setEnabled(store, crypto, on)
 
     /**
      * First-open push-notification prompt latch — unlock-time read against the
@@ -639,6 +674,24 @@ class IosAppController {
      */
     fun credentialKindProven(): Boolean? = vaultSelector.credentialKindProven()
 
+    /**
+     * The tier screens' question before they persist [level]: must a new credential be
+     * chosen first? [ProtectionUpgradePlan.needsCredentialChange] with the stored level and
+     * [ownKeysProven] (`OwnKeyboardStore.proven()`): a vault moving to the Maximum level
+     * with a passphrase the app's keys are not proven to type chooses a new one, so that
+     * level never starts with "Use the phone's keyboard". Android asks the same rule in
+     * ProtectionLevelSettingsScreen / ProtectionLevelMigrationScreen.
+     */
+    fun levelChangeNeedsNewCredential(level: String, ownKeysProven: Boolean): Boolean {
+        val target = ProtectionLevel.fromStorageOrNull(level)
+        return ProtectionUpgradePlan.needsCredentialChange(
+            target,
+            vaultSelector.credentialKindProven(),
+            ProtectionUpgradePlan.alreadyOn(target, vaultSelector.protectionLevelProven()),
+            ownKeysProven,
+        )
+    }
+
     // --- Lever B — Secure-Enclave auth-bound DB-key unwrap (opt-in) ---
 
     /** True when this device can Secure-Enclave auth-bind the DB-key unwrap. */
@@ -811,6 +864,55 @@ class IosAppController {
         false
     }
 
+    // -----------------------------------------------------------------------
+    // Stage 2 — the wipe's non-key residue (G2, WipeResidue.kt) and the vault-file
+    // protection state (G3). Swift-facing, never throw, RAM only, never a gate.
+    // -----------------------------------------------------------------------
+
+    /** [WipeResidueState.code]: 0 none, 1 confirmed, 2 not confirmed. */
+    fun wipeResidueState(): Int = WipeResidueLatch.state().code
+
+    /**
+     * True only when the last wipe proved EVERYTHING gone: keys, credential items,
+     * block list, vault files ([wipeEraseComplete]) AND the non-key residue. The only
+     * basis for a "the wipe is done" line.
+     */
+    fun wipeFullyConfirmed(): Boolean = !WipeEraseLatch.unresolved && WipeResidueLatch.complete
+
+    /**
+     * The next-start retry of the residue, from `AppState.runLaunchSecurityChecks`
+     * after the launch-time wipe checks and before Tor can start: on a provably empty
+     * install only (vault file checked first, so a configured phone reads no Keychain).
+     * Sweeps only the UserDefaults keys that exist solely after a set-up, and — in
+     * release builds — wipediag.txt (a DEBUG build's breadcrumb is a test artefact).
+     * Never the Tor dir: an unconfigured install keeps a legitimate one.
+     */
+    fun sweepWipeResidueAtLaunch(protectedDataAvailable: Boolean) {
+        try {
+            IosProtectedData.available = protectedDataAvailable
+            val items = if (isDebugBuild) {
+                listOf(WipeResidueItem.USER_DEFAULTS)
+            } else {
+                listOf(WipeResidueItem.USER_DEFAULTS, WipeResidueItem.DIAG_FILE)
+            }
+            WipeResidueEraser.launchPass(IosWipeResidueStore(WipeResidueKeys.LAUNCH_SWEEP), items) {
+                iosVaultFilesPresence() == false &&
+                    vaultSelector.batchJournalConfirmedAbsent() &&
+                    vaultSelector.credentialPairPresence() == false
+            }
+        } catch (e: Exception) {
+            wipeEraseDebugLog("App", "residue launch pass threw: ${e::class.simpleName}")
+        }
+    }
+
+    /**
+     * G3: [VaultFileProtectionState.code] of the last vault-file protection pass in
+     * this process (open, key probe): 0 none yet, 1 every existing vault file (main
+     * file, journal, WAL / SHM) read back NSFileProtectionComplete AND backup-excluded,
+     * 2 something still not confirmed after the re-apply. Reporting only.
+     */
+    fun vaultFileProtectionState(): Int = VaultFileProtectionStatus.state().code
+
     /**
      * R2 (owner decision D3), for `AppState.runLaunchSecurityChecks`: the credential
      * pair PROVEN present, no `run.db` in any directory (both resolved), no write
@@ -837,7 +939,9 @@ class IosAppController {
         if (!isDebugBuild) return ""
         val db = when (iosVaultFilesPresence()) { true -> "present"; false -> "absent"; null -> "unknown" }
         val report = WipeEraseLatch.lastReport()?.summary()?.ifEmpty { null } ?: "none"
-        return "db=$db pending=${WipeEraseLatch.unresolved} report=[$report]"
+        val residue = WipeResidueLatch.lastReport()?.summary()?.ifEmpty { null } ?: "none"
+        return "db=$db pending=${WipeEraseLatch.unresolved} report=[$report] " +
+            "residue=${WipeResidueLatch.state().name}[$residue] protection=${VaultFileProtectionStatus.state().name}"
     }
 
     /** Provision with a chosen level + credential mode (onboarding slider).
@@ -889,6 +993,13 @@ class IosAppController {
 
     /** The level to display in Settings (stored, or derived for a legacy vault). */
     fun currentProtectionLevel(): String = vaultSelector.currentProtectionLevel().storageValue
+
+    /**
+     * True when text fields are typed on the app's own keys (OwnKeysInput.swift): the Maximum
+     * level, and a level that cannot be read or is not chosen yet ([ComposerKeyboardPolicy]).
+     * Read when a field asks for its keyboard. Android twin: `RunViewModel.ownKeysStrictNow`.
+     */
+    fun ownKeysComposer(): Boolean = ComposerKeyboardPolicy.isStrict(vaultSelector.protectionLevelForEnforcement())
 
     /** Display level for the runestone art tiers — never throws (CASUAL/plain
      *  art on a transient store outage). */
@@ -982,6 +1093,17 @@ class IosAppController {
      */
     fun reauthEnabled(): Boolean =
         ReauthPolicy.isEnabled(vaultSelector.protectionLevelForEnforcement())
+
+    /**
+     * The passphrase tier (and a level that cannot be read): a lock taken while the app
+     * stays on the screen is followed by the app leaving the screen, so that the process
+     * ends (owner decision 2026-12-18; AppState.lockInForegroundScene). The periodic
+     * re-check's tier gate WITHOUT its debug-build switch ([ReauthPolicy.appliesTo]): the
+     * idle lock takes the same path. Read BEFORE the lock, while the level is certainly
+     * readable.
+     */
+    fun lockEndsProcess(): Boolean =
+        ReauthPolicy.appliesTo(vaultSelector.protectionLevelForEnforcement())
 
     /** Fresh random interval (ms) for the NEXT re-auth deadline, drawn at
      *  every unlock — see [ReauthPolicy.nextIntervalMs]. */
@@ -2516,11 +2638,12 @@ class IosAppController {
     // -----------------------------------------------------------------------
 
     // Kotlin half of a wipe: crypto-erase first, KV + defaults sweep, table wipe,
-    // DB files, Tor dir, RAM logs, key + vault close, scopes, move code, session
-    // RAM ([endSessionRam]). Callers: AppState.emergencyWipe (after
+    // vault close, DB files, Tor dir + wipediag.txt, RAM logs, key, scopes, move
+    // code, session RAM ([endSessionRam]). Callers: AppState.emergencyWipe (after
     // [eraseKeyMaterialFirst] and the Tor stop) and the launch-time wipes (which
-    // call only this). Every deletion is CHECKED (RÚN-02): the outcome lands in
-    // [WipeEraseLatch]; read it with [wipeEraseComplete].
+    // call only this). Every deletion is CHECKED (RÚN-02): keys / credentials /
+    // files in [WipeEraseLatch] ([wipeEraseComplete]), the non-key residue (G2) in
+    // [WipeResidueLatch]; done = both ([wipeFullyConfirmed]).
     fun emergencyWipe() {
         platformLogWarn("App", "emergency wipe triggered")
 
@@ -2561,9 +2684,10 @@ class IosAppController {
         // vlt_a / vlt_c / vlt_rc are the offline grind material, and a surviving
         // vlt_txn_journal could re-write them.
         val credentials = WipeEraser.run(eraseStore, listOf(WipeItem.KV_SWEEP, WipeItem.BLOCK_LIST))
-        val defaults = platform.Foundation.NSUserDefaults.standardUserDefaults
-        IosUserDefaultsKeys.all.forEach { defaults.removeObjectForKey(it) }
-        defaults.synchronize()
+        // G2: checked (read back), a non-key item (WipeResidue.kt). Kept this early
+        // because the list also names legacy credential-blob slots.
+        val residueStore = IosWipeResidueStore(WipeResidueKeys.WIPE_SWEEP)
+        val defaultsSwept = WipeResidueEraser.run(residueStore, listOf(WipeResidueItem.USER_DEFAULTS))
         // REMOVE (never write) any retired
         // clean-leave row. kvDeleteAll() above already swept them; this keeps the
         // removal explicit and leaves no breadcrumb row after the sweep.
@@ -2588,23 +2712,54 @@ class IosAppController {
         //       must never be able to gate or abort the deletions that follow.
         // By the time this runs the device key erase has run (checked, above), so
         // even a failed/partial table wipe leaves nothing but
-        // undecryptable ciphertext on disk — the DB file deletion and
-        // close()+wipeKey() further down still finish the job regardless.
-        try { vault?.wipeAllTables() } catch (_: Exception) { /* best-effort — see above */ }
+        // undecryptable ciphertext on disk — the close and the DB file deletion
+        // below still finish the job regardless.
+        try { vault?.wipeAllTables() } catch (_: Throwable) { /* best-effort — see above */ }
+
+        // G1 — CLOSE BEFORE THE UNLINK. While the handle is open, any write that
+        // lands after the unlink (a session job still running: the scopes are
+        // cancelled further down, and a cancel cannot stop code already inside a
+        // statement) makes SQLite create its rollback journal BY PATH again — a
+        // fresh `run.db-journal` beside a vault the wipe has just reported gone.
+        // Closed, the bridge answers every statement with "failed" (`db == nil`) and
+        // opens nothing; no other opener can create the file again (the unlock and
+        // the key probe refuse a missing or short file, a provision is refused while
+        // the erase latch is armed). Nothing below needs the handle: wipeAllTables
+        // was its last user. The ACK fence first, exactly as in [lock] — a closed
+        // vault reads as "no rows", which a drain finishing now would take for
+        // "contact deleted" and ACK. Both RAM-only; neither may stop the file erase.
+        try { messageManager?.scrubInMemory() } catch (_: Throwable) { /* RAM only */ }
+        // The SQLCipher close also drops the derived page key from process RAM —
+        // load-bearing on the panic path, which keeps this process ALIVE on a black
+        // screen (AppState.wipedThisSession): an un-closed handle would hold the raw
+        // page key until process exit, and a RAM acquisition could then decrypt an
+        // earlier full-filesystem image of run.db, bypassing the crypto-erase.
+        try { vault?.close() } catch (_: Throwable) { /* best-effort; the unlink below runs regardless */ }
+        vault          = null
 
         // Delete encrypted database files from disk (Application Support + legacy
         // Caches), every name × sidecar, each one proven gone (RÚN-02).
         val files = WipeEraser.run(eraseStore, listOf(WipeItem.VAULT_FILES))
+        // G3 state: the files it described are gone.
+        VaultFileProtectionStatus.reset()
+
+        // G2: the Tor dir (Tor is stopped on the panic path, not yet started on the
+        // launch-time paths) and wipediag.txt (Swift deletes it again as a belt), checked.
+        val residue = defaultsSwept.merge(
+            WipeResidueEraser.run(residueStore, listOf(WipeResidueItem.TOR_DIR, WipeResidueItem.DIAG_FILE)),
+        )
 
         // RÚN-02: the outcome. Per-item detail is logged in DEBUG builds only and
         // BEFORE the LogBuffer clear below — nothing about the wipe may be appended
         // after it (a release build with Debug mode on keeps the deniably wiped
-        // process alive with LogBuffer live).
+        // process alive with LogBuffer live). The residue has no in-process retry:
+        // the next start's launch pass is its retry.
         val report = keys.merge(credentials).merge(files)
-        wipeEraseDebugLog("App", "wipe erase ${if (report.complete) "confirmed" else "UNRESOLVED — retry pending"}: ${report.summary()}")
-
-        // Delete Tor data directory
-        deleteTorData()
+        wipeEraseDebugLog(
+            "App",
+            "wipe erase ${if (report.complete) "confirmed" else "UNRESOLVED — retry pending"}: ${report.summary()}" +
+                " | residue ${if (residue.complete) "confirmed" else "NOT confirmed — next start"}: ${residue.summary()}",
+        )
 
         // Clear the in-memory log buffer so a RAM capture after a
         // panic wipe can't recover buffered id prefixes / lengths / events.
@@ -2622,19 +2777,7 @@ class IosAppController {
         // linger in CryptoProvider until process exit (RAM-capture residue).
         crypto.wipeKey()
 
-        // Close the SQLCipher connection so its derived page key leaves process
-        // RAM — parity with lock() and Android RunViewModel.onCleared. Load-
-        // bearing on the panic path specifically: emergencyWipe() runs under the
-        // deniability latch that deliberately keeps this process ALIVE on a black
-        // screen (AppState.wipedThisSession), so an un-closed handle would hold
-        // the raw page key until process exit, and a RAM acquisition could then
-        // decrypt an earlier full-filesystem image of run.db — bypassing the
-        // crypto-erase entirely.
-        // wipeAllTables() already ran above (best-effort), so the handle is no
-        // longer needed; this close is best-effort + lock-serialized like
-        // lock()'s close.
-        try { vault?.close() } catch (_: Exception) { /* best-effort */ }
-        vault          = null
+        // (The SQLCipher close moved up, before the file unlink — G1, see there.)
         // Stop the unread prime, exactly as [lock] does — deliberately HERE, long
         // after the crypto-erase above: cancellation performs no I/O and no write,
         // so it can neither delay the erase nor re-create residue after it. Without
@@ -2658,6 +2801,9 @@ class IosAppController {
         // While it is unresolved nothing mints a key, replays the journal, opens the
         // old vault or starts a fresh setup; the device-unlock / activation / Retry
         // triggers re-attempt the rest ([retryPendingErase]). No log line here.
+        // G2: the residue outcome first (RAM only, never a gate), so no reader sees
+        // the key erase finished without the residue of the same wipe on file.
+        WipeResidueLatch.record(residue)
         WipeEraseLatch.finish(wipeToken, report)
     }
 
@@ -2689,21 +2835,6 @@ class IosAppController {
         groupManager = null
         referralManager = null
         maximumShield = null
-    }
-
-    private fun deleteTorData() {
-        val path = platform.Foundation.NSSearchPathForDirectoriesInDomains(
-            platform.Foundation.NSCachesDirectory,
-            platform.Foundation.NSUserDomainMask, true
-        ).firstOrNull() as? String ?: return
-        // `TorManager.workingDirPath()` (Swift) on device is <Caches>/tor; the
-        // pid-suffixed simulator dir is the Swift side's to remove. The old
-        // split("/").take(2) math produced "/var/tor" on a real device, so the
-        // Tor working set (onion-client-auth keys, guard state) survived the
-        // wipe. (TorManager.stop() also wipes this on the main panic path; this
-        // is the correct path for wipe entry points that don't call stop().)
-        val torDir = "$path/tor"
-        platform.Foundation.NSFileManager.defaultManager.removeItemAtPath(torDir, null)
     }
 
     companion object {

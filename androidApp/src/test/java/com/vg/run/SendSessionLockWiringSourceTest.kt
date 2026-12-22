@@ -262,6 +262,55 @@ class SendSessionLockWiringSourceTest {
         assertTrue("the session is checked again before onResult", body.indexOf(check, sendAt) in sendAt until resultAt)
     }
 
+    // Stage 1 of the hardening order (2026-12-16): every job a tap starts in the background is
+    // bound to the session it was tapped in. The ViewModel outlives the periodic re-auth lock.
+    @Test
+    fun androidBackgroundJobs_areBoundToTheirSession() {
+        val helper = viewModel.functionBody("private fun launchInSession(")
+        val capture = helper.indexOf("val epoch = SendSession.shared.sessionEpoch")
+        val launch = helper.indexOf("viewModelScope.launch(Dispatchers.IO) {")
+        val gate = helper.indexOf("if (!sessionStillCurrent(epoch)) return@launch")
+        val work = helper.indexOf("work { ui ->")
+        assertTrue("captured at the tap, checked before the work starts", capture in 0 until launch && gate in launch until work)
+        assertTrue("the result is checked on Main", helper.contains("viewModelScope.launch(Dispatchers.Main) { if (sessionStillCurrent(epoch)) ui() }"))
+
+        for (name in listOf(
+            "declineReferralOfferInBackground(", "saveContactMnemonicInBackground(", "leaveGroupInBackground(",
+            "transferAdminThenLeaveInBackground(", "<T> runGroupOpInBackground(", "startReferralsInBackground(",
+            "deleteContactInBackground(", "resetRelayAccessInBackground(", "sendBugReportInBackground(",
+            "acceptReferralOfferInBackground(",
+        )) {
+            // Cut by indentation: a default argument `= {}` would end a brace match early.
+            val body = viewModel.substringAfter("fun $name").substringBefore("\n    }\n")
+            val start = body.indexOf("launchInSession { report ->")
+            assertTrue("$name must run through launchInSession", start >= 0)
+            assertFalse("$name must not start work of its own outside it", body.contains("viewModelScope.launch"))
+            // The session's own handles are read before the launch: inside it, after a lock and a
+            // new unlock, the fields hold the next session's.
+            val inside = body.substring(start)
+            for (field in listOf("messageManager", "groupManager", "referralManager", "vault?")) {
+                assertFalse("$name reads `$field` inside the job", Regex("(?<![.\\w])" + Regex.escape(field)).containsMatchIn(inside))
+            }
+        }
+        assertTrue("the managers' own background work too",
+            viewModel.contains("groupBackfillLauncher = { work -> launchInSession { work() } }"))
+    }
+
+    // iOS: a control sweep blocks for seconds. The loop uses its own session's manager only.
+    @Test
+    fun iosControlPoll_usesItsOwnSessionsManagerOnly() {
+        val poll = functionBody(appState, "private func startControlPoll()")
+        assertFalse("never the controller's current manager", poll.contains("controller.groupManager"))
+        assertTrue(poll.contains("guard let gm = await self.sessionGroupManager(pollSession) else { return }"))
+        val sweep = poll.indexOf("gm.pollAllControls()")
+        assertTrue("checked again after the blocking sweep",
+            poll.indexOf("guard await self.sessionGroupManager(pollSession) != nil else { return }") in sweep until poll.indexOf("relayLostContacts()"))
+        assertTrue(appState.contains("isPollSessionCurrent(token) ? controller.groupManager : nil"))
+        // The connect-time unread prime publishes its dots under the same check.
+        val prime = functionBody(appState, "private func startUnreadPrime()")
+        assertEquals(2, prime.split("self.isPollSessionCurrent(session)").size - 1)
+    }
+
     // K-02: deleting an undelivered bubble stops its send before the next attempt.
     @Test
     fun androidDeletedBubble_cancelsItsSend_andTheLoopChecksBeforeEachAttempt() {
@@ -270,8 +319,8 @@ class SendSessionLockWiringSourceTest {
         assertTrue("cancelUndeliveredSend must cancel the bubble's job", cancel.contains("running.job.cancel()"))
         val send = viewModel.functionBody(sendSignature)
         assertTrue("the send job must be registered under its token", send.contains("sendJobsByToken.put(sendToken, running)"))
-        val activeAt = send.indexOf("if (!isActive) return@launch")
-        assertTrue("the attempt loop must stop for a cancelled job", activeAt in 0 until send.indexOf("mm.sendMessageWithOutcome("))
+        val activeAt = send.indexOf("if (!isActive || !sessionStillCurrent(sendEpoch)) return@launch")
+        assertTrue("the attempt loop must stop for a cancelled job and for an ended session (K-03)", activeAt in 0 until send.indexOf("mm.sendMessageWithOutcome("))
     }
 
     @Test

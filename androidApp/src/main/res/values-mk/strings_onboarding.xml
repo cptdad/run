@@ -36,6 +36,9 @@
     <string name="pin_setup_confirm_passphrase">Потврдете ја вашата тајна фраза</string>
     <string name="pin_setup_passphrase_hint">Околу шест случајни зборови. Се впишуваат при секое отклучување — нема PIN и нема биометриска кратенка. Тоа е поентата.</string>
     <string name="pin_passphrase_placeholder_reenter">Повторно внесете ја тајната фраза</string>
+    <string name="pin_use_phone_keyboard">Користете ја тастатурата на телефонот</string>
+    <string name="pin_key_shift">Големи букви</string>
+    <string name="pin_key_space">Празно место</string>
     <string name="pin_confirm_button">Потврди</string>
     <string name="pin_change_enter_current_passphrase">Внесете ја тековната тајна фраза</string>
     <string name="pin_change_enter_current_pin">Внесете го тековниот PIN</string>
@@ -46,7 +49,7 @@
     <string name="gate_compromised_body">Изгледа дека на овој уред е направен root. Rún не може да ја гарантира безбедноста на вашите пораки на компромитиран уред.</string>
     <string name="gate_compromised_body_jailbroken">Изгледа дека на овој уред е направен jailbreak. Rún не може да ја гарантира безбедноста на вашите пораки на компромитиран уред.</string>
     <string name="gate_compromised_continue">Разбирам — продолжи</string>
-    <string name="gate_reauth_countdown">Проверка на тајната фраза за %1$d…</string>
+    <string name="gate_reauth_countdown">Rún ќе се затвори за %1$d…</string>
     <string name="gate_lock_countdown">Заклучување за %1$d…</string>
     <string name="gate_lock_countdown_tap_to_stay">Допрете каде било за да останете отклучени</string>
     <string name="gate_passcode_warning_title">Нема код за пристап на уредот</string>

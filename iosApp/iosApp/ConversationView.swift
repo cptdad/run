@@ -72,6 +72,7 @@ struct ConversationView: View {
     @StateObject private var heldSent = HeldSentBubbles()
     private var shownMessages: [ChatMessage] { messages.filter { !heldSent.isHeld($0.id) } }
     @State private var inputText  = ""
+    @State private var copyRequest: DraftCopyRequest? = nil   // Copy / Cut of the draft, waiting for an answer
     @State private var isSending  = false
     @State private var pollTask:  Task<Void, Never>? = nil
     // Discreet, runestone-flavoured feedback shown during the first fetch on open,
@@ -216,6 +217,7 @@ struct ConversationView: View {
                         .accessibilityIdentifier("conversation_pending_banner")
                 }
                 inputBar
+                // The app's own keys, on the Maximum level, while the message field is edited.
             }
 
             // Discreet, runestone-flavoured fetch feedback (fades on its own).
@@ -299,6 +301,7 @@ struct ConversationView: View {
                         },
                         .secondary(L10n.commonCancel) { },
                     ])
+        .draftCopyWarning($copyRequest)
         // Retry / Delete on a failed sent bubble (Android twin: the popup in ConversationScreen.kt;
         // ids failed_bubble_actions / failed_bubble_retry / failed_bubble_delete).
         .runeDialog(isPresented: Binding(get: { failedActionId != nil },
@@ -597,14 +600,11 @@ struct ConversationView: View {
         // password content type is the ONLY modifier that keeps this field out
         // of QuickType's learned vocabulary, and unlike Gboard the iOS keyboard
         // keeps its emoji key in that mode, so there is no emoji cost to pay
-        // here. The tier split stays on Android (ComposerKeyboardPolicy /
-        // RunViewModel.strictComposerKeyboard), where password mode removes the
-        // emoji key — the Protection taglines describe the Android trade only.
+        // here. On the Maximum level the field has no system keyboard at all: it is
+        // typed on the app's own keys (OwnKeysInput.swift).
         return HStack(spacing: 8) {
-            TextField(L10n.commonMessagePlaceholder, text: $inputText)
-                .noLearningComposerStyle()
-                .onSubmit { sendMessage() }
-                .accessibilityIdentifier("message_input")
+            ComposerTextField(text: $inputText, copyRequest: $copyRequest,
+                              identifier: "message_input") { sendMessage() }
 
             Button { sendMessage() } label: {
                 Image(systemName: "arrow.up.circle.fill")

@@ -250,6 +250,37 @@ class TorKeepAliveTest {
     // ------------------------------------------------------------ 3. tier gate
 
     @Test
+    fun aSessionAnswerOfNo_refuses_whateverTheLiveReadSays() {
+        // A session on the passphrase tier, or one whose tier is being written right now
+        // (the live read may still show the old tier): no Tor is kept.
+        for (live in listOf(
+            ProtectionLevelRead.Present(ProtectionLevel.CASUAL), ProtectionLevelRead.Present(ProtectionLevel.PRIVATE),
+            ProtectionLevelRead.Absent, ProtectionLevelRead.Unreadable,
+        )) {
+            assertFalse("$live", TorKeepAlive.shouldKeepAlive(false, true, true, live, sessionTierAllowed = false))
+        }
+        // And every Android tier write passes the one seam that takes the answer with it:
+        // no while the write is under way, then the stored tier's.
+        val vm = SourcePins.stripped(SourcePins.RUN_VIEW_MODEL)
+        val rearm = vm.substringAfter("fun rearmInactivityAlarm(atLeast: ProtectionLevel? = null) {").substringBefore("\n    }")
+        assertTrue(rearm.trimStart().startsWith("sessionTierAllowsKeepAlive = if (atLeast != null) false else sessionKeepAliveAnswer()"))
+        // A tier that does not read is unknown, not a no: the live read at backgrounding
+        // then decides alone (and refuses when it does not read either).
+        val answer = vm.substringAfter("private fun sessionKeepAliveAnswer(): Boolean? =").substringBefore("\n        }")
+        assertTrue(answer.contains("is ProtectionLevelRead.Unreadable -> null"))
+        assertTrue(answer.contains("else -> TorKeepAlive.tierAllowsKeepAlive(read)"))
+        assertTrue("written off the main thread by a commit's last step", vm.contains("@Volatile\n    private var sessionTierAllowsKeepAlive: Boolean? = null"))
+        // The settings screen says no on the main thread at the tap, before a credential
+        // chain or a commit off the main thread can let a background read the old tier.
+        val screen = SourcePins.stripped("androidApp/src/main/java/com/vg/run/ProtectionLevelSettingsScreen.kt")
+        val veto = screen.indexOf("viewModel.vetoTorKeepAliveForTierChange()")
+        assertTrue(veto in 0 until screen.indexOf("phase = LevelChangePhase.CHANGE_CRED"))
+        assertTrue(veto < screen.indexOf("viewModel.viewModelScope.launch {", veto))
+        assertEquals(1, screen.split("viewModel.vetoTorKeepAliveForTierChange()").size - 1)
+        assertFalse("no dispatch between the tap's decisions and the no", screen.substring(screen.lastIndexOf("val needPassphrase", veto), veto).contains("withContext("))
+    }
+
+    @Test
     fun maximumTier_bypassesTheKeepAlive() {
         assertFalse(
             TorKeepAlive.shouldKeepAlive(

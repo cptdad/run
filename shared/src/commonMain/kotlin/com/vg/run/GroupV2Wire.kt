@@ -162,9 +162,9 @@ internal object GroupV2Wire {
     /** UTF-8 bytes of [s] if they round-trip exactly (no lone surrogates) and validate. */
     fun utf8Exact(s: String): ByteArray? {
         val b = s.encodeToByteArray()
-        if (!isValidUtf8(b)) return null
-        if (b.decodeToString() != s) return null
-        return b
+        if (isValidUtf8(b) && b.decodeToString() == s) return b
+        b.secureWipe()   // K-06: it may be message text
+        return null
     }
 
     private const val B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"

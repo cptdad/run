@@ -27,7 +27,8 @@ import android.content.Context
 
 object SecurePrefs {
 
-    private const val PREFS_NAME = "secure_prefs"
+    // Not private: WipeRoutine.PREFS_FILES lists it, so the wipe checks it is gone.
+    internal const val PREFS_NAME = "secure_prefs"
 
     /**
      * "A Settings opt-out's relay-side `DELETE /inbox/{id}/push` has not been

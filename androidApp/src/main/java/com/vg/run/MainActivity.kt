@@ -122,6 +122,12 @@ class MainActivity : ComponentActivity() {
     // Single-window "paused-not-stopped" teardown (see onPause). A bounded, DELAYED fallback: too far past what any
     // of Rún's own in-app prompts need to resolve to ever fire on a benign one; see
     // the constant + Runnable's own doc for why.
+    /** This instance closed itself in onCreate (see there): it never showed anything. */
+    private var closedAsSecondScreen = false
+
+    /** This instance drew only the black cover of a deniable wipe ([renderProcessWipeCoverIfArmed]). */
+    private var showsOnlyWipeCover = false
+
     private val pauseCoverHandler = Handler(Looper.getMainLooper())
     private val pauseCoverTeardown = Runnable {
         if (BuildConfig.DEBUG) {
@@ -191,20 +197,15 @@ class MainActivity : ComponentActivity() {
                 lockCountdownSecs.value = null
                 if (reauthIsNearer) {
                     LogBuffer.append("W", "MainActivity", "periodic re-auth — locking vault")
+                    // The vault is locked NOW, on the deadline, and then the task ends like
+                    // the idle lock below (owner decision 2026-12-18): the passphrase tier's
+                    // lock never shares a process with the session it ended. What the screens
+                    // showed stays in a living process in forms no collection reaches (copies
+                    // made for an accessibility service), so only the end of the process
+                    // answers for it. No re-post: the Activity is going away, and onResume
+                    // posts a fresh watchdog on the next launch.
                     vm.lockForReauth()
-                    // RE-POST, unlike the Lever-C branch below. The re-auth lock is
-                    // IN-PROCESS (navigate to "pin", no finishAndRemoveTask), so this
-                    // Activity stays RESUMED and onResume — the only other poster of
-                    // this Runnable — will not run again. Returning without re-posting
-                    // would let ONE re-auth permanently disarm BOTH watchdogs for the
-                    // rest of the foreground session: no further periodic re-auth (the
-                    // "at least once every ten minutes" bound silently becomes
-                    // once-ever) and, worse, no Lever-C idle auto-lock either, so the
-                    // re-unlocked vault could then sit open and idle indefinitely.
-                    // Coarse cadence: until the re-unlock lands, vm.vault and
-                    // vm.reauthDeadlineElapsedMs are both null (lockSession clears
-                    // them), so every tick in between is a two-null no-op.
-                    autoLockHandler.postDelayed(this, CredentialPolicy.AUTO_LOCK_CHECK_INTERVAL_MS)
+                    finishAndRemoveTask()
                 } else {
                     LogBuffer.append("W", "MainActivity", "inactivity auto-lock — locking vault")
                     finishAndRemoveTask()
@@ -336,6 +337,7 @@ class MainActivity : ComponentActivity() {
         // across the recreation; this instance is about to be destroyed.
         if (isChangingConfigurations) runVm?.markConfigurationChangeRecreation()
         if (AuthActivityHolder.activity === this) AuthActivityHolder.activity = null
+        if (!isChangingConfigurations) endTextInputOnPause()
 
         // In multi-window (split-screen / freeform / desktop),
         // losing foreground focus to the other pane fires onPause but NOT onStop, so
@@ -391,6 +393,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A credential was checked in this process and no Tor is kept for a return
+        // (ProcessEnd.refusesNewScreen). This is a NEW screen in it (not the same
+        // screen coming back from a configuration change): the user opened the app
+        // again before the process had ended. Nothing opens beside the old session's
+        // memory: the screen closes before it shows anything, the end is asked for
+        // again in onDestroy, and the next open starts a fresh process.
+        if (lastNonConfigurationInstance == null && ProcessEnd.refusesNewScreen) {
+            // A wipe whose erase is not proven keeps the process (so that it can be
+            // retried on a return), and this screen never reaches onResume, where that
+            // retry lives: retry here, or every open would close without ever erasing.
+            if (WipeEraseLatch.unresolved) WipeRoutine.retryPendingErase(applicationContext) {}
+            closedAsSecondScreen = true
+            finishAndRemoveTask()
+            return
+        }
         // Fail loud if a RELEASE app somehow links a DEBUG shared module
         // (Argon2 would run at the debug cost and provision weak vaults). Pass the APP's
         // own build type — the signal independent of the shared framework's isDebugBuild.
@@ -489,15 +506,14 @@ class MainActivity : ComponentActivity() {
                     return@RunTheme
                 }
 
-                // Periodic random re-auth at MAXIMUM (docs/periodic-reauth-design.md):
-                // collect the fired flag and navigate to "pin" IN-PROCESS — modeled
-                // on the vaultSessionRetired collector in onCreate, but a NAVIGATE
-                // rather than finishAndRemoveTask (RunViewModel.lockForReauth keeps
-                // Tor up so the re-unlock's connectViaTor adopts the live instance).
-                // popUpTo(0) clears the WHOLE back stack — the fired lock can land on
-                // ANY screen (conversation, add contact, settings…), not only the
-                // contact list. consumeReauthLocked() resets the flag so it can't
-                // re-fire the navigation on the next collector attach/recomposition.
+                // A lock raised by the ViewModel (the periodic re-check, or its backstop
+                // when no Activity tick got there first): the vault is already closed. The
+                // screens go to the lock screen at once, so no frame of the old session is
+                // drawn again, and then the task ends: the process must not outlive the
+                // session (owner decision 2026-12-18; see the watchdog's re-check branch).
+                // popUpTo(0) clears the WHOLE back stack: the lock can land on ANY screen.
+                // consumeReauthLocked() resets the flag so it can't re-fire on the next
+                // collector attach/recomposition.
                 LaunchedEffect(Unit) {
                     viewModel.reauthLocked.collect { fired ->
                         if (fired) {
@@ -509,6 +525,7 @@ class MainActivity : ComponentActivity() {
                             // `wipedThisSession` read above.
                             if (!viewModel.wipedThisSession.value && !ProcessWipeCover.armed) {
                                 navController.resetTo(Routes.PIN)
+                                this@MainActivity.finishAndRemoveTask()
                             }
                             viewModel.consumeReauthLocked()
                         }
@@ -517,11 +534,9 @@ class MainActivity : ComponentActivity() {
 
                 // Root detection: a risk signal the user can acknowledge and
                 // continue past, never a hard block (see IntegrityGate).
-                val integrityAck = remember {
-                    mutableStateOf(false)
-                }
-                if (viewModel.isDeviceCompromised && !integrityAck.value) {
-                    IntegrityGate(onAck = { integrityAck.value = true })
+                val integrityAck by viewModel.integrityAcknowledged.collectAsState()
+                if (viewModel.isDeviceCompromised && !integrityAck) {
+                    IntegrityGate(onAck = { viewModel.acknowledgeIntegrityWarning() })
                     return@RunTheme
                 }
 
@@ -573,12 +588,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // On the Maximum level every text field is typed on the app's own keys
+                // (OwnKeysInput.kt). The scope and the provider add no layout node, so the
+                // NavHost keeps its constraints (see the countdown's comment below); the
+                // level is read when a field asks for input, not here.
+                CompositionLocalProvider(LocalOwnKeysStrict provides { viewModel.ownKeysStrictNow() }) {
+                OwnKeysScope {
                 RunNavHost(
                     navController = navController,
                     viewModel = viewModel,
                     startDestination = startDestination,
                     activity = this@MainActivity,
                 )
+                OwnKeysWindowPanel()
+                }
+                }
 
                 // Lever-C warning countdown. Rendered as a sibling of the NavHost
                 // via a Popup (its own window) — NOT a Box wrapping the NavHost:
@@ -639,6 +663,7 @@ class MainActivity : ComponentActivity() {
         if (ProcessWipeCover.armed) {
             LogBuffer.append("W", "MainActivity",
                 "process-wipe cover armed on (re)create — rendering the black cover only")
+            showsOnlyWipeCover = true
             setContent {
                 Box(
                     Modifier
@@ -869,8 +894,36 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Ends the text input of the focused field when the app is paused.
+     *
+     * WHY: the process can outlive the Activity (Tor kept warm for a quick return). The
+     * system's keyboard manager is one object per process and keeps the input connection
+     * of the last text field it served. Measured 2026-12-17 on a Samsung phone with a heap
+     * dump: with a conversation open as the app left the screen, that connection kept the
+     * destroyed screen reachable (keyboard manager → input connection → the Compose view →
+     * its nodes), with the messages and the unsent draft, so no collection could free them.
+     * Leaving the conversation first did not leave them: closing the field while the
+     * window is still the keyboard's client makes the manager replace the connection.
+     *
+     * So the field loses focus HERE, on pause, while the window still has that role and
+     * frames still run; at stop it is too late (measured: detaching the whole screen there
+     * changed nothing). [LockMemorySweep] then asks for the collection that frees the texts.
+     * Cost: the keyboard is closed when the app comes back from a pause.
+     */
+    private fun endTextInputOnPause() {
+        try { currentFocus?.clearFocus() } catch (_: Exception) { /* best-effort */ }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        // Neither of these instances had a ViewModel, so no onCleared asks for the end:
+        // the screen that closed itself, and the one that drew only the wipe cover (its
+        // onResume may have completed the erase that kept this process).
+        if (closedAsSecondScreen || (showsOnlyWipeCover && !isChangingConfigurations)) {
+            ProcessEnd.afterTeardown(application, ProcessEndPolicy.Trigger.SESSION_TEARDOWN)
+        }
+        if (closedAsSecondScreen) return
         // Drop the pending single-window pause-cover fallback (see onPause) so a
         // destroyed instance's Runnable can't fire finishAndRemoveTask() late (a
         // config-change recreation guards against posting it in the first place, but
@@ -1535,6 +1588,7 @@ private fun LockCountdownOverlay(secondsLeft: Int?, isReauth: Boolean, onStay: (
             dismissOnBackPress = !isReauth,
         ),
     ) {
+        EndTextInputOnPause()   // a dialog is its own window (EndTextInputOnPause.kt)
         // Own window: opt it out of Autofill like every other separate window,
         // without the idle-clock reset keepUnlockedOnInteraction() would add.
         ExcludeWindowFromAutofill()

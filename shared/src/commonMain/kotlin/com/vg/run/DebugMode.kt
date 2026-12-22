@@ -295,6 +295,8 @@ object DebugMode {
         // legacy-plaintext `"1"` must stop the retry, not drive it.
         if (read.state == SealedPrefState.UNREADABLE) return PERSISTED_UNREADABLE
         if (!(read.proven && read.value == ON_VALUE)) return PERSISTED_OFF
+        // A revocation is owed ([enforceLevelIn]): the consent still stored is not one.
+        if (revocationOwed) return PERSISTED_OFF
         if (!LoggingState.enabled) {
             // T-02: logging turns on here, so this is a new consent period too.
             DebugLogUploader.beginConsentPeriod()
@@ -302,6 +304,83 @@ object DebugMode {
         }
         return PERSISTED_ON
     }
+
+    /**
+     * Holds Debug mode to the protection level: it does not exist on the Maximum level
+     * ([DebugModePolicy], owner 2026-12-20). Called wherever the level is known anew: at
+     * app start, at every vault open (before [reapplyPersisted]) and after every write of
+     * the level.
+     *
+     * FORBIDDEN revokes: a consent given on a lower level does not come along, and it is
+     * gone from the store, so lowering the level later does not bring it back. Only when
+     * there is something to revoke (a proven persisted ON, or a session switched on in a
+     * release build): a debug build's own logging and its buffer are left alone.
+     * UNKNOWN revokes nothing (a level that cannot be read is no proof of either), but a
+     * release build stops logging until a read allows it again.
+     *
+     * Accepted: [applyAtStartup] runs before the level can be read (no vault selector
+     * exists yet on either platform), so on the FIRST launch after an update of a Maximum
+     * vault that had consented, lines are buffered in RAM until the session starts a moment
+     * later; this call then drops them with the consent. Nothing is uploaded before a
+     * vault is open.
+     */
+    fun enforceLevel(store: KeyValueStore, crypto: CryptoProvider, level: ProtectionLevelRead): DebugModeLevelRule =
+        enforceLevelIn(store.asDebugModeStore(), crypto.asDeviceKeyCipher(), level)
+
+    internal fun enforceLevelIn(store: DebugModeStore, cipher: DeviceKeyCipher, level: ProtectionLevelRead): DebugModeLevelRule {
+        val rule = DebugModePolicy.rule(level)
+        when (rule) {
+            DebugModeLevelRule.FORBIDDEN ->
+                if (revocationOwed || storedOn(store, cipher) || (LoggingState.enabled && !isDebugBuild)) {
+                    // setEnabledIn answers the flag AS IT NOW STANDS (true = the store would
+                    // neither forget nor overwrite the consent) and keeps that as owed.
+                    setEnabledIn(store, cipher, false)
+                }
+            // Leaving the forbidden level with the revocation still unwritten: it is owed
+            // first, or the consent would be back at the next vault open.
+            DebugModeLevelRule.ALLOWED ->
+                if (revocationOwed) setEnabledIn(store, cipher, false)
+            // Nothing is proven, so no NEW revocation; one that is owed already was asked
+            // for by a proven level and is tried again. And a release build does not go on
+            // logging on a consent it cannot hold to a level: the next read that allows it
+            // switches it back on ([reapplyPersisted]).
+            DebugModeLevelRule.UNKNOWN ->
+                if (revocationOwed) {
+                    setEnabledIn(store, cipher, false)
+                } else if (LoggingState.enabled && !isDebugBuild) {
+                    LoggingState.enabled = false
+                    LogBuffer.clear()
+                    DebugLogUploader.resetCursor()
+                }
+        }
+        return rule
+    }
+
+    /**
+     * A switch-off the store refused (it would neither remove nor overwrite the consent),
+     * asked for by the forbidden level or by the user in settings. While it is owed nothing re-applies the consent,
+     * and every [enforceLevel] tries again, also after the level was lowered. RAM only: the
+     * write that would keep it is the one that failed, and a new process on the forbidden
+     * level starts the same revocation again. A fresh consent ([setEnabled] on) clears it.
+     *
+     * Accepted: "refused" is what the store REPORTS. Android's synchronous put does not hand
+     * on a failed disk commit, so a "0" that reached the in-memory preferences but not the
+     * disk reads as written. It takes a failing disk at that moment AND the level being
+     * lowered in the same process; on the forbidden level every new session revokes again.
+     */
+    @kotlin.concurrent.Volatile
+    private var revocationOwed = false
+
+    /**
+     * True while a switch-off is owed. A caller that holds its own copy of the consent
+     * (the Android ViewModel's flow, the iPhone app state) reads it before and after
+     * [enforceLevel]: owed before and not after means the write went through at that
+     * check, and the copy must go off with it.
+     */
+    val isRevocationOwed: Boolean get() = revocationOwed
+
+    /** Test seam: the owed revocation is process state. */
+    internal fun clearRevocationOwedForTest() { revocationOwed = false }
 
     // -- internal seam -------------------------------------------------------
     //
@@ -311,7 +390,12 @@ object DebugMode {
     // ProvisionWriteGuardTest document. These three take a tiny interface
     // instead so the behaviour is unit-testable without a platform.
 
-    internal fun isEnabledIn(store: DebugModeStore, cipher: DeviceKeyCipher): Boolean = try {
+    /** The EFFECTIVE consent: stored, proven, and no revocation owed ([revocationOwed]). */
+    internal fun isEnabledIn(store: DebugModeStore, cipher: DeviceKeyCipher): Boolean =
+        !revocationOwed && storedOn(store, cipher)
+
+    /** What the store holds, whatever is owed: a proven ON. */
+    internal fun storedOn(store: DebugModeStore, cipher: DeviceKeyCipher): Boolean = try {
         val read = SealedPref.open(cipher, SLOT, store.get(KEY))
         read.proven && read.value == ON_VALUE
     } catch (_: Exception) {
@@ -335,6 +419,7 @@ object DebugMode {
             // cursor at the end of the stream (consent is not retroactive).
             DebugLogUploader.beginConsentPeriod()
             LoggingState.enabled = true
+            revocationOwed = false   // a fresh consent, given where it is allowed
             return true
         }
         // OFF. The persist goes FIRST — while the flag is still "on" there is
@@ -350,6 +435,10 @@ object DebugMode {
         LoggingState.enabled = isDebugBuild
         LogBuffer.clear()
         DebugLogUploader.resetCursor()
+        // An OFF the store refused is owed, whoever asked for it (the level or the user):
+        // nothing re-applies the consent in this process, and every level check tries the
+        // write again ([enforceLevelIn]).
+        revocationOwed = !persistedOff
         return !persistedOff
     }
 
@@ -397,6 +486,36 @@ object DebugMode {
         DebugLogUploader.resetCursor()
         if (isEnabledIn(store, cipher)) LoggingState.enabled = true
     }
+}
+
+/** What a protection-level read says about Debug mode ([DebugModePolicy]). */
+enum class DebugModeLevelRule { ALLOWED, FORBIDDEN, UNKNOWN }
+
+/**
+ * Debug mode does not exist on the Maximum level (owner 2026-12-20: that level offers no
+ * selectable way that weakens it; Debug mode switches logging on in a release build and
+ * sends the lines to the relay). Pure, so both platforms decide alike.
+ *
+ *  - Present(MAXIMUM) -> FORBIDDEN: not offered, cannot be switched on, and a consent
+ *    kept from a lower level is revoked.
+ *  - Present(other)   -> ALLOWED.
+ *  - Absent           -> ALLOWED: no level was ever chosen, so it is not Maximum.
+ *  - Damaged          -> FORBIDDEN: a level that fails its check under a working device
+ *    key is tamper evidence, and off is the safe side for a diagnostic upload.
+ *  - Unreadable       -> UNKNOWN: a device-key outage proves nothing. Not offered and
+ *    not switched on now, nothing revoked; the next read decides.
+ */
+object DebugModePolicy {
+    fun rule(level: ProtectionLevelRead): DebugModeLevelRule = when (level) {
+        is ProtectionLevelRead.Present ->
+            if (level.level == ProtectionLevel.MAXIMUM) DebugModeLevelRule.FORBIDDEN else DebugModeLevelRule.ALLOWED
+        ProtectionLevelRead.Absent -> DebugModeLevelRule.ALLOWED
+        ProtectionLevelRead.Damaged -> DebugModeLevelRule.FORBIDDEN
+        ProtectionLevelRead.Unreadable -> DebugModeLevelRule.UNKNOWN
+    }
+
+    /** The settings row is shown, and Debug mode may be (or be switched) on. */
+    fun available(level: ProtectionLevelRead): Boolean = rule(level) == DebugModeLevelRule.ALLOWED
 }
 
 /**

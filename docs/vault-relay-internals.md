@@ -328,6 +328,12 @@ Every wipe path deleted its keys without looking at the result: iOS discarded th
 - **Debug probe** (device procedure only, compiled out of release): `--test-wipe-probe` logs `dk / se / kv count / diag count / bl / db / pending / report` (flags, counts and OSStatus numbers — never key material) to LogBuffer and the `wipe_probe` element; `--test-wipe-after-ms=<n>` (≤ 25 000) arms one wipe inside a background task so it can run on a locked phone — deniable, or NON-deniable with `--test-wipe-nondeniable`.
 - **Residuals, stated plainly.** (a) A wipe whose key deletes AND file unlink fail, followed by process death before any retry, leaves the old vault openable after relaunch — accepted under D4 (no marker); the orphan / residue rules and the wrong-PIN retrigger cover the partial cases. (b) A sweep that failed with the journal surviving is replayed at the next launch's first `KeyValueStore()` (before the launch checks), after which the orphan / residue rules see the credentials and erase them. (c) OS-managed copies (Keychain DB pages, SE metadata, freed flash blocks) are outside app control. (d) The locked-keybag `SecItemDelete` behaviour is unmeasured until the device procedure runs.
 
+### iOS wipe order and non-key residue (stage 2, 2026-12-16)
+
+- **Close before unlink (G1).** `IosAppController.emergencyWipe`: checked key erase → credential sweep + block list → UserDefaults sweep → `wipeAllTables()` → ACK fence → `vault.close()` → vault files → Tor dir + `wipediag.txt`. Table wipe and close are each caught, so neither can skip the file erase. A closed bridge answers every statement "failed" and creates nothing; before this change a session write between the unlink and the close could re-create `run.db-journal` by path (argued from the code, not reproduced on a phone).
+- **Non-key residue is checked (G2, `WipeResidue.kt`).** The UserDefaults sweep, the Tor working dir and `wipediag.txt` are deleted and read back (up to three passes; not trusted while protected data is unavailable) and recorded in a RAM latch. They never gate key creation, unlock, journal replay or set-up; "done" needs both reports (`wipeFullyConfirmed`). No in-process retry: the wiped process stays on its cover, and the next start retries in `runLaunchSecurityChecks` before Tor, only on a provably empty install (no vault file in either directory, no journal, credential pair confirmed absent) with no wipe in that process. It sweeps the UserDefaults keys that exist only after a set-up (never EULA, theme or plain mode) and, in release builds, `wipediag.txt`; never the Tor dir.
+- **Protection read-back is re-applied and queryable (G3).** `protectFilesChecked` re-applies a class or backup exclusion that did not read back and reads it again; the last pass's outcome is `IosAppController.vaultFileProtectionState()` (0 none / 1 confirmed / 2 not confirmed). Reporting only: never a refused open, probe or delete. Temporary files: the linked SQLCipher is built with `SQLITE_TEMP_STORE=2` and nothing sets `temp_store`, so they stay in memory.
+
 ### The wrong-attempt counter is anchored in the key store on Android (2026-12-10)
 
 **The weakness (reproduced 2026-12-09, Samsung A20e + A13, debug build via `run-as`).** `PinAttemptsStore`'s counter, its 24 h window and the "established" marker all live in app files on Android (`pin_attempts_prefs`, marker in `vault_selector_prefs`). Copy the app's files, burn wrong attempts, put the copy back: the AEAD blobs still decrypt (same device key, no freshness) and the counter is low again — 18 wrong PINs against a budget of 10, no wipe. The plain `"1"` markers can also simply be edited out of the XML, which turns an absent counter into establish-on-read. On a release build the file write needs root or an exploit.
@@ -1153,7 +1159,28 @@ Two consequences to know:
   the chat and the messages are gone". What remains is the SEND-SESSION epoch (`SendSession`, `sessionEpoch` /
   `beginSession()` / `endSession()`): every send, 1:1 and group, captures it when it starts and checks it before each
   attempt and before it writes back, and every lock / wipe seam ends the session, so a send still in flight when the
-  vault locks does nothing afterwards. Deleting an undelivered bubble cancels its send (Android). A send with no
+  vault locks does nothing afterwards. The SHARED in-call retries are bound as well (2026-12-16, K-03 of the
+  re-review of 2.0.15; before it only the platform callers checked). A `MessageManager` is bound to the session it
+  was BUILT in (both platforms build it after `beginSession()`), so `postWithTransientRetry` starts no attempt, the
+  first included, once `sessionEnded()`, also when the vault has been opened again since. The managers of
+  `createSessionManagers` get no transport from the gated provider once their session has ended, the older-group
+  fan-out (`GroupManager.sendGroupMessage`) sends no further copy or activity notice, and
+  `GroupV2Manager.retrying(ep)` starts no relay-group post after `scrubInMemory()` moved the fence. The attempt
+  already on the wire cannot be recalled. On Android every job a tap starts (`RunViewModel.launchInSession`) is
+  bound the same way: not started, and nothing reported to the screen, once its session has ended; the iOS
+  control sweep reads only its own session's manager (`AppState.sessionGroupManager`). A DRAIN whose session ended
+  while its GET was out opens nothing (`finishDrainCoreHoldingSecret`, 2026-12-16): no decrypt, no write, no ack, so
+  the relay hands the blobs back after the lease. A closed iOS vault answers "no rows" instead of throwing, so
+  before this an older-envelope drain in flight at the lock still decrypted.
+  Message text as BYTES goes only through `PlaintextBuffers.kt` (`withPaddedText`, `openPaddedText`), which zeroes
+  the encoded and the padded array after their one use, also on errors (K-06); a ratchet drain that cannot save its
+  advance zeroes what it opened. Strings (composer, bubbles, envelope JSON), the UI toolkits' text caches, the
+  keyboard, the clipboard and the crypto libraries' inner buffers cannot be overwritten by the app. Copy / Cut of a
+  draft asks first on both platforms (`DraftCopyWarning.kt`, iOS `ComposerTextField` + `draftCopyWarning`, owner order
+  2026-12-16): nothing reaches the clipboard before Continue, and it is then flagged sensitive (Android) / local-only
+  (iOS) with NO timed clear, because the clear's alarm carries a hash and a short message can be guessed from its hash.
+  Other ways out of the field (the keyboard itself, the system menu's entries for other apps) are not covered. Deleting an
+  undelivered bubble cancels its send (Android). A send with no
   transport fails at once on both platforms: Android when there is no manager (`mm == null`), iOS when the path
   monitor's current path is unsatisfied (`AppState.phoneKnownOffline`, read before each attempt of
   `runDirectSendLoop`; unknown is not offline). Without it an iPhone waited out every attempt, about six minutes,
@@ -2276,7 +2303,7 @@ of those posts once (below, "Send and receive persistence order").
   NSFileProtectionComplete + backup exclusion `protectDbFiles` sets on it persist (V-02: `iosProtectVaultDbFiles`
   reads BOTH back per existing file — the class from the attributes, the exclusion through a fresh NSURL — and
   returns OK / ABSENT / NOT_CONFIRMED per kind; one count-only line `V-02 vault file protection not confirmed:
-  class=N backup=N files=N` when anything is not confirmed, never a failed open; it re-runs at every open and key
+  class=N backup=N files=N` when anything is not confirmed, never a failed open; a kind that did not read back is re-applied once and the outcome is queryable (stage 2, G3); it re-runs at every open and key
   probe; `VaultFileProtectionReport`); `iosPrecreateProtectedJournal`
   creates it Complete-class before SQLite first does (never over an existing file — that could be a hot journal; a
   0-byte journal is inert). Leaving WAL checkpoints and unlinks a `-wal`/`-shm` left by a pre-RUN-02 build or an
@@ -2797,6 +2824,59 @@ be made.
   `run_keyset_prefs` is also in `WipeRoutine.PREFS_FILES`. Known limitation, stated honestly: with the master key
   surviving, `vlt_c`'s INNER layer is still the PIN-derived Argon2id KEK, so the exposure is the documented CR-1
   offline grind on a CASUAL PIN (unthrottled, since the counters are wiped), not the vault outright.
+
+### Android device key: two slots, the old one is moved once (V-03, 2026-12-16)
+
+Installs set up before 2026-05-23 have the master key `run_master_key` WITHOUT `setUnlockedDeviceRequired(true)`
+(usable on a locked after-first-unlock phone), and `CryptoManager` reused any existing alias without looking.
+KeyInfo reports that flag only from SDK 36.1, so the decision is made by NAME, never by asking the key:
+
+- **Two slots in `run_keyset_prefs`.** LEGACY = alias `run_master_key` + entry `run_aead_keyset`; CURRENT = alias
+  `run_master_key_v2` + entry `run_aead_keyset_v2`, always made with today's spec (StrongBox → TEE fallback,
+  unlocked-device-required). Load plan (`MasterKeyMigrationPolicy.loadPlan`): legacy entry present → load it (it
+  stays the source until removed; if it fails and a current entry exists, load that); else current entry → load it;
+  else mint the CURRENT slot (fresh installs never touch the legacy names).
+- **An alias is generated only when nothing on disk is wrapped by it** (`mayGenerateAlias`: entry absent, or a
+  cleartext entry under repair). Before this, `containsAlias == false` always generated a key — and Keystore2
+  answers false on a daemon error too, which would have replaced the key wrapping the only keyset. A wrapped entry
+  whose alias is not visible now throws `KeyUnavailableException` (defer).
+- **The move** (`CryptoManager.migrateLegacyMasterKey`, pure order in `MasterKeyMigrationPolicy.run`, one caller:
+  `RunViewModel.recordUnlockBookkeeping`, in the session's scope). Gate, re-asked before EVERY step: this session
+  is still current, no wipe this process, `WipeErasePolicy.mayMintDeviceKey()`, `KeyguardManager.isDeviceLocked`
+  false. The whole run holds the same lock as every load and the erase's proving pass. Steps and what a crash leaves:
+  1. read the legacy entry (unreadable → defer) — nothing changed;
+  2. load the keyset via the legacy alias — nothing changed;
+  3. delete + generate a fresh `run_master_key_v2` — an orphan alias, unused (the next run or mint regenerates it);
+  4. write the same keyset wrapped by it into `run_aead_keyset_v2` (`commit()`) — both entries; the legacy one loads;
+  5. verify: the bytes are not cleartext, decrypt under the v2 alias, same primary key id, and an AEAD round trip
+     both ways against the loaded keyset (`KeysetSameness`) — as 4;
+  6. remove the legacy entry (`commit()`, read back: legacy absent, current present) — the verified v2 entry loads;
+     a failed commit puts the entry back in the process-wide map, so the next run does not read it as removed;
+  7. delete the legacy alias, read back — if unproven, retried at every later unlock (`ALIAS_PENDING`).
+  A failure at any step before 6 leaves the legacy slot untouched. The data key is never re-created.
+  `MasterKeyMigrationPolicyTest` injects a throw before/after, a false answer and a closed gate at every step.
+- **The wipe covers both slots.** `eraseMasterKeyBothHalves` deletes and reads back BOTH aliases
+  (`combineAliasOutcomes`: UNRESOLVED while either may live, so the DEVICE_KEY item stays latched) and junks both
+  entries in one `commit()` before deleting the file. It strikes TWICE: first without the key lock (a migration step
+  can hold it for seconds while StrongBox makes a key, and an emergency erase must not wait), then under the lock,
+  which removes what that step still wrote and gives the verdict.
+- **Limits.** A copy of the data key or a phone image taken before the move is not revoked (the keyset is moved,
+  not replaced; replacing it is the separate V-01 decision). After the move the device key cannot load on a locked
+  phone — the same as every install since May. Downgrade is unsupported: an older build finds no legacy entry,
+  makes a new keyset and cannot read the vault (its fail-safe path follows); before step 6 a downgrade still works.
+
+### The Android wipe's non-key residue is a checked item (2026-12-16)
+
+`WipeItem.KV_SWEEP` on Android (`WipeRoutine.deleteResidue`) runs last, after the kept Tor is discarded and the
+`tor_direct` trees are deleted, and is DELETED only when every part read back gone
+(`AndroidWipeResiduePolicy.verdict`): the plain prefs files of `PREFS_FILES` (now including `secure_prefs`, XML and
+`.bak`), the attempt-token key-store entries (`AttemptTokens.eraseAll()`'s result, no longer discarded), both
+UnifiedPush key-store aliases (`UnifiedPushSupport.keySurfaceGone`), and the Tor residue (both `tor_direct` trees +
+the legacy warm blob, proven at most once per wipe). Unproven → the wipe stays unresolved and is retried like any
+key item (on resume, the Retry button, and once more in the panic wipe right after its Tor is stopped). Like a key
+item it holds the RAM latch, so no new key or setup happens until a retry proves it; every part is a delete plus a
+read-back that a later pass can finish, and the latch dies with the process. Log lines carry flags and class names
+only.
 
 ### `vlt_abk` reads three ways; the re-harden nudge is wired (2026-09-08)
 
@@ -3970,6 +4050,147 @@ other launch" report).
   spends back in the FOREGROUND on the PIN screen after a warm return is not bounded by the cap
   (the app is visible and in use), but the first background after the cap has run out exits at
   once, as before 2026-10-23. MAXIMUM never keeps. Wipes never keep.
+
+### The passphrase is typed on the app's own keys (2026-12-19)
+
+**Why:** ending the process at every lock (next section) clears Rún's own memory, but text
+typed on the phone's keyboard also lives in the KEYBOARD's process, which the app cannot end
+or clear. Measured on a rooted Android image, release build, MAXIMUM, with the platform's own
+keyboard: after the lock, with Rún's process gone, three of six passphrase words were still
+readable in the keyboard's memory, and still there minutes later (its text-before-cursor cache
+and copies left by buffer growth). With the passphrase typed on the app's keys the same search
+finds the passphrase in no process, no file and no swap after the lock.
+
+**What:** wherever the passphrase is typed (unlock, set-up, change, move-to-new-device) the
+field is a row of dots and the characters come from keys the app draws:
+`PassphraseKeys.kt` (Android) and `PassphraseKeyboardView.swift` (iPhone), both drawing the one
+table in commonMain `PassphraseKeyboard` (Latin, more Latin letters, Russian and Macedonian
+Cyrillic, Arabic, Persian, digits and signs). The field is NOT a text field: no input method
+or text-input session is started, there is nothing to paste into and nothing for a password
+manager to fill. Only a passphrase exists on MAXIMUM, so "the passphrase field" and "MAXIMUM"
+are the same place; the PIN levels already had their own keypad. The recovery screen (a PIN
+level's way back in) keeps the phone's keyboard.
+
+**Nobody is locked out:** a passphrase chosen with the phone's keyboard may hold a character
+the table has no key for. `OwnKeyboardStore` keeps ONE flag in plain storage (the lock screen
+reads it before the unlock): "an accepted passphrase fitted the app's keys". While it is unset,
+the screens that ask for the CURRENT passphrase show the app's keys plus a link to the phone's
+keyboard; every accepted passphrase is checked with `PassphraseKeyboard.canType` and sets (or
+clears) the flag, and once set the link is gone. A NEW passphrase is only ever typed on the
+app's keys, so it always fits. A wipe removes the flag (Android `WipeRoutine.PREFS_FILES`,
+iPhone `IosUserDefaultsKeys.all`); a moved vault starts unproven on the new phone.
+
+**Rules that are easy to break:**
+- NEVER remove a character from the table (`PassphraseKeyboardTest` pins the set): a vault
+  whose flag is set has no other way to type its passphrase.
+- Every key types exactly one UTF-16 unit; `canType` and the delete key rely on it.
+- A new screen that takes the passphrase must use the app's keys
+  (`PassphraseOwnKeyboardSourceTest` lists the screens on both platforms).
+- Release builds accept no programmatic text and no hardware keyboard in that field. Debug
+  builds have a test seam (Android: a "set text" accessibility action; iPhone: an invisible
+  view that takes keyboard focus without showing a keyboard) so the device suites can fill it.
+- The keys show no pressed state and no preview, like the PIN keypad.
+
+**Not covered by this:** every other text field. On MAXIMUM those are typed on the app's keys
+too, by another mechanism: next section.
+
+### Every text field on MAXIMUM is typed on the app's own keys (2026-12-19)
+
+Owner decisions 2026-12-19, after the passphrase: first messages, then every other field
+(contact notes, group names, the bug report, the recovery code, the proxy address, ...).
+Measured before, on a rooted Android image with the platform keyboard and a release build:
+the whole draft and the last word of a sent message were readable in the KEYBOARD's process
+after Rún's own process had ended. Measured after (message field, same image, same build
+type): draft and sent message present whole in Rún's process while typed, nothing of them in
+the keyboard's process while the conversation shows, nothing in any process, file or swap
+after the lock.
+
+One mechanism per platform, in one place, so a text field added later is covered without a
+change of its own. The fields stay ordinary text fields: caret, selection, paste, a hardware
+keyboard and the test drivers' typing work as before.
+
+- **Who:** `ComposerKeyboardPolicy.isStrict(protectionLevelForEnforcement())` on both
+  platforms, read at the moment a field asks for its keyboard (Android
+  `RunViewModel.ownKeysStrictNow()`, iPhone `IosAppController.ownKeysComposer()`): MAXIMUM, a
+  level that cannot be read, and no level chosen yet (the set-up screens). So it also answers
+  before the unlock (the recovery screen). Other levels keep the phone's keyboard.
+- **Android (`OwnKeysInput.kt`):** a text field asks the platform for an input session.
+  `OwnKeysScope` is an `InterceptPlatformTextInput` that on the strict level HOLDS that
+  request and never hands it on, so no session reaches the platform and the phone's keyboard
+  is neither shown nor given a character. The scope opens the field's own input connection
+  itself, inside the process, and the keys commit and delete through it. One scope surrounds
+  the whole app (`MainActivity`); its keys are drawn at the bottom of the activity's window by
+  `OwnKeysWindowPanel`, a sibling after the screens in the same window (a popup would be
+  another window, which the screen reader's and the tests' view of the screen leaves out), and
+  every screen makes room with `Modifier.typingPadding()` (`imePadding()` is not used any
+  more). A dialog is its own window: `RuneDialog` has its own scope and shows the keys inside
+  its card (`OwnKeysInCard`). A dialog that is not `RuneDialog` must not hold a text field
+  (`OwnKeysInputSourceTest` sweeps for it).
+- **iPhone (`OwnKeysInput.swift`):** a field that takes the focus is asked for its `inputView`,
+  the view shown in place of the system keyboard. The getter is exchanged on `UITextField` and
+  `UITextView` (SwiftUI's fields are these underneath), and on the strict level it answers with
+  the one `OwnKeysInputView`, which hosts the same key panel. The system keyboard is never
+  brought up for the field; the system lays the keys out where its keyboard would be, sheets
+  and dialogs included. The keys call `insertText` / `deleteBackward` on the field being edited.
+  What iOS does inside its own text system cannot be measured from outside; the app no longer
+  hands keystrokes to it.
+- **The one way out:** "Use the phone's keyboard" for the CURRENT passphrase (previous
+  section), on the lock, change, move and recovery screens (recovery takes the current
+  passphrase next to the code; the code itself stays on the app's keys). The exception is
+  bound to that one field: Android `PhoneKeyboard(allowed)` marks the field's own request
+  (`PhoneKeyboardRequest`), which no scope holds; iPhone `PhoneKeyboardField` on
+  `PasteBlockedTextField`. Never a flag on the window: another field on screen at the same
+  moment (a screen change) stays on the app's keys.
+- **Only for vaults that were on Maximum before the app had its own keys** (owner 2026-12-20:
+  whoever turns Maximum on from now on gets no way out). The way out is offered while the keys
+  are unproven (`OwnKeyboardStore.proven` false), and every NEW passphrase is chosen on the
+  app's keys, which proves them. The one remaining way to arrive unproven was a level change
+  that kept an older passphrase (Maximum in an older version, lowered, raised again):
+  `ProtectionUpgradePlan.needsCredentialChange(target, kindProven, alreadyOnTarget,
+  ownKeysProven)` now asks for a new passphrase there, on all four tier screens. A vault
+  already on Maximum is left alone, because taking the way out away could lock its owner out;
+  it loses it the first time its passphrase is accepted from the app's keys. "Already on
+  Maximum" needs PROOF (`VaultSelector.protectionLevelProven`: an authenticated blob with a
+  known level), never the enforcement read, which answers MAXIMUM for anything it cannot
+  trust. At set-up the proof is written the moment THAT vault is made, before anything else:
+  never before, because a set-up that is refused (a vault is already there) must not vouch
+  for that vault's passphrase. Accepted: an app that ends between the two writes leaves a
+  new vault whose lock screen shows the way out until its first unlock, which is typed on
+  the app's keys unless the owner picks the link, and then writes the proof. The other
+  order would risk locking the owner of an older vault out, which is worse.
+  `MaximumNoPhoneKeyboardSourceTest` holds the wiring.
+- **No Debug mode on Maximum** (owner 2026-12-20: the level offers nothing selectable that
+  weakens it; Debug mode switches logging on in a release build and sends the lines to the
+  relay). `DebugModePolicy.rule(levelRead)`: Maximum and a damaged level = FORBIDDEN, a level
+  that cannot be read = UNKNOWN (nothing switched on, nothing revoked), anything else ALLOWED.
+  `DebugMode.enforceLevel` runs when a session starts, at every vault open (before the
+  consent is re-applied) and after every level write (Android `RunViewModel.holdDebugModeToLevel`
+  from `rearmInactivityAlarm`; iPhone `AppState.holdDebugModeToLevel` from
+  `setProtectionLevel`); on FORBIDDEN a consent kept from a lower level is revoked in the
+  store, so lowering the level later does not bring it back. A revocation the store refused
+  is owed for the life of the process: the consent reads off everywhere (`isEnabled` is the
+  EFFECTIVE consent), nothing re-applies it and every later check tries again, also after
+  the level was lowered or while it cannot be read. On UNKNOWN a release build stops logging
+  until a read allows it again, and then the kept consent comes back by itself (Android:
+  `holdDebugModeToLevel`, which the settings menu also goes through; iPhone: the same call
+  and the upload loop's own retried read). Accepted: a refusal is what the store reports,
+  and Android's synchronous write does not report a failed disk commit. The settings row is not shown (iPhone: asked again each time
+  the settings sheet opens) and the switch-on call refuses. Accepted: the consent is applied
+  at process start before any level can be read, so on the first launch after the update of
+  a Maximum vault that had consented, lines are buffered in RAM until the session starts a
+  moment later and are dropped with the consent; nothing is uploaded before a vault is open.
+  `DebugModeLevelTest`, `DebugModeLevelSourceTest`.
+- **Keys:** `ComposerKeyboard.groups` = the passphrase alphabets plus two pages of emoji. The
+  emoji are NOT passphrase characters (`PassphraseKeyboard.canType` stays as it was). Editing
+  rules (type at the caret, delete one character, held delete = one word) are shared code,
+  `OwnKeysEditing`. The key right of the space bar does what Return does in the field: a new
+  line where the field takes several lines, else the field's own action (Done; in the iPhone
+  message field Send). A number field opens on the digits.
+- **Costs, known:** no autocorrect, no word suggestions, no glide typing, no dictation; a
+  language without an alphabet here cannot be written on MAXIMUM. Whether to add alphabets or
+  a marked way out to the phone's keyboard is the owner's open decision.
+- **Not proven:** on Android the platform may still be told caret positions (numbers, no text)
+  for the focused window; the measurement above found no typed text in the keyboard's process.
 
 ### Ending the Android process after the app leaves the screen (2026-12-10)
 

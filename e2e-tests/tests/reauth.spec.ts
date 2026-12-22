@@ -13,17 +13,15 @@
 // relay, so this runs on BOTH Android and iOS (`test:emulator:android` /
 // `test:emulator:ios`).
 //
-// The fired lock is IN-PROCESS on both platforms (RunViewModel.lockForReauth /
-// ContentView's lockAndResetNavigation) — unlike the Lever-C background lock,
-// no relaunch/foreground-return is needed to observe it: the app transitions
-// to the passphrase prompt on its own while the spec just waits.
+// The fired lock CLOSES THE APP on both platforms (owner decision 2026-12-18):
+// the vault locks on the deadline, the app leaves the screen and the process
+// ends, so that a locked vault never shares a process with the session it
+// ended. The spec waits for the process to be gone and opens the app again.
 //
-// Never call relaunchApp() after arming reauthIntervalMs: on Android `am
-// start`'s intent extras do NOT survive a later `activateApp`, silently
-// disarming the override for the rest of the session (see AppReset.ts). Every
-// case below stays inside ONE continuous foreground session for exactly this
-// reason; the one relaunchApp() call (case 2, after the wipe) happens only
-// once the interval no longer matters.
+// A launch that must carry the armed interval again goes through
+// resetAppWithArgs({ reauthIntervalMs, keepVault: true }): on Android `am
+// start`'s intent extras do NOT survive a later `activateApp` (see AppReset.ts).
+// relaunchApp() is used only where the interval no longer matters.
 import { Ids, byId } from '../helpers/AccessibilityIds'
 import {
     enterPassphrase,
@@ -47,13 +45,18 @@ const PASSPHRASE = 'velvet harbor quantum sparrow lantern mosaic'
 const WRONG_PASSPHRASE = 'this is definitely not the right passphrase at all'
 const CASUAL_PIN = '111111'
 
-/** Waits until unlocked_root is gone (the re-auth fired and the app is back
- *  on the credential prompt) within [timeoutMs] of arming. */
+const BUNDLE_ID = 'com.vg.run'
+const APP_NOT_RUNNING = 1
+const APP_IN_FOREGROUND = 4
+
+/** Waits until the re-check has fired: the app has left the screen within
+ *  [timeoutMs] of arming, and its process is gone shortly after. */
 async function waitForReauthFire(timeoutMs: number): Promise<void> {
-    await browser.waitUntil(
-        async () => !(await (await $(byId(Ids.unlockedRoot))).isExisting().catch(() => false)),
-        { timeout: timeoutMs, interval: 500, timeoutMsg: `periodic re-auth did not fire within ${timeoutMs}ms` },
-    )
+    const state = async () => Number(await (driver as any).queryAppState(BUNDLE_ID))
+    await browser.waitUntil(async () => (await state()) !== APP_IN_FOREGROUND,
+        { timeout: timeoutMs, interval: 500, timeoutMsg: `periodic re-auth did not close the app within ${timeoutMs}ms` })
+    await browser.waitUntil(async () => (await state()) === APP_NOT_RUNNING,
+        { timeout: 30_000, interval: 500, timeoutMsg: 'the process was still there 30 s after the periodic re-auth closed the app' })
 }
 
 // Interval budget: first-run setup (~15 s) + the first-unlock push-prompt dismissal
@@ -61,7 +64,7 @@ async function waitForReauthFire(timeoutMs: number): Promise<void> {
 // while the helpers are still driving onboarding. 45 s leaves that headroom.
 describe('Periodic random re-auth at MAXIMUM', () => {
 
-    it('fires within the armed interval (and not before it) at MAXIMUM, dropping unlocked_root', async () => {
+    it('fires within the armed interval (and not before it) at MAXIMUM, closing the app', async () => {
         const REAUTH_MS = 45_000
         await resetAppWithArgs({ reauthIntervalMs: REAUTH_MS })
         await waitForPassphraseScreen()
@@ -82,9 +85,11 @@ describe('Periodic random re-auth at MAXIMUM', () => {
         // CI scheduling jitter).
         await waitForReauthFire(REAUTH_MS - 10_000 + 20_000)
 
-        // Lands back on the passphrase prompt — the SAME unlock screen, not a
-        // new/different one (reuses pin_prompt/passphrase_field/unlock_button).
+        // The next launch is an ordinary cold start on the unlock prompt of the
+        // SAME vault (pin_prompt/passphrase_field/unlock_button), not a setup.
+        await relaunchApp()
         await waitForPassphraseField()
+        expect((await readPinPrompt()).toLowerCase()).not.toContain('choose')
     })
 
     it('5 wrong passphrases at the re-auth prompt trigger an emergency wipe', async () => {
@@ -95,10 +100,10 @@ describe('Periodic random re-auth at MAXIMUM', () => {
         await (await $(byId(Ids.unlockedRoot))).waitForDisplayed({ timeout: 30_000 })
 
         // Let the re-auth actually fire — proves the WIPE BUDGET below is
-        // exercised through the re-auth-triggered lock screen specifically,
-        // not just an ordinary relock (the design's "full lock, same
-        // PinAttemptsStore" decision is the thing under test here).
+        // exercised after a re-auth-triggered lock specifically (the design's
+        // "full lock, same PinAttemptsStore" decision is the thing under test).
         await waitForReauthFire(REAUTH_MS + 20_000)
+        await relaunchApp()
         await waitForPassphraseField()
 
         // Same shape as pin.spec.ts's "5 wrong PINs triggers emergency wipe":
@@ -129,8 +134,9 @@ describe('Periodic random re-auth at MAXIMUM', () => {
         await completePassphraseSetup(PASSPHRASE)
         await (await $(byId(Ids.unlockedRoot))).waitForDisplayed({ timeout: 30_000 })
 
-        // First cycle.
+        // First cycle. The app closed; open it again with the interval armed.
         await waitForReauthFire(REAUTH_MS + 20_000)
+        await resetAppWithArgs({ reauthIntervalMs: REAUTH_MS, keepVault: true })
         await waitForPassphraseField()
 
         // Correct passphrase re-opens the vault — a fresh unlock, so a fresh
@@ -142,7 +148,6 @@ describe('Periodic random re-auth at MAXIMUM', () => {
         // Second cycle — proves the deadline was actually RE-ARMED, not a
         // one-shot that silently never fires again.
         await waitForReauthFire(REAUTH_MS + 20_000)
-        await waitForPassphraseField()
     })
 
     it('never fires at CASUAL, even with an interval armed', async () => {

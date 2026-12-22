@@ -237,8 +237,30 @@ struct PassphraseField: View {
     let identifier: String
     var disabled = false
     var onSubmit: (() -> Void)? = nil
+    /// True (every place the passphrase is typed, see PassphraseKeyboardView.swift): a row of
+    /// dots fed by the app's own keys, no text field and no phone keyboard. False: the secure
+    /// text field below, left for the recovery screen and for a vault whose passphrase holds a
+    /// character the app's keys cannot type.
+    var ownKeyboard = false
+    /// The user chose the phone's keyboard on a level whose fields are otherwise typed on the
+    /// app's keys (OwnKeysInput.swift). Without it the text field below, too, is typed on the
+    /// app's keys there (the recovery screen's new passphrase).
+    var phoneKeyboard = false
 
     var body: some View {
+        if ownKeyboard {
+            OwnKeyboardPassphraseField(placeholder: placeholder, text: $text, identifier: identifier, disabled: disabled)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Color.runSurface.opacity(0.6))
+                .cornerRadius(10)
+        } else {
+            phoneKeyboardField
+        }
+    }
+
+    private var phoneKeyboardField: some View {
         // The passphrase must be typed by hand, character by character (2026-11-09 user
         // directive): no Paste in, and — a secret on the clipboard is a seize-and-extract
         // target — no Copy / Cut / Select-all out. SwiftUI's SecureField exposes no hook
@@ -251,6 +273,7 @@ struct PassphraseField: View {
             identifier: identifier,
             disabled: disabled,
             returnsDone: onSubmit != nil,
+            phoneKeyboard: phoneKeyboard,
             onSubmit: onSubmit
         )
         .frame(maxWidth: .infinity)
@@ -278,6 +301,7 @@ private struct PasteBlockedSecureField: UIViewRepresentable {
     let identifier: String
     var disabled: Bool
     var returnsDone: Bool
+    var phoneKeyboard = false
     var onSubmit: (() -> Void)?
 
     func makeUIView(context: Context) -> PasteBlockedTextField {
@@ -311,6 +335,10 @@ private struct PasteBlockedSecureField: UIViewRepresentable {
         context.coordinator.onSubmit = onSubmit
         if field.text != text { field.text = text }
         field.isEnabled = !disabled
+        if field.allowsPhoneKeyboard != phoneKeyboard {
+            field.allowsPhoneKeyboard = phoneKeyboard
+            if field.isFirstResponder { field.reloadInputViews() }   // the choice was made while typing
+        }
         field.returnKeyType = returnsDone ? .done : .default
     }
 
@@ -339,7 +367,10 @@ private struct PasteBlockedSecureField: UIViewRepresentable {
 /// A secure `UITextField` that refuses every clipboard edit action — the passphrase is
 /// typed, never pasted in, and never copied out to a clipboard a forensic extraction
 /// would read. Typing through the keyboard is unaffected.
-final class PasteBlockedTextField: UITextField {
+final class PasteBlockedTextField: UITextField, PhoneKeyboardField {
+    /// The lock screen's "Use the phone's keyboard" (OwnKeysInput.swift).
+    var allowsPhoneKeyboard = false
+
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         switch action {
         case #selector(UIResponderStandardEditActions.paste(_:)),
@@ -912,16 +943,13 @@ extension View {
 /// still drops it if the app is killed or suspended before the timed clear fires.
 /// `clearAfter` (nil = no timed clear) empties the pasteboard only while OUR value is
 /// still on it, so it never destroys something the user copied in the meantime.
-/// Each call site keeps its own numbers. Main thread only (UIPasteboard).
+/// Each call site keeps its own numbers; only a draft the user chose to copy after the
+/// warning (`draftCopyWarning`) has no expiry. Main thread only (UIPasteboard).
 enum SensitivePasteboard {
-    static func copy(_ value: String, expiresAfter: TimeInterval, clearAfter: TimeInterval?) {
-        UIPasteboard.general.setItems(
-            [["public.utf8-plain-text": value]],
-            options: [
-                .localOnly: true,
-                .expirationDate: Date().addingTimeInterval(expiresAfter),
-            ]
-        )
+    static func copy(_ value: String, expiresAfter: TimeInterval?, clearAfter: TimeInterval?) {
+        var options: [UIPasteboard.OptionsKey: Any] = [.localOnly: true]
+        if let expiresAfter { options[.expirationDate] = Date().addingTimeInterval(expiresAfter) }
+        UIPasteboard.general.setItems([["public.utf8-plain-text": value]], options: options)
         guard let clearAfter else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + clearAfter) {
             if UIPasteboard.general.string == value {
@@ -944,32 +972,168 @@ extension View {
 
 // MARK: - Message composer field
 
-extension View {
-    /// The shared look AND keyboard policy of both message composers (1:1 and group),
-    /// so the anti-learning setting cannot drift between them.
-    ///
-    /// Autocorrection + autocapitalization OFF suppress inline correction UI only —
-    /// they do NOT stop the system keyboard's QuickType engine from learning typed
-    /// words into its on-device lexicon (which lives outside the app sandbox and
-    /// survives an app wipe). `.password` is the recognized content type that actually
-    /// excludes the field from learning (matches PassphraseField's SecureField
-    /// treatment and Android's no-learning flag on the composer). iOS keeps it at
-    /// EVERY tier: unlike Gboard, the iOS keyboard keeps its emoji key in this mode.
-    /// The hint governs Apple's keyboard only; third-party keyboards are refused
-    /// app-wide in AppDelegate (shouldAllowExtensionPointIdentifier).
-    /// The call site keeps `.onSubmit` and `.accessibilityIdentifier`.
-    func noLearningComposerStyle() -> some View {
-        self
-            .font(.runeBody)
-            .foregroundColor(Color.runTextPrimary)
-            .tint(Color.runAccent)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+/// The text field of both message composers (1:1 and group): one look, one keyboard
+/// policy and one copy rule, so none of them can drift between the two.
+///
+/// Keyboard: autocorrection + autocapitalization OFF suppress inline correction UI only —
+/// they do NOT stop the system keyboard's QuickType engine from learning typed
+/// words into its on-device lexicon (which lives outside the app sandbox and
+/// survives an app wipe). `.password` is the recognized content type that actually
+/// excludes the field from learning (matches PassphraseField's treatment and
+/// Android's no-learning flag on the composer). iOS keeps it at
+/// EVERY tier: unlike Gboard, the iOS keyboard keeps its emoji key in this mode.
+/// The hint governs Apple's keyboard only; third-party keyboards are refused
+/// app-wide in AppDelegate (shouldAllowExtensionPointIdentifier).
+///
+/// On the Maximum level the field has no system keyboard at all: like every text field it is
+/// typed on the app's own keys (OwnKeysInput.swift; owner decision 2026-12-19).
+///
+/// Copy rule (owner order 2026-12-16): Copy and Cut only ASK — the caller keeps the
+/// request in [copyRequest] and shows it with `draftCopyWarning`. SwiftUI's TextField
+/// has no hook for the edit menu, hence the UITextField. Android twin: DraftCopyWarning.kt.
+struct ComposerTextField: View {
+    @Binding var text: String
+    @Binding var copyRequest: DraftCopyRequest?
+    let identifier: String
+    var disabled = false
+    let onSubmit: () -> Void
+
+    var body: some View {
+        DraftField(text: $text, identifier: identifier, disabled: disabled,
+                   onSubmit: onSubmit, onCopyRequest: { copyRequest = $0 })
             .background(Color.runSurface)
             .clipShape(Capsule())
-            .autocorrectionDisabled(true)
-            .textInputAutocapitalization(.never)
-            .textContentType(.password)
+    }
+}
+
+/// A Copy / Cut waiting for the user's answer. [copy] writes the clipboard (and, for a
+/// Cut, then removes the text); [close] gives the field its keyboard back. Dropping the
+/// request copies nothing and leaves the draft as it was.
+struct DraftCopyRequest {
+    let copy: () -> Void
+    let close: () -> Void
+}
+
+extension View {
+    /// The question before a draft leaves for the system clipboard, which the lock and
+    /// the wipe do not reach. Attach it to the whole screen, not to the input bar.
+    func draftCopyWarning(_ request: Binding<DraftCopyRequest?>) -> some View {
+        runeDialog(isPresented: Binding(get: { request.wrappedValue != nil },
+                                        set: { shown in
+                                            guard !shown else { return }
+                                            request.wrappedValue?.close()
+                                            request.wrappedValue = nil
+                                        }),
+                   title: L10n.conversationCopyWarningTitle,
+                   message: L10n.conversationCopyWarningBody,
+                   a11yId: "draft_copy_warning",
+                   actions: [
+                       .secondary(L10n.commonCancel, a11yId: "draft_copy_cancel") { },
+                       // The dialog clears its binding before an action runs, so the
+                       // request is captured here (at body time).
+                       RuneDialogAction(L10n.commonContinue, a11yId: "draft_copy_continue") { [pending = request.wrappedValue] in
+                           pending?.copy()
+                       },
+                   ])
+    }
+}
+
+private struct DraftField: UIViewRepresentable {
+    @Binding var text: String
+    let identifier: String
+    let disabled: Bool
+    let onSubmit: () -> Void
+    let onCopyRequest: (DraftCopyRequest) -> Void
+
+    func makeUIView(context: Context) -> DraftTextField {
+        let field = DraftTextField()
+        field.textContentType = .password   // see ComposerTextField: keeps words out of the keyboard's lexicon
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .none
+        field.spellCheckingType = .no
+        field.placeholder = L10n.commonMessagePlaceholder
+        field.textColor = UIColor(Color.runTextPrimary)
+        field.tintColor = UIColor(Color.runAccent)
+        field.adjustsFontForContentSizeCategory = true
+        // Dragging selected text out would hand it over without the question.
+        field.textDragInteraction?.isEnabled = false
+        field.delegate = context.coordinator
+        field.addTarget(context.coordinator,
+                        action: #selector(Coordinator.editingChanged(_:)),
+                        for: .editingChanged)
+        // As wide as the bar allows whatever is typed (a long draft must not push the
+        // send button out), and one line tall (see PasteBlockedSecureField).
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.required, for: .vertical)
+        // On the UITextField itself: SwiftUI's modifier would label the host view.
+        field.accessibilityIdentifier = identifier
+        return field
+    }
+
+    func updateUIView(_ field: DraftTextField, context: Context) {
+        context.coordinator.onSubmit = onSubmit
+        field.onCopyRequest = onCopyRequest
+        if field.text != text { field.text = text }
+        field.isEnabled = !disabled
+        field.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: RuneFace.uiFont(17))   // = Font.runeBody
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text, onSubmit: onSubmit) }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        private let text: Binding<String>
+        var onSubmit: () -> Void
+        init(text: Binding<String>, onSubmit: @escaping () -> Void) {
+            self.text = text
+            self.onSubmit = onSubmit
+        }
+        @objc func editingChanged(_ field: UITextField) {
+            let value = field.text ?? ""
+            if text.wrappedValue != value { text.wrappedValue = value }
+        }
+        func textFieldShouldReturn(_ field: UITextField) -> Bool {
+            onSubmit()
+            field.resignFirstResponder()   // what SwiftUI's TextField does on Return
+            return true
+        }
+    }
+}
+
+/// A `UITextField` whose Copy and Cut (menu, hardware keyboard, gestures) hand over a
+/// request instead of writing the clipboard. Nobody listening = nothing is copied.
+final class DraftTextField: UITextField {
+    var onCopyRequest: ((DraftCopyRequest) -> Void)?
+
+    // The padding is part of the field, so the whole capsule takes the tap and is what
+    // VoiceOver outlines, not just the line of text.
+    private static let inset = UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+    override func textRect(forBounds bounds: CGRect) -> CGRect { super.textRect(forBounds: bounds.inset(by: Self.inset)) }
+    override func editingRect(forBounds bounds: CGRect) -> CGRect { super.editingRect(forBounds: bounds.inset(by: Self.inset)) }
+    override func placeholderRect(forBounds bounds: CGRect) -> CGRect { super.placeholderRect(forBounds: bounds.inset(by: Self.inset)) }
+    override var intrinsicContentSize: CGSize {
+        let size = super.intrinsicContentSize
+        return CGSize(width: size.width + Self.inset.left + Self.inset.right,
+                      height: (font?.lineHeight ?? size.height).rounded(.up) + Self.inset.top + Self.inset.bottom)
+    }
+
+    override func copy(_ sender: Any?) { ask(thenRemove: false) }
+    override func cut(_ sender: Any?) { ask(thenRemove: true) }
+
+    private func ask(thenRemove: Bool) {
+        guard let range = selectedTextRange, let picked = text(in: range), !picked.isEmpty,
+              let onCopyRequest else { return }
+        // The keyboard goes while the question is up: no typing behind it, room for it.
+        resignFirstResponder()
+        onCopyRequest(DraftCopyRequest(
+            copy: { [weak self] in
+                SensitivePasteboard.copy(picked, expiresAfter: nil, clearAfter: nil)
+                guard thenRemove, let self, self.text(in: range) == picked else { return }
+                self.replace(range, withText: "")
+                self.sendActions(for: .editingChanged)
+            },
+            close: { [weak self] in self?.becomeFirstResponder() }
+        ))
     }
 }
 

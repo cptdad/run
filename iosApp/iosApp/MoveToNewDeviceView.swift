@@ -62,6 +62,10 @@ struct MoveToNewDeviceView: View {
     @State private var credError = false
     @State private var credShake = 0.0
     @State private var credIsPassphrase = false
+    // The passphrase is typed on the app's own keys (PassphraseKeyboardView.swift); a vault not
+    // yet proven typeable on them may ask for the phone's keyboard, for this visit only.
+    @State private var ownKeyboardProven = OwnKeyboardStore.proven()
+    @State private var phoneKeyboard = false
     /// The credential prompt was opened by "Show again" / "Retry" (a RE-ISSUE),
     /// not by the explainer's Continue: on "ok" it re-issues instead of beginning
     /// a first export. A re-issue mints a fresh one-time code for the WHOLE vault,
@@ -229,7 +233,8 @@ struct MoveToNewDeviceView: View {
                     placeholder: L10n.pinPassphrasePlaceholder,
                     text: $credPhrase,
                     identifier: "passphrase_field",
-                    disabled: credVerifying
+                    disabled: credVerifying,
+                    ownKeyboard: !phoneKeyboard, phoneKeyboard: phoneKeyboard
                 )
                 .modifier(ShakeModifier(amount: credShake))
                 .overlay(
@@ -242,6 +247,15 @@ struct MoveToNewDeviceView: View {
                 }
                 .disabled(credPhrase.isEmpty || credVerifying)
                 .accessibilityIdentifier("credential_continue")
+                if !phoneKeyboard {
+                    PassphraseKeysArea(
+                        text: $credPhrase,
+                        disabled: credVerifying,
+                        onDone: { submitCredential(credPhrase) },
+                        offerPhoneKeyboard: !ownKeyboardProven,
+                        onUsePhoneKeyboard: { credPhrase = ""; phoneKeyboard = true }
+                    )
+                }
             } else {
                 let pinLength = Int(CredentialPolicy.shared.PIN_LENGTH)
                 PinDots(filled: credPin.count, total: pinLength, error: credError)
@@ -276,6 +290,7 @@ struct MoveToNewDeviceView: View {
         appState.verifyMoveExportAuth(credential) { outcome in
             switch outcome {
             case "ok":
+                if credIsPassphrase { OwnKeyboardStore.noteAccepted(credential) }
                 clearCredentialEntry()
                 credVerifying = false
                 askingCredential = false
@@ -588,6 +603,10 @@ struct MoveToNewDeviceView: View {
     /// `credForReissue` tells submitCredential's "ok" which export to start.
     private func openCredentialPrompt(reissue: Bool) {
         clearCredentialEntry()
+        // Every prompt starts on the app's keys and reads the proof again: a choice of the
+        // phone's keyboard holds for the prompt it was made in, not for the next one.
+        phoneKeyboard = false
+        ownKeyboardProven = OwnKeyboardStore.proven()
         credIsPassphrase = appState.controller.isPassphraseMode()
         credForReissue = reissue
         askingCredential = true

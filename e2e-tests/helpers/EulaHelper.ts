@@ -144,11 +144,17 @@ async function scrollChooserConfirmIntoView(): Promise<void> {
 export async function passSetupChooserIfPresent(firstPinScreenId: string): Promise<void> {
     const chooser = await $(byId(Ids.setupChooseNew))
     const firstPinScreenEl = await $(byId(firstPinScreenId))
-    const deadline = Date.now() + 3_000
+    const levelChooser = await $(byId(Ids.protectionLevelTitle))
+    // 12 s, not 3: a cold start took 1 to 7 s on the emulator (measured 2026-12-19, process
+    // start to the first screen), and a poll that ended before the first screen left the
+    // chooser untapped and the caller waiting for a keypad behind it. The wait ends at
+    // once when any first screen is up, so it costs nothing where the app is quick.
+    const deadline = Date.now() + 12_000
     let sawChooser = false
     while (Date.now() < deadline) {
         if (await chooser.isExisting().catch(() => false)) { sawChooser = true; break }
         if (await firstPinScreenEl.isExisting().catch(() => false)) return
+        if (await levelChooser.isExisting().catch(() => false)) return
         await browser.pause(150)
     }
     if (!sawChooser) return

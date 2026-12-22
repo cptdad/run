@@ -728,8 +728,12 @@ struct ContentView: View {
             // Kept Tor ⇒ NO exit here: the process stays alive (vault locked)
             // for the window, and the keep-alive's deadline exits it only if it
             // is still invisible then — never a foregrounded process.
+            // An in-scene lock on the passphrase tier sent the app here so that the
+            // process ends (AppState.lockInForegroundScene): it ends whether or not a Tor
+            // ever ran in it.
             if !keepingTor,
-               TorManager.shared.relaunchRequired || ExternalProxyMode.shared.isExternalThisProcess {
+               TorManager.shared.relaunchRequired || ExternalProxyMode.shared.isExternalThisProcess
+                   || appState.processMustEndAfterInSceneLock {
                 // Tor can never be re-initialized in this process (tor_main is
                 // once-per-process; the thread is dead, terminally failed, or
                 // stopped by the teardown above) — NEWNYM and Reconnect cannot
@@ -755,7 +759,9 @@ struct ContentView: View {
     /// Both locks are IN-SCENE (`lockAndResetNavigation(inForegroundScene: true)`):
     /// a re-auth fired while `.inactive` locks the vault but keeps Tor, exactly
     /// like the `.active` one, so the PIN-screen re-unlock reconnects without a
-    /// relaunch. If the user then backgrounds instead, the `.background` handler's
+    /// relaunch. (On the passphrase tier the app then leaves the screen and the
+    /// process ends: AppState.lockInForegroundScene. The re-check exists only there;
+    /// the idle lock stays in the scene on the other tiers.) If the user then backgrounds instead, the `.background` handler's
     /// locked branch decides Tor as for any locked backgrounding (MAXIMUM: no
     /// keep-alive → stop + recycle).
     @discardableResult

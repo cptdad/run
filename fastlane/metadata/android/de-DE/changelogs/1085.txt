@@ -1,0 +1,6 @@
+• Auf Maximum ersetzen eigene Tasten von Rún die Telefontastatur; kein Debug-Modus.
+• Die App beendet sich kurz nach dem Verlassen, auf Maximum bei jeder Sperre.
+• Kopieren oder Ausschneiden eines Entwurfs fragt erst nach.
+• Kontakte mit „Ältere Kopplung“ werden nach 30 Tagen entfernt, außer ihr koppelt neu.
+• Fehlgeschlagene Nachrichten werden nicht von selbst neu gesendet.
+• Schnellere Neuverbindung; Sicherheitskorrekturen.

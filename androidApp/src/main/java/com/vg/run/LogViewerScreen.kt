@@ -54,7 +54,7 @@ fun LogViewerScreen(onClose: () -> Unit) {
             .background(RunBlack)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .imePadding()
+            .typingPadding()
     ) {
         // Toolbar
         Row(

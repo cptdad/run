@@ -213,6 +213,7 @@ struct GroupConversationView: View {
     @StateObject private var heldSent = HeldSentBubbles()
     private var shownMessages: [GroupChatMessage] { messages.filter { !heldSent.isHeld($0.id) } }
     @State private var inputText = ""
+    @State private var copyRequest: DraftCopyRequest? = nil   // Copy / Cut of the draft, waiting for an answer
     @State private var pollTask: Task<Void, Never>? = nil
     @State private var sendTasks: [Task<Void, Never>] = []
     // The "did not reach N" system note is posted once per DISTINCT N in this
@@ -347,6 +348,7 @@ struct GroupConversationView: View {
             statusBanner
             Divider().background(Color.runDivider)
             inputBar
+            // The app's own keys, on the Maximum level, while the message field is edited.
         }
         // Discreet, runestone-flavoured fetch/leave feedback (fades on its own),
         // overlaid in the lower third so it never reflows the message list.
@@ -391,6 +393,7 @@ struct GroupConversationView: View {
             )
             .privacyCovered()
         }
+        .draftCopyWarning($copyRequest)
         // View-only memory popup (alias + the user's private memory).
         .overlay {
             if showMemoryAlert, let pop = memoryPopup {
@@ -595,9 +598,8 @@ struct GroupConversationView: View {
         // password content type is the ONLY modifier that keeps this field out
         // of QuickType's learned vocabulary, and unlike Gboard the iOS keyboard
         // keeps its emoji key in that mode, so there is no emoji cost to pay
-        // here. The tier split stays on Android (ComposerKeyboardPolicy /
-        // RunViewModel.strictComposerKeyboard), where password mode removes the
-        // emoji key — the Protection taglines describe the Android trade only.
+        // here. On the Maximum level the field has no system keyboard at all: it is
+        // typed on the app's own keys (OwnKeysInput.swift).
         return VStack(alignment: .leading, spacing: 8) {
             // Private-reply chip (NO-PARK): while shown, Send goes to that contact's 1:1
             // channel. Explicit exit only — the × closes it.
@@ -631,11 +633,9 @@ struct GroupConversationView: View {
                 .accessibilityIdentifier("composer_private_chip")
             }
             HStack(spacing: 8) {
-                TextField(L10n.commonMessagePlaceholder, text: $inputText)
-                    .noLearningComposerStyle()
-                    .onSubmit { sendMessage() }
-                    .accessibilityIdentifier("group_message_input")
-                    .disabled(composerLocked)
+                ComposerTextField(text: $inputText, copyRequest: $copyRequest,
+                                  identifier: "group_message_input",
+                                  disabled: composerLocked) { sendMessage() }
 
                 Button { sendMessage() } label: {
                     Image(systemName: "arrow.up.circle.fill")

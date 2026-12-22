@@ -280,6 +280,19 @@ object UnifiedPushSupport {
     }
 
     /**
+     * Read-back for [eraseKeySurface] (the wipe's residue check): true only when the
+     * key store answers, and answers that neither alias exists. A throw is "not
+     * proven", never "gone". Creates nothing.
+     */
+    fun keySurfaceGone(): Boolean = try {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore")
+        ks.load(null)
+        listOf(CONNECTOR_KEYSTORE_ALIAS, UnifiedPushStateStore.KEYSTORE_ALIAS).none { ks.containsAlias(it) }
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
      * WIPE PATH ONLY. Deletes every on-disk artifact of this tier, ours AND the
      * connector's, INCLUDING unlinking the connector's SQLite file.
      *

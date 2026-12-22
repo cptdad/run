@@ -88,38 +88,55 @@ internal fun iosDeleteVaultFiles() {
  * kind is OK / ABSENT (no such file: not a failure) / NOT_CONFIRMED. Reporting
  * only: the caller logs [VaultFileProtectionReport.warnLine] (counts only) and the
  * open goes on — this re-runs at every open and every key probe. Never throws.
+ *
+ * Stage 2, G3: a kind that did not read back is RE-APPLIED and read back once more
+ * ([protectFilesChecked]), and the pass's outcome is recorded where the app can ask
+ * for it ([VaultFileProtectionStatus], `IosAppController.vaultFileProtectionState`).
+ * Still never a refused open, probe or delete.
  */
 internal fun iosProtectVaultDbFiles(dbPath: String): VaultFileProtectionReport {
-    val fm = NSFileManager.defaultManager
-    val protectionClass = ArrayList<FileProtectionReadBack>()
-    val backupExclusion = ArrayList<FileProtectionReadBack>()
     // -journal is included: if a rollback journal is ever
     // materialised (journal_mode fallback / interrupted txn) it holds pre-image
     // ciphertext pages and must be NSFileProtectionComplete + backup-excluded like
     // the other sidecars. A CONFIRMED-absent one is skipped and reported ABSENT.
-    for (suffix in VaultFiles.SIDECAR_SUFFIXES) {
-        val path = "$dbPath$suffix"
-        val presence = try { iosPathPresence(path) } catch (_: Throwable) { null }
-        if (presence != false) {
-            try {
-                fm.setAttributes(
-                    mapOf<Any?, Any?>(NSFileProtectionKey to NSFileProtectionComplete),
-                    ofItemAtPath = path,
-                    error = null
-                )
-            } catch (_: Throwable) { }
-            try {
-                NSURL.fileURLWithPath(path).setResourceValue(
-                    NSNumber.numberWithBool(true),
-                    forKey = NSURLIsExcludedFromBackupKey,
-                    error = null
-                )
-            } catch (_: Throwable) { }
-        }
-        protectionClass += classifyFileProtection(presence, presence == true && iosProtectionClassIsComplete(path))
-        backupExclusion += classifyFileProtection(presence, presence == true && iosIsExcludedFromBackup(path))
+    // The main file ("" suffix) and the -wal / -shm a WAL-era vault or a refused
+    // journal switch leaves are in the same list.
+    val report = try {
+        protectFilesChecked(VaultFiles.SIDECAR_SUFFIXES.map { "$dbPath$it" }, IosFileProtectionOps)
+    } catch (_: Throwable) {
+        // protectFilesChecked never throws; belt so a protection pass can never fail an open.
+        VaultFileProtectionReport(
+            VaultFiles.SIDECAR_SUFFIXES.map { FileProtectionReadBack.NOT_CONFIRMED },
+            VaultFiles.SIDECAR_SUFFIXES.map { FileProtectionReadBack.NOT_CONFIRMED },
+        )
     }
-    return VaultFileProtectionReport(protectionClass, backupExclusion)
+    VaultFileProtectionStatus.record(report)
+    return report
+}
+
+/** The iOS half of [protectFilesChecked]: NSFileManager attributes + a fresh NSURL per call. */
+private object IosFileProtectionOps : FileProtectionOps {
+    override fun presence(path: String): Boolean? = iosPathPresence(path)
+
+    override fun applyProtectionClass(path: String) {
+        NSFileManager.defaultManager.setAttributes(
+            mapOf<Any?, Any?>(NSFileProtectionKey to NSFileProtectionComplete),
+            ofItemAtPath = path,
+            error = null
+        )
+    }
+
+    override fun applyBackupExclusion(path: String) {
+        NSURL.fileURLWithPath(path).setResourceValue(
+            NSNumber.numberWithBool(true),
+            forKey = NSURLIsExcludedFromBackupKey,
+            error = null
+        )
+    }
+
+    override fun protectionClassReadsBack(path: String): Boolean = iosProtectionClassIsComplete(path)
+
+    override fun backupExclusionReadsBack(path: String): Boolean = iosIsExcludedFromBackup(path)
 }
 
 /** V-02 read-back: the file's protection class is exactly NSFileProtectionComplete. */

@@ -220,6 +220,8 @@ fun ContactListScreen(
     var resetRelayBusy by remember { mutableStateOf(false) }
     var resetRelayResult by remember { mutableStateOf<String?>(null) }
     var settingsMenuExpanded by remember { mutableStateOf(false) }
+    // Read each time the menu opens: the level can have changed since the last time.
+    val debugModeOffered = remember(settingsMenuExpanded) { viewModel.debugModeAvailableNow() }
     // Post-move securing status (RÚN-01): re-read each time the menu opens, so the
     // row is only ever as current as the vault says (never a promise of its own).
     val moveSecuringRow by viewModel.moveSecuringRow.collectAsState()
@@ -1204,7 +1206,8 @@ fun ContactListScreen(
                     enabled = contactsReady,
                     modifier = Modifier.testTag("report_bug_menu_item")
                 )
-                DropdownMenuItem(
+                // Not on the Maximum level (RunViewModel.debugModeAvailableNow).
+                if (debugModeOffered) DropdownMenuItem(
                     text = {
                         Text(
                             stringResource(
@@ -2542,7 +2545,8 @@ private fun EditMemoryDialog(
                 interactionSource = remember { MutableInteractionSource() }
             ) { },
     ) {
-        RuneCardBody {
+        // The card owns the one scroll here (RuneScrimOverlay, imePadding).
+        RuneCardBody(scrolls = false) {
             RuneDialogTitle(c.alias, maxLines = 1)
             Text(
                 text = stringResource(R.string.contact_list_memory_dialog_subtitle),

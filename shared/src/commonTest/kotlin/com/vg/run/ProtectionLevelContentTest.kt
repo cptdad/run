@@ -39,9 +39,9 @@ class ProtectionLevelContentTest {
                 "stay on, so the keyboard may learn words you type.",
         "protection_tier_tagline_maximum" to
             "A long passphrase instead of a pin code — strong enough that no forensic tool can " +
-                "brute force it, even from an unlocked phone. The keyboard runs in password mode: " +
-                "nothing you type is learned or suggested, and on Android the emoji key is " +
-                "unavailable.",
+                "brute force it, even from an unlocked phone. Text is typed on Rún's own keys " +
+                "instead of the phone's keyboard, so the keyboard never learns or suggests " +
+                "what you type. Contacts who also use Maximum can see that you do.",
         "protection_forced_notice_title" to "Your phone has no %1\$s",
         "protection_forced_notice_body" to
             "Without one, your passphrase is the only thing between your messages and anyone " +

@@ -30,5 +30,8 @@
     <string name="conversation_screenshot_warning_banner">⚠ Skærmbilledet er gemt i Fotos — billedet er IKKE krypteret og kan blive synkroniseret til iCloud.</string>
     <string name="conversation_group_echo_label">Gruppebesked i %1$s</string>
     <string name="conversation_group_echo_open">Åbn gruppen</string>
+    <string name="conversation_copy_warning_title">Kopiér til udklipsholderen?</string>
+    <string name="conversation_copy_warning_body">Udklipsholderen ligger uden for Rún. Andre apps og dit tastatur kan muligvis læse teksten, og den kan blive liggende der, efter at Rún er låst eller slettet.</string>
+    <string name="conversation_key_new_line">Ny linje</string>
 
 </resources>

@@ -718,6 +718,89 @@ class GroupUnresolvedTextBufferTest {
 
 class GroupFanOutTest {
 
+    // K-03 (re-review of 2.0.15): the fan-out belongs to the unlocked session that started it.
+    // The session ends while the first member's copy is on the wire: that copy counts, nothing
+    // follows it (no notice, no copy for the second member), and the result says one of two.
+    @Test
+    fun sendGroupMessage_stopsAtTheNextMemberOnceTheSessionEnded() {
+        val bridgeAvailable = try {
+            aesGcmEncrypt(ByteArray(1), generateSecureRandom(32), ByteArray(0)); true
+        } catch (_: Exception) { false }
+        if (!bridgeAvailable) return
+
+        val vault = InMemoryVault()
+        seedContactWithCaps(vault, "c-bob", generateSecureRandom(32))
+        seedContactWithCaps(vault, "c-carol", generateSecureRandom(32))
+        val session = SendSession()
+        val http = FakeRelayHttp()
+        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp).also { it.sendSession = session }
+        val gm = GroupManager(vault) { mgr }
+        val gid = gm.createGroup("crew", listOf("c-bob", "c-carol"))
+        assertNotNull(gid)
+        val invites = http.requests.count { it.method == "POST" }
+        assertEquals(2, invites, "one invite per member")
+
+        // The first text copy is the next POST: the phone locks while it is in flight.
+        http.onPost = { _ ->
+            if (http.requests.count { it.method == "POST" } == invites + 1) session.endSession()
+            RELAY_OK_202
+        }
+        val result = gm.sendGroupMessage(gid, "hello group")
+        assertEquals(2, result.total)
+        assertEquals(1, result.delivered, "only the copy that was already on the wire")
+        assertEquals(invites + 1, http.requests.count { it.method == "POST" }, "the text on the wire and nothing after it")
+    }
+
+    // K-03: a send whose session ended BEFORE its first POST posts nothing, and an unlock in
+    // between does not give it the new session: the manager is bound when it is built.
+    @Test
+    fun aSendOfAnEndedSession_postsNothing_evenAfterTheNextUnlock() {
+        val bridgeAvailable = try {
+            aesGcmEncrypt(ByteArray(1), generateSecureRandom(32), ByteArray(0)); true
+        } catch (_: Exception) { false }
+        if (!bridgeAvailable) return
+
+        fun posts(next: (SendSession) -> Unit): Int {
+            val vault = InMemoryVault()
+            seedContactWithCaps(vault, "c-bob", generateSecureRandom(32))
+            val session = SendSession().also { it.beginSession() }
+            val http = FakeRelayHttp()
+            http.onPost = { _ -> RELAY_OK_202 }
+            val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
+            mgr.sendSession = session
+            next(session)
+            mgr.sendMessage("c-bob", "hello")
+            return http.requests.count { it.method == "POST" }
+        }
+        assertEquals(1, posts { }, "an open session sends")
+        assertEquals(0, posts { it.endSession() }, "locked before the first attempt")
+        assertEquals(0, posts { it.endSession(); it.beginSession() }, "locked and unlocked again")
+    }
+
+    // K-03: a 1:1 send that got no answer is tried again only while its session is open.
+    @Test
+    fun aDirectSendThatGotNoAnswer_isNotRepeatedAfterTheSessionEnded() {
+        val bridgeAvailable = try {
+            aesGcmEncrypt(ByteArray(1), generateSecureRandom(32), ByteArray(0)); true
+        } catch (_: Exception) { false }
+        if (!bridgeAvailable) return
+
+        fun attempts(endSessionDuringFirst: Boolean): Int {
+            val vault = InMemoryVault()
+            seedContactWithCaps(vault, "c-bob", generateSecureRandom(32))
+            val session = SendSession()
+            val http = FakeRelayHttp()
+            http.onPost = { _ -> if (endSessionDuringFirst) session.endSession(); RELAY_DEAD }
+            val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
+            mgr.sendSession = session
+            mgr.sendRetrySleep = { }
+            assertEquals(false, mgr.sendMessage("c-bob", "hello"))
+            return http.requests.count { it.method == "POST" }
+        }
+        assertEquals(1, attempts(endSessionDuringFirst = true), "no second attempt in an ended session")
+        assertTrue(attempts(endSessionDuringFirst = false) > 1, "an open session keeps its retries")
+    }
+
     @Test
     fun createGroup_persists_andSendGroupMessage_fansOutPerMember() {
         // Goes through real AES-GCM — skip where the platform crypto bridge

@@ -68,6 +68,7 @@ fun AboutInfoModal(onClose: () -> Unit) {
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        EndTextInputOnPause()   // a dialog is its own window (EndTextInputOnPause.kt)
         Box(
             modifier = Modifier
                 .fillMaxWidth()

@@ -48,6 +48,13 @@ export interface ResetAppArgs {
      * update-nudge-layout.spec.ts.
      */
     forceStoreInstall?: boolean
+
+    /**
+     * Launch WITHOUT the test wipe: the vault of the session before stays. For a
+     * cold launch that must carry launch arguments again after the app closed
+     * itself (the passphrase tier's periodic re-check ends the process).
+     */
+    keepVault?: boolean
 }
 
 /**
@@ -71,7 +78,7 @@ export async function resetAppWithArgs(args: ResetAppArgs): Promise<void> {
         // English pin (PHASE 0 localization): keep every e2e run on English
         // regardless of the device/simulator's system language — see
         // AppLocale.ts's header for the Android-side equivalent and why.
-        const launchArgs = [`--test-wipe-on-launch=${wipeNonce}`, ...iosLanguageArgs()]
+        const launchArgs = [...(args.keepVault ? [] : [`--test-wipe-on-launch=${wipeNonce}`]), ...iosLanguageArgs()]
         if (args.reauthIntervalMs != null) {
             launchArgs.push(`--test-reauth-interval-ms=${args.reauthIntervalMs}`)
         }
@@ -82,7 +89,7 @@ export async function resetAppWithArgs(args: ResetAppArgs): Promise<void> {
     } else {
         const shellArgs: string[] = [
             'start', '-n', `${BUNDLE_ID}/.MainActivity`,
-            '--ez', 'TEST_WIPE', 'true',
+            ...(args.keepVault ? [] : ['--ez', 'TEST_WIPE', 'true']),
             // English pin, PRIMARY lever (see AppLocale.ts header): applied by
             // the app AFTER its TEST_WIPE hook in the same onCreate, so the
             // wipe's locale reset can't un-pin it, and it works below API 33

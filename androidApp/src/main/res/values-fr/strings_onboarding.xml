@@ -43,6 +43,9 @@
     <string name="pin_setup_confirm_passphrase">Confirmez votre phrase secrète</string>
     <string name="pin_setup_passphrase_hint">Environ six mots pris au hasard. À saisir à chaque déverrouillage — pas de code PIN, pas de raccourci biométrique. C\'est tout l\'intérêt.</string>
     <string name="pin_passphrase_placeholder_reenter">Ressaisissez la phrase secrète</string>
+    <string name="pin_use_phone_keyboard">Utiliser le clavier du téléphone</string>
+    <string name="pin_key_shift">Maj</string>
+    <string name="pin_key_space">Espace</string>
     <string name="pin_confirm_button">Confirmer</string>
 
     <!-- Change PIN / credential -->
@@ -59,7 +62,7 @@
     <string name="gate_compromised_continue">J\'ai compris — continuer</string>
 
     <!-- Launch gates: lock / re-auth countdown overlay -->
-    <string name="gate_reauth_countdown">Vérification de la phrase secrète dans %1$d…</string>
+    <string name="gate_reauth_countdown">Rún se ferme dans %1$d…</string>
     <string name="gate_lock_countdown">Verrouillage dans %1$d…</string>
     <string name="gate_lock_countdown_tap_to_stay">Touchez l\'écran pour rester déverrouillé</string>
 

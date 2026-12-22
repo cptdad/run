@@ -310,4 +310,64 @@ class ProtectionUpgradePlanTest {
             assertEquals(proven != true, answer)
         }
     }
+    // -- A move to a passphrase level needs a passphrase the app's own keys can type ----
+    // (owner 2026-12-20: whoever turns Maximum on from now on gets no "Use the phone's
+    // keyboard"; a vault already on that level is left alone.)
+
+    @Test
+    fun aMoveToMaximum_withAPassphraseTheKeysAreNotProvenToType_needsANewOne() {
+        assertTrue(
+            ProtectionUpgradePlan.needsCredentialChange(
+                ProtectionLevel.MAXIMUM, credentialKindProven = true, alreadyOnTarget = false, ownKeysProven = false,
+            ),
+        )
+    }
+
+    @Test
+    fun aMoveToMaximum_withAProvenPassphrase_keepsIt() {
+        assertFalse(
+            ProtectionUpgradePlan.needsCredentialChange(
+                ProtectionLevel.MAXIMUM, credentialKindProven = true, alreadyOnTarget = false, ownKeysProven = true,
+            ),
+        )
+    }
+
+    @Test
+    fun aVaultAlreadyOnMaximum_isLeftAlone_provenOrNot() {
+        for (keys in listOf(true, false)) {
+            assertFalse(
+                ProtectionUpgradePlan.needsCredentialChange(
+                    ProtectionLevel.MAXIMUM, credentialKindProven = true, alreadyOnTarget = true, ownKeysProven = keys,
+                ),
+                "ownKeysProven=$keys",
+            )
+        }
+    }
+
+    @Test
+    fun theKindRuleStillDecidesFirst_whateverTheKeysSay() {
+        for (kind in listOf<Boolean?>(false, null)) for (on in listOf(true, false)) for (keys in listOf(true, false)) {
+            assertTrue(
+                ProtectionUpgradePlan.needsCredentialChange(ProtectionLevel.MAXIMUM, kind, on, keys),
+                "kind=$kind alreadyOn=$on keys=$keys",
+            )
+        }
+    }
+
+    @Test
+    fun aPinLevel_neverAsksForThePassphraseOfTheKeys() {
+        for (level in ProtectionLevel.entries.filter { !it.usesPassphrase }) for (keys in listOf(true, false)) {
+            assertFalse(ProtectionUpgradePlan.needsCredentialChange(level, true, false, keys), level.name)
+        }
+        assertFalse(ProtectionUpgradePlan.needsCredentialChange(null, true, false, false))
+    }
+
+    @Test
+    fun alreadyOn_needsAProvenReadOfThatVeryLevel() {
+        assertTrue(ProtectionUpgradePlan.alreadyOn(ProtectionLevel.MAXIMUM, ProtectionLevel.MAXIMUM))
+        assertFalse(ProtectionUpgradePlan.alreadyOn(ProtectionLevel.MAXIMUM, ProtectionLevel.CASUAL))
+        // Unproven (never chosen, unauthenticated, unknown token, damaged, unreadable).
+        assertFalse(ProtectionUpgradePlan.alreadyOn(ProtectionLevel.MAXIMUM, null))
+        assertFalse(ProtectionUpgradePlan.alreadyOn(null, ProtectionLevel.MAXIMUM))
+    }
 }

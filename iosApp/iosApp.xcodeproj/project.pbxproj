@@ -25,6 +25,8 @@
 		5F2F51BBB50F6B2AA87BA926 /* RunApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F64EA179E054241993551E9 /* RunApp.swift */; };
 		6A7B8C9D0E1F2A3B4C5D6E7F /* RunestoneLitMarker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6B7C8D9E0F1A2B3C4D5E6F /* RunestoneLitMarker.swift */; };
 		6A7B8C9D0E1F2A3B4C5D6E80 /* RunestoneEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6B7C8D9E0F1A2B3C4D5E70 /* RunestoneEffects.swift */; };
+		6A7B8C9D0E1F2A3B4C5D6E91 /* PassphraseKeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6B7C8D9E0F1A2B3C4D5E91 /* PassphraseKeyboardView.swift */; };
+		6A7B8C9D0E1F2A3B4C5D6E92 /* OwnKeysInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6B7C8D9E0F1A2B3C4D5E92 /* OwnKeysInput.swift */; };
 		718822768AACD7F9015290F7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F543015C899423D4B01CEB2E /* Assets.xcassets */; };
 		A7F0AE7A0000000000000001 /* Metamorphous-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A7F0AE7A0000000000000002 /* Metamorphous-Regular.ttf */; };
 		BD6C4A9E00000000000A0005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BD6C4A9E00000000000B0005 /* PrivacyInfo.xcprivacy */; };
@@ -95,6 +97,8 @@
 		5012340000000000B0000003 /* SwiftX25519.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftX25519.swift; sourceTree = "<group>"; };
 		5A6B7C8D9E0F1A2B3C4D5E6F /* RunestoneLitMarker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunestoneLitMarker.swift; sourceTree = "<group>"; };
 		5A6B7C8D9E0F1A2B3C4D5E70 /* RunestoneEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunestoneEffects.swift; sourceTree = "<group>"; };
+		5A6B7C8D9E0F1A2B3C4D5E91 /* PassphraseKeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassphraseKeyboardView.swift; sourceTree = "<group>"; };
+		5A6B7C8D9E0F1A2B3C4D5E92 /* OwnKeysInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnKeysInput.swift; sourceTree = "<group>"; };
 		4E0FE00000000000000C0001 /* MoveToNewDeviceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoveToNewDeviceView.swift; sourceTree = "<group>"; };
 		4E0FE00000000000000D0001 /* MoveFromDeviceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoveFromDeviceView.swift; sourceTree = "<group>"; };
 		5AFE000000000000000F0001 /* UserSafety.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserSafety.swift; sourceTree = "<group>"; };
@@ -193,6 +197,8 @@
 				CE6F78C93002051200D8C226 /* ProtectionLevelView.swift */,
 				5A6B7C8D9E0F1A2B3C4D5E6F /* RunestoneLitMarker.swift */,
 				5A6B7C8D9E0F1A2B3C4D5E70 /* RunestoneEffects.swift */,
+				5A6B7C8D9E0F1A2B3C4D5E91 /* PassphraseKeyboardView.swift */,
+				5A6B7C8D9E0F1A2B3C4D5E92 /* OwnKeysInput.swift */,
 				5012340000000000B0000001 /* SupportView.swift */,
 				5012340000000000B0000003 /* SwiftX25519.swift */,
 				5012340000000000B0000002 /* TipStore.swift */,
@@ -382,6 +388,8 @@
 				FB72856C7A8E07D4D33381C4 /* ScreenshotProtection.swift in Sources */,
 				6A7B8C9D0E1F2A3B4C5D6E7F /* RunestoneLitMarker.swift in Sources */,
 				6A7B8C9D0E1F2A3B4C5D6E80 /* RunestoneEffects.swift in Sources */,
+				6A7B8C9D0E1F2A3B4C5D6E91 /* PassphraseKeyboardView.swift in Sources */,
+				6A7B8C9D0E1F2A3B4C5D6E92 /* OwnKeysInput.swift in Sources */,
 				5012340000000000A0000001 /* SupportView.swift in Sources */,
 				5012340000000000A0000003 /* SwiftX25519.swift in Sources */,
 				5012340000000000A0000002 /* TipStore.swift in Sources */,

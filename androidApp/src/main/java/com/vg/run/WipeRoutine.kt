@@ -80,9 +80,24 @@ object WipeRoutine {
         RunestoneThemeStore.PREFS_NAME,
         // Plain mode (PlainModeStore): one plain-storage switch, not vault material; a wiped install is off again.
         PlainModeStore.PREFS_NAME,
+        // "The passphrase fits the app's own keys" (OwnKeyboardStore): one plain-storage flag, not vault
+        // material; a wiped install has proven nothing about any passphrase.
+        OwnKeyboardStore.PREFS_NAME,
         // "The phone may pause Rún" (UnusedAppPause): the one "Not now" flag, plain storage; a wiped install asks again.
         UnusedAppPause.PREFS_NAME,
+        // The push-dereg pending flag + the legacy review counters (SecurePrefs). It was
+        // only ever deleted by SecurePrefs.clear, unchecked; listed here so the KV_SWEEP
+        // item proves it gone (stage 2, 2026-12-16). SecurePrefs.clear stays as well.
+        SecurePrefs.PREFS_NAME,
     )
+
+    /**
+     * The Tor half of the residue item: proven at most once per wipe (RAM only, reset
+     * when a wipe begins). Once a delete + read-back proved both `tor_direct` trees and
+     * the legacy blob gone, a later retry of the item never touches them again — a Tor
+     * started AFTER the wipe owns its own dirs.
+     */
+    private val torResidueProven = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * Destroy all persisted vault material.
@@ -125,6 +140,7 @@ object WipeRoutine {
         // I/O): from here until every item below is proven gone, nothing may create a
         // keyset or master key, open the old vault or start a fresh setup.
         val wipeToken = WipeEraseLatch.begin()
+        torResidueProven.set(false)   // RAM only, no I/O
         val store = AndroidWipeKeyStore(context)
         // Crypto-erase FIRST, checked: the Tink master key (alias read back; the
         // keyset ciphertext is independently overwritten and deleted) and, for
@@ -210,10 +226,12 @@ object WipeRoutine {
 
         // The vault files (checked: every name and sidecar proven absent), then every
         // prefs file holding vault-derived material — vault_selector_prefs carries
-        // vlt_a / vlt_c / vlt_rc, the offline grind material (checked: each file
-        // proven gone). Same order as before; see deleteVaultFiles / deletePrefsFiles.
+        // vlt_a / vlt_c / vlt_rc, the offline grind material. Same order as before; the
+        // prefs delete here is the first attempt, and the KV_SWEEP item at the END of
+        // the deletions proves them gone (with the rest of the residue, see
+        // deleteResidue), after the Tor child is gone.
         val files = WipeEraser.run(store, listOf(WipeItem.VAULT_FILES))
-        val prefs = WipeEraser.run(store, listOf(WipeItem.KV_SWEEP))
+        deletePrefsFiles(context)
         // Also disarms the push-dereg pending flag (secure_prefs /
         // push_dereg_pending, 2026-08-11): a wipe destroys the vault, so a flag
         // surviving it could never be cleared (no vault → no caps → the opt-out
@@ -221,14 +239,6 @@ object WipeRoutine {
         // (RunViewModel.unregisterPushBestEffort stays one-shot). Mirrors iOS
         // clearWipeResidue() removing PushDeregPending.storageKey.
         SecurePrefs.clear(context)
-        // RÚN-02: the outcome, RAM only. Unresolved ⇒ the retry triggers
-        // (MainActivity.onResume, the "finishing the erase" Retry) take over.
-        val report = keys.merge(files).merge(prefs)
-        WipeEraseLatch.finish(wipeToken, report)
-        // DEBUG builds only, and before LogBuffer.clear() further down.
-        if (BuildConfig.DEBUG && !report.complete) {
-            platformLogWarn("WipeRoutine", "wipe erase UNRESOLVED — retry pending: ${report.summary()}")
-        }
 
         // Local FCM/Firebase push identity.
         // VendorPush.destroyLocalPushIdentity fires the SDK's own async deleteToken() /
@@ -315,7 +325,24 @@ object WipeRoutine {
             // could unwrap it was already crypto-erased above, in the
             // key-material-first position; this is the ciphertext half.
             LegacyTorWarmCache.deleteLegacyBlob(context)
-        } catch (_: Exception) { /* best-effort */ }
+        } catch (_: Exception) { /* best-effort — the residue item below decides */ }
+
+        // The residue item, CHECKED, as the last of the deletions (stage 2, 2026-12-16):
+        // every PREFS_FILES file (secure_prefs included), the attempt-token aliases, the
+        // UnifiedPush aliases, both tor_direct trees and the legacy Tor blob — each read
+        // back. Before this, only the prefs files were checked, and the rest was
+        // deleted with its result discarded. Here, after the kept Tor child is gone
+        // (discardForWipe above) and after the push teardown, so a file either of them
+        // writes back on its way out is caught.
+        val residue = WipeEraser.run(store, listOf(WipeItem.KV_SWEEP))
+        // RÚN-02: the outcome, RAM only. Unresolved ⇒ the retry triggers
+        // (MainActivity.onResume, the "finishing the erase" Retry) take over.
+        val report = keys.merge(files).merge(residue)
+        WipeEraseLatch.finish(wipeToken, report)
+        // DEBUG builds only, and before LogBuffer.clear() further down.
+        if (BuildConfig.DEBUG && !report.complete) {
+            platformLogWarn("WipeRoutine", "wipe erase UNRESOLVED — retry pending: ${report.summary()}")
+        }
 
         // The locked-screen inactivity alarm (InactivityAlarm.kt): cancel whatever is
         // pending, on EVERY wipe path. A pending alarm in the system's alarm list would
@@ -409,7 +436,8 @@ object WipeRoutine {
      * RÚN-02: the Android [WipeKeyStore]. Every item is checked:
      *  - DEVICE_KEY — [CryptoManager.eraseMasterKeyChecked] (alias read back);
      *  - HARDWARE_KEY — [AuthBoundKeyStore.deleteKeyChecked] (Lever B alias read back);
-     *  - KV_SWEEP — [deletePrefsFiles] (every vault prefs file proven gone);
+     *  - KV_SWEEP — [deleteResidue] (every prefs file, the attempt-token and UnifiedPush
+     *    aliases, the Tor dirs and the legacy Tor blob, each proven gone);
      *  - VAULT_FILES — [deleteVaultFiles] (`run.db` / `run_b.db` + sidecars proven gone).
      * There is no separate block-list item on Android (it lives in the vault).
      * [protectedDataAvailable] is always true: a Keystore alias and an app-private
@@ -421,7 +449,7 @@ object WipeRoutine {
         override fun erase(item: WipeItem): EraseResult = when (item) {
             WipeItem.DEVICE_KEY -> CryptoManager.eraseMasterKeyChecked(context)
             WipeItem.HARDWARE_KEY -> AuthBoundKeyStore.deleteKeyChecked()
-            WipeItem.KV_SWEEP -> deletePrefsFiles(context)
+            WipeItem.KV_SWEEP -> deleteResidue(context)
             WipeItem.VAULT_FILES -> deleteVaultFiles(context)
             WipeItem.BLOCK_LIST -> EraseResult(EraseOutcome.ALREADY_ABSENT, EraseResult.STATUS_NONE)
         }
@@ -449,17 +477,72 @@ object WipeRoutine {
     fun retryPendingErase(context: Context, onResolved: () -> Unit): Boolean =
         WipeEraseRetry.retryIfPending(AndroidWipeKeyStore(context), onResolved)
 
-    /** The prefs half of the erase: every [PREFS_FILES] entry, each proven gone. */
-    private fun deletePrefsFiles(context: Context): EraseResult {
-        PREFS_FILES.forEach { context.deleteSharedPreferences(it) }
+    /**
+     * The Android KV_SWEEP item (stage 2, 2026-12-16): everything a wipe deletes that
+     * is neither a device/hardware key nor a vault file, EACH read back. Every part is
+     * attempted on its own (one failure never skips another); the item is DELETED only
+     * when every part is proven gone, else UNRESOLVED and retried by the RÚN-02
+     * triggers. Delete-only: nothing here creates or writes anything.
+     *
+     * Why these may block setup until proven, and why that is never a dead end: the
+     * erase latch is RAM only and retries only what is unresolved; no part can be
+     * re-created by the app while the latch refuses provisions and vault opens (the
+     * token set and the UnifiedPush aliases need a vault; the Tor dirs are proven at
+     * most once per wipe, see [torResidueProven]), so a retry can always finish them.
+     */
+    private fun deleteResidue(context: Context): EraseResult {
+        val prefsGone = deletePrefsFiles(context)
+        val tokensGone = try { AttemptTokens(AndroidAttemptTokenKeys()).eraseAll() } catch (_: Exception) { false }
+        val pushKeysGone = try {
+            UnifiedPushSupport.eraseKeySurface(context)
+            UnifiedPushSupport.keySurfaceGone()
+        } catch (_: Exception) {
+            false
+        }
+        val torGone = deleteTorResidue(context)
+        val verdict = AndroidWipeResiduePolicy.verdict(prefsGone, tokensGone, pushKeysGone, torGone)
+        // DEBUG builds only (a wipe leaves no release log line); flags, no names.
+        if (BuildConfig.DEBUG && verdict.outcome == EraseOutcome.UNRESOLVED) {
+            platformLogWarn(
+                "WipeRoutine",
+                "residue not proven gone: prefs=$prefsGone tokens=$tokensGone push=$pushKeysGone tor=$torGone",
+            )
+        }
+        return verdict
+    }
+
+    /** Every [PREFS_FILES] entry deleted, then read back: the XML and its .bak must both be gone. */
+    private fun deletePrefsFiles(context: Context): Boolean {
+        PREFS_FILES.forEach { try { context.deleteSharedPreferences(it) } catch (_: Exception) { } }
         // Read back: the XML file and its .bak must both be gone (what
         // deleteSharedPreferences itself reports, re-checked on disk).
-        val prefsDir = java.io.File(context.applicationInfo.dataDir, "shared_prefs")
-        val survivor = PREFS_FILES.any { name ->
-            java.io.File(prefsDir, "$name.xml").exists() || java.io.File(prefsDir, "$name.xml.bak").exists()
+        return try {
+            val prefsDir = java.io.File(context.applicationInfo.dataDir, "shared_prefs")
+            PREFS_FILES.none { name ->
+                java.io.File(prefsDir, "$name.xml").exists() || java.io.File(prefsDir, "$name.xml.bak").exists()
+            }
+        } catch (_: Exception) {
+            false
         }
-        return if (survivor) EraseResult.unresolved(EraseResult.STATUS_STILL_PRESENT)
-        else EraseResult(EraseOutcome.DELETED, EraseResult.STATUS_NONE)
+    }
+
+    /**
+     * Both `tor_direct` trees and the legacy warm-cache blob, deleted and read back.
+     * Proven at most once per wipe ([torResidueProven]); a later retry then answers
+     * true without touching a Tor started after the wipe.
+     */
+    private fun deleteTorResidue(context: Context): Boolean {
+        if (torResidueProven.get()) return true
+        val gone = try {
+            val trees = listOf(java.io.File(context.filesDir, "tor_direct"), java.io.File(context.cacheDir, "tor_direct"))
+            trees.forEach { it.deleteRecursively() }
+            LegacyTorWarmCache.deleteLegacyBlob(context)
+            trees.none { it.exists() } && LegacyTorWarmCache.legacyBlobGone(context)
+        } catch (_: Exception) {
+            false
+        }
+        if (gone) torResidueProven.set(true)
+        return gone
     }
 
     /** The vault-file half of the erase; the verdict covers the vault files only. */

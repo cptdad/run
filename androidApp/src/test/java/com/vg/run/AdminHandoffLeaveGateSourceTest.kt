@@ -80,7 +80,7 @@ class AdminHandoffLeaveGateSourceTest {
     }
 
     /**
-     * The core gate: on a failed transfer, `onTransferFailed()` and `return@launch` must both
+     * The core gate: on a failed transfer, `report(onTransferFailed)` and the `return@launchInSession` must both
      * be reached BEFORE `gm.leaveGroup(...)` is ever called — i.e. `leaveGroup` is textually
      * (and therefore, on this single straight-line coroutine body, control-flow) reachable only
      * past the `if (!transferred)` early return.
@@ -93,12 +93,12 @@ class AdminHandoffLeaveGateSourceTest {
     fun transferAdminThenLeaveInBackground_neverLeavesOnAFailedTransfer() {
         val fn = viewModel.functionBody("    fun transferAdminThenLeaveInBackground(")
         val gateAt = fn.indexOf("if (!transferred) {")
-        val onTransferFailedCallAt = fn.indexOf("onTransferFailed()")
+        val onTransferFailedCallAt = fn.indexOf("report(onTransferFailed)")
         val gatedReturnAt = fn.indexOf("return@launch", gateAt)
         val leaveGroupAt = fn.indexOf("gm.leaveGroup(")
         assertTrue("precondition: the failure gate must exist", gateAt >= 0)
         assertTrue(
-            "the failure branch must call onTransferFailed()",
+            "the failure branch must report onTransferFailed",
             onTransferFailedCallAt in gateAt until leaveGroupAt.let { if (it < 0) fn.length else it },
         )
         assertTrue(

@@ -118,4 +118,42 @@ class GroupV2PendingRemovalSendTest {
         assertTrue(a.mgr.membersBeingRemoved(gid).isEmpty())
         assertTrue(b.mgr.membersBeingRemoved(gid).isEmpty())
     }
+
+    // K-03 (re-review of 2.0.15): the post's own retry belongs to the session that started the
+    // send. The first attempt gets no answer and the phone locks meanwhile: no second attempt.
+    @Test
+    fun k03_aPostThatGotNoAnswerIsNotRepeatedAfterTheSessionEnded() {
+        if (!gv2Up()) return
+        val w = GroupV2World()
+        val (a, b) = w.phones("A", "B")
+        val gid = w.formGroup(a, listOf(b))
+        val before = posts(w)
+        w.relay.faults = { r ->
+            if (r.op == "POST post") { a.mgr.scrubInMemory(); FakeFault.FAIL_BEFORE } else null
+        }
+        assertEquals(GroupV2SendStatus.RETRY_LATER, a.mgr.sendDetailed(gid, "locked-mid-post").status)
+        assertEquals(before + 1, posts(w), "one attempt only: the session ended during it")
+
+        // The same failure in a session that stays open is tried again (the retry itself is kept).
+        w.relay.faults = { null }
+        a.mgr.unlock()
+        val mid = posts(w)
+        var failed = 0
+        w.relay.faults = { r -> if (r.op == "POST post" && failed++ == 0) FakeFault.FAIL_BEFORE else null }
+        assertEquals(GroupV2SendStatus.DELIVERED, a.mgr.sendDetailed(gid, "open-session").status)
+        assertEquals(mid + 2, posts(w))
+    }
+
+    // K-03: sealed but not yet on the wire when the phone locks: not even the first post starts.
+    @Test
+    fun k03_aSealedTextIsNotPostedOnceTheSessionEnded() {
+        if (!gv2Up()) return
+        val w = GroupV2World()
+        val (a, b) = w.phones("A", "B")
+        val gid = w.formGroup(a, listOf(b))
+        val before = posts(w)
+        a.mgr.checkpoint = { if (it == "send.sealed") a.mgr.scrubInMemory() }
+        assertEquals(GroupV2SendStatus.RETRY_LATER, a.mgr.sendDetailed(gid, "locked-before-post").status)
+        assertEquals(before, posts(w), "nothing was on the wire when the session ended")
+    }
 }

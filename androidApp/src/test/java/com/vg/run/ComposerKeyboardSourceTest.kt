@@ -1,5 +1,6 @@
 package com.vg.run
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,11 +22,10 @@ import java.io.File
  * structurally. Bodies are scanned with comments STRIPPED so prose that
  * merely names a call can neither satisfy nor trip a guard.
  *
- * The strict branch MUST stay exactly `KeyboardType.Password` on both
- * composers — that is the one behavior this change must never regress,
- * since it is the only thing that stops the IME's on-device dictionary
- * (which lives outside the app sandbox and survives a wipe) from learning
- * plaintext message words at MAXIMUM.
+ * Since 2026-12-19 the strict branch is the app's OWN keys on Android: the
+ * phone's keyboard is never connected to the message field at MAXIMUM, so it
+ * can neither learn nor keep plaintext message words. `KeyboardType.Password`
+ * stays on that field as the second line.
  */
 class ComposerKeyboardSourceTest {
 
@@ -83,8 +83,10 @@ class ComposerKeyboardSourceTest {
     }
 
     // -----------------------------------------------------------------------
-    // 2. Android: both composers branch on the shared flag, and the strict
-    //    branch is UNCHANGED (still exactly KeyboardType.Password)
+    // 2. Android: both composers hand the shared flag to the one message field
+    //    (MessageKeys.kt). Strict = the app's own keys, never the phone's
+    //    keyboard (owner decision 2026-12-19); the rest is pinned by
+    //    OwnKeysInputSourceTest.
     // -----------------------------------------------------------------------
 
     @Test
@@ -94,22 +96,13 @@ class ComposerKeyboardSourceTest {
             conversationScreen.contains("val strictKeyboard = viewModel.strictComposerKeyboard"),
         )
         assertTrue(
-            "the strict branch must stay exactly KeyboardType.Password — the one behavior " +
-                "that must never regress",
-            conversationScreen.contains("KeyboardOptions(keyboardType = KeyboardType.Password)"),
+            "the 1:1 composer must be the shared MessageField, told the flag",
+            conversationScreen.contains("ownKeys = strictKeyboard,") &&
+                conversationScreen.contains("testTag = \"message_input\","),
         )
-        assertTrue(
-            "the non-strict branch must use KeyboardType.Text with autocorrect off (the " +
-                "no-learning flags come from the NoPersonalizedLearning wrapper, pinned by " +
-                "NoPersonalizedLearningSourceTest)",
-            conversationScreen.contains(
-                "KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false)",
-            ),
-        )
-        assertTrue(
-            "message_input must stay masked-never (text visible in both branches) — the a11y " +
-                "test tag itself must be unchanged",
-            conversationScreen.contains(".testTag(\"message_input\")"),
+        assertFalse(
+            "ConversationScreen must not build a text field of its own: the message field is MessageField",
+            conversationScreen.contains("BasicTextField("),
         )
     }
 
@@ -121,28 +114,40 @@ class ComposerKeyboardSourceTest {
             groupConversationScreen.contains("val strictKeyboard = viewModel.strictComposerKeyboard"),
         )
         assertTrue(
-            "the strict branch must stay exactly KeyboardType.Password",
-            groupConversationScreen.contains("KeyboardOptions(keyboardType = KeyboardType.Password)"),
+            "the group composer must be the shared MessageField, told the flag",
+            groupConversationScreen.contains("ownKeys = strictKeyboard,") &&
+                groupConversationScreen.contains("testTag = \"group_message_input\","),
+        )
+        assertFalse(
+            "GroupConversationScreen must not build a text field of its own: the message field is MessageField",
+            groupConversationScreen.contains("BasicTextField("),
+        )
+    }
+
+    @Test
+    fun messageField_keepsBothKeyboardModes() {
+        val field = SourcePins.stripped("androidApp/src/main/java/com/vg/run/MessageKeys.kt")
+        assertTrue(
+            "the non-strict branch must use KeyboardType.Text with autocorrect off (the " +
+                "no-learning flags come from the NoPersonalizedLearning wrapper, pinned by " +
+                "NoPersonalizedLearningSourceTest)",
+            field.contains("KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false)"),
         )
         assertTrue(
-            "the non-strict branch must use KeyboardType.Text with autocorrect off, identical " +
-                "to the 1:1 composer",
-            groupConversationScreen.contains(
-                "KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false)",
-            ),
-        )
-        assertTrue(
-            "group_message_input a11y test tag must be unchanged",
-            groupConversationScreen.contains(".testTag(\"group_message_input\")"),
+            "the strict field keeps KeyboardType.Password under the held input session: if the " +
+                "phone's keyboard were ever connected, it must be in its no-learning mode",
+            field.contains("KeyboardOptions(keyboardType = KeyboardType.Password)"),
         )
     }
 
     // -----------------------------------------------------------------------
-    // 3. iOS: NO tier branch — the no-learning composer at every tier (user
+    // 3. iOS: NO tier branch in the keyboard SETTINGS — the no-learning composer at every tier (user
     //    decision 2026-09-21, reverting the 2026-09-20 split for iOS only).
     //    .textContentType(.password) is the only modifier that keeps the field
     //    out of QuickType learning, and iOS keeps its emoji key in that mode,
     //    so there is nothing to trade. Both composers must be UNCONDITIONAL.
+    //    (Since 2026-12-19 the Maximum level also takes the system keyboard away
+    //    and types on the app's own keys: MessageOwnKeysSourceTest.)
     // -----------------------------------------------------------------------
 
     @Test
@@ -153,10 +158,11 @@ class ComposerKeyboardSourceTest {
             fn.contains("strictComposerKeyboard()"),
         )
         assertTrue(
-            "ConversationView.inputBar's message_input must apply the shared no-learning " +
-                "composer style. Body was:\n$fn",
-            fn.contains(".noLearningComposerStyle()\n                .onSubmit { sendMessage() }\n" +
-                "                .accessibilityIdentifier(\"message_input\")"),
+            "ConversationView.inputBar's message_input must be the shared no-learning " +
+                "composer field. Body was:\n$fn",
+            fn.filterNot { it.isWhitespace() }.contains(
+                "ComposerTextField(text:\$inputText,copyRequest:\$copyRequest,identifier:\"message_input\"){sendMessage()}",
+            ),
         )
         assertNoLearningComposerStyleIsUnconditional()
     }
@@ -166,32 +172,37 @@ class ComposerKeyboardSourceTest {
         val fn = groupViews.functionBody("    private var inputBar: some View {")
         assertFalse(fn.contains("strictComposerKeyboard()"))
         assertTrue(
-            "GroupViews.inputBar's group_message_input must apply the shared no-learning " +
-                "composer style. Body was:\n$fn",
-            fn.contains(".noLearningComposerStyle()\n                    .onSubmit { sendMessage() }\n" +
-                "                    .accessibilityIdentifier(\"group_message_input\")"),
+            "GroupViews.inputBar's group_message_input must be the shared no-learning " +
+                "composer field. Body was:\n$fn",
+            fn.filterNot { it.isWhitespace() }.contains(
+                "ComposerTextField(text:\$inputText,copyRequest:\$copyRequest,identifier:\"group_message_input\"," +
+                    "disabled:composerLocked){sendMessage()}",
+            ),
         )
         assertNoLearningComposerStyleIsUnconditional()
     }
 
     /**
      * Both composers get the password content type through the shared
-     * `noLearningComposerStyle()` helper: it must carry all three no-learning
-     * modifiers and must NOT branch on the tier flag.
+     * `ComposerTextField`: its UITextField must carry all three no-learning
+     * settings, set once and never branching on the tier flag.
      */
     private fun assertNoLearningComposerStyleIsUnconditional() {
-        val style = uiComponents.functionBody("    func noLearningComposerStyle() -> some View {")
+        val field = uiComponents.substringAfter("struct ComposerTextField: View {")
+            .substringBefore("final class DraftTextField: UITextField {")
         assertFalse(
-            "noLearningComposerStyle must NOT read strictComposerKeyboard — iOS has no tier branch. Body was:\n$style",
-            style.contains("strictComposerKeyboard"),
+            "the composer field must NOT read strictComposerKeyboard — iOS has no tier branch. It was:\n$field",
+            field.contains("strictComposerKeyboard"),
         )
+        val make = field.functionBody("    func makeUIView(context: Context) -> DraftTextField {")
         assertFalse(
-            "noLearningComposerStyle must be unconditional (no if/? branch). Body was:\n$style",
-            style.contains(" if ") || style.contains(" ? "),
+            "the keyboard settings must be unconditional (no if/? branch). Body was:\n$make",
+            make.contains(" if ") || make.contains(" ? "),
         )
-        assertTrue(style.contains(".textContentType(.password)"))
-        assertTrue(style.contains(".textInputAutocapitalization(.never)"))
-        assertTrue(style.contains(".autocorrectionDisabled(true)"))
+        assertTrue(make.contains("field.textContentType = .password"))
+        assertTrue(make.contains("field.autocapitalizationType = .none"))
+        assertTrue(make.contains("field.autocorrectionType = .no"))
+        assertEquals("nothing may change the content type later", 1, Regex("textContentType =").findAll(field).count())
     }
 
     /**

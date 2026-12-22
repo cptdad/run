@@ -1,6 +1,6 @@
-• Appen avsluttes nå helt kort etter at du forlater den.
-• Tellingen av feil forsøk er bedre beskyttet mot gjenoppretting av appens filer.
-• Mislykkede meldinger sendes ikke lenger på nytt av seg selv.
+• På Maksimal erstatter taster som Rún selv viser, telefonens tastatur; ingen feilsøkingsmodus.
+• Appen avsluttes kort etter at du forlater den, og på Maksimal ved hver låsing.
+• Appen spør før et utkast kopieres eller klippes ut.
 • Kontakter merket «Eldre parkobling» fjernes etter 30 dager hvis du ikke parkobler på nytt.
-• Når nettverket er tilbake, kobler appen seg til igjen raskere.
-• Rettelser for sikkerhet og ulest-prikken; en gruppe du er invitert til, viser ikke lenger «0 medlemmer».
+• Mislykkede meldinger sendes ikke på nytt av seg selv.
+• Raskere gjentilkobling; sikkerhetsrettelser.

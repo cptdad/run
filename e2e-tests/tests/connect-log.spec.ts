@@ -18,6 +18,8 @@
 import { Ids, byId } from '../helpers/AccessibilityIds'
 import { waitForPinScreen, completePinSetup } from '../helpers/PinHelper'
 import { resetApp } from '../helpers/AppReset'
+import { execFileSync } from 'node:child_process'
+import { adbPath, adbArgs } from '../helpers/Adb'
 
 const PIN = '111111'
 
@@ -37,20 +39,70 @@ const ONION_RE = /\.onion/i
  * (not three independent Appium round trips) so the three taps land close
  * together in time, the way a native tap-count gesture recognizer expects.
  */
+/** The app counts three taps that all land inside this many milliseconds. */
+const APP_TRIPLE_TAP_WINDOW_MS = 600
+
+/**
+ * Android: the time between the first and the last finger-up of the newest tap chain, as
+ * the driver's server ON THE DEVICE logged them (its "Synthesized: MotionEvent" lines).
+ * On the emulator of 2026-12-20 every injected event arrived 160-380 ms late and the
+ * three taps spread over 980 ms: outside the app's window, so the closed panel said
+ * nothing about the app. Only releases logged after [sinceDeviceMs] (the device's own clock,
+ * read just before the chain) count, and there must be exactly this chain's three.
+ * Undefined when that cannot be established (and on iPhone): the caller then fails.
+ * The times are the driver's, not the app's tap callback: a busy app can see taps the
+ * driver delivered in time as too far apart, which then reads as a failure, never a skip.
+ */
+function androidReleaseSpreadMs(sinceDeviceMs: number | undefined): number | undefined {
+    if (!browser.isAndroid || sinceDeviceMs === undefined) return undefined
+    try {
+        const caps = browser.capabilities as Record<string, unknown>
+        const udid = (caps['appium:udid'] as string | undefined) ?? (caps.udid as string | undefined)
+            ?? process.env.WDIO_ANDROID_UDID
+        const out = execFileSync(adbPath(),
+            adbArgs(udid, ['logcat', '-d', '-v', 'epoch', '-t', '400', '-s', 'appium:I']),
+            { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] })
+        const ups = out.split('\n')
+            .filter((l) => l.includes('Synthesized: MotionEvent') && l.includes('ACTION_UP'))
+            .map((l) => Math.round(parseFloat(l.trim().split(/\s+/)[0]) * 1000))
+            .filter((t) => Number.isFinite(t) && t >= sinceDeviceMs)
+        if (ups.length !== 3) return undefined
+        return ups[2] - ups[0]
+    } catch {
+        return undefined
+    }
+}
+
+/** Android: the device's clock in epoch milliseconds, or undefined when it cannot be read. */
+function androidDeviceNowMs(): number | undefined {
+    if (!browser.isAndroid) return undefined
+    try {
+        const caps = browser.capabilities as Record<string, unknown>
+        const udid = (caps['appium:udid'] as string | undefined) ?? (caps.udid as string | undefined)
+            ?? process.env.WDIO_ANDROID_UDID
+        const out = execFileSync(adbPath(), adbArgs(udid, ['shell', 'date', '+%s%3N']),
+            { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+        const ms = Number(out)
+        return Number.isFinite(ms) && ms > 0 ? ms : undefined
+    } catch {
+        return undefined
+    }
+}
+
 async function tripleTap(id: string): Promise<void> {
     const el = await $(byId(id))
     await el.waitForDisplayed({ timeout: 15_000 })
     const rect = await driver.getElementRect(await el.elementId)
     const x = Math.round(rect.x + rect.width / 2)
     const y = Math.round(rect.y + rect.height / 2)
-    await driver.action('pointer', { parameters: { pointerType: 'touch' } })
+    const chain = driver.action('pointer', { parameters: { pointerType: 'touch' } })
         .move({ x, y })
         .down().pause(70).up()
         .pause(120)
         .down().pause(70).up()
         .pause(120)
         .down().pause(70).up()
-        .perform()
+    await chain.perform()
 }
 
 /** Current text of tor_progress_caption, or undefined if it isn't on screen. */
@@ -61,6 +113,9 @@ async function captionText(): Promise<string | undefined> {
 }
 
 describe('connect log panel — triple-tap toggle on the connecting caption', () => {
+    /** Set by the expand test; the collapse test has nothing to collapse without it. */
+    let panelOpened = false
+
     before(async function () {
         this.timeout(300_000)
         // Never start MockRelay — see header. A fresh vault has zero
@@ -97,13 +152,31 @@ describe('connect log panel — triple-tap toggle on the connecting caption', ()
             this.skip()
             return
         }
-        await tripleTap(Ids.torProgressCaption)
-
         const panel = await $(byId(Ids.connectLogPanel))
-        await panel.waitForExist({
-            timeout: 5_000,
-            timeoutMsg: 'connect_log_panel did not appear within 5s of the triple-tap',
-        })
+        // Up to three tries, and only where the device itself shows that the taps arrived
+        // too far apart: then the closed panel is no verdict on the app. A closed panel
+        // after taps inside the window, or with no timing to go by, fails at once.
+        let opened = false
+        const spreads: number[] = []
+        for (let attempt = 0; attempt < 3 && !opened; attempt++) {
+            const chainStartedAt = androidDeviceNowMs()
+            await tripleTap(Ids.torProgressCaption)
+            opened = await panel.waitForExist({ timeout: 5_000 }).then(() => true, () => false)
+            if (opened) break
+            const spread = androidReleaseSpreadMs(chainStartedAt)
+            if (spread === undefined || spread <= APP_TRIPLE_TAP_WINDOW_MS) {
+                throw new Error('connect_log_panel did not appear within 5s of the triple-tap' +
+                    (spread === undefined ? '' : ` (the three taps arrived within ${spread} ms)`))
+            }
+            spreads.push(spread)
+        }
+        if (!opened) {
+            console.log(`[connect-log] NOT TESTED: on the device the three taps arrived ${spreads.join(', ')} ms apart, ` +
+                `outside the app's ${APP_TRIPLE_TAP_WINDOW_MS} ms window — skipping the expand and collapse tests`)
+            this.skip()
+            return
+        }
+        panelOpened = true
 
         const lines = await $$(byId(Ids.connectLogLine))
         expect(lines.length).toBeGreaterThanOrEqual(1)
@@ -119,6 +192,11 @@ describe('connect log panel — triple-tap toggle on the connecting caption', ()
         const caption = await $(byId(Ids.torProgressCaption))
         if (!(await caption.isExisting().catch(() => false))) {
             console.log('[connect-log] tor_progress_caption absent — relay already reachable? skipping collapse test')
+            this.skip()
+            return
+        }
+        if (!panelOpened) {
+            console.log('[connect-log] the panel was never opened — skipping collapse test')
             this.skip()
             return
         }

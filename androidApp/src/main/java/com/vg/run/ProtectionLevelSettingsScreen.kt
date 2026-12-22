@@ -136,6 +136,12 @@ fun ProtectionLevelSettingsScreen(
         )
     }
 
+    // Upright for as long as this screen is up (PortraitHold.kt). A change may show the keys
+    // under a passphrase field, which need it. A hold that began with the change would turn a
+    // phone lying down at Apply, and one that ended with the keys would turn it while the
+    // change is being written or its recovery code is on show; a turn rebuilds this screen at
+    // the chooser, the choice gone. From the chooser on, the turn comes before any choice.
+    HoldPortraitWhileShown()
     var phase by remember { mutableStateOf(LevelChangePhase.PICK) }
     var pendingDowngrade by remember { mutableStateOf<ProtectionLevel?>(null) }
     var persistFailed by remember { mutableStateOf(false) }
@@ -177,6 +183,11 @@ fun ProtectionLevelSettingsScreen(
     DisposableEffect(Unit) {
         onDispose { recoveryCode = "" }
     }
+    // The stashed credential and the recovery code are garbage once this screen is gone;
+    // the collections come a second and five seconds later (LockMemorySweep.kt).
+    // Not when only the chooser was shown: then this screen never held either.
+    val secretHeld = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    SweepWhenCredentialScreenLeaves(held = { secretHeld.get() })
 
     // Apply the chosen level: persist timers, drop Lever B when unused, then run the
     // credential change and/or Lever B enable inline. Credential change happens
@@ -212,8 +223,16 @@ fun ProtectionLevelSettingsScreen(
         // Without it a PIN target paid two decrypts of the same slot and discarded
         // the first. [ProtectionUpgradePlan.needsCredentialChange] answers `false`
         // for a non-passphrase target anyway, so the guard changes no decision.
+        //
+        // Also when the passphrase is kept from before and the app's keys are not proven to
+        // type it: the Maximum level never starts with "Use the phone's keyboard".
         val needPassphrase = level.usesPassphrase &&
-            ProtectionUpgradePlan.needsCredentialChange(level, vs.credentialKindProven())
+            ProtectionUpgradePlan.needsCredentialChange(
+                level,
+                vs.credentialKindProven(),
+                ProtectionUpgradePlan.alreadyOn(level, vs.protectionLevelProven()),
+                OwnKeyboardStore.proven(pauseContext),
+            )
         val needPin = !level.usesPassphrase && vs.isPassphraseMode()
         val doEnableLeverB = level.usesLeverB && !vs.isDbKeyAuthBound()
         val dropLeverB = !level.usesLeverB && vs.isDbKeyAuthBound()
@@ -226,6 +245,9 @@ fun ProtectionLevelSettingsScreen(
             doEnableLeverB -> CredentialChangeTarget.SAME
             else -> null
         }
+        // No Tor is kept from here on, whatever follows (a credential chain, a commit off
+        // the main thread): see RunViewModel.vetoTorKeepAliveForTierChange.
+        viewModel.vetoTorKeepAliveForTierChange()
         enableLeverB = doEnableLeverB
         credentialTarget = target
         pendingLevel = level
@@ -405,7 +427,7 @@ fun ProtectionLevelSettingsScreen(
                 target = credentialTarget!!,
                 cancellable = !forced,
                 onBusyChanged = { busy -> credentialBusy = busy },
-                onCredentialSet = { cred -> stashedCredential = cred },
+                onCredentialSet = { cred -> secretHeld.set(true); stashedCredential = cred },
                 onDone = {
                     // The credential rotation finished. Everything that follows — dropping
                     // or enabling the hardware auth-bound key (Lever B) and committing the
@@ -490,6 +512,10 @@ fun ProtectionLevelSettingsScreen(
                             }
                             stillOurs -> onBack()
                         }
+                    }.invokeOnCompletion {
+                        // This job held the new credential after its screen was gone (a slow
+                        // system prompt outlasts the screen's own collections): ask again now.
+                        LockMemorySweep.afterCredentialReleased()
                     }
                 },
                 // Unreachable while `forced`: no Cancel is rendered there. Kept as the

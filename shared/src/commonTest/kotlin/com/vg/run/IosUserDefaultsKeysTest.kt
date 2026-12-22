@@ -274,4 +274,15 @@ class IosUserDefaultsKeysTest {
         assertTrue(IosUserDefaultsKeys.PLAIN_MODE in IosUserDefaultsKeys.all)
         assertEquals("plain_mode_on", IosUserDefaultsKeys.PLAIN_MODE)
     }
+
+    @Test
+    fun wipeListIncludesTheOwnKeyboardFlag() {
+        // "The passphrase fits the app's own keys" is kept in plain storage (the lock screen
+        // reads it before the unlock). A wiped install must not carry it over: the next
+        // vault's passphrase has proven nothing. It is written only after a set-up, so the
+        // launch pass on an empty install removes it as well.
+        assertTrue(IosUserDefaultsKeys.OWN_KEYBOARD_PROVEN in IosUserDefaultsKeys.all)
+        assertEquals("own_keyboard_proven", IosUserDefaultsKeys.OWN_KEYBOARD_PROVEN)
+        assertTrue(IosUserDefaultsKeys.OWN_KEYBOARD_PROVEN in WipeResidueKeys.LAUNCH_SWEEP)
+    }
 }

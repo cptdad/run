@@ -821,7 +821,7 @@ internal object GroupV2Crypto {
                 val plain = res.plaintext
                 val p = W.decodeMessagePlain(plain)
                 plain.secureWipe()
-                when {
+                val opened = when {
                     p == null -> drop(GroupV2DropReason.BAD_PLAINTEXT, true)
                     p.kind == W.KIND_TEXT && !W.isValidUtf8(p.payload) -> drop(GroupV2DropReason.BAD_PLAINTEXT, true)
                     p.kind == W.KIND_ASK_TAGS && p.payload.isNotEmpty() -> drop(GroupV2DropReason.BAD_PLAINTEXT, true)
@@ -832,6 +832,8 @@ internal object GroupV2Crypto {
                         GroupV2OpenResult.Message(mb.version, mb.senderSlot, mb.counter, p.kind, p.timestampMs, p.payload, true)
                     else -> drop(GroupV2DropReason.UNKNOWN_KIND, true)
                 }
+                if (opened !is GroupV2OpenResult.Message) p?.payload?.secureWipe()   // K-06: a dropped message too
+                opened
             }
             GroupV2ChainReceive.VersionNotHeld -> drop(GroupV2DropReason.VERSION_NOT_HELD)
             GroupV2ChainReceive.Mismatch -> drop(GroupV2DropReason.NOT_MEMBER)

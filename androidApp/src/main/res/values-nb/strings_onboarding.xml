@@ -39,6 +39,9 @@
     <string name="pin_setup_confirm_passphrase">Bekreft passfrasen din</string>
     <string name="pin_setup_passphrase_hint">Rundt seks tilfeldige ord. Skrives inn hver gang du låser opp – ingen PIN, ingen biometrisk snarvei. Det er hele poenget.</string>
     <string name="pin_passphrase_placeholder_reenter">Skriv passfrasen på nytt</string>
+    <string name="pin_use_phone_keyboard">Bruk telefonens tastatur</string>
+    <string name="pin_key_shift">Skift</string>
+    <string name="pin_key_space">Mellomrom</string>
     <string name="pin_confirm_button">Bekreft</string>
 
     <!-- Bytt PIN / legitimasjon -->
@@ -57,7 +60,7 @@
     <!-- Oppstartssperrer: advarsel om å forlate samtalen feil vei -->
 
     <!-- Oppstartssperrer: nedtelling til lås / ny autentisering -->
-    <string name="gate_reauth_countdown">Passfrasesjekk om %1$d…</string>
+    <string name="gate_reauth_countdown">Rún lukkes om %1$d…</string>
     <string name="gate_lock_countdown">Låser om %1$d…</string>
     <string name="gate_lock_countdown_tap_to_stay">Trykk hvor som helst for å forbli ulåst</string>
 

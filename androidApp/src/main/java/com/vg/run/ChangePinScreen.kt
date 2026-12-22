@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,6 +27,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -121,14 +121,26 @@ fun ChangeCredentialScreen(
     // with no way off a finished screen.
     onBusyChanged: ((Boolean) -> Unit)? = null,
 ) {
+    SweepWhenCredentialScreenLeaves()   // the typed credential is garbage once this screen is gone (LockMemorySweep.kt)
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     val currentIsPassphrase = remember { viewModel.vaultSelector.isPassphraseMode() }
+    // The passphrase is typed on the app's own keys (PassphraseKeys.kt). Only the step that
+    // asks for the CURRENT passphrase of a vault not yet proven typeable on them may switch
+    // to the phone's keyboard; a new passphrase never can.
+    val ownKeyboardProven = remember { OwnKeyboardStore.proven(context) }
+    var phoneKeyboard by remember { mutableStateOf(false) }
     val newIsPassphrase = when (target) {
         CredentialChangeTarget.SAME -> currentIsPassphrase
         CredentialChangeTarget.TO_PASSPHRASE -> true
         CredentialChangeTarget.TO_PIN -> false
     }
+    // A passphrase is typed on those keys, and they hold the screen upright (PortraitHold.kt).
+    // Upright from the first step to the last, then, when either credential is one: a phone
+    // lying down turns before anything is typed, not after the current PIN has been (the turn
+    // would throw it away), and not when "Use the phone's keyboard" takes the keys away.
+    if (currentIsPassphrase || newIsPassphrase) HoldPortraitWhileShown()
 
     var step by remember { mutableStateOf(ChangeStep.ENTER_CURRENT) }
     // PIN-keypad buffer and passphrase-field buffer for the ACTIVE step; both
@@ -217,9 +229,11 @@ fun ChangeCredentialScreen(
                     viewModel.vaultSelector.verifyCredential(submitted)
                 }
                 if (ok) {
+                    if (currentIsPassphrase) withContext(Dispatchers.IO) { OwnKeyboardStore.noteAccepted(context, submitted) }
                     currentCredential = submitted
                     enteredPin = ""
                     enteredPhrase = ""
+                    phoneKeyboard = false
                     step = ChangeStep.CHOOSE_NEW
                 } else {
                     rejectAndReset(ChangeStep.ENTER_CURRENT)
@@ -256,6 +270,8 @@ fun ChangeCredentialScreen(
                         // so a caller can chain a step that needs the plaintext (the
                         // Settings level-change enables Lever B + mints a recovery code).
                         val cred = newCredential
+                        // The new passphrase was typed on the app's own keys: they can type it again.
+                        if (newIsPassphrase) withContext(Dispatchers.IO) { OwnKeyboardStore.noteAccepted(context, cred) }
                         // The rotation completed; reset the entry state.
                         currentCredential = ""
                         newCredential = ""
@@ -337,7 +353,7 @@ fun ChangeCredentialScreen(
                 // bottom-anchored keypad/buttons above the 3-button navigation
                 // bar and the soft keyboard — same idiom as ConversationScreen.
                 .navigationBarsPadding()
-                .imePadding()
+                .typingPadding()
                 .padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -385,6 +401,8 @@ fun ChangeCredentialScreen(
                         fieldTag = "passphrase_field",
                         enabled = pendingSubmission == null,
                         isError = dotErrorFlash,
+                        ownKeyboard = !phoneKeyboard,
+                        phoneKeyboard = phoneKeyboard,
                     )
                 }
                 // Meter + enforced floor only where a NEW passphrase is chosen.
@@ -411,6 +429,21 @@ fun ChangeCredentialScreen(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                if (!phoneKeyboard) {
+                    PassphraseKeysArea(
+                        value = enteredPhrase,
+                        onValueChange = { enteredPhrase = it },
+                        enabled = pendingSubmission == null,
+                        onDone = {
+                            if (enteredPhrase.isNotEmpty() && floorOk && pendingSubmission == null) {
+                                pendingSubmission = enteredPhrase
+                            }
+                        },
+                        offerPhoneKeyboard = step == ChangeStep.ENTER_CURRENT && !ownKeyboardProven,
+                        onUsePhoneKeyboard = { enteredPhrase = ""; phoneKeyboard = true },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
             } else {
                 PinDotRow(
                     filledCount = enteredPin.length,

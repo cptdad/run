@@ -24,7 +24,10 @@ class DebugModeReapplySourceTest {
     fun theVaultOpenReapplyRunsWhateverTheViewModelFlagSays() {
         val call = "DebugMode.reapplyPersisted(debugModeStore, cryptoProvider)"
         assertEquals("one re-apply site", 1, viewModel.split(call).size - 1)
-        assertTrue(viewModel.contains("if ($call) _debugMode.value = true"))
+        // The level is asked first: Debug mode does not exist on the Maximum level
+        // (DebugModeLevelSourceTest), everywhere else the re-apply runs as before.
+        val hold = functionBody(viewModel, "fun holdDebugModeToLevel(): Boolean")
+        assertTrue(hold.contains("} else if ($call) {"))
         assertFalse(
             "the re-apply must not be skipped on the ViewModel's own flag",
             Regex("""_debugMode\.value\s*&&\s*DebugMode\.reapplyPersisted""").containsMatchIn(viewModel),
@@ -34,7 +37,8 @@ class DebugModeReapplySourceTest {
     @Test
     fun theReapplySitsInTheVaultOpenPath() {
         val policy = functionBody(viewModel, "private fun applySessionPolicy()")
-        assertTrue(policy.contains("DebugMode.reapplyPersisted("))
+        // The level is held first and the consent re-applied in the same call.
+        assertTrue(policy.contains("holdDebugModeToLevel()"))
         val opened = functionBody(viewModel, "fun onVaultOpened(openedVault: VaultDatabase)")
         assertTrue("every vault open applies the session policy", opened.contains("applySessionPolicy()"))
     }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
@@ -29,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -60,7 +60,14 @@ fun PinSetupScreen(
     viewModel: RunViewModel,
     onSetupComplete: (openedRealVault: Boolean) -> Unit,
 ) {
+    SweepWhenCredentialScreenLeaves()   // the typed credential is garbage once this screen is gone (LockMemorySweep.kt)
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    // Upright through the whole set-up (PortraitHold.kt): the keys under a passphrase field
+    // need it, and a hold that came and went with them would turn a phone lying down when
+    // they leave, between the steps, where a turn throws the step and the recovery code away.
+    HoldPortraitWhileShown()
 
     var phase by remember { mutableStateOf(SetupPhase.CHOOSE_LEVEL) }
     var level by remember { mutableStateOf(ProtectionLevel.CASUAL) }
@@ -105,6 +112,8 @@ fun PinSetupScreen(
     // Provision with the chosen level, open the vault, and (Private)
     // enable Lever B + mint a recovery code. All heavy crypto off the main thread.
     suspend fun provisionAndFinish(credential: String) {
+        // Before anything of the provision starts (ProcessEnd.refusesNewScreen).
+        ProcessEnd.noteCredentialCheck()
         // SDD-tier-atomicity: a hardened tier (PRIVATE ⇒ Lever B) is honest ONLY once
         // the auth-bound key actually engages. Provision at the HONEST BASE the plain
         // key backs (PRIVATE → CASUAL; MAXIMUM/CASUAL unchanged) and advance to the
@@ -124,6 +133,12 @@ fun PinSetupScreen(
         }
         val opened = withContext(Dispatchers.IO) {
             val ok = viewModel.vaultSelector.setRealCredential(credential, level.usesPassphrase, baseLevel)
+            // The new passphrase was typed on the app's own keys, so they can type it again.
+            // Noted the moment THIS vault is made, before anything else: never before (a
+            // set-up that is refused because a vault is already there must not vouch for
+            // that vault's passphrase), and not later (were the process to end first, a new
+            // vault would start out offering the phone's keyboard like an old one).
+            if (ok && level.usesPassphrase) OwnKeyboardStore.noteAccepted(context, credential)
             if (!ok) null else viewModel.vaultSelector.unlock(credential)
         }
         // The provision guard refused because a vault database already exists —
@@ -167,7 +182,9 @@ fun PinSetupScreen(
         // Establish the key-store attempt tokens for the new vault (AttemptTokens):
         // a full set + anchor, or no anchor at all. Best-effort — the first
         // successful unlock establishes them otherwise.
-        withContext(Dispatchers.IO) { viewModel.attemptTokens.refill() }
+        withContext(Dispatchers.IO) {
+            viewModel.attemptTokens.refill()
+        }
         // Private: enable the hardware auth-bound key + mint the recovery code, then
         // advance the persisted tier to the chosen (hardened) level — the key now
         // backs it. On any non-Enabled result the vault stays at the honest base tier
@@ -364,7 +381,7 @@ private fun PinSetupBody(
         // What the picture theme has the app draw: falling snow, a candle flame (nothing otherwise).
         RunestoneEffects()
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 32.dp),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().typingPadding().padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(24.dp))
@@ -403,7 +420,7 @@ private fun PassphraseSetupBody(
         Modifier.fillMaxSize().semantics { testTagsAsResourceId = BuildConfig.DEBUG }.background(RunBlack),
     ) {
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 28.dp),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().typingPadding().padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(40.dp))
@@ -429,6 +446,8 @@ private fun PassphraseSetupBody(
                 fieldTag = "passphrase_field",
                 enabled = !processing,
                 onDone = { if (canSubmit && !processing) onSubmit() },
+                // A NEW passphrase is only ever typed on the app's own keys (PassphraseKeys.kt).
+                ownKeyboard = true,
             )
             if (!confirming) {
                 Spacer(Modifier.height(12.dp))
@@ -455,7 +474,14 @@ private fun PassphraseSetupBody(
                     autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 16.sp, stepSize = 0.5.sp),
                 )
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(12.dp))
+            PassphraseKeysArea(
+                value = phrase,
+                onValueChange = onPhraseChange,
+                enabled = !processing,
+                onDone = { if (canSubmit && !processing) onSubmit() },
+            )
+            Spacer(Modifier.height(8.dp))
         }
     }
 }

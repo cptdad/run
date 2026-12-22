@@ -9,10 +9,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +42,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.sp
 import com.vg.run.ui.theme.RunBlack
 import com.vg.run.ui.theme.RunError
@@ -65,8 +70,16 @@ fun RecoveryEntryScreen(
     onRecovered: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    SweepWhenCredentialScreenLeaves()   // the typed credential is garbage once this screen is gone (LockMemorySweep.kt)
     val scope = rememberCoroutineScope()
     val passphraseMode = remember { viewModel.vaultSelector.isPassphraseMode() }
+    // "Use the phone's keyboard" (see the credential field below).
+    val keysContext = LocalContext.current
+    val offerPhoneKeyboard = remember {
+        passphraseMode && viewModel.ownKeysStrictNow() && !OwnKeyboardStore.proven(keysContext)
+    }
+    var phoneKeyboard by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     // Error copy resolved HERE, in composition scope, not inside the
     // scope.launch below: `stringResource` is @Composable and a coroutine body
     // is not, and reading resources off `LocalContext.current` instead is not
@@ -150,6 +163,10 @@ fun RecoveryEntryScreen(
         if (processing || backoff.active || code.isBlank() || credential.isBlank()) return
         processing = true
         error = null
+        // What was submitted, read ONCE here: nothing typed or cleared while the counted
+        // attempt runs may change what is checked.
+        val submittedCode = code.trim()
+        val submittedCredential = credential
         scope.launch {
             // Persist the incremented consecutive counter
             // SYNCHRONOUSLY *before* recoverWithCode runs — its enforceChangePinDelay
@@ -163,6 +180,8 @@ fun RecoveryEntryScreen(
             // the lock screen. Unprovable spend ⇒ no check at all this time.
             // Not established yet ⇒ establish from the file counter read here first,
             // under the same conditions as the lock screen (AttemptTokens.establishBeforeCheck).
+            // Before anything of the check starts (ProcessEnd.refusesNewScreen).
+            ProcessEnd.noteCredentialCheck()
             val countSoFar = failedAttempts
             val counterRead = !counterDeferred
             val spend = withContext(Dispatchers.IO) {
@@ -194,12 +213,17 @@ fun RecoveryEntryScreen(
                 }
             }
             val outcome = withContext(Dispatchers.IO) {
-                viewModel.vaultSelector.recoverWithCode(code.trim(), credential)
+                viewModel.vaultSelector.recoverWithCode(submittedCode, submittedCredential)
             }
             when (outcome) {
                 is VaultSelector.UnlockResult.Opened -> {
                     viewModel.pinAttempts.reset()
-                    withContext(Dispatchers.IO) { viewModel.attemptTokens.refill() }
+                    withContext(Dispatchers.IO) {
+                        viewModel.attemptTokens.refill()
+                        // An accepted passphrase, as at the lock screen: note whether the
+                        // app's keys can type it.
+                        if (passphraseMode) OwnKeyboardStore.noteAccepted(keysContext, submittedCredential)
+                    }
                     viewModel.onVaultOpened(outcome.vault)
                     onRecovered()
                 }
@@ -266,8 +290,14 @@ fun RecoveryEntryScreen(
     Box(
         Modifier.fillMaxSize().semantics { testTagsAsResourceId = BuildConfig.DEBUG }.background(RunBlack),
     ) {
+        // One column that scrolls in what the keys leave. With room, it is as tall as that
+        // space and Recover and Back sit at its bottom; without, they scroll with the fields,
+        // so the field being typed in is never squeezed out of view.
+        BoxWithConstraints(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().typingPadding().padding(horizontal = 28.dp),
+        ) {
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 28.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(40.dp))
@@ -329,7 +359,20 @@ fun RecoveryEntryScreen(
                 enabled = !processing && !backoff.active,
                 isError = error != null,
                 onDone = { attempt() },
+                phoneKeyboard = phoneKeyboard,
             )
+            // The CURRENT passphrase, as on the lock screen: until the app's keys are proven
+            // on this phone it may hold a character they cannot type, so the phone's
+            // keyboard is offered for this one field. The recovery code stays on the app's keys.
+            if (offerPhoneKeyboard && !phoneKeyboard) {
+                TextButton(
+                    onClick = { credential = ""; phoneKeyboard = true; focusManager.clearFocus() },
+                    enabled = !processing,
+                    modifier = Modifier.semantics { testTag = "use_phone_keyboard" },
+                ) {
+                    Text(stringResource(R.string.pin_use_phone_keyboard), color = RunGrey, fontSize = 13.sp)
+                }
+            }
             if (error != null) {
                 Spacer(Modifier.height(10.dp))
                 Text(error!!, color = RunError, fontSize = 12.sp, textAlign = TextAlign.Center)
@@ -345,6 +388,7 @@ fun RecoveryEntryScreen(
                 )
             }
             Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(8.dp))
             Button(
                 onClick = { attempt() },
                 enabled = !processing && !backoff.active && code.isNotBlank() && credential.isNotBlank(),
@@ -369,6 +413,7 @@ fun RecoveryEntryScreen(
                 Text(stringResource(R.string.common_back), color = RunGrey)
             }
             Spacer(Modifier.height(24.dp))
+        }
         }
     }
 }

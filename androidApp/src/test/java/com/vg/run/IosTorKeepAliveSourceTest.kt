@@ -99,7 +99,7 @@ class IosTorKeepAliveSourceTest {
         assertTrue("pre-unlock stop must be skipped when kept",
             backgroundBranch.contains("if !keepingTor { TorManager.shared.stop() }"))
         assertTrue("the old immediate exit must be skipped when kept",
-            Regex("""if !keepingTor,\s*TorManager\.shared\.relaunchRequired \|\| ExternalProxyMode\.shared\.isExternalThisProcess \{""")
+            Regex("""if !keepingTor,\s*TorManager\.shared\.relaunchRequired \|\| ExternalProxyMode\.shared\.isExternalThisProcess\s*\|\| appState\.processMustEndAfterInSceneLock \{""")
                 .containsMatchIn(backgroundBranch))
         assertEquals("exactly one exit(0) on the background path", 1, Regex("""exit\(0\)""").findAll(backgroundBranch).count())
         // lock() must not stop the kept daemon either.
@@ -302,6 +302,34 @@ class IosTorKeepAliveSourceTest {
         assertTrue(begin.contains("let relaunch = tor.relaunchRequired"))
         assertTrue(begin.contains("let external = ExternalProxyMode.shared.isExternalThisProcess"))
         assertTrue(begin.contains("BackgroundTorKeepAlive.companion.shouldKeepAlive("))
+    }
+
+    /**
+     * An in-scene lock that must end the process is never followed by a kept Tor: a
+     * kept Tor skips the exit on the background path, and the level can read
+     * differently there than it did at the lock. The refusal comes before anything
+     * else in the gate.
+     */
+    @Test
+    fun aLevelWrite_takesTheSessionAnswerWithIt() {
+        // A session that moved to the passphrase tier must not keep a Tor on the answer its
+        // unlock gave for the old level (consulted where the level reads Unreadable).
+        val write = functionBody(appState, "func setProtectionLevel(_ level: String) -> Bool", includeBraces = false)
+        val wrote = write.indexOf("let written = controller.setProtectionLevel(level: level)")
+        val answer = write.indexOf("if isUnlocked { sessionTierAllowsKeepAlive = controller.torKeepAliveTierAllowsAuthenticated() }")
+        assertTrue("the answer is read after the write. Body was:\n$write", wrote in 0 until answer)
+        // The one Swift caller of the controller's level write.
+        assertEquals(1, Regex("""controller\.setProtectionLevel\(""").findAll(appState).count())
+        assertEquals(0, Regex("""controller\.setProtectionLevel\(""").findAll(contentView).count())
+    }
+
+    @Test
+    fun aLockThatMustEndTheProcess_keepsNoTor_decidedBeforeAnythingElse() {
+        val begin = functionBody(appState, "func armTorKeepAliveOnBackground()", includeBraces = false)
+        val refusal = begin.indexOf("if processMustEndAfterInSceneLock { return false }")
+        assertTrue("the gate refuses after a lock that must end the process", refusal >= 0)
+        assertTrue(refusal < begin.indexOf("let tor = TorManager.shared"))
+        assertTrue(refusal < begin.indexOf("guard !isWipe, !relaunch, !external, torConnected, notKnownWedged, !deviceLocking, residueAllows else {"))
     }
 
     // ------------------------------------------------------------ warm return

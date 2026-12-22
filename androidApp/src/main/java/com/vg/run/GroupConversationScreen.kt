@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,9 +32,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,7 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -191,6 +186,7 @@ fun GroupConversationScreen(
     // semantics tree (screen readers and UI tests see only the info).
     infoOpen: Boolean = false,
 ) {
+    SweepWhenConversationLeaves()   // its texts are garbage once it is gone, vault open or not (LockMemorySweep.kt)
     val vault = viewModel.vault ?: return
     // Captured here (composable scope) so the non-composable poll-loop
     // LaunchedEffect below and formatNoticeTime/formatTime can resolve
@@ -569,7 +565,7 @@ fun GroupConversationScreen(
                 else Modifier.semantics { testTagsAsResourceId = BuildConfig.DEBUG }.testTag("group_conversation_view")
             )
             .background(RunBlack)
-            .imePadding()
+            .typingPadding()
     ) {
         // Runestone background — dim base plus the lit stone fading in while
         // the relay is reachable (parity with the iOS group view and the 1:1
@@ -848,8 +844,8 @@ fun GroupConversationScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Keyboard privacy scales with the protection tier (see ComposerKeyboardPolicy) — same rationale
-                // and same Compose-API ceiling as ConversationScreen's 1:1 composer.
+                // Which keyboard depends on the protection level (see ComposerKeyboardPolicy): the app's
+                // own keys at MAXIMUM, the phone's keyboard otherwise. Same as ConversationScreen's 1:1 composer.
                 val strictKeyboard = viewModel.strictComposerKeyboard
                 Box(
                     modifier = Modifier
@@ -861,31 +857,18 @@ fun GroupConversationScreen(
                     if (inputText.isEmpty()) {
                         Text(stringResource(R.string.common_message_placeholder), style = MaterialTheme.typography.bodyLarge, color = RunGrey)
                     }
-                    // keepSuggestions: the composer keeps the suggestion strip and glide typing;
-                    // only the learning flag is added (secret fields also drop suggestions).
-                    NoPersonalizedLearning(keepSuggestions = true) {
-                        BasicTextField(
-                            value = inputText,
-                            onValueChange = { inputText = it },
-                            enabled = !composerLocked,
+                    // Copy / Cut of a draft asks first; Continue is what writes the clipboard.
+                    DraftCopyWarning(text = inputText, onTextChange = { inputText = it }) { onValueChange ->
+                        MessageField(
+                            text = inputText,
+                            onValueChange = onValueChange,
+                            // The Maximum level: typed on the app's own keys (MessageKeys.kt), never
+                            // on the phone's keyboard. Otherwise the phone's keyboard in plain-text
+                            // mode with autocorrect off. Text stays visible either way: not masked.
+                            ownKeys = strictKeyboard,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = RunWhite),
-                            cursorBrush = SolidColor(RunWhite),
-                            singleLine = false,
-                            maxLines = 4,
-                            // strictKeyboard: Password (no IME suggestions/learning, no
-                            // emoji key). Otherwise: plain text with autocorrect off
-                            // (emoji key present) plus the no-learning/no-suggestions
-                            // flags from the NoPersonalizedLearning wrapper — see
-                            // ConversationScreen's composer for the full rationale.
-                            // Text stays visible either way — not masked.
-                            keyboardOptions = if (strictKeyboard) {
-                                KeyboardOptions(keyboardType = KeyboardType.Password)
-                            } else {
-                                KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("group_message_input")
+                            testTag = "group_message_input",
+                            enabled = !composerLocked,
                         )
                     }
                 }

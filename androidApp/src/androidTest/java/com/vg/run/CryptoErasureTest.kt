@@ -50,11 +50,12 @@ class CryptoErasureTest {
         CryptoManager.eraseMasterKey(context)
 
         // The wrapped keyset file is gone...
-        assertFalse(
-            "keyset prefs file must be deleted",
-            context.getSharedPreferences(CryptoManager.PREF_FILE_NAME, Context.MODE_PRIVATE)
-                .contains("run_aead_keyset")
-        )
+        for (entry in listOf(CryptoManager.LEGACY_KEYSET_ENTRY, CryptoManager.CURRENT_KEYSET_ENTRY)) {
+            assertFalse(
+                "keyset prefs entry $entry must be deleted",
+                context.getSharedPreferences(CryptoManager.PREF_FILE_NAME, Context.MODE_PRIVATE).contains(entry)
+            )
+        }
 
         // ...and a fresh provider regenerates a brand-new keyset, so the old
         // ciphertext can never be decrypted again (different master key).
@@ -133,10 +134,11 @@ class CryptoErasureTest {
                 context.getSharedPreferences(it, Context.MODE_PRIVATE).all.size
             )
         }
-        assertFalse(
-            "keyset must be crypto-erased by WipeRoutine",
-            context.getSharedPreferences(CryptoManager.PREF_FILE_NAME, Context.MODE_PRIVATE)
-                .contains("run_aead_keyset")
-        )
+        for (entry in listOf(CryptoManager.LEGACY_KEYSET_ENTRY, CryptoManager.CURRENT_KEYSET_ENTRY)) {
+            assertFalse(
+                "keyset entry $entry must be crypto-erased by WipeRoutine",
+                context.getSharedPreferences(CryptoManager.PREF_FILE_NAME, Context.MODE_PRIVATE).contains(entry)
+            )
+        }
     }
 }

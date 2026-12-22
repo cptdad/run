@@ -131,7 +131,7 @@ class ContactListDialogRoutingSourceTest {
         val tagAt = helper.indexOf("Modifier.testTag(testTag)")
         val bgAt = helper.indexOf(".background(RunBlack.copy(alpha = SCRIM_ALPHA))")
         val clickAt = helper.indexOf(".clickable(onClick = onDismiss)")
-        val imeAt = helper.indexOf("Modifier.imePadding()")
+        val imeAt = helper.indexOf("Modifier.typingPadding()")
         assertTrue("scrim chain order: testTag < background < clickable < imePadding", tagAt in 0 until bgAt && bgAt < clickAt && clickAt < imeAt)
         assertTrue(runeDialog.contains("private const val SCRIM_ALPHA = 0.8f"))
     }

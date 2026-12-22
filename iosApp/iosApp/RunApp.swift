@@ -57,7 +57,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     /// message words, contact names and group names typed into the (non-secure)
     /// composer and other text fields would outlive even a panic wipe there. The
     /// system keyboard honours the `.password` content-type hint those fields set
-    /// (noLearningComposerStyle); third-party keyboards need not. iOS already forces
+    /// (ComposerTextField); third-party keyboards need not. iOS already forces
     /// the system keyboard on SecureFields; this extends it to every field. The
     /// system keyboard covers all shipped locales.
     func application(_ application: UIApplication,

@@ -332,7 +332,46 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      *  keep showing ON rather than claim a revocation the next launch will
      *  undo. iOS sibling: `AppState.setDebugMode(_:)`. */
     fun setDebugMode(on: Boolean) {
+        // Not on the Maximum level: the row is hidden there, and this is the backstop.
+        if (on && !debugModeAvailableNow()) return
         _debugMode.value = DebugMode.setEnabled(debugModeStore, cryptoProvider, on)
+    }
+
+    /**
+     * Debug mode does not exist on the Maximum level ([DebugModePolicy], owner 2026-12-20):
+     * false hides the settings row. Asked through [holdDebugModeToLevel], so the answer
+     * the row gets is also the one the upload loop and the logging get: a level that reads
+     * forbidden or cannot be read while the menu opens stops them in the same step. Never
+     * throws. iPhone twin: `AppState.holdDebugModeToLevel` at the settings sheet.
+     */
+    fun debugModeAvailableNow(): Boolean = holdDebugModeToLevel()
+
+    /**
+     * Holds Debug mode to the level now stored ([DebugMode.enforceLevel]): on the Maximum
+     * level a consent kept from a lower level is revoked, and with [_debugMode] off the
+     * upload loop and the connect report stop. Where it is allowed, the stored consent is
+     * re-applied ([DebugMode.reapplyPersisted]: only OFF to ON, never while a revocation
+     * is owed), which also brings back one that an earlier failed read had switched off.
+     * This is the ONE re-apply site. Called when the ViewModel is
+     * made, at every vault open, after every level write ([rearmInactivityAlarm]) and when
+     * the settings menu opens. iPhone twin: `AppState.holdDebugModeToLevel`.
+     * @return true when Debug mode may be used on this level.
+     */
+    fun holdDebugModeToLevel(): Boolean {
+        val owed = DebugMode.isRevocationOwed
+        val allowed = DebugMode.enforceLevel(
+            debugModeStore, cryptoProvider, vaultSelector.protectionLevelForEnforcement(),
+        ) == DebugModeLevelRule.ALLOWED
+        // Off: the level forbids it or cannot be read, or a switch-off that the store had
+        // refused (the row kept showing ON for it, [setDebugMode]) was written at this check.
+        if (!allowed || (owed && !DebugMode.isRevocationOwed)) {
+            _debugMode.value = false
+        } else if (DebugMode.reapplyPersisted(debugModeStore, cryptoProvider)) {
+            // Whatever [_debugMode] says already: the flag can read ON in a process whose
+            // logging was never switched on (see the vault-open call).
+            _debugMode.value = true
+        }
+        return allowed
     }
 
     // -----------------------------------------------------------------------
@@ -765,6 +804,13 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
 
     val isDeviceCompromised: Boolean = IntegrityCheck.isCompromised
 
+    // The user's "continue anyway" on the integrity warning. Kept here and not in the
+    // screen, so it lasts through a turn of the screen (some screens turn it upright by
+    // themselves, PortraitHold.kt) and ends with the Activity: a new launch warns again.
+    private val _integrityAcknowledged = MutableStateFlow(false)
+    val integrityAcknowledged: StateFlow<Boolean> = _integrityAcknowledged
+    fun acknowledgeIntegrityWarning() { _integrityAcknowledged.value = true }
+
     var vault: VaultDatabase? = null
         private set
 
@@ -834,6 +880,15 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      */
     var strictComposerKeyboard: Boolean = true
         private set
+
+    /**
+     * Whether text fields are typed on the app's own keys right now (OwnKeysInput.kt): the
+     * level as stored, read when a field asks for input, so it also answers before the
+     * unlock (the recovery screen) and before a vault exists (strict). Never throws.
+     * iPhone twin: `IosAppController.ownKeysComposer`.
+     */
+    fun ownKeysStrictNow(): Boolean =
+        ComposerKeyboardPolicy.isStrict(vaultSelector.protectionLevelForEnforcement())
 
     var messageManager: MessageManager? = null
         private set
@@ -1297,6 +1352,11 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        // Debug mode does not exist on the Maximum level: a consent kept from a lower level
+        // ends as this session starts (MainActivity.onCreate applied it a moment ago),
+        // before the vault opens.
+        holdDebugModeToLevel()
+
         // SPECULATIVE TOR: bootstrap CONCURRENTLY with the user typing their
         // credential; the unlock then ADOPTS the live instance (see
         // [connectViaTor]) rather than destroying it.
@@ -1384,9 +1444,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                         lockForReauth()
                     }
                     LockPolicyBackstop.Action.IDLE_LOCK -> {
-                        // No Activity got there first (it would have finished the
-                        // task). The in-process lock closes the vault and wipes the
-                        // keyset the same way; the PIN screen shows on return.
+                        // No Activity tick got there first (it would have finished the
+                        // task). This lock closes the vault and wipes the keyset the
+                        // same way, and MainActivity's reauthLocked collector then ends
+                        // the task too, on every tier, as the Activity's idle lock does.
                         LogBuffer.append("W", "ViewModel", "inactivity auto-lock (backstop) — locking vault")
                         lockForReauth()
                     }
@@ -1464,10 +1525,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
 
     // Periodic random re-auth at MAXIMUM (docs/periodic-reauth-design.md): set
     // by [lockForReauth] when the watchdog's re-auth deadline fires.
-    // MainActivity collects this and navigates to "pin" (in-process, NOT
-    // finishAndRemoveTask — see lockForReauth's kdoc for why Tor stays up),
-    // then calls [consumeReauthLocked] so the flag doesn't re-fire the
-    // navigation on the next recomposition/collector attach.
+    // MainActivity collects this, shows the lock screen and ends the task (the
+    // process must not outlive the session — see lockForReauth's kdoc), then
+    // calls [consumeReauthLocked] so the flag doesn't re-fire on the next
+    // recomposition/collector attach.
     private val _reauthLocked = MutableStateFlow(false)
     val reauthLocked: StateFlow<Boolean> = _reauthLocked.asStateFlow()
 
@@ -1809,18 +1870,21 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshPendingConsent() {
         // Read the managers once: a teardown nulls them on Main while this may run
         // on IO, and a null manager simply reads as "nothing pending".
+        val epoch = SendSession.shared.sessionEpoch
         val rm = referralManager
         val gm = groupManager
         var invites: List<GroupInvite>? = null
         try { invites = gm?.pendingInvites() } catch (_: Exception) { }
+        var offers: List<ReferralOffer>? = null
+        try { offers = rm?.pendingOffers() } catch (_: Exception) { }
+        // Read in one session, never published into what a lock just cleared or into the next.
+        if (SendSession.shared.sessionEpoch != epoch) return
         if (invites != null) {
             // Only after a SUCCESSFUL read: a withdrawn / declined invite's "Later"
             // must not outlive it (a re-invite of the same group presents afresh).
             val pruned = GroupInvitePresentation.pruneDeferred(invites.map { it.inviteKey }, _deferredGroupInviteIds.value)
             if (pruned.size != _deferredGroupInviteIds.value.size) _deferredGroupInviteIds.value = pruned
         }
-        var offers: List<ReferralOffer>? = null
-        try { offers = rm?.pendingOffers() } catch (_: Exception) { }
         if (offers != null) {
             // Same rule as invites: a consumed / expired offer's "Later" must not outlive it.
             val prunedOffers = GroupInvitePresentation.pruneDeferred(offers.map { it.introId }, _deferredReferralOfferIds.value)
@@ -1884,23 +1948,23 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun declineReferralOfferInBackground(introId: String, onDone: () -> Unit) {
         val rm = referralManager
-        viewModelScope.launch(Dispatchers.IO) {
+        launchInSession { report ->
             try { rm?.declineOffer(introId) } catch (e: Exception) {
                 LogBuffer.append("W", "Referral", "declineOffer failed: ${e::class.simpleName}")
             }
             refreshPendingConsent()
-            withContext(Dispatchers.Main) { onDone() }
+            report(onDone)
         }
     }
 
     /** Saves (or, with "", removes) a contact's private memory OFF the main thread. */
     fun saveContactMnemonicInBackground(contactId: String, mnemonic: String, onDone: () -> Unit) {
         val v = vault
-        viewModelScope.launch(Dispatchers.IO) {
+        launchInSession { report ->
             try { saveContactMnemonic(v, contactId, mnemonic) } catch (e: Exception) {
                 LogBuffer.append("W", "Contact", "saveMnemonic failed: ${e::class.simpleName}")
             }
-            withContext(Dispatchers.Main) { onDone() }
+            report(onDone)
         }
     }
 
@@ -2023,19 +2087,17 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * the row disappears can't cancel the in-flight notices.
      */
     fun leaveGroupInBackground(groupId: String, onLocalDelete: () -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
+        val gm = groupManager
+        launchInSession { report ->
             try {
-                val gm = groupManager
                 if (gm == null) {
-                    withContext(Dispatchers.Main) { onLocalDelete() }
-                    return@launch
+                    report(onLocalDelete)
+                    return@launchInSession
                 }
-                gm.leaveGroup(groupId) {
-                    viewModelScope.launch(Dispatchers.Main) { onLocalDelete() }
-                }
+                gm.leaveGroup(groupId) { report(onLocalDelete) }
             } catch (e: Exception) {
                 LogBuffer.append("W", "ViewModel", "leaveGroup failed: ${e::class.simpleName}")
-                withContext(Dispatchers.Main) { onLocalDelete() }
+                report(onLocalDelete)
             }
         }
     }
@@ -2062,11 +2124,11 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         onLocalDelete: () -> Unit,
         onTransferFailed: () -> Unit,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val gm = groupManager
+        val gm = groupManager
+        launchInSession { report ->
             if (gm == null) {
-                withContext(Dispatchers.Main) { onLocalDelete() }
-                return@launch
+                report(onLocalDelete)
+                return@launchInSession
             }
             val transferred = try {
                 gm.transferAdmin(groupId, newAdminMemberId)
@@ -2076,16 +2138,14 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (!transferred) {
                 LogBuffer.append("W", "ViewModel", "transferAdmin (pre-leave) returned false; NOT leaving")
-                withContext(Dispatchers.Main) { onTransferFailed() }
-                return@launch
+                report(onTransferFailed)
+                return@launchInSession
             }
             try {
-                gm.leaveGroup(groupId) {
-                    viewModelScope.launch(Dispatchers.Main) { onLocalDelete() }
-                }
+                gm.leaveGroup(groupId) { report(onLocalDelete) }
             } catch (e: Exception) {
                 LogBuffer.append("W", "ViewModel", "leaveGroup (post-transfer) failed: ${e::class.simpleName}")
-                withContext(Dispatchers.Main) { onLocalDelete() }
+                report(onLocalDelete)
             }
         }
     }
@@ -2133,9 +2193,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 val markVault = if (sessionStillCurrent(sendEpoch)) vault else null
                 if (markVault != null) { InterruptedSend.begin(markVault); markOwed.set(markVault) }
                 for (attempt in 1..3) {
-                    // K-02: the user deleted this bubble (its job was cancelled) —
-                    // no further attempt.
-                    if (!isActive) return@launch
+                    // K-02: the user deleted this bubble (its job was cancelled), or
+                    // K-03: this send's session has ended — no further attempt.
+                    if (!isActive || !sessionStillCurrent(sendEpoch)) return@launch
                     val mm = messageManager
                     if (mm == null) {
                         // No transport at all (Tor died between the tap and this
@@ -2235,6 +2295,21 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         vault != null && SendSession.shared.sessionEpoch == epoch
 
     /**
+     * Background work of one tap, bound to the unlocked session it was tapped in: it is not
+     * started once that session has ended, and its result reaches the screen only while the
+     * session is still open. [work] gets `report`, which runs a UI callback on Main under that
+     * check. The managers are read by the caller BEFORE the launch, so work that outlives the
+     * session still holds its own (closed) ones and never the next session's.
+     */
+    private fun launchInSession(work: suspend (report: (() -> Unit) -> Unit) -> Unit) {
+        val epoch = SendSession.shared.sessionEpoch
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!sessionStillCurrent(epoch)) return@launch
+            work { ui -> viewModelScope.launch(Dispatchers.Main) { if (sessionStillCurrent(epoch)) ui() } }
+        }
+    }
+
+    /**
      * K-02: the user DELETED an undelivered bubble: its send makes no further
      * attempt (the job is cancelled; the loop checks before each attempt). A POST
      * the relay already accepted cannot be recalled. No-op if nothing is running.
@@ -2293,7 +2368,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * best-effort — a no-op if the screen has since closed.
      */
     fun <T> runGroupOpInBackground(op: () -> T, onDone: (T?) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchInSession { report ->
             val result = try { op() } catch (e: Exception) {
                 LogBuffer.append("W", "Group", "group membership op failed: ${e::class.simpleName}")
                 null
@@ -2301,7 +2376,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             // A membership op may have consumed a parked invite (accept/decline):
             // refresh the consent state before the screen re-evaluates it.
             refreshPendingConsent()
-            withContext(Dispatchers.Main) { onDone(result) }
+            report { onDone(result) }
         }
     }
 
@@ -2326,18 +2401,19 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         toContactIds: List<String>,
         onDone: (allStarted: Boolean) -> Unit = {},
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        val rm = referralManager
+        launchInSession { report ->
             var allStarted = true
             for (toId in toContactIds) {
                 val introId = try {
-                    referralManager?.startReferral(fromContactId, toId)
+                    rm?.startReferral(fromContactId, toId)
                 } catch (e: Exception) {
                     LogBuffer.append("W", "Referral", "startReferral failed: ${e::class.simpleName}")
                     null
                 }
                 if (introId == null) allStarted = false
             }
-            withContext(Dispatchers.Main) { onDone(allStarted) }
+            report { onDone(allStarted) }
         }
     }
 
@@ -2347,7 +2423,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * unresolve). [onDone] fires on Main so the list refreshes.
      */
     fun deleteContactInBackground(contactId: String, onDone: () -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
+        val openVault = vault
+        val openMessages = messageManager
+        val openGroups = groupManager
+        launchInSession { report ->
             // The local delete FIRST (it is the gate), then a best-effort relay
             // DELETE of the two inbound inboxes using caps snapshotted before the
             // rows go — otherwise a deleted contact leaves live, drainable inboxes on
@@ -2359,11 +2438,11 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             fun refreshOnce() {
                 if (refreshed) return
                 refreshed = true
-                viewModelScope.launch(Dispatchers.Main) { onDone() }
+                report(onDone)
             }
             try {
-                vault?.let {
-                    deleteContactAndPurgeRelay(it, messageManager, contactId) { refreshOnce() }
+                openVault?.let {
+                    deleteContactAndPurgeRelay(it, openMessages, contactId) { refreshOnce() }
                 }
             } catch (e: Exception) {
                 LogBuffer.append("W", "Contact", "deleteContact failed: ${e::class.simpleName}")
@@ -2371,7 +2450,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             // Relay groups: drop the deleted contact from relay-group state (open invites
             // from or to it, contact links). After the local delete, which stays the gate;
             // membership itself is untouched. Never throws.
-            groupManager?.forgetContactInRelayGroups(contactId)
+            openGroups?.forgetContactInRelayGroups(contactId)
             refreshOnce()
         }
     }
@@ -2438,14 +2517,15 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * marker survives and the control-poll reconcile finishes it.
      */
     fun resetRelayAccessInBackground(contactId: String, onResult: (Boolean) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
+        val mm = messageManager
+        launchInSession { report ->
             val ok = try {
-                messageManager?.resetRelayAccess(contactId) ?: false
+                mm?.resetRelayAccess(contactId) ?: false
             } catch (e: Exception) {
                 LogBuffer.append("W", "Contact", "resetRelayAccess failed: ${e::class.simpleName}")
                 false
             }
-            withContext(Dispatchers.Main) { onResult(ok) }
+            report { onResult(ok) }
         }
     }
 
@@ -2460,7 +2540,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun sendBugReportInBackground(text: String, onResult: (Boolean) -> Unit) {
         val mm = messageManager
-        viewModelScope.launch(Dispatchers.IO) {
+        launchInSession { report ->
             val ok = try {
                 if (mm == null) false
                 else BugReportSender.send(mm.relayTransport(), RelayConfig.BASE_URL, text, BuildConfig.VERSION_NAME, "android")
@@ -2468,7 +2548,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 LogBuffer.append("W", "BugReport", "send failed: ${e::class.simpleName}")
                 false
             }
-            withContext(Dispatchers.Main) { onResult(ok) }
+            report { onResult(ok) }
         }
     }
 
@@ -2480,12 +2560,13 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * [onResult] fires on Main with the delivered flag (false on failure/throw).
      */
     fun acceptReferralOfferInBackground(introId: String, onResult: (Boolean) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val ok = try { referralManager?.acceptOffer(introId) ?: false } catch (e: Exception) {
+        val rm = referralManager
+        launchInSession { report ->
+            val ok = try { rm?.acceptOffer(introId) ?: false } catch (e: Exception) {
                 LogBuffer.append("W", "Referral", "acceptOffer failed: ${e::class.simpleName}"); false
             }
             refreshPendingConsent()
-            withContext(Dispatchers.Main) { onResult(ok) }
+            report { onResult(ok) }
         }
     }
 
@@ -2494,6 +2575,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     // -----------------------------------------------------------------------
 
     fun onVaultOpened(openedVault: VaultDatabase) {
+        LockMemorySweep.afterUnlock()   // the typed credential is garbage now; also replaces an earlier lock's plan
         // A new session epoch on EVERY vault open — this is the single callback
         // every unlock path reaches (PIN, re-auth re-unlock, first-run provision,
         // recovery code; see NotificationHelper.cancelAll below), and it runs
@@ -2524,7 +2606,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             // with the session (viewModelScope dies in onCleared); blocking PoW +
             // network, so Dispatchers.IO. Fail-soft — a drop just leaves the lazy
             // control-sweep backfill.
-            groupBackfillLauncher = { work -> viewModelScope.launch(Dispatchers.IO) { work() } },
+            groupBackfillLauncher = { work -> launchInSession { work() } },
             // The shield's "am I at MAXIMUM" read — authenticated-only (VaultSelector.maximumShieldLevel).
             maximumLevelProbe = { vaultSelector.maximumShieldLevel() },
         ) { messageManager }
@@ -2626,7 +2708,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // (owner phone, 2026-12-10, after an invitation push overnight).
         // reapplyPersisted is a no-op when logging is already on. Only ever flips
         // OFF → ON.
-        if (DebugMode.reapplyPersisted(debugModeStore, cryptoProvider)) _debugMode.value = true
+        // Not on the Maximum level: there a consent kept from a lower level is revoked
+        // first, and nothing is re-applied.
+        holdDebugModeToLevel()
         reauthDeadlineElapsedMs =
             if (ReauthPolicy.isEnabled(vaultSelector.protectionLevelForEnforcement())) {
                 SystemClock.elapsedRealtime() + ReauthPolicy.nextIntervalMs()
@@ -2641,8 +2725,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // Bounded Tor keep-alive: the tier decision from this AUTHENTICATED read,
         // the fallback when the live read at backgrounding races the keyguard
         // (see armTorKeepAliveOnBackground / TorKeepAlive.shouldKeepAlive).
-        sessionTierAllowsKeepAlive =
-            TorKeepAlive.tierAllowsKeepAlive(vaultSelector.protectionLevelForEnforcement())
+        sessionTierAllowsKeepAlive = sessionKeepAliveAnswer()
     }
 
     /**
@@ -2705,6 +2788,16 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // …and arms the locked-screen inactivity alarm for that stamp (InactivityAlarm),
         // with the tier window read through this session's authenticated selector.
         InactivityWipe.recordUnlock(getApplication(), cryptoProvider) { vaultSelector.protectionLevelForEnforcement() }
+        // V-03: move the device keyset off a master key made before 2026-05-23 (no
+        // unlocked-device flag) onto one made with it — the SAME keyset re-wrapped,
+        // nothing else re-encrypted. Here only: a foreground session right after a real
+        // unlock, bound to this session; CryptoManager re-checks the session, the
+        // device unlock and both wipe latches before every step (never from a
+        // receiver or service). Once migrated, one alias read per unlock.
+        val keyMigrationEpoch = SendSession.shared.sessionEpoch
+        launchInSession {
+            CryptoManager.migrateLegacyMasterKey(getApplication()) { sessionStillCurrent(keyMigrationEpoch) }
+        }
         // Establish the wrong-PIN and change-PIN counters now that the
         // vault is confirmed provisioned+open. This is an OPTIMISATION only — the
         // pre-unlock read establishes-on-read anyway (marker absent + configured →
@@ -2722,13 +2815,22 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * actually stored): a process death between the write and the second call can
      * only leave an alarm that fires late, never one for a shorter, outdated window.
      * Never refreshes the stamp (that is a real unlock's job). Never throws.
+     *
+     * The Tor keep-alive's session answer ([sessionTierAllowsKeepAlive]) belongs to the
+     * old tier too: none while the write is under way (false refuses whatever a read at
+     * backgrounding says), then the answer of the tier now stored. Without this a
+     * session that moved to the passphrase tier could still keep a Tor, and with it the
+     * process, at its first lock.
      */
     fun rearmInactivityAlarm(atLeast: ProtectionLevel? = null) {
+        sessionTierAllowsKeepAlive = if (atLeast != null) false else sessionKeepAliveAnswer()
         InactivityAlarm.rearm(getApplication(), { vaultSelector.protectionLevelForEnforcement() }, atLeast)
         // The AFTER step of a tier write (no atLeast): the tier now stored decides again whether the
         // phone's unused-app pause matters (a legacy user who picks Decent is asked, one moved to
         // Maximum is not). Every Android tier write calls this, so it is the one seam.
         if (atLeast == null) evaluateUnusedAppPause()
+        // And about Debug mode: moving to Maximum ends it.
+        if (atLeast == null) holdDebugModeToLevel()
     }
 
     /**
@@ -2967,11 +3069,33 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * The tier half of the keep-alive gate, taken from an AUTHENTICATED read at
-     * this session's unlock ([onVaultOpened]). Only consulted when the live read
+     * this session's unlock ([onVaultOpened]) or after a tier write
+     * ([rearmInactivityAlarm]). false refuses outright; true decides when the live read
      * at backgrounding is `Unreadable` (see [TorKeepAlive.shouldKeepAlive]);
-     * null = no unlock this session ⇒ refuse.
+     * null = no unlock this session, or the tier did not read then ⇒ the live read
+     * alone decides. Written on the main thread, and by a tier commit's last step off it.
      */
+    @Volatile
     private var sessionTierAllowsKeepAlive: Boolean? = null
+
+    /** The stored tier's answer from an authenticated read; null when it does not read (unknown, not a no). */
+    private fun sessionKeepAliveAnswer(): Boolean? =
+        when (val read = vaultSelector.protectionLevelForEnforcement()) {
+            is ProtectionLevelRead.Unreadable -> null
+            else -> TorKeepAlive.tierAllowsKeepAlive(read)
+        }
+
+    /**
+     * MAIN thread, the moment the user applies a tier change and before any of it is
+     * dispatched: from here until the write's last step ([rearmInactivityAlarm]) this
+     * session keeps no Tor. The same main thread arms the keep-alive at a background, so
+     * no background can fall between the tap and the write and still read the old tier.
+     * A change the user then abandons leaves the no in place for this session (one cold
+     * connect).
+     */
+    fun vetoTorKeepAliveForTierChange() {
+        sessionTierAllowsKeepAlive = false
+    }
 
     /**
      * BOUNDED TOR KEEP-ALIVE — the arm half, called by `MainActivity.onStop`
@@ -5185,6 +5309,11 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun performEmergencyWipe(deniable: Boolean = true) {
         LogBuffer.append("W", "ViewModel", "EMERGENCY WIPE triggered (deniable=$deniable)")
+        // A wipe ends the open vault's repeating collection like a lock does (the process can
+        // stay alive behind the cover). The wipe's own two collections are asked for again at
+        // the end, once the session's references are dropped: the erase below can take longer
+        // than these first two.
+        LockMemorySweep.afterLock()
         val app = getApplication<Application>()
         // Arm BEFORE the destruction, not after: this wipe tears down Tor, closes
         // the vault and does synchronous file I/O on the main thread, any of which
@@ -5367,8 +5496,14 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // after the child is confirmed dead.
         torManager?.stopAndDiscardState()
         torManager = null
+        // The wipe's residue item (WipeRoutine.deleteResidue) reads the Tor dirs back
+        // while this session's Tor was still alive; if that child wrote one back, one
+        // retry now that it is confirmed dead (delete-only; a no-op when resolved).
+        if (WipeEraseLatch.unresolved) retryPendingErase()
         // Again after the Tor stop, for a drain that began before it.
         MessageManager.endProcessReceiveSession()
+        // The session's references are dropped: NOW what it held is garbage (see the top).
+        LockMemorySweep.afterLock()
         // Final step, AFTER the Tor stop: stopping Tor is what fails any POST still
         // in flight, and that failure is exactly when a send tries to park.
         SendSession.shared.endSession()
@@ -5426,10 +5561,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * it cannot drift:
      *  - [onCleared] (background/Lever-C `finishAndRemoveTask`, and process
      *    death): `stopTor = true` — Tor tears down with the whole session.
-     *  - [lockForReauth] (in-process periodic re-auth lock): `stopTor = false`
-     *    — parity with iOS `AppState.lock()`, which keeps Tor up for a
-     *    foreground lock so the re-unlock can ADOPT the still-live instance
-     *    (see [connectViaTor]'s adoption path) instead of re-bootstrapping.
+     *  - [lockForReauth] (the periodic re-auth lock, on its deadline): `stopTor = false`.
+     *    MainActivity ends the task right after it, so [onCleared] follows and
+     *    stops Tor; until 2026-12-18 this lock kept the process and Tor for an
+     *    in-process re-unlock.
      *
      * Closes/nulls the vault, scrubs the session managers, drops the in-RAM
      * identifier maps, wipes the Tink keyset, clears any delivered
@@ -5694,14 +5829,20 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // bump above is what refuses a late park. The receive-state end is repeated
         // here too, for a drain that began before the Tor stop.
         MessageManager.endProcessReceiveSession()
+        // The texts the screens showed and what the receive state held are unreferenced
+        // now but stay in the heap until a collection runs: ask for some, a moment from now
+        // (both lock paths; LockMemorySweep.kt). After the receive-state end, which can
+        // wait on a lock; the send-session end below stays last (it only moves an epoch on).
+        LockMemorySweep.afterLock()
         SendSession.shared.endSession()
     }
 
     /**
      * Fires the periodic re-auth (docs/periodic-reauth-design.md): full lock via the SAME primitive Lever C uses
-     * ([lockSession]); Tor stays up (`stopTor = false`) so the re-unlock's
-     * [connectViaTor] adopts the live instance rather than re-bootstrapping.
-     * MainActivity collects [reauthLocked] and navigates to "pin" in-process.
+     * ([lockSession]), on the deadline. MainActivity collects [reauthLocked], shows the
+     * lock screen and ENDS THE TASK (owner decision 2026-12-18): the process must not
+     * outlive the session, so the teardown in [onCleared] follows at once and stops Tor.
+     * `stopTor = false` here only leaves that stop to the teardown, which owns it.
      *
      * Belt-and-braces: a lock with no open vault has
      * nothing to do — before this guard, a watchdog tick racing an in-session

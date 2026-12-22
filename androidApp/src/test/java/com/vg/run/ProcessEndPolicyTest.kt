@@ -4,6 +4,7 @@ import com.vg.run.ProcessEndPolicy.Inputs
 import com.vg.run.ProcessEndPolicy.Trigger
 import com.vg.run.ProcessEndPolicy.Verdict
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -295,5 +296,83 @@ class ProcessEndPolicyTest {
                 assertEquals("$i", decide895(i), decide(i.copy(alarmBroadcastOpen = true)))
             }
         }
+    }
+
+    // ------------------------------------------------ a process where a credential was checked
+
+    @Test
+    fun withoutACredentialCheck_nothingChanges() {
+        for (t in Trigger.values()) {
+            for (i in everyCombination(t, pushCallback = false)) {
+                if (!i.systemBringingAppForward) assertEquals("$i", decide(i), decide(i.copy(credentialChecked = true)))
+            }
+        }
+    }
+
+    @Test
+    fun whereACredentialWasChecked_onScreenWithNoActivity_isWaitedOut_neverTakenAsAReturn() {
+        // The screen that closed itself in onCreate has just gone: the system still
+        // counts the process as on screen for a moment. Before the mark that was STAY
+        // (request dropped, the old session's process kept).
+        val tail = quiet().copy(systemBringingAppForward = true)
+        assertEquals(Verdict.STAY, decide(tail))
+        assertEquals(Verdict.WAIT, decide(tail.copy(credentialChecked = true)))
+        // Once the system stops counting it: the one END case.
+        assertEquals(Verdict.END, decide(quiet().copy(credentialChecked = true)))
+    }
+
+    @Test
+    fun whereACredentialWasChecked_aLiveActivity_aKeptTor_orInstrumentation_stillKeepTheProcess() {
+        for (t in Trigger.values()) {
+            for (i in everyCombination(t, pushCallback = false)) {
+                if (!i.teardownComplete || i.keptTor || i.anyActivityAlive || i.underInstrumentation) {
+                    assertEquals("$i", Verdict.STAY, decide(i.copy(credentialChecked = true)))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun whereACredentialWasChecked_itNeverTurnsAVerdictIntoEnd() {
+        for (t in Trigger.values()) {
+            for (i in everyCombination(t, pushCallback = false)) {
+                if (decide(i) != Verdict.END) assertNotEquals("$i", Verdict.END, decide(i.copy(credentialChecked = true)))
+            }
+        }
+    }
+
+    // ------------------------------------------------ an end that cannot come
+
+    @Test
+    fun anEndIsOutOfReach_onlyAfterAWaitThatRanOut_orAnEraseThatStaysUnproven() {
+        // The ordinary case: the process ends, or stays for a reason that passes by itself.
+        assertFalse(ProcessEndPolicy.endOutOfReach(quiet(), Trigger.SESSION_TEARDOWN, Verdict.END))
+        for (stays in listOf(
+            quiet().copy(anyActivityAlive = true), quiet().copy(keptTor = true), quiet().copy(teardownComplete = false),
+            quiet().copy(underInstrumentation = true), quiet().copy(systemBringingAppForward = true),
+        )) {
+            assertEquals("$stays", Verdict.STAY, decide(stays))
+            assertFalse("$stays", ProcessEndPolicy.endOutOfReach(stays, stays.trigger, Verdict.STAY))
+            // An erase that is unproven as well changes nothing while that reason holds.
+            assertFalse(ProcessEndPolicy.endOutOfReach(stays.copy(eraseUnresolved = true), stays.trigger, Verdict.STAY))
+        }
+        // A wait that is still inside its time.
+        val waiting = quiet().copy(torChildAlive = true)
+        assertEquals(Verdict.WAIT, decide(waiting))
+        assertFalse(ProcessEndPolicy.endOutOfReach(waiting, waiting.trigger, Verdict.WAIT))
+
+        // Out of reach: the wait ran out (never for the alarm's request, which does not give up) ...
+        val ranOut = waiting.copy(waitedOut = true)
+        assertTrue(ProcessEndPolicy.endOutOfReach(ranOut, Trigger.SESSION_TEARDOWN, Verdict.WAIT))
+        assertTrue(ProcessEndPolicy.endOutOfReach(ranOut, Trigger.KEEP_ALIVE_ENDED, Verdict.WAIT))
+        assertFalse(ProcessEndPolicy.endOutOfReach(ranOut.copy(trigger = Trigger.ALARM_WORK_DONE), Trigger.ALARM_WORK_DONE, Verdict.WAIT))
+        // ... on screen with no Activity for the whole wait counts the same (the user IS back) ...
+        val onScreen = quiet().copy(systemBringingAppForward = true, credentialChecked = true, waitedOut = true)
+        assertEquals(Verdict.WAIT, decide(onScreen))
+        assertTrue(ProcessEndPolicy.endOutOfReach(onScreen, onScreen.trigger, Verdict.WAIT))
+        // ... and an erase that stays unproven.
+        val unproven = quiet().copy(eraseUnresolved = true)
+        assertEquals(Verdict.STAY, decide(unproven))
+        assertTrue(ProcessEndPolicy.endOutOfReach(unproven, unproven.trigger, Verdict.STAY))
     }
 }

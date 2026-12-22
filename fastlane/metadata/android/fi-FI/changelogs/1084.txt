@@ -1,6 +1,6 @@
-• Sovellus sulkeutuu nyt kokonaan pian poistumisesi jälkeen.
-• Väärien yritysten määrä on paremmin suojattu sovelluksen tiedostojen palautukselta.
-• Epäonnistuneita viestejä ei enää lähetetä itsestään uudelleen.
+• Maksimi-tasolla kirjoitat Rún-sovelluksen omilla näppäimillä, et puhelimen näppäimistöllä; ei virheenkorjaustilaa.
+• Sovellus sulkeutuu pian poistumisesi jälkeen, Maksimi-tasolla joka lukituksessa.
+• Luonnoksen kopiointi tai leikkaus kysyy ensin.
 • Kontaktit, joilla on merkintä ”Vanhempi paritus”, poistetaan 30 päivän päästä, ellet parita uudelleen.
-• Kun verkkoyhteys palaa, sovellus yhdistää uudelleen nopeammin.
-• Tietoturvan ja lukemattoman merkin korjauksia; ryhmä, johon sinut kutsuttiin, ei enää näytä ”0 jäsentä”.
+• Epäonnistuneita viestejä ei lähetetä itsestään uudelleen.
+• Nopeampi uudelleenyhdistys; tietoturvakorjauksia.

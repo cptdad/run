@@ -2731,9 +2731,16 @@ class GroupManager private constructor(
         // send except the very first, so the interleaved sequence keeps exactly the
         // old cadence rather than emitting tight text+notice pairs.
         var posts = 0
+        // K-03: the fan-out belongs to the unlocked session that started it ([mgr] is bound to
+        // it). Once that has ended (lock / wipe) no further member is sent a copy, nor a notice
+        // for a copy that went; the rest count as not delivered.
         for (m in targets) {
             val contactId = m.contactId ?: continue
             if (posts > 0) sleepInterSendJitter()
+            if (mgr.sessionEnded()) {
+                platformLogWarn(TAG, "group send stopped: the session ended")
+                break
+            }
             posts++
             // The ROUTE, not the intent. The notice below carries `{"gi":"1"}`
             // iff this copy really landed on the peer's GROUP inbox — a 404
@@ -2759,6 +2766,10 @@ class GroupManager private constructor(
             // Never the first POST (its own text copy just went), so the gap is
             // unconditional.
             sleepInterSendJitter()
+            if (mgr.sessionEnded()) {
+                platformLogWarn(TAG, "group send stopped: the session ended")
+                break
+            }
             posts++
             // A lightweight activity notice on the CONTROL channel, so this
             // recipient's background poll (and their connect-time unread prime) lights

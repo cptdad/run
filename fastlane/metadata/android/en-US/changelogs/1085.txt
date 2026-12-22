@@ -1,0 +1,6 @@
+• On Maximum, Rún's own keys replace the phone's keyboard; no Debug mode.
+• The app closes soon after you leave it, and on Maximum at every lock.
+• Copying or cutting a draft asks first.
+• Contacts marked “Older pairing” are removed after 30 days unless you pair again.
+• Failed messages are not re-sent by themselves.
+• Faster reconnect; security fixes.

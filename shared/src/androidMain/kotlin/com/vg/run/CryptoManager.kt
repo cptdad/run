@@ -1,5 +1,6 @@
 package com.vg.run
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
@@ -187,28 +188,54 @@ internal object KeysetWrapProbe {
  * denies forensic tooling that images or accesses a locked-but-powered device,
  * matching the iOS posture (`kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly`).
  *
+ * Installs set up before 2026-05-23 wrapped the keyset under a master key made
+ * WITHOUT that flag; it cannot be added in place, so [migrateLegacyMasterKey]
+ * re-wraps the same keyset under a new alias (V-03, MasterKeyMigration.kt).
+ *
  * @param context Application or activity context used to access SharedPreferences
  *                and the Android Keystore.
  */
 class CryptoManager(context: Context) {
 
     companion object {
-        // SharedPreferences file that holds the serialized (wrapped) Tink keyset.
+        // SharedPreferences file that holds the serialized (wrapped) Tink keyset —
+        // BOTH entries below live in it, so the wipe's whole-file delete takes both.
         // Not private: the wipe routine must delete this file.
         const val PREF_FILE_NAME = "run_keyset_prefs"
 
-        // Key name inside the SharedPreferences file for the keyset entry.
-        private const val KEYSET_NAME = "run_aead_keyset"
+        // V-03 (2026-12-16): two (alias, entry) slots, decided BY NAME — see
+        // MasterKeyMigration.kt. The CURRENT alias is only ever created by this
+        // build, always through [buildMasterKeySpec] (unlocked-device-required). The
+        // LEGACY alias may predate that flag (installs from before 2026-05-23); no new
+        // keyset is ever wrapped under it (only the cleartext repair of an existing
+        // legacy entry may still re-create it, hardened), and [migrateLegacyMasterKey]
+        // moves the keyset off it. Public so the instrumented tests can name them.
+        const val CURRENT_KEYSET_ENTRY = "run_aead_keyset_v2"
+        const val CURRENT_MASTER_KEY_ALIAS = "run_master_key_v2"
+        const val LEGACY_KEYSET_ENTRY = "run_aead_keyset"
+        const val LEGACY_MASTER_KEY_ALIAS = "run_master_key"
 
-        // Alias of the master wrapping key inside the Android Keystore.
-        private const val MASTER_KEY_ALIAS = "run_master_key"
+        /** One (master key alias, prefs entry) pair. */
+        private enum class Slot(val alias: String, val entry: String) {
+            LEGACY(LEGACY_MASTER_KEY_ALIAS, LEGACY_KEYSET_ENTRY),
+            CURRENT(CURRENT_MASTER_KEY_ALIAS, CURRENT_KEYSET_ENTRY);
 
-        // URI that tells Tink to use the Android Keystore for the master wrapping key.
-        private const val MASTER_KEY_URI = "android-keystore://$MASTER_KEY_ALIAS"
+            // URI that tells Tink to use the Android Keystore for the master wrapping key.
+            val uri: String get() = "android-keystore://$alias"
+        }
+
+        /**
+         * Serialises every load, the migration and the erase in this (single)
+         * process. Without it a load that saw the legacy entry could reach Tink's
+         * builder after the migration removed that entry, and the builder GENERATES a
+         * new keyset when its entry is absent — a different data key under the old
+         * name. The erase takes it too, so a migration step can never land after it.
+         */
+        private val keyLock = Any()
 
         /**
          * Verified hardware backing of the active master wrapping key, refreshed
-         * on every [ensureMasterKey] run (i.e. every CryptoManager construction).
+         * on every keyset load (i.e. every CryptoManager construction).
          * LIVE IN RELEASE — a plain value, NOT the LoggingState-gated [LogBuffer]
          * warning — so a higher layer (RunViewModel / ProtectionLevel) can read it
          * to warn the user or refuse to advertise a hardware at-rest guarantee.
@@ -227,7 +254,7 @@ class CryptoManager(context: Context) {
          * key is positively hardware-backed; a [KeystoreBacking.SOFTWARE]
          * (extractable) or [KeystoreBacking.UNKNOWN] (unverifiable) verdict
          * returns false. Refreshed on every [CryptoManager] construction
-         * (`ensureMasterKey` → `auditMasterKeySecurityLevel`).
+         * (`loadSlot` → `auditMasterKeySecurityLevel`).
          *
          * NOT WIRED as of 13ce3610: no production code calls this (only
          * KeystoreBackingClassifyTest's comments name it), so no surface is gated
@@ -291,40 +318,50 @@ class CryptoManager(context: Context) {
         fun eraseMasterKeyChecked(context: Context): EraseResult =
             EraseResult(eraseMasterKeyBothHalves(context).first, EraseResult.STATUS_NONE)
 
+        // V-03: BOTH aliases and BOTH entries. The alias verdict is unresolved while
+        // EITHER alias may live (MasterKeyMigrationPolicy.combineAliasOutcomes): the
+        // legacy one is usable on a locked phone and unwraps a pre-wipe image of the
+        // legacy entry; the current one unwraps a pre-wipe image of the current entry.
+        //
+        // TWO strikes. The first takes no lock: a load or a migration step in
+        // progress (a StrongBox key generation takes seconds) holds [keyLock], and an
+        // emergency erase must not wait for it. The second runs under the lock and is
+        // the one that PROVES: it removes whatever that step still wrote after the
+        // first strike, and later steps are refused (both wipe latches are set before
+        // this is called). The verdict is the second strike's read-back; a key that
+        // the first one deleted is still reported as deleted.
         private fun eraseMasterKeyBothHalves(context: Context): Pair<EraseOutcome, Boolean> {
-            var everPresent = false
-            var goneAfter: Boolean? = null
-            for (attempt in 1..3) {
-                try {
-                    val ks = KeyStore.getInstance("AndroidKeyStore")
-                    ks.load(null)
-                    if (ks.containsAlias(MASTER_KEY_ALIAS)) {
-                        everPresent = true
-                        ks.deleteEntry(MASTER_KEY_ALIAS)
-                    }
-                    goneAfter = !ks.containsAlias(MASTER_KEY_ALIAS)
-                    if (goneAfter == true) break
-                    platformLogWarn("CryptoManager", "master key alias survived deleteEntry (attempt $attempt)")
-                } catch (e: Exception) {
-                    goneAfter = null
-                    platformLogWarn("CryptoManager", "master key delete attempt $attempt failed: ${e::class.simpleName}")
-                }
-            }
-            val aliasOutcome = WipeErasePolicy.aliasDeleteOutcome(everPresent, goneAfter)
+            val (firstAlias, _) = eraseStrike(context)
+            val (provenAlias, blobDestroyed) = synchronized(keyLock) { eraseStrike(context) }
+            val alias = if (provenAlias == EraseOutcome.UNRESOLVED) provenAlias
+            else MasterKeyMigrationPolicy.combineAliasOutcomes(
+                if (firstAlias == EraseOutcome.DELETED) firstAlias else EraseOutcome.ALREADY_ABSENT,
+                provenAlias,
+            )
+            return alias to blobDestroyed
+        }
+
+        private fun eraseStrike(context: Context): Pair<EraseOutcome, Boolean> {
+            val legacyAlias = deleteAliasChecked(LEGACY_MASTER_KEY_ALIAS)
+            val currentAlias = deleteAliasChecked(CURRENT_MASTER_KEY_ALIAS)
+            val aliasOutcome = MasterKeyMigrationPolicy.combineAliasOutcomes(legacyAlias, currentAlias)
             val aliasGone = aliasOutcome != EraseOutcome.UNRESOLVED
             // Second, independent kill: destroy the ciphertext itself. Overwrite
             // (not just delete) so a pre-wipe copy of the file is the only copy that
             // ever held the real blob, and a surviving alias unwraps only junk here.
+            // Both entries in ONE synchronous commit.
             var blobDestroyed = false
             try {
                 val prefs = context.getSharedPreferences(PREF_FILE_NAME, Context.MODE_PRIVATE)
-                val existing = prefs.getString(KEYSET_NAME, null)
-                blobDestroyed = if (existing == null) {
-                    true    // nothing persisted — nothing to destroy
-                } else {
-                    val junk = bytesToHex(generateSecureRandom(maxOf(16, existing.length / 2)))
-                    prefs.edit().putString(KEYSET_NAME, junk).commit()   // synchronous, never apply()
+                val editor = prefs.edit()
+                var anyPersisted = false
+                for (entry in listOf(LEGACY_KEYSET_ENTRY, CURRENT_KEYSET_ENTRY)) {
+                    val existing = prefs.getString(entry, null) ?: continue
+                    editor.putString(entry, bytesToHex(generateSecureRandom(maxOf(16, existing.length / 2))))
+                    anyPersisted = true
                 }
+                // Nothing persisted — nothing to destroy; else synchronous, never apply().
+                blobDestroyed = !anyPersisted || editor.commit()
             } catch (e: Exception) {
                 platformLogWarn("CryptoManager", "keyset overwrite failed: ${e::class.simpleName}")
             }
@@ -338,15 +375,45 @@ class CryptoManager(context: Context) {
         }
 
         /**
-         * RÚN-02: true when BOTH the master-key alias and the wrapped keyset exist,
-         * i.e. constructing a [CryptoManager] would only LOAD. Any read failure
+         * Deletes one master-key alias and reads it back (three attempts). Only a
+         * read-back proving it gone resolves ([WipeErasePolicy.aliasDeleteOutcome]).
+         * Log lines carry the attempt number and an exception class only.
+         */
+        private fun deleteAliasChecked(alias: String): EraseOutcome {
+            var everPresent = false
+            var goneAfter: Boolean? = null
+            for (attempt in 1..3) {
+                try {
+                    val ks = keyStore()
+                    if (ks.containsAlias(alias)) {
+                        everPresent = true
+                        ks.deleteEntry(alias)
+                    }
+                    goneAfter = !ks.containsAlias(alias)
+                    if (goneAfter == true) break
+                    platformLogWarn("CryptoManager", "master key alias survived deleteEntry (attempt $attempt)")
+                } catch (e: Exception) {
+                    goneAfter = null
+                    platformLogWarn("CryptoManager", "master key delete attempt $attempt failed: ${e::class.simpleName}")
+                }
+            }
+            return WipeErasePolicy.aliasDeleteOutcome(everPresent, goneAfter)
+        }
+
+        private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+        private fun keysetPrefs(context: Context) =
+            context.getSharedPreferences(PREF_FILE_NAME, Context.MODE_PRIVATE)
+
+        /**
+         * RÚN-02: true when a master-key alias AND its wrapped keyset exist (either
+         * slot), i.e. constructing a [CryptoManager] would only LOAD. Any read failure
          * answers false (the mint gate then refuses — the deferrable direction).
          */
         private fun deviceKeyExists(context: Context): Boolean = try {
-            val ks = KeyStore.getInstance("AndroidKeyStore")
-            ks.load(null)
-            ks.containsAlias(MASTER_KEY_ALIAS) &&
-                context.getSharedPreferences(PREF_FILE_NAME, Context.MODE_PRIVATE).getString(KEYSET_NAME, null) != null
+            val ks = keyStore()
+            val prefs = keysetPrefs(context)
+            Slot.entries.any { ks.containsAlias(it.alias) && prefs.getString(it.entry, null) != null }
         } catch (_: Exception) {
             false
         }
@@ -374,7 +441,7 @@ class CryptoManager(context: Context) {
          * [strongBox] requests the device's dedicated secure element (StrongBox,
          * API 28+) for the strongest hardware binding. Not all devices have one,
          * so callers must catch [StrongBoxUnavailableException] and retry with
-         * `false` — see [ensureMasterKey].
+         * `false` — see [generateMasterKey].
          */
         fun buildMasterKeySpec(alias: String, strongBox: Boolean = false): KeyGenParameterSpec =
             KeyGenParameterSpec.Builder(
@@ -389,74 +456,297 @@ class CryptoManager(context: Context) {
                 .build()
 
         /**
-         * Ensures the Android Keystore master wrapping key exists with the
-         * hardened [buildMasterKeySpec] BEFORE Tink is asked to wrap the keyset.
-         * If the alias is absent we create it ourselves (preferring StrongBox,
-         * falling back to the TEE); Tink then finds and reuses it instead of
-         * auto-creating one without setUnlockedDeviceRequired. Idempotent — an existing alias is
-         * left untouched (the unlocked-device flag cannot be added to an existing
-         * key in place; a wipe/re-provision is required to upgrade a pre-hardening
-         * install — acceptable pre-release).
+         * Generates the master wrapping key [alias] with the hardened
+         * [buildMasterKeySpec] BEFORE Tink is asked to wrap a keyset under it
+         * (preferring StrongBox, falling back to the TEE); Tink then finds and
+         * reuses it instead of auto-creating one without setUnlockedDeviceRequired.
          *
-         * Whatever key ends up active, [auditMasterKeySecurityLevel] then verifies
-         * its hardware backing and publishes it to [masterKeyBacking] (live in
-         * release) so a SOFTWARE-backed (extractable) key — which collapses
-         * at-rest protection to the credential alone — is surfaced through a
-         * queryable channel, not silently accepted, regardless of when the key
-         * was provisioned or which Android version this is.
+         * PRECONDITION (every caller): nothing on disk is wrapped by [alias] — its
+         * entry is absent, holds a cleartext keyset, or the legacy entry is still
+         * the source ([MasterKeyMigrationPolicy.mayGenerateAlias]). Generating over
+         * an existing alias REPLACES the key. This used to run as "if
+         * `containsAlias` is false, create" on every construction, and
+         * AndroidKeyStore also answers false on some daemon errors: a false
+         * "absent" over a wrapped keyset would have replaced the only key that
+         * opens it. A wrapped entry whose alias is not visible now DEFERS instead
+         * ([loadSlot]).
          */
-        private fun ensureMasterKey() {
-            val ks = KeyStore.getInstance("AndroidKeyStore")
-            ks.load(null)
-            if (!ks.containsAlias(MASTER_KEY_ALIAS)) {
-                fun generate(strongBox: Boolean) =
-                    KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-                        .apply { init(buildMasterKeySpec(MASTER_KEY_ALIAS, strongBox)) }
-                        .generateKey()
+        private fun generateMasterKey(ks: KeyStore, alias: String) {
+            fun generate(strongBox: Boolean) =
+                KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                    .apply { init(buildMasterKeySpec(alias, strongBox)) }
+                    .generateKey()
+            try {
+                generate(strongBox = true)           // prefer the dedicated secure element
+            } catch (_: StrongBoxUnavailableException) {
+                generate(strongBox = false)          // no StrongBox — fall back to the TEE
+            } catch (_: Exception) {
+                // Some OEMs signal absent StrongBox with a generic exception
+                // rather than the typed one; clean up a half-created alias and
+                // fall back rather than failing key creation outright.
+                //
+                // A generic exception is ambiguous —
+                // it can equally be a TRANSIENT keystore outage, and this branch
+                // runs exactly once per alias (at the mint or the migration),
+                // so a momentary blip used to pin the install to a TEE key for
+                // life with no path back: re-attempting StrongBox later would mean
+                // deleting the master key, which crypto-erases the vault. Retry
+                // once before conceding, and say so loudly when we do concede.
+                try { ks.deleteEntry(alias) } catch (_: Exception) {}
                 try {
-                    generate(strongBox = true)           // prefer the dedicated secure element
+                    generate(strongBox = true)
                 } catch (_: StrongBoxUnavailableException) {
-                    generate(strongBox = false)          // no StrongBox — fall back to the TEE
-                } catch (_: Exception) {
-                    // Some OEMs signal absent StrongBox with a generic exception
-                    // rather than the typed one; clean up a half-created alias and
-                    // fall back rather than failing key creation outright.
-                    //
-                    // A generic exception is ambiguous —
-                    // it can equally be a TRANSIENT keystore outage, and this branch
-                    // runs exactly once (the alias is absent only at first provision),
-                    // so a momentary blip used to pin the install to a TEE key for
-                    // life with no path back: re-attempting StrongBox later would mean
-                    // deleting the master key, which crypto-erases the vault. Retry
-                    // once before conceding, and say so loudly when we do concede.
-                    try { ks.deleteEntry(MASTER_KEY_ALIAS) } catch (_: Exception) {}
-                    try {
-                        generate(strongBox = true)
-                    } catch (_: StrongBoxUnavailableException) {
-                        generate(strongBox = false)
-                    } catch (e: Exception) {
-                        try { ks.deleteEntry(MASTER_KEY_ALIAS) } catch (_: Exception) {}
-                        LogBuffer.append(
-                            "W", "CryptoManager",
-                            "StrongBox keygen failed twice (${e.javaClass.simpleName}) — pinning this install to a TEE key",
-                        )
-                        generate(strongBox = false)
-                    }
+                    generate(strongBox = false)
+                } catch (e: Exception) {
+                    try { ks.deleteEntry(alias) } catch (_: Exception) {}
+                    LogBuffer.append(
+                        "W", "CryptoManager",
+                        "StrongBox keygen failed twice (${e.javaClass.simpleName}) — pinning this install to a TEE key",
+                    )
+                    generate(strongBox = false)
                 }
             }
-            auditMasterKeySecurityLevel(ks)
         }
 
         /**
          * Builds (or loads) the [AndroidKeysetManager] that stores the wrapped
-         * Tink keyset in SharedPreferences under the Android Keystore master key.
+         * Tink keyset in SharedPreferences under [slot]'s master key. With the entry
+         * present the builder only LOADS (never generates); with it absent it
+         * generates a keyset and writes it — so callers build only a slot whose
+         * entry exists, or the CURRENT slot at a mint.
          */
-        private fun buildKeysetManager(context: Context): AndroidKeysetManager =
+        private fun buildKeysetManager(context: Context, slot: Slot): AndroidKeysetManager =
             AndroidKeysetManager.Builder()
-                .withSharedPref(context, KEYSET_NAME, PREF_FILE_NAME)
+                .withSharedPref(context, slot.entry, PREF_FILE_NAME)
                 .withKeyTemplate(KeyTemplates.get("AES256_GCM"))
-                .withMasterKeyUri(MASTER_KEY_URI)
+                .withMasterKeyUri(slot.uri)
                 .build()
+
+        /**
+         * The load, under [keyLock]: picks the slot from the two entries
+         * ([MasterKeyMigrationPolicy.loadPlan]) and never creates a keyset next to an
+         * existing one. An unreadable prefs file is a DEFER, never "absent".
+         */
+        private fun loadKeysetHandle(context: Context): KeysetHandle {
+            val prefs = keysetPrefs(context)
+            val (hasLegacy, hasCurrent) = try {
+                prefs.contains(LEGACY_KEYSET_ENTRY) to prefs.contains(CURRENT_KEYSET_ENTRY)
+            } catch (e: Exception) {
+                throw KeyUnavailableException("device keyset store unreadable: ${e.javaClass.simpleName}")
+            }
+            return when (MasterKeyMigrationPolicy.loadPlan(hasLegacy, hasCurrent)) {
+                MasterKeyLoadPlan.MINT_CURRENT -> {
+                    // RÚN-02: a mint is refused while an erase is unresolved.
+                    if (!WipeErasePolicy.mayMintDeviceKey()) {
+                        throw KeyUnavailableException("device key not available (not created)")
+                    }
+                    // A fresh alias even if one is left over: no entry is wrapped by
+                    // it, and an orphan could still open an image of an older entry.
+                    val ks = keyStore()
+                    try { ks.deleteEntry(CURRENT_MASTER_KEY_ALIAS) } catch (_: Exception) {}
+                    generateMasterKey(ks, CURRENT_MASTER_KEY_ALIAS)
+                    loadSlot(context, Slot.CURRENT)
+                }
+                MasterKeyLoadPlan.LOAD_LEGACY -> try {
+                    loadSlot(context, Slot.LEGACY)
+                } catch (legacyFailure: Exception) {
+                    if (!MasterKeyMigrationPolicy.fallbackAfterLegacyFailure(hasCurrent)) throw legacyFailure
+                    try { loadSlot(context, Slot.CURRENT) } catch (_: Exception) { throw legacyFailure }
+                }
+                MasterKeyLoadPlan.LOAD_CURRENT -> loadSlot(context, Slot.CURRENT)
+            }
+        }
+
+        /**
+         * Loads [slot]'s keyset (or, for the CURRENT slot at a mint, lets Tink
+         * generate it under the alias just created). Creates the alias ONLY when
+         * nothing on disk is wrapped by it; a WRAPPED entry whose alias is not
+         * visible is [KeyUnavailableException] — the defer type — never a new key
+         * (AndroidKeyStore reports "absent" on some daemon errors too, and a genuinely
+         * lost key must not be answered with a new one either). Includes the
+         * cleartext repair ([rewrapKeysetUnderKeystore]) for both slots.
+         */
+        private fun loadSlot(context: Context, slot: Slot): KeysetHandle {
+            val ks = keyStore()
+            val entryPresent = keysetPrefs(context).getString(slot.entry, null) != null
+            if (!ks.containsAlias(slot.alias)) {
+                val cleartext = entryPresent && persistedKeysetIsCleartext(context, slot)
+                if (!MasterKeyMigrationPolicy.mayGenerateAlias(entryPresent, cleartext)) {
+                    throw KeyUnavailableException("device key not visible")
+                }
+                if (!WipeErasePolicy.mayMintDeviceKey()) {
+                    throw KeyUnavailableException("device key not available (not created)")
+                }
+                generateMasterKey(ks, slot.alias)
+            }
+            val manager = buildKeysetManager(context, slot)
+
+            // AndroidKeysetManager silently DISABLES the
+            // master key and persists the keyset as CLEARTEXT in SharedPreferences if
+            // its Keystore probe fails (documented library behaviour), and the read path
+            // then prefers that cleartext keyset forever. auditMasterKeySecurityLevel
+            // inspects the Keystore KEY (which looks perfectly healthy), never the
+            // keyset WRAPPING, so the downgrade is invisible: a transient Keystore outage
+            // during first provision leaves every credential verifier, PIN-wrapped DB key
+            // and attempt counter readable from a disk image with no Keystore at all.
+            //
+            // HOW that is detected is load-bearing:
+            // the decider is the BYTES ON DISK ([persistedKeysetIsCleartext]), never the
+            // library flag. `AndroidKeysetManager.isUsingKeystore()` is exactly
+            // `masterAead != null`, and the builder's SECOND cleartext
+            // fallback (`parseEncryptedKeyset` throws -> `readKeysetInCleartext`) leaves
+            // `masterAead` SET — so the one state this repair exists for (cleartext on
+            // disk, healthy Keystore) reported "using keystore" and the repair could
+            // never fire. The flag is kept only as a cheap ADDITIONAL trigger for the
+            // masterAead == null case (Keystore probe failed at this launch), where the
+            // two agree anyway: a wrapped keyset could not have been parsed without it.
+            //
+            // Detect and re-wrap rather than fail: the cleartext keyset IS the real
+            // keyset, so refusing to load it would brick the vault it is meant to protect.
+            val handle = if (persistedKeysetIsCleartext(context, slot) || !manager.isUsingKeystore()) {
+                rewrapKeysetUnderKeystore(context, slot, manager.keysetHandle)
+            } else {
+                manager.keysetHandle
+            }
+            // Whatever key ends up active, verify its hardware backing and publish it
+            // to [masterKeyBacking] (live in release).
+            auditMasterKeySecurityLevel(ks, slot.alias)
+            return handle
+        }
+
+        /**
+         * V-03: moves the keyset off the LEGACY master key (which may lack
+         * `setUnlockedDeviceRequired`) onto a fresh CURRENT one, and deletes the
+         * legacy alias once nothing is wrapped by it. The step order and what a
+         * failure after each step leaves are [MasterKeyMigrationPolicy.run]; the
+         * keyset itself never changes, so nothing else is re-encrypted.
+         *
+         * ONLY from a foreground session after a real vault unlock
+         * (`RunViewModel.recordUnlockBookkeeping` is the one caller,
+         * `MasterKeyMigrationWiringSourceTest`); never from a receiver, a service or
+         * any system-started component. Every step re-checks, under [keyLock]: the
+         * caller's [stillInForeground], the device unlocked (`KeyguardManager`),
+         * no wipe in this process ([ProcessWipeLatch]) and no unresolved erase.
+         * Idempotent: once migrated it costs one alias read per unlock. Never throws.
+         */
+        fun migrateLegacyMasterKey(context: Context, stillInForeground: () -> Boolean): MasterKeyMigrationOutcome =
+            try {
+                synchronized(keyLock) {
+                    MasterKeyMigrationPolicy.run(LegacyMigrationSteps(context.applicationContext, stillInForeground))
+                }
+            } catch (_: Exception) {
+                MasterKeyMigrationOutcome.DEFERRED
+            }
+
+        /**
+         * DEBUG-ONLY fixture for the instrumented migration tests, and a **no-op that
+         * answers false in release builds** (`isDebugBuild`): recreates the on-disk
+         * state of an install set up before 2026-05-23 — the LEGACY alias made WITHOUT
+         * `setUnlockedDeviceRequired`, a keyset in the LEGACY entry wrapped by it —
+         * after deleting both slots. Nothing in the app calls it.
+         */
+        fun installLegacyKeysetForTest(context: Context): Boolean {
+            if (!isDebugBuild) return false
+            synchronized(keyLock) {
+                eraseMasterKeyBothHalves(context)
+                AeadConfig.register()
+                KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+                    init(
+                        KeyGenParameterSpec.Builder(
+                            LEGACY_MASTER_KEY_ALIAS,
+                            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                        ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                            .setKeySize(256)
+                            .build(),
+                    )
+                }.generateKey()
+                buildKeysetManager(context, Slot.LEGACY)   // entry absent ⇒ Tink writes a keyset under it
+                return keysetPrefs(context).contains(LEGACY_KEYSET_ENTRY)
+            }
+        }
+
+        private fun migrationGate(context: Context, stillInForeground: () -> Boolean): Boolean =
+            stillInForeground() &&
+                !ProcessWipeLatch.wipedThisProcess &&
+                WipeErasePolicy.mayMintDeviceKey() &&
+                context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
+
+        /** The Keystore + prefs steps of [MasterKeyMigrationPolicy]. Runs under [keyLock]. */
+        private class LegacyMigrationSteps(
+            private val context: Context,
+            private val stillInForeground: () -> Boolean,
+        ) : MasterKeyMigrationPolicy.Steps {
+            private var source: KeysetHandle? = null
+
+            override fun mayProceed(): Boolean = migrationGate(context, stillInForeground)
+
+            override fun legacyKeysetPresent(): Boolean = keysetPrefs(context).contains(LEGACY_KEYSET_ENTRY)
+
+            override fun currentKeysetPresent(): Boolean = keysetPrefs(context).contains(CURRENT_KEYSET_ENTRY)
+
+            override fun loadLegacyKeyset() {
+                source = loadSlot(context, Slot.LEGACY)
+            }
+
+            override fun mintCurrentAlias() {
+                val ks = keyStore()
+                try { ks.deleteEntry(CURRENT_MASTER_KEY_ALIAS) } catch (_: Exception) {}
+                generateMasterKey(ks, CURRENT_MASTER_KEY_ALIAS)
+                if (!ks.containsAlias(CURRENT_MASTER_KEY_ALIAS)) {
+                    throw KeyUnavailableException("current master key not created")
+                }
+            }
+
+            override fun writeCurrentKeyset() {
+                val handle = checkNotNull(source)
+                // SharedPrefKeysetWriter commits synchronously and throws when the
+                // commit returns false; the encryption runs before the write.
+                handle.write(
+                    SharedPrefKeysetWriter(context, CURRENT_KEYSET_ENTRY, PREF_FILE_NAME),
+                    AndroidKeystoreKmsClient().getAead(Slot.CURRENT.uri),
+                )
+            }
+
+            override fun verifyCurrentKeyset(): Boolean {
+                val handle = source ?: return false
+                val bytes = readPersistedKeysetBytes(context, CURRENT_KEYSET_ENTRY) ?: return false
+                return try {
+                    if (KeysetWrapProbe.isCleartextKeyset(bytes)) return false
+                    // The exact read AndroidKeysetManager uses (empty associated data),
+                    // but one that can never fall back to generating a keyset.
+                    val reread = LegacyKeysetSerialization.parseEncryptedKeyset(
+                        BinaryKeysetReader.withBytes(bytes),
+                        AndroidKeystoreKmsClient().getAead(Slot.CURRENT.uri),
+                        ByteArray(0),
+                    )
+                    reread.keysetInfo.primaryKeyId == handle.keysetInfo.primaryKeyId &&
+                        KeysetSameness.roundTripsBothWays(
+                            handle.getPrimitive(Aead::class.java),
+                            reread.getPrimitive(Aead::class.java),
+                        )
+                } finally {
+                    bytes.fill(0)
+                }
+            }
+
+            override fun removeLegacyKeyset(): Boolean {
+                val prefs = keysetPrefs(context)
+                val wrapped = prefs.getString(LEGACY_KEYSET_ENTRY, null)
+                if (!prefs.edit().remove(LEGACY_KEYSET_ENTRY).commit()) {
+                    // A failed commit (full disk) has already changed the process-wide
+                    // map while the file still holds the entry. Put it back, or the
+                    // next run in this process reads "legacy absent" and deletes the
+                    // alias that still wraps the entry on disk.
+                    prefs.edit().putString(LEGACY_KEYSET_ENTRY, wrapped).commit()
+                    return false
+                }
+                return !prefs.contains(LEGACY_KEYSET_ENTRY) && prefs.contains(CURRENT_KEYSET_ENTRY)
+            }
+
+            override fun deleteLegacyAlias(): Boolean =
+                deleteAliasChecked(LEGACY_MASTER_KEY_ALIAS) != EraseOutcome.UNRESOLVED
+        }
 
         /**
          * Raw bytes of the PERSISTED keyset, exactly as `SharedPrefKeysetWriter`
@@ -467,11 +757,11 @@ class CryptoManager(context: Context) {
          * Never logged and never returned upward: on a cleartext install this
          * array IS the AES-256 data key, so callers zero it after classifying.
          */
-        private fun readPersistedKeysetBytes(context: Context): ByteArray? =
+        private fun readPersistedKeysetBytes(context: Context, entry: String): ByteArray? =
             try {
                 KeysetWrapProbe.hexToBytesOrNull(
                     context.getSharedPreferences(PREF_FILE_NAME, Context.MODE_PRIVATE)
-                        .getString(KEYSET_NAME, null),
+                        .getString(entry, null),
                 )
             } catch (_: Exception) {
                 // Unreadable prefs — indistinguishable from absent here; the
@@ -489,8 +779,8 @@ class CryptoManager(context: Context) {
          * a keyset Tink is about to write), not evidence of a downgrade. Only a
          * value that positively parses as a cleartext keyset triggers the repair.
          */
-        private fun persistedKeysetIsCleartext(context: Context): Boolean {
-            val raw = readPersistedKeysetBytes(context) ?: return false
+        private fun persistedKeysetIsCleartext(context: Context, slot: Slot): Boolean {
+            val raw = readPersistedKeysetBytes(context, slot.entry) ?: return false
             return try {
                 KeysetWrapProbe.isCleartextKeyset(raw)
             } finally {
@@ -518,13 +808,13 @@ class CryptoManager(context: Context) {
          * failed commit throws BEFORE the only copy of the keyset is replaced.
          * Nothing on this path deletes anything.
          */
-        private fun rewrapKeysetUnderKeystore(context: Context, handle: KeysetHandle): KeysetHandle {
+        private fun rewrapKeysetUnderKeystore(context: Context, slot: Slot, handle: KeysetHandle): KeysetHandle {
             LogBuffer.append(
                 "E", "CryptoManager",
                 "master keyset is NOT Keystore-wrapped (cleartext in prefs) — re-wrapping",
             )
-            val masterAead = AndroidKeystoreKmsClient().getAead(MASTER_KEY_URI)
-            handle.write(SharedPrefKeysetWriter(context, KEYSET_NAME, PREF_FILE_NAME), masterAead)
+            val masterAead = AndroidKeystoreKmsClient().getAead(slot.uri)
+            handle.write(SharedPrefKeysetWriter(context, slot.entry, PREF_FILE_NAME), masterAead)
 
             // Verification = the detector IN REVERSE, over the bytes now on disk:
             // the cleartext parse must FAIL. The old check (`verified.isUsingKeystore()`)
@@ -532,7 +822,7 @@ class CryptoManager(context: Context) {
             // landed. NOTE the deliberate asymmetry with the pre-write reading of a
             // null/unreadable pref: there it means "nothing to repair"; HERE it means
             // the write did not land, which is a failure.
-            val after = readPersistedKeysetBytes(context)
+            val after = readPersistedKeysetBytes(context, slot.entry)
             val stillCleartext = after == null || KeysetWrapProbe.isCleartextKeyset(after)
             after?.fill(0)
             if (stillCleartext) {
@@ -546,7 +836,7 @@ class CryptoManager(context: Context) {
             // parseEncryptedKeyset path — i.e. the Keystore key really did unwrap
             // what we just wrote.
             val verified = try {
-                buildKeysetManager(context)
+                buildKeysetManager(context, slot)
             } catch (e: Exception) {
                 // A PERMANENT invalidation keeps its identity — it has its own,
                 // distinct handling upstream — but everything else becomes
@@ -579,8 +869,8 @@ class CryptoManager(context: Context) {
          * keystore. Best-effort: an underivable `KeyInfo` yields
          * [KeystoreBacking.UNKNOWN], which callers must treat as "not hardware".
          */
-        private fun auditMasterKeySecurityLevel(ks: KeyStore) {
-            val backing = probeMasterKeyBacking(ks)
+        private fun auditMasterKeySecurityLevel(ks: KeyStore, alias: String) {
+            val backing = probeMasterKeyBacking(ks, alias)
             masterKeyBacking = backing
             when (backing) {
                 KeystoreBacking.SOFTWARE -> LogBuffer.append(
@@ -597,8 +887,8 @@ class CryptoManager(context: Context) {
             }
         }
 
-        private fun probeMasterKeyBacking(ks: KeyStore): KeystoreBacking = try {
-            val key = ks.getKey(MASTER_KEY_ALIAS, null) as? SecretKey
+        private fun probeMasterKeyBacking(ks: KeyStore, alias: String): KeystoreBacking = try {
+            val key = ks.getKey(alias, null) as? SecretKey
                 ?: return KeystoreBacking.UNKNOWN
             val factory = SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
             val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
@@ -622,64 +912,29 @@ class CryptoManager(context: Context) {
     private val aead: Aead
 
     init {
-        // RÚN-02: while a wipe's erase is unresolved, no master key and no keyset may
-        // be CREATED — and a fresh keyset wrapped by a SURVIVING old master key is a
-        // creation too. Same rule as iOS getOrCreateKey: an existing key (alias AND
-        // keyset both present) still loads; only a mint is refused. Throwing is the
-        // existing defer path (CryptoProvider passes KeyUnavailableException
-        // through), so nothing is created at all. Neutral message (it can be logged).
-        if (!WipeErasePolicy.mayMintDeviceKey() && !deviceKeyExists(context)) {
-            throw KeyUnavailableException("device key not available (not created)")
-        }
         // Register all AEAD key types with the Tink runtime.
         // This must be called before any keyset operations.
         AeadConfig.register()
 
-        // Pre-create the unlocked-device-bound master key so Tink reuses it
-        // instead of auto-creating one with the default spec (no
-        // setUnlockedDeviceRequired). Must run BEFORE the keyset is wrapped.
-        ensureMasterKey()
-
-        // Build (or load) the keyset using AndroidKeysetManager:
-        //   • withSharedPref  — store the wrapped keyset in SharedPreferences
-        //   • withKeyTemplate — if no keyset exists yet, generate a new AES-256-GCM key
-        //   • withMasterKeyUri — wrap the keyset with a key from the Android Keystore;
-        //                        ensureMasterKey() above has already created it, so
-        //                        Tink REUSES that key (its own auto-create would use
-        //                        a spec without setUnlockedDeviceRequired)
-        val manager = buildKeysetManager(context)
-
-        // AndroidKeysetManager silently DISABLES the
-        // master key and persists the keyset as CLEARTEXT in SharedPreferences if
-        // its Keystore probe fails (documented library behaviour), and the read path
-        // then prefers that cleartext keyset forever. auditMasterKeySecurityLevel
-        // above inspects the Keystore KEY (which looks perfectly healthy), never the
-        // keyset WRAPPING, so the downgrade is invisible: a transient Keystore outage
-        // during first provision leaves every credential verifier, PIN-wrapped DB key
-        // and attempt counter readable from a disk image with no Keystore at all.
-        //
-        // HOW that is detected is load-bearing:
-        // the decider is the BYTES ON DISK ([persistedKeysetIsCleartext]), never the
-        // library flag. `AndroidKeysetManager.isUsingKeystore()` in tink-android
-        // 1.21.0 is exactly `masterAead != null`, and the builder's SECOND cleartext
-        // fallback (`parseEncryptedKeyset` throws -> `readKeysetInCleartext`) leaves
-        // `masterAead` SET — so the one state this repair exists for (cleartext on
-        // disk, healthy Keystore) reported "using keystore" and the repair could
-        // never fire. The flag is kept only as a cheap ADDITIONAL trigger for the
-        // masterAead == null case (Keystore probe failed at this launch), where the
-        // two agree anyway: a wrapped keyset could not have been parsed without it.
-        //
-        // Detect and re-wrap rather than fail: the cleartext keyset IS the real
-        // keyset, so refusing to load it would brick the vault it is meant to protect.
-        val keysetHandle = if (persistedKeysetIsCleartext(context) || !manager.isUsingKeystore()) {
-            rewrapKeysetUnderKeystore(context, manager.keysetHandle)
-        } else {
-            manager.keysetHandle
+        aead = synchronized(keyLock) {
+            // RÚN-02: while a wipe's erase is unresolved, no master key and no keyset may
+            // be CREATED — and a fresh keyset wrapped by a SURVIVING old master key is a
+            // creation too. Same rule as iOS getOrCreateKey: an existing key (alias AND
+            // keyset both present, either slot) still loads; only a mint is refused.
+            // Throwing is the existing defer path (CryptoProvider passes
+            // KeyUnavailableException through), so nothing is created at all. Neutral
+            // message (it can be logged). [loadKeysetHandle] repeats the gate at the
+            // two places that could create a key.
+            if (!WipeErasePolicy.mayMintDeviceKey() && !deviceKeyExists(context)) {
+                throw KeyUnavailableException("device key not available (not created)")
+            }
+            // Load the keyset from the slot the two entries select (V-03, see
+            // MasterKeyMigration.kt); a fresh install mints straight into the CURRENT
+            // slot, whose master key is pre-created with the hardened spec so Tink
+            // REUSES it (its own auto-create would use a spec without
+            // setUnlockedDeviceRequired).
+            loadKeysetHandle(context).getPrimitive(Aead::class.java)
         }
-
-        // Obtain the AEAD primitive from the keyset handle.
-        // All encrypt/decrypt calls go through this object.
-        aead = keysetHandle.getPrimitive(Aead::class.java)
     }
 
     /**

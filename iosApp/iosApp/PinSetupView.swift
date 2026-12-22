@@ -219,7 +219,9 @@ struct PinSetupView: View {
                     .font(.runeFootnote).foregroundColor(.runTextSecondary).multilineTextAlignment(.center)
                 PassphraseField(placeholder: confirming ? L10n.pinPassphrasePlaceholderReenter : L10n.pinPassphrasePlaceholder,
                                 text: $phrase, identifier: "passphrase_field",
-                                disabled: processing, onSubmit: { if canSubmit { submitPassphrase() } })
+                                disabled: processing, onSubmit: { if canSubmit { submitPassphrase() } },
+                                // A NEW passphrase is only ever typed on the app's own keys.
+                                ownKeyboard: true)
                 if !confirming { PassphraseStrengthMeter(passphrase: phrase) }
                 Spacer()
                 Button(action: submitPassphrase) {
@@ -234,8 +236,10 @@ struct PinSetupView: View {
                 }
                 .disabled(!canSubmit || processing)
                 .accessibilityIdentifier("passphrase_continue")
+                PassphraseKeysArea(text: $phrase, disabled: processing,
+                                   onDone: { if canSubmit && !processing { submitPassphrase() } })
             }
-            .padding(.horizontal, 28).padding(.bottom, 24)
+            .padding(.horizontal, 28).padding(.bottom, 8)
         }
     }
 
@@ -264,6 +268,11 @@ struct PinSetupView: View {
         // persisted + plain key". See honestPersistedLevel (ProtectionLevelView.swift).
         let baseLevel = honestPersistedLevel(level, leverBEnabled: false)
         appState.setRealCredentialWithLevel(credential, passphraseMode: usesPassphrase, level: baseLevel) { ok in
+            // The new passphrase was typed on the app's own keys, so they can type it again.
+            // Noted the moment THIS vault is made, before anything else: never before (a
+            // set-up that is refused because a vault is already there must not vouch for
+            // that vault's passphrase).
+            if ok && usesPassphrase { OwnKeyboardStore.noteAccepted(credential) }
             guard ok else {
                 // RÚN-02: refused because a wipe's erase is unresolved (or leftover
                 // keys could not be purged). AppState has already raised

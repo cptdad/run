@@ -71,6 +71,11 @@ struct ChangeCredentialView: View {
     @State private var dotsError = false
     @State private var processing = false
     @State private var currentIsPassphrase = false
+    // The passphrase is typed on the app's own keys (PassphraseKeyboardView.swift). Only the
+    // step that asks for the CURRENT passphrase of a vault not yet proven typeable on them
+    // may switch to the phone's keyboard; a new passphrase never can.
+    @State private var ownKeyboardProven = OwnKeyboardStore.proven()
+    @State private var phoneKeyboard = false
 
     private let pinLength = Int(CredentialPolicy.shared.PIN_LENGTH)  // B6a: single-sourced
 
@@ -144,7 +149,8 @@ struct ChangeCredentialView: View {
                         placeholder: L10n.pinPassphrasePlaceholder,
                         text: $phrase,
                         identifier: "passphrase_field",
-                        disabled: processing
+                        disabled: processing,
+                        ownKeyboard: !phoneKeyboard, phoneKeyboard: phoneKeyboard
                     )
                     .modifier(ShakeModifier(amount: shakeAmount))
                     .overlay(
@@ -173,6 +179,17 @@ struct ChangeCredentialView: View {
                     .accessibilityIdentifier("credential_continue")
 
                     Spacer()
+
+                    if !phoneKeyboard {
+                        PassphraseKeysArea(
+                            text: $phrase,
+                            disabled: processing,
+                            onDone: { if floorOk { submitPhrase() } },
+                            offerPhoneKeyboard: step == .enterCurrent && !ownKeyboardProven,
+                            onUsePhoneKeyboard: { phrase = ""; phoneKeyboard = true }
+                        )
+                        Spacer().frame(height: 8)
+                    }
                 } else {
                     PinDots(filled: pin.count, total: pinLength, error: dotsError)
                         .modifier(ShakeModifier(amount: shakeAmount))
@@ -218,8 +235,10 @@ struct ChangeCredentialView: View {
                 // before checking — bounds credential probing via this flow.
                 appState.verifyCurrentPin(submitted) { ok in
                     if ok {
+                        if currentIsPassphrase { OwnKeyboardStore.noteAccepted(submitted) }
                         currentCredential = submitted
                         pin = ""; phrase = ""
+                        phoneKeyboard = false
                         step = .chooseNew
                         processing = false
                     } else {
@@ -238,6 +257,8 @@ struct ChangeCredentialView: View {
                         switch outcome {
                         case .success:
                             let cred = newCredential
+                            // The new passphrase was typed on the app's own keys: they can type it again.
+                            if newIsPassphrase { OwnKeyboardStore.noteAccepted(cred) }
                             currentCredential = ""; newCredential = ""
                             pin = ""; phrase = ""
                             onCredentialSet?(cred)
