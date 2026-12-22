@@ -120,16 +120,30 @@ fun ChangeCredentialScreen(
     // itself. Reporting "busy" forever would leave a caller that gates BACK on it
     // with no way off a finished screen.
     onBusyChanged: ((Boolean) -> Unit)? = null,
+    // One short text above the prompt of the FIRST step (the current credential), with its
+    // own test tag. The one caller that passes it is the forced change of a passphrase the
+    // app's own keys cannot type (MainActivity, route "passphrase_forced"): it says why the
+    // session stops here. Gone once the current passphrase is accepted: the steps that
+    // choose the new one need the room for the meter and the keys.
+    explanation: String? = null,
 ) {
     SweepWhenCredentialScreenLeaves()   // the typed credential is garbage once this screen is gone (LockMemorySweep.kt)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    val currentIsPassphrase = remember { viewModel.vaultSelector.isPassphraseMode() }
+    // A session whose opening credential is KNOWN not to fit the app's keys opened with a
+    // passphrase (a PIN always fits them): the fact decides, and the mode store is not asked.
+    // That read answers "PIN" when the store cannot be read for a moment, which would show
+    // the digit keypad, with no way to the phone's keyboard, to someone whose passphrase
+    // has just opened the vault. In SAME mode the new credential is then a passphrase too.
+    val currentIsPassphrase = remember { viewModel.sessionPassphraseLacksKeys || viewModel.vaultSelector.isPassphraseMode() }
     // The passphrase is typed on the app's own keys (PassphraseKeys.kt). Only the step that
     // asks for the CURRENT passphrase of a vault not yet proven typeable on them may switch
     // to the phone's keyboard; a new passphrase never can.
-    val ownKeyboardProven = remember { OwnKeyboardStore.proven(context) }
+    // A session whose opening passphrase is KNOWN not to fit the keys (RAM, from the
+    // credential in hand) is unproven whatever the stored flag says: the forced change
+    // must never ask for a current passphrase that cannot be typed.
+    val ownKeyboardProven = remember { OwnKeyboardStore.proven(context) && !viewModel.sessionPassphraseLacksKeys }
     var phoneKeyboard by remember { mutableStateOf(false) }
     val newIsPassphrase = when (target) {
         CredentialChangeTarget.SAME -> currentIsPassphrase
@@ -272,6 +286,9 @@ fun ChangeCredentialScreen(
                         val cred = newCredential
                         // The new passphrase was typed on the app's own keys: they can type it again.
                         if (newIsPassphrase) withContext(Dispatchers.IO) { OwnKeyboardStore.noteAccepted(context, cred) }
+                        // …so this session is no longer held to a forced change
+                        // (PassphraseChangeGate); before onDone, which routes on it.
+                        viewModel.passphraseChangeDone()
                         // The rotation completed; reset the entry state.
                         currentCredential = ""
                         newCredential = ""
@@ -381,6 +398,17 @@ fun ChangeCredentialScreen(
             }
 
             Spacer(Modifier.height(16.dp))
+
+            if (explanation != null && step == ChangeStep.ENTER_CURRENT) {
+                Text(
+                    text = explanation,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RunWhite,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("passphrase_change_forced_notice")
+                )
+                Spacer(Modifier.height(16.dp))
+            }
 
             Text(
                 text = prompt,

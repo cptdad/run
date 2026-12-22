@@ -54,6 +54,7 @@
     <string name="pin_change_choose_new_pin">Neue PIN wählen</string>
     <string name="pin_change_confirm_passphrase">Passphrase bestätigen</string>
     <string name="pin_change_confirm_new_pin">Neue PIN bestätigen</string>
+    <string name="pin_change_forced_own_keys_notice">Deine Passphrase enthält Zeichen, die sich auf den eigenen Tasten von Rún nicht tippen lassen. Wähle eine neue Passphrase, um fortzufahren. Sie wird dann nur noch auf den eigenen Tasten von Rún getippt, nie auf der Tastatur des Telefons.</string>
 
     <!-- Launch gates: compromised-device (root/jailbreak) -->
     <string name="gate_compromised_title">Gerät kompromittiert</string>

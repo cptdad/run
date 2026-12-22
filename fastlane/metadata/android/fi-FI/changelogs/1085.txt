@@ -1,4 +1,4 @@
-• Maksimi-tasolla kirjoitat Rún-sovelluksen omilla näppäimillä, et puhelimen näppäimistöllä; ei virheenkorjaustilaa.
+• Maksimi-tasolla kirjoitat Rún-sovelluksen omilla näppäimillä (salalause, jota niillä ei voi kirjoittaa, on vaihdettava); ei virheenkorjaustilaa.
 • Sovellus sulkeutuu pian poistumisesi jälkeen, Maksimi-tasolla joka lukituksessa.
 • Luonnoksen kopiointi tai leikkaus kysyy ensin.
 • Kontaktit, joilla on merkintä ”Vanhempi paritus”, poistetaan 30 päivän päästä, ellet parita uudelleen.

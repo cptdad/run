@@ -18,6 +18,10 @@ package com.vg.run
  * keyboard until one accepted entry has shown that every character of it is here
  * ([canType]); from then on the app's keyboard is used. `PassphraseKeyboardTest` pins the
  * set of characters.
+ *
+ * A passphrase that does NOT fit keeps the phone's keyboard only until its next unlock on the
+ * strict level: that session must choose a new passphrase, on these keys, before anything
+ * else ([PassphraseChangeGate], owner decision 2026-12-22).
  */
 object PassphraseKeyboard {
 

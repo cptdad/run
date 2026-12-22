@@ -54,6 +54,7 @@
     <string name="pin_change_choose_new_pin">Choisissez un nouveau code PIN</string>
     <string name="pin_change_confirm_passphrase">Confirmez la phrase secrète</string>
     <string name="pin_change_confirm_new_pin">Confirmez le nouveau code PIN</string>
+    <string name="pin_change_forced_own_keys_notice">Votre phrase secrète contient des caractères que les touches propres à Rún ne permettent pas de taper. Choisissez une nouvelle phrase secrète pour continuer. Elle se tapera ensuite uniquement sur les touches propres à Rún, jamais sur le clavier du téléphone.</string>
 
     <!-- Launch gates: compromised-device (root/jailbreak) -->
     <string name="gate_compromised_title">Appareil compromis</string>

@@ -890,6 +890,48 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     fun ownKeysStrictNow(): Boolean =
         ComposerKeyboardPolicy.isStrict(vaultSelector.protectionLevelForEnforcement())
 
+    /**
+     * True when the passphrase accepted at THIS session's opening holds a character the
+     * app's own keys cannot type ([PassphraseChangeGate.lacksKeys]). RAM only: set by
+     * [noteOpeningCredential] from the credential in hand, cleared when the session ends
+     * ([lockSession], a wipe) and when a change of passphrase succeeds
+     * ([passphraseChangeDone]). Never stored, never logged, and never taken from the
+     * stored "proven" flag (OwnKeyboardStore), whose write can fail.
+     * iPhone twin: `AppState.passphraseLacksKeys`.
+     */
+    var sessionPassphraseLacksKeys: Boolean = false
+        private set
+
+    /**
+     * Call with the credential that has just OPENED the vault (the lock screen, the recovery
+     * screen), before [onVaultOpened] and before the screen routes on.
+     */
+    fun noteOpeningCredential(accepted: String) {
+        sessionPassphraseLacksKeys = PassphraseChangeGate.lacksKeys(accepted)
+    }
+
+    /** A change of the credential succeeded: the new one was typed on the app's own keys. */
+    fun passphraseChangeDone() {
+        sessionPassphraseLacksKeys = false
+    }
+
+    /**
+     * Whether this session must choose a new passphrase before anything else of it is
+     * reachable ([PassphraseChangeGate]): the strict level, and a passphrase the app's
+     * keys cannot type. The level is read now and fails toward strict; never throws. The
+     * vault's credential mode is NOT read: that read answers "PIN" when the store cannot
+     * be read for a moment, which would open the session past the gate, and the fact
+     * already implies a passphrase (a PIN always fits the keys).
+     * The RAM fact is asked first, so a session it does not hold for costs no store read
+     * (the contact list asks this on every entry).
+     * iPhone twin: `IosAppController.mustChangePassphrase`.
+     */
+    fun mustChangePassphraseNow(): Boolean =
+        sessionPassphraseLacksKeys && PassphraseChangeGate.mustChange(
+            strictLevel = ownKeysStrictNow(),
+            acceptedLacksKeys = sessionPassphraseLacksKeys,
+        )
+
     var messageManager: MessageManager? = null
         private set
 
@@ -5488,6 +5530,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // the process alive behind the black cover.
         scrubMoveSecrets()
         pendingMoveHandle = null
+        // No vault, no passphrase to say anything about.
+        sessionPassphraseLacksKeys = false
         // stopAndDiscardState(), NOT stop(): Tor's working dirs are PRESERVED
         // across an ordinary stop since 2026-08-01 (guard/consensus reuse — see
         // TorManager.dataDir), so a plain stop() here would leave them behind.
@@ -5713,6 +5757,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // onCleared path, which drops the whole object anyway.
         scrubMoveSecrets()
         pendingMoveHandle = null
+        // The session is over: what its opening passphrase could be typed on goes with it
+        // (the next unlock says it again, from the credential in hand).
+        sessionPassphraseLacksKeys = false
         // Debug mode (Settings → Debug mode): best-effort FINAL flush, here and
         // ONLY here (both onCleared's full teardown and lockForReauth's
         // in-process lock share this one body) — BEFORE ConnectionLog.clear()

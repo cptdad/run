@@ -86,7 +86,7 @@ struct PinSetupView: View {
                     // is genuinely no longer needed by the time this runs.
                     appState.finalizeLeverB(level) { _ in
                         recoveryCode = ""
-                        appState.unlock(pin: chosenCredential) { _ in chosenCredential = "" }
+                        appState.unlock(pin: chosenCredential, endsSetUp: true) { _ in chosenCredential = "" }
                     }
                 })
                 .onDisappear { recoveryCode = "" }
@@ -138,7 +138,7 @@ struct PinSetupView: View {
             dismissable: false,
             actions: [
                 RuneDialogAction(L10n.commonContinue, a11yId: "lever_b_failed_continue") {
-                    appState.unlock(pin: chosenCredential) { _ in chosenCredential = "" }
+                    appState.unlock(pin: chosenCredential, endsSetUp: true) { _ in chosenCredential = "" }
                 },
             ]
         )
@@ -345,7 +345,7 @@ struct PinSetupView: View {
                     }
                 }
             } else {
-                appState.unlock(pin: credential) { _ in
+                appState.unlock(pin: credential, endsSetUp: true) { _ in
                     chosenCredential = ""; pin = ""; chosen = ""; phrase = ""; chosenPhrase = ""
                     processing = false
                 }

@@ -19,6 +19,8 @@ internal object Routes {
     const val RECOVER = "recover"
     const val PROTECTION_SETUP = "protection_setup"
     const val PROTECTION_FORCED = "protection_forced"
+    /** Forced change of a passphrase the app's own keys cannot type (PassphraseChangeGate). */
+    const val PASSPHRASE_FORCED = "passphrase_forced"
     const val CONTACTS = "contacts"
     const val PROTECTION_LEVEL = "protection_level"
     const val CREATE_GROUP = "create_group"

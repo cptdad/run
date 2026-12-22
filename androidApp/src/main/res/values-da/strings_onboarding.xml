@@ -56,6 +56,7 @@
     <string name="pin_change_choose_new_pin">Vælg ny PIN</string>
     <string name="pin_change_confirm_passphrase">Bekræft adgangssætning</string>
     <string name="pin_change_confirm_new_pin">Bekræft ny PIN</string>
+    <string name="pin_change_forced_own_keys_notice">Din adgangssætning indeholder tegn, som ikke findes på de taster, som Rún selv viser. Vælg en ny adgangssætning for at fortsætte. Den skrives derefter kun på taster, som Rún selv viser, aldrig på telefonens tastatur.</string>
 
     <!-- Launch gates: compromised-device (root/jailbreak) -->
     <string name="gate_compromised_title">Enheden er kompromitteret</string>

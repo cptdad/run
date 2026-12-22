@@ -54,6 +54,7 @@
     <string name="pin_change_choose_new_pin">اختر رمز PIN جديدًا</string>
     <string name="pin_change_confirm_passphrase">أكّد عبارة المرور</string>
     <string name="pin_change_confirm_new_pin">أكّد رمز PIN الجديد</string>
+    <string name="pin_change_forced_own_keys_notice">تحتوي عبارة المرور الخاصة بك على أحرف لا يمكن كتابتها على مفاتيح Rún الخاصة. اختر عبارة مرور جديدة للمتابعة. بعد ذلك تُكتب على مفاتيح Rún الخاصة فقط، ولا تُكتب أبدًا على لوحة مفاتيح الهاتف.</string>
 
     <!-- Launch gates: compromised-device (root/jailbreak) -->
     <string name="gate_compromised_title">الجهاز مُخترَق</string>

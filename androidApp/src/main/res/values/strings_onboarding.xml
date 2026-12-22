@@ -70,6 +70,8 @@
     <string name="pin_change_choose_new_pin">Choose new PIN</string>
     <string name="pin_change_confirm_passphrase">Confirm passphrase</string>
     <string name="pin_change_confirm_new_pin">Confirm new PIN</string>
+    <!-- Shown above "Enter current passphrase" when the app makes the user choose a new passphrase right after unlocking: the current one was chosen on the phone's keyboard and has a character that the keys the app draws itself cannot type. -->
+    <string name="pin_change_forced_own_keys_notice">Your passphrase has characters that Rún’s own keys cannot type. Choose a new passphrase to go on. It is then typed on Rún’s own keys only, never on the phone’s keyboard.</string>
 
     <!-- Launch gates: compromised-device (root/jailbreak) -->
     <string name="gate_compromised_title">Device Compromised</string>

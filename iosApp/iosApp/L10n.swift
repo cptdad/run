@@ -962,6 +962,8 @@ enum L10n {
     static var pinChangeEnterCurrentPassphrase: String { NSLocalizedString("pin_change_enter_current_passphrase", value: "Enter current passphrase", comment: "") }
     /// en: "Enter current PIN"
     static var pinChangeEnterCurrentPin: String { NSLocalizedString("pin_change_enter_current_pin", value: "Enter current PIN", comment: "") }
+    /// en: "Your passphrase has characters that Rún’s own keys cannot type. Choose a new passphrase to go on. It is then typed on Rún’s own keys only, never on the phone’s keyboard."
+    static var pinChangeForcedOwnKeysNotice: String { NSLocalizedString("pin_change_forced_own_keys_notice", value: "Your passphrase has characters that Rún’s own keys cannot type. Choose a new passphrase to go on. It is then typed on Rún’s own keys only, never on the phone’s keyboard.", comment: "") }
     /// en: "Confirm"
     static var pinConfirmButton: String { NSLocalizedString("pin_confirm_button", value: "Confirm", comment: "") }
     /// en: "Your phone’s secure hardware is busy. Lock your phone, unlock it, and try again."

@@ -54,6 +54,7 @@
     <string name="pin_change_choose_new_pin">Elige un PIN nuevo</string>
     <string name="pin_change_confirm_passphrase">Confirma la frase de contraseña</string>
     <string name="pin_change_confirm_new_pin">Confirma el PIN nuevo</string>
+    <string name="pin_change_forced_own_keys_notice">Tu frase de contraseña tiene caracteres que no se pueden escribir con las teclas propias de Rún. Elige una nueva frase de contraseña para continuar. A partir de entonces se escribe solo con las teclas propias de Rún, nunca con el teclado del teléfono.</string>
 
     <!-- Launch gates: compromised-device (root/jailbreak) -->
     <string name="gate_compromised_title">Dispositivo comprometido</string>

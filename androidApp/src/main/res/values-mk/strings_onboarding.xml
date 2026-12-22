@@ -45,6 +45,7 @@
     <string name="pin_change_choose_new_pin">Изберете нов PIN</string>
     <string name="pin_change_confirm_passphrase">Потврдете ја тајната фраза</string>
     <string name="pin_change_confirm_new_pin">Потврдете го новиот PIN</string>
+    <string name="pin_change_forced_own_keys_notice">Вашата тајна фраза содржи знаци што не можат да се напишат на сопствените копчиња на Rún. Изберете нова тајна фраза за да продолжите. Потоа таа се пишува само на сопствените копчиња на Rún, никогаш на тастатурата на телефонот.</string>
     <string name="gate_compromised_title">Уредот е компромитиран</string>
     <string name="gate_compromised_body">Изгледа дека на овој уред е направен root. Rún не може да ја гарантира безбедноста на вашите пораки на компромитиран уред.</string>
     <string name="gate_compromised_body_jailbroken">Изгледа дека на овој уред е направен jailbreak. Rún не може да ја гарантира безбедноста на вашите пораки на компромитиран уред.</string>

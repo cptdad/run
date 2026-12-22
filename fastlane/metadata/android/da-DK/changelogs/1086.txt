@@ -1,0 +1,6 @@
+• På Maksimal erstatter taster, som Rún selv viser, telefonens tastatur (en adgangssætning, de ikke kan skrive, skal skiftes én gang); ingen fejlfindingstilstand.
+• Appen lukkes kort efter, at du forlader den, og på Maksimal ved hver låsning.
+• Appen spørger, før en kladde kopieres eller klippes.
+• Kontakter markeret »Ældre parring« fjernes efter 30 dage, medmindre I parrer igen.
+• Mislykkede beskeder sendes ikke igen af sig selv.
+• Hurtigere genforbindelse; sikkerhedsrettelser.

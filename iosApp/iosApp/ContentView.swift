@@ -133,6 +133,20 @@ struct ContentView: View {
             && appState.controller.needsForcedProtectionMigration(passcodeAbsent: deviceHasNoPasscode)
     }
 
+    /// This session must choose a new passphrase before anything else of it is reachable
+    /// (owner decision 2026-12-22, shared `PassphraseChangeGate`): the strict level, and a
+    /// passphrase the app's own keys cannot type. The last is `appState.passphraseLacksKeys`,
+    /// RAM only, set from the credential in hand at unlock and cleared by a finished change; no
+    /// latch of its own is needed. Asked first, so a session it does not hold for costs no
+    /// store read here. The controller reads the level (it fails toward strict) and nothing
+    /// else: this runs on every redraw, and a read that can answer "not held" when the store
+    /// blinks would show the session for that redraw.
+    /// Android twin: `postUnlockRoute` / `sessionRouteFor` (route "passphrase_forced").
+    private var needsForcedPassphraseChange: Bool {
+        appState.passphraseLacksKeys
+            && appState.controller.mustChangePassphrase(acceptedLacksKeys: appState.passphraseLacksKeys)
+    }
+
     var body: some View {
         gatedRoot
         .overlay { lockCountdownOverlay }
@@ -316,6 +330,30 @@ struct ContentView: View {
                 },
                 forced: true
             )
+        } else if appState.isUnlocked && needsForcedPassphraseChange {
+            // Forced change of a passphrase the app's own keys cannot type. After the level
+            // gates above (both can change the credential themselves, and this is asked again
+            // once they are passed) and after the move states (a frozen vault is on its way
+            // to being erased; a pending import must not lose its RAM-only handle), before
+            // the contact list. The existing change view in SAME mode with no Cancel: its
+            // first step still asks for the current passphrase and still offers the phone's
+            // keyboard for THAT step (the old passphrase cannot be typed otherwise); the new
+            // one is typed on the app's keys only. There is no dismissal: the view leaves
+            // when the change succeeds (`passphraseChangeDone` clears the fact and this chain
+            // goes on to what comes next) or when the session locks; the next unlock shows it
+            // again. Android twin: MainActivity, route "passphrase_forced".
+            ChangeCredentialView(
+                target: .same,
+                onDone: { },
+                onCancel: { },
+                cancellable: false,
+                explanation: L10n.pinChangeForcedOwnKeysNotice
+            )
+            .onAppear {
+                // Says that the screen is shown, never why: nothing about the passphrase is logged.
+                LogBuffer.shared.append(level: "W", tag: "PassphraseGate",
+                    message: "a change of passphrase is required before the session: showing it")
+            }
         } else if appState.isUnlocked {
             unlockedRoot
         } else if appState.wipedThisSession {

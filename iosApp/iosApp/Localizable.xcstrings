@@ -41185,6 +41185,89 @@
         }
       }
     },
+    "pin_change_forced_own_keys_notice": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحتوي عبارة المرور الخاصة بك على أحرف لا يمكن كتابتها على مفاتيح Rún الخاصة. اختر عبارة مرور جديدة للمتابعة. بعد ذلك تُكتب على مفاتيح Rún الخاصة فقط، ولا تُكتب أبدًا على لوحة مفاتيح الهاتف."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Din adgangssætning indeholder tegn, som ikke findes på de taster, som Rún selv viser. Vælg en ny adgangssætning for at fortsætte. Den skrives derefter kun på taster, som Rún selv viser, aldrig på telefonens tastatur."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Passphrase enthält Zeichen, die sich auf den eigenen Tasten von Rún nicht tippen lassen. Wähle eine neue Passphrase, um fortzufahren. Sie wird dann nur noch auf den eigenen Tasten von Rún getippt, nie auf der Tastatur des Telefons."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your passphrase has characters that Rún’s own keys cannot type. Choose a new passphrase to go on. It is then typed on Rún’s own keys only, never on the phone’s keyboard."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu frase de contraseña tiene caracteres que no se pueden escribir con las teclas propias de Rún. Elige una nueva frase de contraseña para continuar. A partir de entonces se escribe solo con las teclas propias de Rún, nunca con el teclado del teléfono."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "عبارت عبور شما نویسه‌هایی دارد که با کلیدهای خود Rún نمی‌توان تایپ کرد. برای ادامه، یک عبارت عبور جدید انتخاب کنید. از آن پس فقط با کلیدهای خود Rún تایپ می‌شود، هرگز با صفحه‌کلید گوشی."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salalauseessasi on merkkejä, joita Rún-sovelluksen omilla näppäimillä ei voi kirjoittaa. Jatka valitsemalla uusi salalause. Sen jälkeen se kirjoitetaan vain Rún-sovelluksen omilla näppäimillä, ei koskaan puhelimen näppäimistöllä."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre phrase secrète contient des caractères que les touches propres à Rún ne permettent pas de taper. Choisissez une nouvelle phrase secrète pour continuer. Elle se tapera ensuite uniquement sur les touches propres à Rún, jamais sur le clavier du téléphone."
+          }
+        },
+        "mk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вашата тајна фраза содржи знаци што не можат да се напишат на сопствените копчиња на Rún. Изберете нова тајна фраза за да продолжите. Потоа таа се пишува само на сопствените копчиња на Rún, никогаш на тастатурата на телефонот."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passfrasen din inneholder tegn som ikke finnes på tastene som Rún selv viser. Velg en ny passfrase for å fortsette. Den skrives da bare på taster som Rún selv viser, aldri på telefonens tastatur."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В вашей парольной фразе есть символы, которые нельзя набрать на собственных клавишах Rún. Чтобы продолжить, выберите новую парольную фразу. После этого она набирается только на собственных клавишах Rún и никогда — на клавиатуре телефона."
+          }
+        },
+        "so": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weedhaada sirta ah waxay leedahay xarfo aan lagu qori karin badhamada gaarka u ah Rún. Dooro weedh sir ah oo cusub si aad u sii wadato. Kadib waxaa lagu qoraa oo keliya badhamada gaarka u ah Rún, marnaba kiiboodhka taleefanka."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Din lösenfras innehåller tecken som inte finns på tangenterna som Rún själv visar. Välj en ny lösenfras för att fortsätta. Den skrivs sedan bara på tangenter som Rún själv visar, aldrig på telefonens tangentbord."
+          }
+        }
+      }
+    },
     "pin_confirm_button": {
       "extractionState": "manual",
       "localizations": {

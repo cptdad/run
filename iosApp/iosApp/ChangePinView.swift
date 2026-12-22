@@ -61,6 +61,13 @@ struct ChangeCredentialView: View {
     /// carries the "set a device passcode" escape. Every other caller keeps its
     /// Cancel, with the `change_pin_cancel` identifier unchanged.
     var cancellable: Bool = true
+    /// One short text above the prompt of the FIRST step (the current credential), with its
+    /// own accessibility identifier (mirrors Android `ChangeCredentialScreen`'s `explanation`).
+    /// The one caller that passes it is the forced change of a passphrase the app's own keys
+    /// cannot type (`ContentView`, `needsForcedPassphraseChange`): it says why the session
+    /// stops here. Gone once the current passphrase is accepted: the steps that choose the
+    /// new one need the room for the meter and the keys.
+    var explanation: String? = nil
 
     @State private var step: ChangeStep = .enterCurrent
     @State private var pin = ""            // keypad buffer (PIN steps)
@@ -135,7 +142,19 @@ struct ChangeCredentialView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 16)
 
-                Spacer().frame(height: 48)
+                if let explanation = explanation, step == .enterCurrent {
+                    Spacer().frame(height: 20)
+                    Text(explanation)
+                        .font(.runeFootnote)
+                        .foregroundColor(Color.runTextPrimary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 32)
+                        .accessibilityIdentifier("passphrase_change_forced_notice")
+                    Spacer().frame(height: 16)
+                } else {
+                    Spacer().frame(height: 48)
+                }
 
                 Text(prompt)
                     .font(.runeBody)
@@ -212,7 +231,19 @@ struct ChangeCredentialView: View {
                 }
             }
         }
-        .onAppear { currentIsPassphrase = appState.controller.isPassphraseMode() }
+        .onAppear {
+            // A session whose opening credential is KNOWN not to fit the app's keys opened with
+            // a passphrase (a PIN always fits them): the fact decides, and the mode store is not
+            // asked. That read answers "PIN" when the store cannot be read for a moment, which
+            // would show the digit keypad, with no way to the phone's keyboard, to someone whose
+            // passphrase has just opened the vault. In `.same` the new credential is then a
+            // passphrase too.
+            currentIsPassphrase = appState.passphraseLacksKeys || appState.controller.isPassphraseMode()
+            // A session whose opening passphrase is KNOWN not to fit the keys (RAM, from the
+            // credential in hand) is unproven whatever the stored flag says: the forced change
+            // must never ask for a current passphrase that cannot be typed.
+            if appState.passphraseLacksKeys { ownKeyboardProven = false }
+        }
         .onChange(of: scenePhase) { phase in
             // Clear all plaintext credential buffers on leaving
             // the foreground so a live-memory capture of a seized device can't recover
@@ -259,6 +290,9 @@ struct ChangeCredentialView: View {
                             let cred = newCredential
                             // The new passphrase was typed on the app's own keys: they can type it again.
                             if newIsPassphrase { OwnKeyboardStore.noteAccepted(cred) }
+                            // …so this session is no longer held to a forced change
+                            // (PassphraseChangeGate); ContentView then shows what comes next.
+                            appState.passphraseChangeDone()
                             currentCredential = ""; newCredential = ""
                             pin = ""; phrase = ""
                             onCredentialSet?(cred)

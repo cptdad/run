@@ -81,7 +81,7 @@
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     },
     "whatsnew": {
-      "en": "• On Maximum, Rún's own keys replace the phone's keyboard; no Debug mode.\n• The app closes soon after you leave it, and on Maximum at every lock.\n• Copying or cutting a draft asks first.\n• Contacts marked “Older pairing” are removed after 30 days unless you pair again.\n• Failed messages are not re-sent by themselves.\n• Faster reconnect; security fixes.",
+      "en": "• On Maximum, Rún's own keys replace the phone's keyboard (a passphrase they cannot type must be replaced once); no Debug mode.\n• The app closes soon after you leave it, and on Maximum at every lock.\n• Copying or cutting a draft asks first.\n• Contacts marked “Older pairing” are removed after 30 days unless you pair again.\n• Failed messages are not re-sent by themselves.\n• Faster reconnect; security fixes.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,sv"
     }
   },
@@ -1988,6 +1988,10 @@
     },
     "pin_change_enter_current_pin": {
       "en": "Enter current PIN",
+      "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
+    },
+    "pin_change_forced_own_keys_notice": {
+      "en": "Your passphrase has characters that Rún’s own keys cannot type. Choose a new passphrase to go on. It is then typed on Rún’s own keys only, never on the phone’s keyboard.",
       "ok": "ar,da,de,es,fa,fi,fr,mk,nb,ru,so,sv"
     },
     "pin_confirm_button": {

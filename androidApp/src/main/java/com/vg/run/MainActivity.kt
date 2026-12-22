@@ -1033,11 +1033,13 @@ private fun NavGraphBuilder.entryRoutes(
     composable(Routes.MOVE_IMPORT) {
         MoveImportScreen(
             viewModel = viewModel,
+            // Not straight to the contact list: where the one decision says (the gates this
+            // unlock has not passed yet come first, and the list is not composed before them).
             onImported = {
-                navController.resetTo(Routes.CONTACTS)
+                navController.resetTo(postUnlockRoute(viewModel, deviceLockState(activity)))
             },
             onSkipped = {
-                navController.resetTo(Routes.CONTACTS)
+                navController.resetTo(postUnlockRoute(viewModel, deviceLockState(activity)))
             },
         )
     }
@@ -1052,8 +1054,10 @@ private fun NavGraphBuilder.entryRoutes(
             viewModel = viewModel,
             frozenEntry = false,
             onBack = { navController.popBackStack() },
+            // Not straight to the contact list: where the one decision says. A frozen vault
+            // skipped every gate at its unlock (moveAwarePostUnlockRoute), so they come now.
             onUnfrozen = {
-                navController.resetTo(Routes.CONTACTS)
+                navController.resetTo(postUnlockRoute(viewModel, deviceLockState(activity)))
             },
             onWiped = {
                 navController.resetTo(Routes.SETUP)
@@ -1066,8 +1070,10 @@ private fun NavGraphBuilder.entryRoutes(
             viewModel = viewModel,
             frozenEntry = true,
             onBack = { },
+            // Not straight to the contact list: where the one decision says. A frozen vault
+            // skipped every gate at its unlock (moveAwarePostUnlockRoute), so they come now.
             onUnfrozen = {
-                navController.resetTo(Routes.CONTACTS)
+                navController.resetTo(postUnlockRoute(viewModel, deviceLockState(activity)))
             },
             onWiped = {
                 navController.resetTo(Routes.SETUP)
@@ -1080,7 +1086,7 @@ private fun NavGraphBuilder.entryRoutes(
             viewModel = viewModel,
             onUnlocked = {
                 val next = moveAwarePostUnlockRoute(
-                    postUnlockRoute(viewModel.vaultSelector, deviceLockState(activity)),
+                    postUnlockRoute(viewModel, deviceLockState(activity)),
                     moveFrozen = viewModel.moveManager.isFrozen(),
                     pendingMoveImport = viewModel.pendingMoveHandle != null,
                 )
@@ -1107,7 +1113,7 @@ private fun NavGraphBuilder.entryRoutes(
                 // recovery-code unlock of a FROZEN vault is still a
                 // frozen vault: same routing, same reason.
                 val next = moveAwarePostUnlockRoute(
-                    postUnlockRoute(viewModel.vaultSelector, deviceLockState(activity)),
+                    postUnlockRoute(viewModel, deviceLockState(activity)),
                     moveFrozen = viewModel.moveManager.isFrozen(),
                     pendingMoveImport = viewModel.pendingMoveHandle != null,
                 )
@@ -1121,7 +1127,12 @@ private fun NavGraphBuilder.entryRoutes(
         ProtectionLevelMigrationScreen(
             viewModel = viewModel,
             onDone = {
-                navController.navigateClearing(Routes.CONTACTS, upTo = Routes.PROTECTION_SETUP)
+                // Where the one decision says, the chooser itself excepted (afterChooserRoute).
+                val next = afterChooserRoute(
+                    postUnlockRoute(viewModel, deviceLockState(activity)),
+                    mustChangePassphrase = viewModel.mustChangePassphraseNow(),
+                )
+                navController.navigateClearing(next, upTo = Routes.PROTECTION_SETUP)
             }
         )
     }
@@ -1154,7 +1165,7 @@ private fun NavGraphBuilder.entryRoutes(
         // "contacts". Returns whether it left.
         val leaveIfNoLongerForced: () -> Boolean = {
             val next = postUnlockRoute(
-                viewModel.vaultSelector,
+                viewModel,
                 deviceLockState(activity),
             )
             if (next == Routes.PROTECTION_FORCED) {
@@ -1197,6 +1208,62 @@ private fun NavGraphBuilder.entryRoutes(
             },
         )
     }
+
+    // Forced change of a passphrase the app's own keys cannot type (owner decision
+    // 2026-12-22, PassphraseChangeGate). A vault on the strict level whose passphrase was
+    // chosen with the phone's keyboard kept "Use the phone's keyboard" for ever; here it
+    // chooses a new one, on the app's keys, before anything else of the session is
+    // reachable. The existing change screen in SAME mode, with no Cancel: its first step
+    // still asks for the current passphrase and still offers the phone's keyboard for THAT
+    // step (the old passphrase cannot be typed otherwise); the new one is typed on the
+    // app's keys only, which proves them, and the link is gone on every screen from then on.
+    //
+    // A GATE with the forced level change's shape (above): the two ways out are a finished
+    // change (the route decision is asked again and the session goes on to where it would
+    // have gone) and leaving the app.
+    composable(Routes.PASSPHRASE_FORCED) {
+        // True while the change screen EVALUATES a submitted value: the verify, the KDF,
+        // the atomic write. Leaving then would cancel its coroutine while the write lands
+        // on disk regardless (see ChangeCredentialScreen.onBusyChanged).
+        var changeInFlight by remember { mutableStateOf(false) }
+        val leaveIfNoLongerForced: () -> Boolean = {
+            val next = postUnlockRoute(viewModel, deviceLockState(activity))
+            if (next == Routes.PASSPHRASE_FORCED) {
+                false
+            } else {
+                navController.navigateClearing(next, upTo = Routes.PASSPHRASE_FORCED)
+                true
+            }
+        }
+        // BACK is never dead and never a way into the session: with nothing in flight it
+        // leaves the app (nothing is under this route, so the Activity finishes, onStop
+        // ends the task with the vault locked, and the next unlock shows this gate again).
+        // While a write is in flight the press is swallowed, as on the forced level change.
+        // Unlike that gate, BACK does not ask the decision again first: nothing outside the
+        // app can lift this one (there, a device passcode set meanwhile does), so the only
+        // other answer a press could get is a store read that failed for a moment, and that
+        // must not open the session. The finished change leaves through onDone below.
+        BackHandler(enabled = true) {
+            if (changeInFlight) {
+                LogBuffer.append("W", "PassphraseGate", "back ignored: a passphrase change is in flight")
+            } else {
+                LogBuffer.append("W", "PassphraseGate", "back on the required passphrase change: finishing")
+                activity.finish()
+            }
+        }
+        ChangeCredentialScreen(
+            viewModel = viewModel,
+            target = CredentialChangeTarget.SAME,
+            // The change succeeded and RunViewModel.passphraseChangeDone() has cleared the
+            // session's fact: ask the one decision again and go where it says.
+            onDone = { leaveIfNoLongerForced() },
+            // Never called: no Cancel is rendered.
+            onCancel = { },
+            cancellable = false,
+            onBusyChanged = { busy -> changeInFlight = busy },
+            explanation = stringResource(R.string.pin_change_forced_own_keys_notice),
+        )
+    }
 }
 
 /**
@@ -1211,13 +1278,14 @@ private fun NavGraphBuilder.sessionRoutes(
     activity: ComponentActivity,
 ) {
     composable(Routes.CONTACTS) {
-        // Defense in depth. Several
-        // callbacks reach the contact list WITHOUT consulting the
-        // floor — the two MoveToNewDeviceScreen `onUnfrozen`s and
-        // the one-time chooser's `onDone` — so a lock-less phone
-        // could land here at CASUAL and stay until the next unlock.
-        // Re-ask the SAME decision on entry instead of checking
-        // every inbound edge: one cheap floor read + KeyguardManager
+        // Defense in depth. A callback
+        // that reached the contact list WITHOUT consulting the
+        // floor (the two MoveToNewDeviceScreen `onUnfrozen`s and
+        // the one-time chooser's `onDone` once did; they ask the
+        // decision themselves now) would let a lock-less phone
+        // land here at CASUAL and stay until the next unlock.
+        // Re-ask the SAME decision on entry as well as at the
+        // inbound edges: one cheap floor read + KeyguardManager
         // probe per entry to this destination, and a no-op in the
         // overwhelmingly common case. Re-runs on every re-entry (a
         // pop back from a conversation) on purpose — that is what
@@ -1231,14 +1299,27 @@ private fun NavGraphBuilder.sessionRoutes(
         // is that only a DEFINITE "no lock" forces anything —
         // ambiguity is never evidence. The once-per-vault chooser
         // stays a decision for unlock, where it is reached once.
+        //
+        // The forced change of passphrase (Routes.PASSPHRASE_FORCED) is held here ON ITS
+        // OWN, whatever the level route said: with the level unreadable that route answers
+        // the chooser, which this check lets pass, and the session would go on without the
+        // change. Its own level read fails toward strict, which is the right direction, and
+        // its fact is in RAM, so it is never an ambiguous answer. It cannot loop: a finished
+        // change clears the fact before that screen leaves, and without the fact
+        // mustChangePassphraseNow() is false whatever any store says ([contactListEntryRoute]).
+        // The exits that used to come straight here (the move screens, the chooser) now ask
+        // the decision themselves, so this stays what it was for the level gate: a second net.
         LaunchedEffect(Unit) {
-            val next = postUnlockRoute(
-                viewModel.vaultSelector,
-                deviceLockState(activity),
+            val next = contactListEntryRoute(
+                postUnlockRoute(
+                    viewModel,
+                    deviceLockState(activity),
+                ),
+                mustChangePassphrase = viewModel.mustChangePassphraseNow(),
             )
-            if (next == Routes.PROTECTION_FORCED) {
+            if (next != Routes.CONTACTS) {
                 LogBuffer.append("W", "ProtectionLevel",
-                    "contact list entered while the tier floor still applies — rerouting to the gate")
+                    "contact list entered while a gate still applies — rerouting to the gate")
                 navController.navigateClearing(next, upTo = Routes.CONTACTS)
             }
         }
@@ -1477,6 +1558,11 @@ internal fun postSetupRoute(openedRealVault: Boolean, hasPendingMoveHandle: Bool
  * device is the OLD phone of a move, it is not sending or receiving, and the
  * only decisions left are finish / cancel / wipe. A pending import (NEW phone,
  * handle in RAM, first unlock) comes next; otherwise the ordinary route stands.
+ * That includes the forced passphrase change (Routes.PASSPHRASE_FORCED): a frozen
+ * vault is on its way to being erased and nothing is asked of it; a pending import
+ * must not lose its RAM-only handle to a gate. Both screens leave to what
+ * [postUnlockRoute] answers then (never straight to the contact list), so the gates are
+ * only postponed, never skipped.
  *
  * Both flags are read from RAM/one `_meta` read at the call site, so this stays
  * a pure function over them.
@@ -1509,7 +1595,8 @@ internal fun moveAwarePostUnlockRoute(
  *     lost it afterwards, which on Android CASUAL nothing else detects (no
  *     auth-bound key to invalidate; setUnlockedDeviceRequired simply goes
  *     vacuous). See DeviceLockPolicy.
- *  3. Otherwise → straight to contacts.
+ *  3. Otherwise → straight to contacts, unless [sessionRouteFor] holds the session to the
+ *     forced change of a passphrase the app's own keys cannot type ([postUnlockRoute]).
  *
  * The forced route's EXIT used to re-derive this with a two-way boolean, so a
  * `null` read there fell into "not forced ⇒ contacts" while the unlock path sent
@@ -1529,18 +1616,76 @@ internal fun protectionRouteFor(stored: ProtectionLevel?, lock: DeviceLockState)
  * (planted cleartext) vlt_lvl must count as "not proven at the floor ⇒ force",
  * not as a trusted MAXIMUM that suppresses the migration.
  *
- * Called at unlock, on the forced route's dismissal (the Android twin of iOS's
- * re-evaluation), and once on entry to the contact list — so a tier state
- * that changed under any of them cannot route three different ways.
+ * Called at unlock, on the forced routes' dismissal (the Android twin of iOS's
+ * re-evaluation), at the exits of the move screens and of the one-time chooser, and
+ * once on entry to the contact list — so a tier state that changed under any of
+ * them cannot route different ways.
  */
-internal fun postUnlockRoute(vaultSelector: VaultSelector, lock: DeviceLockState): String {
-    val stored = vaultSelector.protectionLevelForFloorCheck()
-    val route = protectionRouteFor(stored, lock)
-    if (route == Routes.PROTECTION_FORCED) {
+internal fun postUnlockRoute(viewModel: RunViewModel, lock: DeviceLockState): String {
+    val stored = viewModel.vaultSelector.protectionLevelForFloorCheck()
+    val protectionRoute = protectionRouteFor(stored, lock)
+    if (protectionRoute == Routes.PROTECTION_FORCED) {
         LogBuffer.append("W", "ProtectionLevel",
             "device has no lock screen and vault is at ${stored?.storageValue} — forcing the tier change")
     }
+    // Asked only once the level gates have nothing to say (their screens come first).
+    val route = sessionRouteFor(
+        protectionRoute,
+        mustChangePassphrase = protectionRoute == Routes.CONTACTS && viewModel.mustChangePassphraseNow(),
+    )
+    if (route == Routes.PASSPHRASE_FORCED) {
+        // Says that the screen is shown, never why: nothing about the passphrase is logged.
+        LogBuffer.append("W", "PassphraseGate", "a change of passphrase is required before the session: showing it")
+    }
     return route
+}
+
+/**
+ * What the contact list's entry check does with [postUnlock] = [postUnlockRoute]'s answer. PURE.
+ *
+ *  - The forced LEVEL change: as before, and first.
+ *  - The forced change of passphrase holds on its own ([mustChangePassphrase] =
+ *    [RunViewModel.mustChangePassphraseNow]), whatever the level route said. With the level
+ *    unreadable [postUnlock] is the chooser and never reaches [sessionRouteFor]'s question.
+ *  - Anything else stays in the contact list, the chooser answer included: an ambiguous level
+ *    read must not bounce the user out of a list this check re-runs on every entry to.
+ */
+internal fun contactListEntryRoute(postUnlock: String, mustChangePassphrase: Boolean): String = when {
+    postUnlock == Routes.PROTECTION_FORCED -> Routes.PROTECTION_FORCED
+    mustChangePassphrase -> Routes.PASSPHRASE_FORCED
+    else -> Routes.CONTACTS
+}
+
+/**
+ * Where the one-time level chooser hands the session on, from [postUnlock] =
+ * [postUnlockRoute]'s answer. PURE.
+ *
+ * Whatever the decision says, except the chooser itself: it has just been answered, and an
+ * unreadable level would otherwise show it again for ever. In that case the session goes
+ * where it went before (the contact list) unless the forced change of passphrase holds it,
+ * which it does on its own ([mustChangePassphrase]) exactly as at the contact list's entry.
+ */
+internal fun afterChooserRoute(postUnlock: String, mustChangePassphrase: Boolean): String = when {
+    postUnlock != Routes.PROTECTION_SETUP -> postUnlock
+    mustChangePassphrase -> Routes.PASSPHRASE_FORCED
+    else -> Routes.CONTACTS
+}
+
+/**
+ * The forced change of a passphrase the app's own keys cannot type, in its place among the
+ * post-unlock gates (owner decision 2026-12-22). PURE.
+ *
+ * The one-time level chooser and the forced level change keep their precedence: whatever
+ * [protectionRoute] says other than "contacts" stands. Both can change the credential
+ * themselves (a move to MAXIMUM chooses a new passphrase on the app's keys), and both exits
+ * come back through [postUnlockRoute] or the contact list's entry check, so this gate is
+ * asked again after them. Only a session that would otherwise reach the contact list is held
+ * here. [mustChangePassphrase] = [RunViewModel.mustChangePassphraseNow] (PassphraseChangeGate).
+ */
+internal fun sessionRouteFor(protectionRoute: String, mustChangePassphrase: Boolean): String = when {
+    protectionRoute != Routes.CONTACTS -> protectionRoute
+    mustChangePassphrase -> Routes.PASSPHRASE_FORCED
+    else -> Routes.CONTACTS
 }
 
 // ---------------------------------------------------------------------------

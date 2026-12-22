@@ -17,6 +17,15 @@ import shared
 /// ask for the CURRENT passphrase offer a way to the phone's keyboard, so nobody is locked out.
 /// Once proven, that way is gone and the app's keyboard is the only one.
 ///
+/// It does not stay offered for ever (owner decision 2026-12-22): on the strict level a session
+/// opened with a passphrase that does NOT fit the keys is held to a forced change of passphrase
+/// right after the unlock (shared `PassphraseChangeGate`; ContentView,
+/// `needsForcedPassphraseChange`). The new passphrase is typed on the app's keys, which proves
+/// them. That decision takes its fact from the passphrase in hand at the unlock, kept in RAM
+/// (`AppState.passphraseLacksKeys`), never from this flag: a write that did not land reads
+/// "not proven" for a passphrase that fits. A failed write costs a link that is still shown,
+/// never a forced change.
+///
 /// One Boolean in plain storage (the lock screen reads it before anything is unlocked). It says
 /// only "a typed passphrase fitted the app's keys", nothing about the passphrase. A wipe removes
 /// it (the key is on `IosUserDefaultsKeys.all`). Never logged.
@@ -440,6 +449,8 @@ struct OwnKeys: View {
 /// Screens that ask for the CURRENT passphrase pass `offerPhoneKeyboard` from
 /// `OwnKeyboardStore.proven()`; screens where a NEW passphrase is chosen never offer it, so a
 /// new passphrase always fits the app's keys.
+/// A vault that needs the offer on the strict level is made to choose a new passphrase after
+/// its next unlock (PassphraseChangeGate), so the offer ends there.
 struct PassphraseKeysArea: View {
     @Binding var text: String
     var disabled = false

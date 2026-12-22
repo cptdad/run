@@ -45,6 +45,7 @@
     <string name="pin_change_choose_new_pin">Придумайте новый PIN-код</string>
     <string name="pin_change_confirm_passphrase">Подтвердите парольную фразу</string>
     <string name="pin_change_confirm_new_pin">Подтвердите новый PIN-код</string>
+    <string name="pin_change_forced_own_keys_notice">В вашей парольной фразе есть символы, которые нельзя набрать на собственных клавишах Rún. Чтобы продолжить, выберите новую парольную фразу. После этого она набирается только на собственных клавишах Rún и никогда — на клавиатуре телефона.</string>
     <string name="gate_compromised_title">Устройство скомпрометировано</string>
     <string name="gate_compromised_body">Похоже, на этом устройстве получены root-права. Rún не может гарантировать безопасность ваших сообщений на скомпрометированном устройстве.</string>
     <string name="gate_compromised_body_jailbroken">Похоже, на этом устройстве выполнен джейлбрейк. Rún не может гарантировать безопасность ваших сообщений на скомпрометированном устройстве.</string>

@@ -54,6 +54,7 @@
     <string name="pin_change_choose_new_pin">Valitse uusi PIN-koodi</string>
     <string name="pin_change_confirm_passphrase">Vahvista salalause</string>
     <string name="pin_change_confirm_new_pin">Vahvista uusi PIN-koodi</string>
+    <string name="pin_change_forced_own_keys_notice">Salalauseessasi on merkkejä, joita Rún-sovelluksen omilla näppäimillä ei voi kirjoittaa. Jatka valitsemalla uusi salalause. Sen jälkeen se kirjoitetaan vain Rún-sovelluksen omilla näppäimillä, ei koskaan puhelimen näppäimistöllä.</string>
 
     <!-- Launch gates: compromised-device (root/jailbreak) -->
     <string name="gate_compromised_title">Laite vaarantunut</string>

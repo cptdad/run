@@ -4080,6 +4080,72 @@ clears) the flag, and once set the link is gone. A NEW passphrase is only ever t
 app's keys, so it always fits. A wipe removes the flag (Android `WipeRoutine.PREFS_FILES`,
 iPhone `IosUserDefaultsKeys.all`); a moved vault starts unproven on the new phone.
 
+**The link does not stay for ever: a passphrase that does not fit must be changed (owner
+decision 2026-12-22).** Before, a vault whose passphrase held a character without a key kept
+the link on every screen that asks for the current passphrase, for good. Now:
+- **The decision** is one pure function in commonMain, `PassphraseChangeGate.mustChange(
+  strictLevel, acceptedLacksKeys)` = both true. `strictLevel` is the same read as "every text
+  field is typed on the app's keys" (next section: Android `RunViewModel.ownKeysStrictNow()`,
+  iPhone `IosAppController.ownKeysComposer()`); it fails toward strict.
+- **The credential mode is NOT part of it.** `isPassphraseMode()` answers "PIN" when the store
+  cannot be read for a moment, so with it in the decision one failed read at the unlock
+  (Android) or at any redraw (iPhone) would open the session past the gate. It adds nothing
+  either: the fact below already implies a passphrase, since a PIN always fits the keys and a
+  change to a PIN clears the fact. `PassphraseForcedChangeSourceTest` pins that neither
+  platform's decision calls it.
+- **The fact** `acceptedLacksKeys` is `PassphraseChangeGate.lacksKeys(credential)` of the
+  credential IN HAND at the moment it opens the vault: the lock screen and the recovery screen
+  (recovery keeps the credential and its kind; only the hardware binding goes). It is RAM-only
+  session state (Android `RunViewModel.sessionPassphraseLacksKeys`, iPhone
+  `AppState.passphraseLacksKeys`), cleared when the session ends (lock, wipe) and when a change
+  of credential succeeds. NEVER read from the stored flag: that write can fail and then reads
+  "not proven" for a passphrase that fits, and nobody is made to change a passphrase because a
+  write failed. The first set-up does not set it (its passphrase is chosen on the app's keys;
+  only a debug build's test seam can put another character there, and such a vault is held at
+  its next unlock like an older one).
+- **The gate** comes after the unlock and before anything else of the session can be reached:
+  the existing change screen in SAME mode, not cancellable, with one line of explanation
+  (`pin_change_forced_own_keys_notice`, id `passphrase_change_forced_notice`) above its first
+  step. That step asks for the current passphrase and still offers the phone's keyboard (the
+  old passphrase cannot be typed otherwise; the change screen treats a session whose fact is
+  set as unproven whatever the flag says); the new passphrase is typed on the app's keys only.
+  The change screen does not ask the mode store what KIND the current credential is when the
+  fact is set: the fact already says passphrase, and a failed mode read ("PIN") would show the
+  digit keypad, with no way to the phone's keyboard, for a passphrase that has just opened the
+  vault. In SAME mode the new credential is of the current kind, so a passphrase too.
+  Android: route `passphrase_forced` (`MainActivity`); BACK leaves the app (the Activity
+  finishes, the vault locks, the next unlock shows the gate again) and is swallowed while a
+  submitted value is being checked or written. iPhone: a branch of `ContentView`'s root chain
+  (`needsForcedPassphraseChange`), no dismissal.
+- **Order:** frozen move, pending move import, the one-time level chooser, the forced level
+  change, then this gate, then the contact list. Android asks ONE function for it,
+  `postUnlockRoute` (`protectionRouteFor`, then `sessionRouteFor`), at the unlock, at the
+  forced level gate's exit, and at every exit that used to go straight to the contact list
+  (both move screens' unfreeze, the move import, the one-time chooser), so the list is not
+  composed before a gate. No code names the contact list as a destination any more; it is only
+  ever an answer. Two places would let the session past if they trusted that answer alone,
+  because with the level UNREADABLE it is "the chooser" and never gets to this gate's question,
+  so both also ask `mustChangePassphraseNow()` directly (its own level read fails toward
+  strict): the contact list's entry check (`contactListEntryRoute`: forced level change first,
+  then this gate, else stay; the chooser's ambiguous answer still never bounces anyone out of
+  the list) and the chooser's exit (`afterChooserRoute`: whatever the decision says, except the
+  chooser again). No loop: every way to the gate starts with the RAM fact, and a finished
+  change clears it before the screen hands on. iPhone's chain is evaluated on every redraw and
+  its gate does not depend on the level gates' answers, so it needs none of this.
+- **Log lines** of the gate say that the screen is shown or left, never why ("a change of
+  passphrase is required before the session: showing it"): a line that named the condition
+  would write a fact about the passphrase into the debug log.
+- **After the change** the fact is cleared, `OwnKeyboardStore.noteAccepted(new)` sets the
+  flag, and the route decision is asked again: the session goes on to where it would have
+  gone, and the link is gone on every screen from then on.
+- **Wrong entries** of the current passphrase follow the change screen's own rules: each
+  check, right or wrong, counts against the daily change cap (`ChangePinAttemptStore`, 100 in
+  24 h, the 100th wipes), and does not count against the lock screen's budget. Nothing about
+  the gate is stored, so a session that left it unfinished is simply held again after the next
+  unlock.
+- `PassphraseChangeGateTest` (every combination), `PassphraseForcedChangeSourceTest` (wiring
+  on both platforms), `e2e-tests/tests/adhoc/passphrase-forced-change.spec.ts`.
+
 **Rules that are easy to break:**
 - NEVER remove a character from the table (`PassphraseKeyboardTest` pins the set): a vault
   whose flag is set has no other way to type its passphrase.
@@ -4148,8 +4214,11 @@ keyboard and the test drivers' typing work as before.
   that kept an older passphrase (Maximum in an older version, lowered, raised again):
   `ProtectionUpgradePlan.needsCredentialChange(target, kindProven, alreadyOnTarget,
   ownKeysProven)` now asks for a new passphrase there, on all four tier screens. A vault
-  already on Maximum is left alone, because taking the way out away could lock its owner out;
-  it loses it the first time its passphrase is accepted from the app's keys. "Already on
+  already on Maximum keeps the way out at its lock screen, because taking it away there could
+  lock its owner out; it loses it the first time its passphrase is accepted from the app's
+  keys, and since 2026-12-22 a passphrase that CANNOT be typed on them is changed, by force,
+  right after the next unlock (previous section: "a passphrase that does not fit must be
+  changed"). "Already on
   Maximum" needs PROOF (`VaultSelector.protectionLevelProven`: an authenticated blob with a
   known level), never the enforcement read, which answers MAXIMUM for anything it cannot
   trust. At set-up the proof is written the moment THAT vault is made, before anything else:

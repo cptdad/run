@@ -67,6 +67,7 @@
     <string name="pin_change_choose_new_pin">Välj ny PIN-kod</string>
     <string name="pin_change_confirm_passphrase">Bekräfta lösenfrasen</string>
     <string name="pin_change_confirm_new_pin">Bekräfta den nya PIN-koden</string>
+    <string name="pin_change_forced_own_keys_notice">Din lösenfras innehåller tecken som inte finns på tangenterna som Rún själv visar. Välj en ny lösenfras för att fortsätta. Den skrivs sedan bara på tangenter som Rún själv visar, aldrig på telefonens tangentbord.</string>
 
     <!-- Startspärr: komprometterad enhet (root/jailbreak) -->
     <string name="gate_compromised_title">Enheten är komprometterad</string>

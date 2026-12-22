@@ -50,6 +50,7 @@
     <string name="pin_change_choose_new_pin">Velg ny PIN</string>
     <string name="pin_change_confirm_passphrase">Bekreft passfrasen</string>
     <string name="pin_change_confirm_new_pin">Bekreft ny PIN</string>
+    <string name="pin_change_forced_own_keys_notice">Passfrasen din inneholder tegn som ikke finnes på tastene som Rún selv viser. Velg en ny passfrase for å fortsette. Den skrives da bare på taster som Rún selv viser, aldri på telefonens tastatur.</string>
 
     <!-- Oppstartssperrer: kompromittert enhet (root/jailbreak) -->
     <string name="gate_compromised_title">Enheten er kompromittert</string>

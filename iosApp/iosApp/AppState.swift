@@ -2185,6 +2185,20 @@ final class AppState: ObservableObject {
     @Published var isMoveFrozen = false
     @Published var pendingMoveHandle: MoveHandle? = nil
 
+    /// True when the passphrase accepted at THIS session's opening holds a character the app's
+    /// own keys cannot type (`PassphraseChangeGate.lacksKeys`). RAM only: set from the
+    /// credential in hand where the vault opens (`unlock`, `recoverWithCode`), before
+    /// `isUnlocked` flips; cleared when the session ends (`lock`, `emergencyWipe`) and when a
+    /// change of passphrase succeeds (`passphraseChangeDone`). Never stored, never logged, and
+    /// never taken from the stored "proven" flag (`OwnKeyboardStore`), whose write can fail.
+    /// While it holds on the strict level, ContentView shows the forced change of passphrase
+    /// instead of the contact list (`needsForcedPassphraseChange`).
+    /// Android twin: `RunViewModel.sessionPassphraseLacksKeys`.
+    @Published private(set) var passphraseLacksKeys = false
+
+    /// A change of the credential succeeded: the new one was typed on the app's own keys.
+    func passphraseChangeDone() { passphraseLacksKeys = false }
+
     /// Re-reads `mig_frozen` from the (now open) vault. Cheap — one `_meta` read.
     func refreshMoveFrozen() {
         controller.moveRefreshFrozenState()
@@ -2265,14 +2279,19 @@ final class AppState: ObservableObject {
     // CR-1: controller.unlock() does PBKDF2 + AEAD + SQLCipher open — run
     // it off the main thread so the PIN UI stays responsive. Result and
     // all @Published state changes are delivered on the main queue.
-    func unlock(pin: String, completion: @escaping @MainActor (UnlockOutcome) -> Void) {
+    //
+    // `endsSetUp`: true for the unlock that closes the first set-up (PinSetupView). That
+    // passphrase was chosen on the app's own keys a moment ago, so it says nothing the
+    // forced change of passphrase needs (`passphraseLacksKeys`). Android's set-up opens its
+    // new vault without the lock screen and does not note it either.
+    func unlock(pin: String, endsSetUp: Bool = false, completion: @escaping @MainActor (UnlockOutcome) -> Void) {
         LogBuffer.shared.append(level: "D", tag: "AppState", message: "unlock attempt")
         #if DEBUG
         // `--test-network-kick-at-unlock[-lead-ms=N]` (e2e reproduction): the kick
         // fires now, at submit; the KDF starts N ms later through a re-entry, by
         // which time the once-per-process hook is spent and returns nil.
         if let lead = fireTestNetworkKickAtUnlockIfArmed(), lead > 0 {
-            hopToMain(after: lead) { [weak self] in self?.unlock(pin: pin, completion: completion) }
+            hopToMain(after: lead) { [weak self] in self?.unlock(pin: pin, endsSetUp: endsSetUp, completion: completion) }
             return
         }
         #endif
@@ -2281,6 +2300,10 @@ final class AppState: ObservableObject {
             // .opened / .denied (wrong PIN — counts) / .error (transient — retry).
             let outcome = UnlockOutcome(rawValue: Int(controller.unlock(credential: pin))) ?? .error
             hopToMain {
+                // Before isUnlocked flips (didOpenVault): whether the credential just accepted
+                // can be typed on the app's own keys, from the credential in hand
+                // (PassphraseChangeGate; ContentView routes on it).
+                self.passphraseLacksKeys = outcome == .opened && !endsSetUp && PassphraseChangeGate.shared.lacksKeys(accepted: pin)
                 if outcome == .opened {
                     self.didOpenVault()
                 } else {
@@ -2539,6 +2562,9 @@ final class AppState: ObservableObject {
         if isUnlocked { lastUnlockedSessionLockUptime = ProcessInfo.processInfo.systemUptime }
         isUnlocked = false
         sessionGeneration &+= 1
+        // The session is over: what its opening passphrase could be typed on goes with it
+        // (the next unlock says it again, from the credential in hand).
+        passphraseLacksKeys = false
         // RÚN-07: no conversation screen survives the lock; drop their scopes now
         // rather than waiting for onDisappear (whose timing in background is unknown).
         screenshotScopes.removeAll()
@@ -3028,6 +3054,9 @@ final class AppState: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let outcome = UnlockOutcome(rawValue: Int(controller.recoverWithCode(recoveryCode: code, credential: credential))) ?? .error
             hopToMain {
+                // Parity with unlock(): recovery keeps the credential and its kind (only the
+                // hardware binding goes), so the session it opens is held to the same rule.
+                self.passphraseLacksKeys = outcome == .opened && PassphraseChangeGate.shared.lacksKeys(accepted: credential)
                 if outcome == .opened {
                     self.isUnlocked = true
                     // Parity with didOpenVault(): Debug mode follows the level.
@@ -5817,6 +5846,8 @@ final class AppState: ObservableObject {
         // — from the RAM of a process the deniable path deliberately keeps alive.
         isMoveFrozen = false
         pendingMoveHandle = nil
+        // No vault, no passphrase to say anything about.
+        passphraseLacksKeys = false
         // Latch the in-session-wipe flag so ContentView holds a
         // black screen (deniability) instead of falling through to PinSetupView
         // now that isConfigured is false. Only a relaunch clears it.

@@ -45,6 +45,7 @@
     <string name="pin_change_choose_new_pin">Dooro PIN cusub</string>
     <string name="pin_change_confirm_passphrase">Xaqiiji weedhda sirta ah</string>
     <string name="pin_change_confirm_new_pin">Xaqiiji PIN-ka cusub</string>
+    <string name="pin_change_forced_own_keys_notice">Weedhaada sirta ah waxay leedahay xarfo aan lagu qori karin badhamada gaarka u ah Rún. Dooro weedh sir ah oo cusub si aad u sii wadato. Kadib waxaa lagu qoraa oo keliya badhamada gaarka u ah Rún, marnaba kiiboodhka taleefanka.</string>
     <string name="gate_compromised_title">Qalabka waa la jebiyey</string>
     <string name="gate_compromised_body">Qalabkani wuxuu u muuqdaa mid la root gareeyay. Rún ma dammaanad qaadi karto ammaanka fariimahaaga marka qalabku uu yahay mid la jebiyey.</string>
     <string name="gate_compromised_body_jailbroken">Qalabkani wuxuu u muuqdaa mid la jailbreak gareeyay. Rún ma dammaanad qaadi karto ammaanka fariimahaaga marka qalabku uu yahay mid la jebiyey.</string>

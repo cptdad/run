@@ -54,6 +54,7 @@
     <string name="pin_change_choose_new_pin">PIN جدید را انتخاب کنید</string>
     <string name="pin_change_confirm_passphrase">عبارت عبور را تأیید کنید</string>
     <string name="pin_change_confirm_new_pin">PIN جدید را تأیید کنید</string>
+    <string name="pin_change_forced_own_keys_notice">عبارت عبور شما نویسه‌هایی دارد که با کلیدهای خود Rún نمی‌توان تایپ کرد. برای ادامه، یک عبارت عبور جدید انتخاب کنید. از آن پس فقط با کلیدهای خود Rún تایپ می‌شود، هرگز با صفحه‌کلید گوشی.</string>
 
     <!-- Launch gates: compromised-device (root/jailbreak) -->
     <string name="gate_compromised_title">دستگاه به خطر افتاده است</string>

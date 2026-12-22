@@ -1001,6 +1001,19 @@ class IosAppController {
      */
     fun ownKeysComposer(): Boolean = ComposerKeyboardPolicy.isStrict(vaultSelector.protectionLevelForEnforcement())
 
+    /**
+     * True when this session must choose a new passphrase before anything else of it is
+     * reachable ([PassphraseChangeGate]): the strict level, and [acceptedLacksKeys] = the
+     * passphrase accepted when the session opened holds a character without a key
+     * (`AppState.passphraseLacksKeys`, RAM only, from the credential in hand).
+     * The level is read now and fails toward strict. The vault's credential mode is NOT read:
+     * that read answers "PIN" when the store cannot be read for a moment, which on a redraw
+     * would open the session past the gate, and the fact already implies a passphrase (a PIN
+     * always fits the keys). Android twin: `RunViewModel.mustChangePassphraseNow`.
+     */
+    fun mustChangePassphrase(acceptedLacksKeys: Boolean): Boolean =
+        PassphraseChangeGate.mustChange(ownKeysComposer(), acceptedLacksKeys)
+
     /** Display level for the runestone art tiers — never throws (CASUAL/plain
      *  art on a transient store outage). */
     fun displayProtectionLevel(): String = vaultSelector.displayProtectionLevel().storageValue

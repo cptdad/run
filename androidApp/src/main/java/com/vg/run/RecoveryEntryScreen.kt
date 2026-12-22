@@ -224,6 +224,10 @@ fun RecoveryEntryScreen(
                         // app's keys can type it.
                         if (passphraseMode) OwnKeyboardStore.noteAccepted(keysContext, submittedCredential)
                     }
+                    // Recovery keeps the credential and its kind (only the hardware binding
+                    // goes), so the session it opens is held to the same rule as an unlock:
+                    // the fact from the credential in hand (PassphraseChangeGate).
+                    viewModel.noteOpeningCredential(submittedCredential)
                     viewModel.onVaultOpened(outcome.vault)
                     onRecovered()
                 }

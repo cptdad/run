@@ -315,6 +315,11 @@ fun PinEntryScreen(
                     // An accepted passphrase tells whether the app's own keys can type it.
                     if (passphraseMode) OwnKeyboardStore.noteAccepted(context, credential)
                 }
+                // The same fact for THIS session, in RAM and from the credential in hand (never
+                // from the flag just written, whose write can fail): on the strict level a
+                // passphrase the app's keys cannot type must be changed before anything else
+                // (PassphraseChangeGate; the route decision in onUnlocked reads it).
+                viewModel.noteOpeningCredential(credential)
                 viewModel.onVaultOpened(result.vault)
                 onUnlocked()
             }
