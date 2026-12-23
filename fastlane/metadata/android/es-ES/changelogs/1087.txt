@@ -1,0 +1,7 @@
+• Corregido: una pulsación larga sobre el texto escrito podía cerrar la app.
+• En Máximo escribes con teclas de Rún (algunas frases de contraseña deben cambiarse); sin modo de depuración.
+• La app se cierra poco después de salir y, en Máximo, en cada bloqueo.
+• Copiar o cortar un borrador pide confirmación.
+• Los contactos «Emparejamiento antiguo» se eliminan a los 30 días sin nuevo emparejamiento.
+• Los mensajes fallidos no se reenvían solos.
+• Reconexión más rápida; correcciones de seguridad.

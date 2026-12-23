@@ -52,6 +52,20 @@ class DraftCopyWarningSourceTest {
     }
 
     @Test
+    fun android_noWrapperOfTheClipboardCanCrashTheSelectionToolbar() {
+        // Compose's toolbar asks the clipboard for its native manager and throws on anything
+        // that is not an AndroidClipboard (a long-press killed the app on 2026-12-23).
+        val main = File(repoRoot(), "androidApp/src/main/java")
+        val providers = main.walkTopDown().filter { it.extension == "kt" }
+            .filter { Regex("LocalClipboard\\s+provides").containsMatchIn(stripComments(it.readText())) }
+            .toList()
+        assertEquals("only DraftCopyWarning provides a clipboard", listOf("DraftCopyWarning.kt"), providers.map { it.name })
+        val s = src(android + "DraftCopyWarning.kt")
+        assertTrue("the wrapper must be an AndroidClipboard", s.contains("privateclassWarnedClipboard("))
+        assertTrue(s.contains("):AndroidClipboardby(platformClipboardasAndroidClipboard){"))
+    }
+
+    @Test
     fun ios_bothComposersUseTheFieldAndShowTheWarning() {
         for (file in listOf("ConversationView.swift", "GroupViews.swift")) {
             val s = src(ios + file)

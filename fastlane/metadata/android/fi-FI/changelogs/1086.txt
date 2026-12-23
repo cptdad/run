@@ -1,6 +1,7 @@
-• Maksimi-tasolla kirjoitat Rún-sovelluksen omilla näppäimillä (salalause, jota niillä ei voi kirjoittaa, on vaihdettava); ei virheenkorjaustilaa.
-• Sovellus sulkeutuu pian poistumisesi jälkeen, Maksimi-tasolla joka lukituksessa.
+• Korjattu: pitkä painallus viestikentän tekstiin saattoi sulkea sovelluksen.
+• Maksimi-tasolla kirjoitat Rún-näppäimillä (salalause voi vaatia vaihdon); ei virheenkorjaustilaa.
+• Sovellus sulkeutuu pian poistuttuasi, Maksimi-tasolla joka lukituksessa.
 • Luonnoksen kopiointi tai leikkaus kysyy ensin.
-• Kontaktit, joilla on merkintä ”Vanhempi paritus”, poistetaan 30 päivän päästä, ellet parita uudelleen.
+• ”Vanhempi paritus” -kontaktit poistetaan 30 päivän päästä ilman uutta paritusta.
 • Epäonnistuneita viestejä ei lähetetä itsestään uudelleen.
 • Nopeampi uudelleenyhdistys; tietoturvakorjauksia.

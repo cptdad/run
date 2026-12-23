@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.AndroidClipboard
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
@@ -118,11 +119,15 @@ internal class DraftCopyGate(private val runLater: (() -> Unit) -> Unit) {
     }
 }
 
+// Compose's selection toolbar reads the clipboard's native manager (hasText / paste state)
+// and accepts only an [AndroidClipboard] for that: a plain `Clipboard` wrapper crashed the
+// app on a long-press (IllegalArgumentException, seen 2026-12-23). So the wrapper IS an
+// AndroidClipboard; every read still goes to the platform's, only the write is gated.
 private class WarnedClipboard(
-    private val platform: Clipboard,
+    platformClipboard: Clipboard,
     private val context: Context,
     private val gate: DraftCopyGate,
-) : Clipboard by platform {
+) : AndroidClipboard by (platformClipboard as AndroidClipboard) {
     override suspend fun setClipEntry(clipEntry: ClipEntry?) {
         val text = clipEntry?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
         if (text.isNullOrEmpty() || !gate.ask()) return

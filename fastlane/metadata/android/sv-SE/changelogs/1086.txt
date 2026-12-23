@@ -1,6 +1,7 @@
-• På Maximal ersätter tangenter som Rún själv visar telefonens tangentbord (en lösenfras de inte kan skriva måste bytas en gång); inget felsökningsläge.
-• Appen avslutas strax efter att du lämnat den, och på Maximal vid varje låsning.
+• Rättat: långt tryck på text i meddelandefältet kunde stänga appen.
+• På Maximal ersätter Rún-tangenter mobilens tangentbord (vissa lösenfraser måste bytas); inget felsökningsläge.
+• Appen stängs kort efter att du lämnat den, på Maximal vid varje låsning.
 • Appen frågar innan ett utkast kopieras eller klipps ut.
-• Kontakter märkta ”Äldre parkoppling” tas bort efter 30 dagar om du inte parkopplar på nytt.
+• Kontakter med ”Äldre parkoppling” tas bort efter 30 dagar utan ny parkoppling.
 • Misslyckade meddelanden skickas inte om automatiskt.
 • Snabbare återanslutning; säkerhetsrättelser.

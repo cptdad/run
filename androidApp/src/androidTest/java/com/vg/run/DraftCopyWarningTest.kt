@@ -17,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
@@ -133,5 +135,15 @@ class DraftCopyWarningTest {
         assertAsked()
         tap("draft_copy_cancel")
         assertEquals(afterDelete, draft)
+    }
+
+    @Test
+    fun longPress_opensTheSelectionToolbarWithoutCrashing() {
+        // The toolbar asks the clipboard for its native manager; a plain Clipboard wrapper
+        // threw IllegalArgumentException here (2026-12-23). Reaching the assertion is the test.
+        composeRule.onNodeWithTag("field").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("field").assertExists()
+        assertEquals("untouched", clip())
     }
 }
