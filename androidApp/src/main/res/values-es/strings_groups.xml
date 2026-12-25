@@ -13,13 +13,14 @@
     <!-- Appended after the member count with a " · " separator added in code -->
     <string name="group_info_not_reachable_suffix">%1$d aún fuera de alcance</string>
     <string name="group_info_admin_suffix">eres el administrador</string>
+    <string name="group_header_members_invited">%1$s, invitaciones: %2$d</string>
 
     <!-- Group conversation -->
-    <string name="group_member_list_differs">⚠ la lista de miembros no coincide</string>
     <string name="group_delivery_not_delivered">no entregado a %1$d</string>
+    <string name="group_delivery_nobody">No entregado: no hay nadie más en el grupo.</string>
     <string name="group_notice_not_delivered">Tu mensaje no llegó a %1$d de los miembros: aún fuera de alcance desde este teléfono, o el relay rechazó su copia. Rún no guarda ninguna copia para enviarla más tarde.</string>
     <string name="group_invite_introduction_note">Al unirte, %1$s te presenta a los miembros que todavía no tienes como contactos.</string>
-    <string name="group_status_joining">Esperando a que el administrador te añada.</string>
+    <string name="group_status_joining">Te has unido. Podrás escribir en cuanto el administrador abra Rún. No tienes que hacer nada más.</string>
     <string name="group_status_waiting_admin">Esperando al teléfono del administrador. Ahora mismo no se pueden enviar mensajes.</string>
     <string name="group_status_removed">Ya no estás en este grupo.</string>
     <string name="group_status_needs_invite">Este teléfono ya no está vinculado al grupo. Pide al administrador una nueva invitación.</string>
@@ -86,10 +87,5 @@
     <string name="create_group_creating">Creando…</string>
     <string name="create_group_select_members">Elige miembros</string>
     <string name="create_group_button_label">Crear grupo (%1$d)</string>
-    <string name="group_private_from">Privado de %1$s · solo tú lo ves</string>
-    <string name="group_private_to">Privado para %1$s</string>
-    <string name="group_private_reply">Responder en privado</string>
-    <string name="group_private_reply_chip">Respuesta privada a %1$s</string>
-    <string name="group_private_reply_chip_close">Terminar respuesta privada</string>
 
 </resources>

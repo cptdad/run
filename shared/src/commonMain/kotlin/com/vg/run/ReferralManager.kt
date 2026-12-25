@@ -93,6 +93,17 @@ data class ReferralOffer(
     val groupName: String? = null,
 )
 
+/**
+ * An introduction this phone APPROVED whose other side has not approved yet: our accept left
+ * (the offer is consumed) and the referred contact is not committed. Derived from the stored
+ * accept (`ref_p`), so it survives a lock. [peerAlias] is the other person's alias as the offer
+ * named it. Ordinary introductions only (a group introduction finishes inside its group).
+ */
+data class WaitingIntroduction(
+    val introId: String,
+    val peerAlias: String,
+)
+
 /** Contract 6.4: what the relay-group side says about a held group introduction offer. */
 internal enum class GroupOfferDecision { HOLD, DROP, AUTO_ACCEPT, SHOW }
 
@@ -147,21 +158,15 @@ data class ReferralRelayEvent(
     val complete: Boolean,
 )
 
-class ReferralManager internal constructor(
+class ReferralManager(
     private val vault: VaultDatabase,
-    // Test seam ONLY (production always passes false through the public constructor below):
-    // finalize an introduction without the one-time key exchange as a build before the
-    // older-pairing sunset did (an OLDER contact), so the general referral suites, written
-    // before the sunset with hand-built accepts that carry no `bv`, keep exercising the
-    // handshake. Taken by the constructor so it already holds for the rehydrate-time
-    // finalize in `init`. See [refusesOlderIntroductions].
-    private val preSunsetBuildForTest: Boolean,
     // Provider, not instance: MessageManager is recreated on Tor reconnect.
     private val messageManager: () -> MessageManager?,
 ) {
-    constructor(vault: VaultDatabase, messageManager: () -> MessageManager?) : this(vault, false, messageManager)
 
     companion object {
+        /** The accept body's field for the sender's first ML-KEM-768 key (base64; RAT2, spec 3.3). */
+        internal const val ACCEPT_KEM_FIELD = "kp"
         private const val TAG = "ReferralManager"
         private const val MAX_ALIAS_CHARS = 64
         private const val HKDF_INFO = "run-referral-v1"
@@ -575,7 +580,17 @@ class ReferralManager internal constructor(
         // Contract 6.4: the group introduction this accept belongs to (both or neither).
         val groupId: String? = null,
         val memberPub: ByteArray? = null,
-    )
+        // RAT2 (spec 13.1): our first ML-KEM key for this contact, made ONCE at [stageAccept]
+        // and mirrored into `ref_p`; the seed is secret and wiped with the X25519 key.
+        var kemSeed: ByteArray? = null,
+        var kemPk: ByteArray? = null,
+    ) {
+        /** Overwrites both private keys (the X25519 one and the ML-KEM seed). */
+        fun wipeSecrets() {
+            keypair?.privateKey?.secureWipe()
+            kemSeed?.secureWipe()
+        }
+    }
     private val pending = mutableMapOf<String, Pending>()
     private val offers = mutableMapOf<String, ReferralOffer>()
 
@@ -676,7 +691,7 @@ class ReferralManager internal constructor(
         // committed to the vault, not handshake material, and dropping it here
         // would lose the notification for a finalize that happened during a
         // rehydrate immediately before a lock.
-        for (p in pending.values) p.keypair?.privateKey?.secureWipe()
+        for (p in pending.values) p.wipeSecrets()
         pending.clear()
         offers.clear()
         stashedAccepts.clear()
@@ -734,6 +749,8 @@ class ReferralManager internal constructor(
                     bootstrapV3 = p.bootstrapV3,
                     groupId = p.groupId,
                     memberPub = p.memberPub,
+                    kemSeed = p.kemSeed,
+                    kemPk = p.kemPk,
                 )
             ),
         )
@@ -915,6 +932,11 @@ class ReferralManager internal constructor(
     /** The decoded, still-live `ref_*` records of one [rehydrate] scan. */
     private class ScannedReferralRecords {
         val accepts = mutableListOf<Pair<String, StoredAccept>>()
+        // Accepts READ and decoded in the 2.0 form (no `bv`, or no ML-KEM key): settled at
+        // install, exactly as the finalize would refuse them.
+        val pre30Accepts = mutableListOf<Pair<String, StoredAccept>>()
+        // Per such accept: the inboxes this side minted for it (id, read capability).
+        val pre30OwnInboxes = HashMap<String, List<Pair<String, String>>>()
         val storedOffers = mutableListOf<Pair<String, StoredOffer>>()
         val sessions = mutableListOf<Pair<String, StoredSession>>()
         val stashes = mutableListOf<Pair<String, StoredStash>>()
@@ -928,7 +950,7 @@ class ReferralManager internal constructor(
     /** Rehydrate phase 1: decode every `ref_*` record; an undecodable or expired one
      *  is dropped from the vault here (an unknown `ref_*` key is left alone). A
      *  record whose READ throws is KEPT: that is ambiguous, not absent, and the next
-     *  construction reads it again (the [GroupInviteStore] rule). */
+     *  construction reads it again (the [readMetaForGc] rule). */
     private fun scanReferralRecords(keys: Collection<String>, now: Long): ScannedReferralRecords {
         val out = ScannedReferralRecords()
         for (key in keys) {
@@ -969,7 +991,12 @@ class ReferralManager internal constructor(
             when (prefix) {
                 ReferralMetaKeys.ACCEPT_PREFIX -> decodeStoredAccept(raw)?.let {
                     if (isValidIntroId(suffix) && isRecordLive(now, it.createdAt, it.firstSeenAt)) {
-                        out.accepts.add(suffix to it); kept = true
+                        if (storedAcceptIsPre30Form(raw)) {
+                            out.pre30Accepts.add(suffix to it)
+                            out.pre30OwnInboxes[suffix] = storedAcceptOwnInboxes(raw, it)
+                        }
+                        else out.accepts.add(suffix to it)
+                        kept = true
                     }
                 }
                 ReferralMetaKeys.OFFER_PREFIX -> decodeStoredOffer(raw)?.let {
@@ -1066,6 +1093,26 @@ class ReferralManager internal constructor(
     /** Rehydrate phase 4: install the records into the RAM maps (per-session budgets
      *  reset to 0; a completed intro's record is dropped instead). */
     private fun installRehydrated(scanned: ScannedReferralRecords) {
+        // An accept staged by a 2.0 app (no `bv` or no ML-KEM key) can never finalize on
+        // 3.0: settled now, as the finalize's refusal would (records dropped, introId
+        // tombstoned so a re-delivered offer/accept is dropped, keys wiped). Nothing is sent
+        // to anyone. The inboxes this side minted for it get their relay delete written
+        // ahead first ([RelayPurgeQueue], run by the control sweep); a failed write keeps the
+        // records for the next start, so no own inbox is forgotten unowed.
+        for ((introId, rec) in scanned.pre30Accepts) {
+            if (!queueRelayPurges(scanned.pre30OwnInboxes[introId].orEmpty())) {
+                platformLogWarn(TAG, "referral rehydrate: an introduction accepted by an older app is kept for the next start")
+                rec.privateKey.secureWipe()
+                rec.kemSeed?.secureWipe()
+                continue
+            }
+            platformLogWarn(TAG, "referral rehydrate: an introduction accepted by an older app is refused")
+            stashedAccepts.remove(introId)
+            dropHandshakeRecordsLocked(introId)
+            markIntroCompleted(introId)
+            rec.privateKey.secureWipe()
+            rec.kemSeed?.secureWipe()
+        }
         for ((introId, rec) in scanned.accepts) {
             if (doneTokenFor(introId) in completedIntros) { dropRecord(ReferralMetaKeys.ACCEPT_PREFIX + introId); continue }
             pending[introId] = Pending(
@@ -1085,6 +1132,8 @@ class ReferralManager internal constructor(
                 bootstrapV3 = rec.bootstrapV3,
                 groupId = rec.groupId,
                 memberPub = rec.memberPub,
+                kemSeed = rec.kemSeed,
+                kemPk = rec.kemPk,
             )
         }
         for ((introId, rec) in scanned.storedOffers) {
@@ -1134,6 +1183,25 @@ class ReferralManager internal constructor(
                     "${introSessions.size} introducing, ${stashedAccepts.size} stashed, " +
                     "${relayRedrives.size} to relay",
             )
+        }
+    }
+
+    /**
+     * Writes the relay delete of each own inbox in [inboxes] into the relay purge list
+     * ([RelayPurgeQueue]: `relay-purge/<inbox>` = `<expiry>|<read cap>`, 7 days), in one
+     * transaction. True when written (or nothing to write); false when the write failed.
+     */
+    private fun queueRelayPurges(inboxes: List<Pair<String, String>>): Boolean {
+        if (inboxes.isEmpty()) return true
+        return try {
+            val expiresAt = currentTimeMillis() + RelayPurgeQueue.LIFETIME_MS
+            vault.withTransaction {
+                for ((id, cap) in inboxes) vault.putMeta(RelayPurgeQueue.key(id), "$expiresAt|$cap")
+            }
+            true
+        } catch (e: Exception) {
+            platformLogWarn(TAG, "referral relay deletes not queued: ${e::class.simpleName}")
+            false
         }
     }
 
@@ -1199,6 +1267,8 @@ class ReferralManager internal constructor(
             platformLogWarn(TAG, "referral rate-window prune failed: ${e::class.simpleName}")
         }
         val mgr = messageManager() ?: return
+        // The order is load-bearing: offers before the accepts held for them
+        // (offer first, see [relayAcceptAsIntroducer]).
         try { redriveUndeliveredOffers(mgr) } catch (e: Exception) {
             platformLogWarn(TAG, "referral offer redrive failed: ${e::class.simpleName}")
         }
@@ -1352,7 +1422,7 @@ class ReferralManager internal constructor(
         val now = clockMs()
         lock.withLock {
             for (introId in pending.filterValues { !isRecordLive(now, it.createdAt, it.firstSeenAt) }.keys.toList()) {
-                pending.remove(introId)?.keypair?.privateKey?.secureWipe()
+                pending.remove(introId)?.wipeSecrets()
                 dropRecord(ReferralMetaKeys.ACCEPT_PREFIX + introId)
             }
             for (introId in offers.filterValues { !isRecordLive(now, it.receivedAt, it.firstSeenAt) }.keys.toList()) {
@@ -1452,6 +1522,11 @@ class ReferralManager internal constructor(
             val (introId, toContactId, fromContactId) = ids
             // Already gone (an introduction ended earlier in this pass): no send.
             if (lock.withLock { redriveKey(introId, toContactId) !in relayRedrives }) continue
+            // OFFER FIRST (see [relayAcceptAsIntroducer]): while the recipient's offer
+            // has not provably left, the accept waits. Nothing is spent or refreshed:
+            // the wait is the offer redrive's, which runs earlier in the same sweep, so
+            // the sweep that delivers the offer sends this accept right after it.
+            if (lock.withLock { introSessions[introId]?.let { toContactId !in it.offered } == true }) continue
             // The party this accept must reach has no inbox on the relay any more:
             // the introduction cannot complete, so it ends (session + queued accepts),
             // the same terminal state as an expired one. HOLD skips this sweep without
@@ -1688,6 +1763,31 @@ class ReferralManager internal constructor(
     }
 
     /**
+     * READ-ONLY, for the introducer's screen: true when the offers of introduction [introId] to
+     * BOTH parties are recorded as delivered ([IntroSession.offered]). False for an unknown or
+     * already ended introduction, and while either offer is still owed (the sweep redrives it).
+     * Changes nothing.
+     */
+    fun offersDelivered(introId: String): Boolean = lock.withLock {
+        introSessions[introId]?.bothOffersDelivered() == true
+    }
+
+    /**
+     * READ-ONLY, for the contact list: the introductions this phone approved and is still waiting
+     * on ([WaitingIntroduction]) — an accept record the relay took (`sent`), not finalized, whose offer is
+     * gone. An unsent accept is never listed: it keeps its offer (the Retry row), and when that
+     * offer has aged out before the accept ever left, nothing is waiting on the other side.
+     * Group introductions are left out. RAM read under the lock (the records are rehydrated from
+     * the vault at construction), oldest first. Changes nothing.
+     */
+    fun waitingIntroductions(): List<WaitingIntroduction> = lock.withLock {
+        pending.values
+            .filter { it.sent && !it.finalized && it.groupId == null && it.introId !in offers }
+            .sortedBy { it.firstSeenAt }
+            .map { WaitingIntroduction(it.introId, it.peerAlias) }
+    }
+
+    /**
      * Contract 6.2 step 2: the alias of a group introduction offer (held, shown or declined) or of
      * an accepted one not finished yet, for member key [memberPub] of relay group [groupId]. Already
      * cleaned by [sanitizedPeerAlias] when the offer arrived. Null when none.
@@ -1725,7 +1825,7 @@ class ReferralManager internal constructor(
             // it must go — otherwise a later control sweep would send an accept for
             // a referral the user just refused.
             pending.remove(introId)?.let {
-                it.keypair?.privateKey?.secureWipe()
+                it.wipeSecrets()
                 dropRecord(ReferralMetaKeys.ACCEPT_PREFIX + introId)
             }
             markIntroCompleted(introId)
@@ -1770,7 +1870,7 @@ class ReferralManager internal constructor(
         dropRecord(ReferralMetaKeys.OFFER_PREFIX + introId)
         dropRecord(ReferralMetaKeys.STASH_PREFIX + introId)
         pending.remove(introId)?.let {
-            it.keypair?.privateKey?.secureWipe()
+            it.wipeSecrets()
             dropRecord(ReferralMetaKeys.ACCEPT_PREFIX + introId)
         }
         markIntroCompleted(introId)
@@ -1916,26 +2016,6 @@ class ReferralManager internal constructor(
     }
 
     /**
-     * Test seam ONLY (production never sets it): stage introductions the way a build
-     * WITHOUT the one-time ratchet bootstrap does — no `bv` in `ref_p`, none in the
-     * accept body — so a mixed-version introduction can be driven in one process.
-     * Same shape as `MessageManager.simulatePreSealedControlBuildForTest`.
-     */
-    internal var simulatePreBootstrapV3BuildForTest = false
-
-    /**
-     * Older-pairing sunset (owner order 2026-12-09, docs/vault-relay-internals.md "Older
-     * pairings: sunset"): this build never makes an OLDER contact through an introduction.
-     * An introduction that did not come out with the one-time key exchange on this side
-     * (`!v3` in [finalizeFromPeerAcceptInner]: the peer's accept has no `bv`, or our own
-     * `ref_p` was staged by a build without it) ends through the existing terminal failure
-     * of the handshake instead of committing a contact. False only under the two test seams
-     * that model an older build.
-     */
-    private val refusesOlderIntroductions: Boolean
-        get() = !preSunsetBuildForTest && !simulatePreBootstrapV3BuildForTest
-
-    /**
      * The accept body for [p], built from its STORED material only — the public key,
      * the minted inboxes and the `bv` decision [stageAccept] recorded. Every send of an
      * accept (the first, a user Retry, the sweep's redrive) goes through here, so all
@@ -1945,7 +2025,7 @@ class ReferralManager internal constructor(
     private fun acceptBodyOf(p: Pending): String? {
         val kp = p.keypair ?: return null
         val minted = p.minted ?: return null
-        return acceptBody(p.introId, kp.publicKey, minted, p.bootstrapV3)
+        return acceptBody(p.introId, kp.publicKey, minted, p.bootstrapV3, p.kemPk)
     }
 
     /** What a send of our accept for [introId] would carry right now (tests: redrive
@@ -1983,13 +2063,13 @@ class ReferralManager internal constructor(
             // acceptOffer(introId) calls racing past the offer null-check. capInsert
             // replaces the existing Pending in place (no eviction), silently dropping
             // the first racer's live private key. Wipe it before the overwrite.
-            pending[introId]?.keypair?.privateKey?.secureWipe()
+            pending[introId]?.wipeSecrets()
         } else if (pending.size >= MAX_PENDING) {
             // Eviction: capInsert drops the OLDEST entry to make room for this new
             // introId. Mirror capInsert's eviction target (keys.firstOrNull()) exactly,
             // and take that entry's VAULT record with it so no orphan is left behind.
             pending.keys.firstOrNull()?.let {
-                pending[it]?.keypair?.privateKey?.secureWipe()
+                pending[it]?.wipeSecrets()
                 dropRecord(ReferralMetaKeys.ACCEPT_PREFIX + it)
             }
         }
@@ -2002,9 +2082,20 @@ class ReferralManager internal constructor(
         val p = pending[introId]!!
         p.keypair = keypair
         p.minted = minted
-        p.bootstrapV3 = !simulatePreBootstrapV3BuildForTest
+        p.bootstrapV3 = true
+        // RAT2 (spec 13.1): our first ML-KEM key, made once here; its public half rides in the
+        // accept body, the seed in `ref_p` until finalize. A platform that cannot make one
+        // cannot introduce: nothing is staged (the accept fails like a failed mint).
+        val kem = mlKem768KeyGen() as? MlKem768KeyGenResult.Generated
+        if (kem == null) {
+            platformLogWarn(TAG, "referral accept: no ML-KEM key could be made")
+            pending.remove(introId)
+            return@withLock null
+        }
+        p.kemSeed = kem.seed
+        p.kemPk = kem.encapsulationKey
         persistAccept(p)
-        acceptBody(introId, keypair.publicKey, minted, p.bootstrapV3)
+        acceptBody(introId, keypair.publicKey, minted, p.bootstrapV3, p.kemPk)
     }
 
     /**
@@ -2344,11 +2435,24 @@ class ReferralManager internal constructor(
             session.contactB -> session.contactA
             else -> { platformLogWarn(TAG, "accept from a non-party dropped"); return }
         }
+        // OFFER FIRST. An accept may go to [other] only once [other]'s offer has
+        // provably left. The receiver drops an accept for an introduction it does
+        // not know (it cannot tell it from a stray), so an accept that overtakes
+        // the offer is lost for good while the sender of it finalizes: the
+        // half-pair. The offer can lag (3.0: a fresh pairing's first send is a key
+        // message, so an offer sent seconds after the pairing is queued). Held here,
+        // the accept becomes the same persisted redrive obligation a failed forward
+        // does; [redriveUnrelayedAccepts] sends it only after the offer, and the
+        // sweep sends offers first, so both land on [other]'s control inbox in order.
+        val offerDelivered = lock.withLock { other in session.offered }
         // A forward that never left (Tor drop / cold circuit / no outbound row
         // yet) must not swallow the introduction: record a bounded redrive
         // obligation — persisted, so it also survives the introducer being
         // backgrounded.
-        val relayed = try {
+        val relayed = if (!offerDelivered) {
+            platformLog(TAG, "referral accept held until the other party's offer is delivered")
+            false
+        } else try {
             messageManager()?.let {
                 sendReferralControl(it, other, MessageManager.CONTROL_KIND_REFERRAL_ACCEPT, body, noPush = session.isGroup)
             } ?: false
@@ -2379,7 +2483,7 @@ class ReferralManager internal constructor(
                     touchSessionLocked(it)
                     persistSession(introId, it)
                 }
-                platformLogWarn(TAG, "referral relay failed — queued for redrive")
+                if (offerDelivered) platformLogWarn(TAG, "referral relay failed — queued for redrive")
             }
         }
         // RAM-only UI signal, fired OUTSIDE the lock and AFTER the obligation
@@ -2480,6 +2584,7 @@ class ReferralManager internal constructor(
         if (dropVaultRecords) dropHandshakeRecordsLocked(state.introId)
         markIntroCompleted(state.introId)
         kp.privateKey.secureWipe()
+        state.kemSeed?.secureWipe()
     }
 
     /** The peer's half of a relayed accept, after every shape / collision check. */
@@ -2489,9 +2594,8 @@ class ReferralManager internal constructor(
         val wc: String,
         val ctlInbox: String,
         val ctlWc: String,
-        /** Both-or-neither: [parsePeerAccept] drops a half-present pair. */
-        val grpInbox: String?,
-        val grpWc: String?,
+        /** RAT2: the peer's first ML-KEM key (1184 bytes); null from a peer without it (a 2.0 app). */
+        val kemPk: ByteArray? = null,
     )
 
     /**
@@ -2505,17 +2609,9 @@ class ReferralManager internal constructor(
         val peerWc     = firstStringFieldAnywhere(body, "wc") ?: return null
         val peerCtlInbox = firstStringFieldAnywhere(body, "cib") ?: return null
         val peerCtlWc    = firstStringFieldAnywhere(body, "cwc") ?: return null
-        // OPTIONAL, both-or-neither: a peer on a pre-group-inbox build (or one
-        // finalizing a stored accept minted before it) simply omits them, and the
-        // referred contact then sends group text down the text inbox — the same
-        // fallback every other carrier uses. A HALF-present pair is malformed and
-        // drops the whole accept, exactly as a malformed ctl pair would.
-        val peerGrpInbox = firstStringFieldAnywhere(body, "gib")
-        val peerGrpWc    = firstStringFieldAnywhere(body, "gwc")
-        if ((peerGrpInbox == null) != (peerGrpWc == null)) {
-            platformLogWarn(TAG, "referral peer sent a half-present group inbox pair — dropped")
-            return null
-        }
+        // `gib`/`gwc` (the 2.0 group inbox, also sent by earlier 3.0 development
+        // builds) are never read: present, absent or malformed, they are ignored and
+        // nothing is stored from them.
         val peerPub = try { decodeBase64(peerPubB64) } catch (_: Exception) { return null }
         if (peerPub.size != 32) { platformLogWarn(TAG, "bad peer pubkey dropped"); return null }
         // SHAPE-validate the peer's inbox ids + write-caps
@@ -2529,22 +2625,16 @@ class ReferralManager internal constructor(
             platformLogWarn(TAG, "referral peer inbox/cap failed shape validation — dropped")
             return null
         }
-        if (peerGrpInbox != null && peerGrpWc != null &&
-            (!isValidInboxId(peerGrpInbox) || !isValidCapability(peerGrpWc))) {
-            platformLogWarn(TAG, "referral peer group inbox/cap failed shape validation — dropped")
-            return null
-        }
         // And they must differ from OUR freshly-minted ids — a confused/hostile
-        // peer echoing ours back would collide our own inbox rows. Extended to the
-        // third id on BOTH sides: all of the peer's must be pairwise distinct and
-        // none may equal any of ours.
-        val ourIds = listOfNotNull(minted.main.inboxId, minted.ctl.inboxId, minted.grp?.inboxId)
-        val peerIds = listOfNotNull(peerInbox, peerCtlInbox, peerGrpInbox)
+        // peer echoing ours back would collide our own inbox rows. All of the peer's
+        // must be pairwise distinct and none may equal any of ours.
+        val ourIds = listOf(minted.main.inboxId, minted.ctl.inboxId)
+        val peerIds = listOf(peerInbox, peerCtlInbox)
         if (peerIds.any { it in ourIds }) {
             platformLogWarn(TAG, "referral peer inbox id collides with ours — dropped")
             return null
         }
-        // The peer's OWN (up to three) inbox ids must also differ from each
+        // The peer's OWN two inbox ids must also differ from each
         // other. A peer announcing the same id for its main and control inboxes
         // (with different caps) writes two outbound records sharing one inboxId —
         // the new contact's channel is then broken with no re-pair UX. Self-
@@ -2553,7 +2643,18 @@ class ReferralManager internal constructor(
             platformLogWarn(TAG, "referral peer announced the same id for two inboxes — dropped")
             return null
         }
-        return PeerAccept(peerPub, peerInbox, peerWc, peerCtlInbox, peerCtlWc, peerGrpInbox, peerGrpWc)
+        // RAT2: the peer's first ML-KEM key. Absent = an older app (refused at finalize);
+        // present but malformed drops the accept like any other malformed field. Its modulus
+        // check runs in the RAT2 birth.
+        val peerKemPk = firstStringFieldAnywhere(body, ACCEPT_KEM_FIELD)?.let { f ->
+            val k = try { decodeBase64(f) } catch (_: Exception) { null }
+            if (k == null || k.size != ML_KEM_768_ENCAPSULATION_KEY_BYTES) {
+                platformLogWarn(TAG, "referral peer sent a malformed ML-KEM key — dropped")
+                return null
+            }
+            k
+        }
+        return PeerAccept(peerPub, peerInbox, peerWc, peerCtlInbox, peerCtlWc, peerKemPk)
     }
 
     /**
@@ -2628,21 +2729,27 @@ class ReferralManager internal constructor(
             // OUR stored `bv` decision AND the peer's accept carries it. An older peer
             // (or a `ref_p` an older build staged) cannot come out v3 on either side: the
             // peer's own decision needs our accept's `bv`, which we emit only from the same
-            // stored field. Since the older-pairing sunset this side then REFUSES (below)
-            // instead of committing a legacy contact.
+            // stored field. This side then REFUSES (below) instead of committing a contact.
             val v3 = state.bootstrapV3 &&
                 firstStringFieldAnywhere(body, STORED_ACCEPT_BOOTSTRAP_FIELD) == REFERRAL_BOOTSTRAP_V3
-            // Older-pairing sunset: no OLDER contact is ever made here. Terminal, exactly like
-            // the INBOX_IN_USE rejection below: nothing written, the handshake records dropped,
-            // the introId tombstoned (a re-delivered accept is dropped) and the one-time private
-            // key wiped. The peer is not told (an older build would ignore anything we sent);
-            // it may hold a contact that never hears from us.
-            if (!v3 && refusesOlderIntroductions) {
-                platformLogWarn(TAG, "referral finalize: no one-time key exchange with the peer — an older pairing is refused")
+            // RAT2 (spec 3.3 / 13.1): both sides' first ML-KEM keys: ours staged in `ref_p`, the
+            // peer's in its accept. A peer (or our own record) without one is a 2.0 app: refused
+            // below exactly like an introduction without the one-time key exchange.
+            val ownKemSeed = state.kemSeed
+            val ownKemPk = state.kemPk
+            val rat2 = v3 && ownKemSeed != null && ownKemPk != null && peer.kemPk != null
+            // 3.0 makes a contact through an introduction only with both ML-KEM keys and the
+            // one-time key exchange (an accept without `kp` or `bv` comes from an older app, as
+            // does a `ref_p` staged by one). Terminal, exactly like the INBOX_IN_USE rejection
+            // below: nothing written, the handshake records dropped, the introId tombstoned (a
+            // re-delivered accept is dropped) and the one-time private key wiped. The peer is
+            // not told (an older build would ignore anything we sent).
+            if (!v3 || !rat2) {
+                platformLogWarn(TAG, "referral finalize: the peer runs an older app (no ML-KEM key) — the introduction is refused")
                 settleIntroLocked(state, kp, dropVaultRecords = true)
                 return false
             }
-            val keys = deriveReferralKeys(kp, peer.pub, state.introId, withBootstrap = v3) ?: return false
+            val keys = deriveReferralKeys(kp, peer.pub, state.introId, withBootstrap = true) ?: return false
             val shared = keys.shared
             var birth: ReferralV3Birth? = null
 
@@ -2654,12 +2761,10 @@ class ReferralManager internal constructor(
             // wipe already covers the ephemeral key), together with `S_ref` and the
             // bootstrap's in-RAM state.
             try {
-                if (v3) {
-                    // The role-order bit from the two referral PUBLIC keys — the same bit
-                    // [MessageManager.recordRatchetRoleInputs] records for a legacy
-                    // referral, so the stored `dr-roleord` and the state agree. Identical
-                    // keys have no order: refused, exactly like the bootstrap's own
-                    // reflected-key check.
+                run {
+                    // The role-order bit from the two referral PUBLIC keys, stored as
+                    // `dr-roleord` with the state. Identical keys have no order: refused,
+                    // exactly like the bootstrap's own reflected-key check.
                     val mineSortsFirst = ratchetRoleOrderBit(kp.publicKey, peer.pub) ?: run {
                         platformLogWarn(TAG, "referral one-time bootstrap refused: the peer key equals ours")
                         return false
@@ -2675,7 +2780,29 @@ class ReferralManager internal constructor(
                             platformLogWarn(TAG, "referral one-time bootstrap refused: ${r.reason}")
                             return false
                         }
-                        is RatchetBootstrapV3.Result.Ready -> birth = ReferralV3Birth(r, mineSortsFirst)
+                        is RatchetBootstrapV3.Result.Ready -> birth = ReferralV3Birth(r)
+                    }
+                    run {
+                        // The RAT2 birth of an introduction: the peer's first key comes from its
+                        // accept (not a hash in a code); the state owns its own copy of the seed
+                        // on Done ([Pending.kemSeed] is wiped at settle). Anything else (a bad
+                        // key, a refusal, a throw) commits nothing; retryable like a refused
+                        // bootstrap. The ready state is wiped by the finally below.
+                        val seedCopy = ownKemSeed!!.copyOf()
+                        var done = false
+                        try {
+                            val adopted = birth!!.ready.ratchet.adoptRat2Introduction(seedCopy, ownKemPk!!, peer.kemPk!!)
+                            if (adopted is Rat2BirthResult.Refused) {
+                                platformLogWarn(TAG, "referral RAT2 birth refused: ${adopted.reason}")
+                                return false
+                            }
+                            done = true
+                        } catch (e: Exception) {
+                            platformLogWarn(TAG, "referral RAT2 birth failed: ${e::class.simpleName}")
+                            return false
+                        } finally {
+                            if (!done) seedCopy.secureWipe()
+                        }
                     }
                 }
                 // Deterministic id (idempotent retry) — see [referredContactIdFor].
@@ -2693,7 +2820,7 @@ class ReferralManager internal constructor(
                     settleIntroLocked(state, kp, dropVaultRecords = true)
                     return false
                 }
-                when (commitReferredContactLocked(state, kp, peer, minted, shared, contactId, body, birth)) {
+                when (commitReferredContactLocked(state, peer, minted, shared, contactId, birth!!)) {
                     // TERMINAL, not retryable: settle exactly like the already-exists
                     // branch above — nothing was written, so no stranded contact/inbox
                     // rows are left behind. (`shared` is wiped by the enclosing finally.)
@@ -2726,9 +2853,9 @@ class ReferralManager internal constructor(
 
     private enum class CommitOutcome { COMMITTED, INBOX_IN_USE, FAILED }
 
-    /** A v3 referral's bootstrap result plus the role-order bit it was derived with —
-     *  what [commitReferredContactLocked] persists. Owned (and wiped) by the finalize. */
-    private class ReferralV3Birth(val ready: RatchetBootstrapV3.Result.Ready, val mineSortsFirst: Boolean)
+    /** A v3 referral's bootstrap result — what [commitReferredContactLocked] persists
+     *  (the role-order bit is used to derive it and not stored). Owned (and wiped) by the finalize. */
+    private class ReferralV3Birth(val ready: RatchetBootstrapV3.Result.Ready)
 
     // The finalize's ONE atomic batch: the claim check (FIRST statement), the
     // contact row, its 4-6 inbox rows, the ratchet marker, the role inputs and the
@@ -2738,22 +2865,19 @@ class ReferralManager internal constructor(
     // terminal (the conflict is deterministic in the ids); [FAILED] is retryable.
     private fun commitReferredContactLocked(
         state: Pending,
-        kp: X25519Keypair,
         peer: PeerAccept,
         minted: MintedInboxPair,
         shared: ByteArray,
         contactId: String,
-        body: String,
-        // Non-null ⇒ a v3 introduction (docs/ratchet-bootstrap-plan.md §4.2): the
-        // contact row carries the v3 flag and the initial ratchet state + the §3.5
-        // birth markers are written in THIS transaction, fail-closed.
-        birth: ReferralV3Birth?,
+        // The RAT2 birth: the contact row carries the v3 flag and the initial ratchet state +
+        // the §3.5 birth markers are written in THIS transaction, fail-closed.
+        birth: ReferralV3Birth,
     ): CommitOutcome {
         val now = currentTimeMillis()
         val life = VaultSeedDefaults.INBOX_LIFETIME_MS
         var stateBlob: ByteArray? = null
         try {
-            stateBlob = birth?.ready?.ratchet?.serialize()
+            stateBlob = birth.ready.ratchet.serialize()
             // The contact row + its 4-6 inbox rows + the ratchet
             // marker are ONE atomic batch. A torn write (backgrounding / lock
             // contention) would leave an orphan contact with a live sharedSecret
@@ -2769,37 +2893,17 @@ class ReferralManager internal constructor(
                 // announce. A rejection writes NOTHING (first statement + rollback).
                 firstUnavailableInboxClaim(vault, inboxClaimsFor(contactId, minted, peer))
                     ?.let { throw InboxInUseException() }
-                vault.insertContact(referredContactRecord(contactId, state, shared, now, ratchetBootstrapV3 = birth != null))
+                vault.insertContact(referredContactRecord(contactId, state, shared, now, ratchetBootstrapV3 = true))
                 insertReferredInboxRowsInTxn(contactId, minted, peer, now, life)
-                val blob = stateBlob
-                if (birth != null && blob != null) {
-                    // A v3 contact is born exactly like a scanned one: the state, the
-                    // role bit, `dr-rolerv2`, `dr-intent`, `dr-on`, `dr-rxlock` and
-                    // `dr-rxseen-ctlcap` — every write THROWS on failure, which rolls
-                    // the contact, its inbox rows and the flag back and leaves `ref_p`
-                    // (deleted below, in the same transaction) for a retry.
-                    PairingVault.writeV3RatchetStateInTxn(vault, contactId, blob, birth.mineSortsFirst)
-                } else {
-                    // Mark ratchet-capable so the text channel gets
-                    // FORWARD SECRECY, exactly like the QR/paste path (PairingVault.
-                    // savePairedContact). Without this a referred contact stayed on the
-                    // static AES-GCM envelope forever (key = sha256(sharedSecret)), so a
-                    // later seizure would decrypt all its past + future traffic.
-                    MessageManager.markRatchetCapable(vault, contactId)
-                    // The referral path has no symmetric secret halves, so
-                    // the role order is tied to the two ephemeral X25519 PUBLIC keys —
-                    // the same construction, over the only pair of values that (a) both
-                    // devices hold, (b) are opposite on the two devices and (c) can
-                    // never change after this transaction. `kp.publicKey` is OURS,
-                    // `peer.pub` is the accept's `pk` we just derived against, so the two
-                    // devices see the same unordered pair and get complementary bits.
-                    // Written INSIDE this transaction so the role input cannot outlive a
-                    // rolled-back contact (or vice versa). Absent `rv` ⇒ id-order rule.
-                    MessageManager.recordRatchetRoleInputs(
-                        vault, contactId, kp.publicKey, peer.pub,
-                        peerRunsRoleRuleV2 = firstStringFieldAnywhere(body, ROLE_RULE_FIELD) == ROLE_RULE_V2,
-                    )
-                }
+                // A v3 contact is born exactly like a scanned one: the state, the role bit,
+                // `dr-rolerv2`, `dr-intent`, `dr-on`, `dr-rxlock` and `dr-rxseen-ctlcap`:
+                // every write THROWS on failure, which rolls the contact, its inbox rows and
+                // the flag back and leaves `ref_p` (deleted below, in the same transaction)
+                // for a retry. The peer's addresses came in its own accept: confirmed.
+                PairingVault.writeV3RatchetStateInTxn(vault, contactId, stateBlob!!)
+                vault.putMeta(MessageManager.drAnnounceConfirmedKey(contactId), "1")
+                // Born on 3.0: the row secret is already the one 3.0 keeps (13.5), never replaced.
+                vault.putMeta(V3FirstUnlock.rowMarkKey(contactId), "1")
                 // The handshake mirror dies INSIDE the same transaction that
                 // commits the contact: either the contact exists and the
                 // ephemeral private key is gone, or neither happened. A delete
@@ -2825,8 +2929,8 @@ class ReferralManager internal constructor(
     }
 
     // The referred contact's inbox rows, in the order they were always written:
-    // our two minted inbound rows (our read caps), the peer's two outbound rows (its
-    // write caps), then each half of the optional GROUP pair. Only ever called
+    // our two minted inbound rows (our read caps), then the peer's two outbound rows
+    // (its write caps). No group-inbox row (3.0). Only ever called
     // inside [commitReferredContactLocked]'s transaction, after the claim check.
     private fun insertReferredInboxRowsInTxn(
         contactId: String, minted: MintedInboxPair, peer: PeerAccept, now: Long, life: Long,
@@ -2837,32 +2941,17 @@ class ReferralManager internal constructor(
         // Outbound = the peer's inboxes (we send here, with the peer's write-caps).
         vault.insertInboxId(InboxIdRecord(peer.inbox, contactId, now, now + life, "outbound", peer.wc))
         vault.insertInboxId(InboxIdRecord(peer.ctlInbox, contactId, now, now + life, MessageManager.DIR_OUTBOUND_CTL, peer.ctlWc))
-        // The GROUP pair, each half independently optional: we may hold a
-        // stored accept with no grp mint, and the peer may be on a build
-        // that announces none. Either absence degrades to the text-inbox
-        // fallback and never blocks the referral.
-        minted.grp?.let {
-            vault.insertInboxId(InboxIdRecord(it.inboxId, contactId, now, now + life, MessageManager.DIR_INBOUND_GRP, it.readCapability))
-        }
-        if (peer.grpInbox != null && peer.grpWc != null) {
-            vault.insertInboxId(InboxIdRecord(peer.grpInbox, contactId, now, now + life, MessageManager.DIR_OUTBOUND_GRP, peer.grpWc))
-        }
     }
 
-    // The 4 + 0..2 inbox ids a referral finalize claims for [contactId]: our two
-    // minted inbound rows, the peer's two outbound rows, and each half of the
-    // optional GROUP pair (ours if we minted one, the peer's if it announced both
-    // `gib` and its write cap). Pure; the order is the one the claim check reports in.
+    // The 4 inbox ids a referral finalize claims for [contactId]: our two minted
+    // inbound rows and the peer's two outbound rows. Pure; the order is the one the
+    // claim check reports in.
     private fun inboxClaimsFor(contactId: String, minted: MintedInboxPair, peer: PeerAccept): List<InboxClaim> =
         listOf(
             InboxClaim(minted.main.inboxId, contactId, "inbound"),
             InboxClaim(minted.ctl.inboxId, contactId, MessageManager.DIR_INBOUND_CTL),
             InboxClaim(peer.inbox, contactId, "outbound"),
             InboxClaim(peer.ctlInbox, contactId, MessageManager.DIR_OUTBOUND_CTL),
-        ) + listOfNotNull(
-            minted.grp?.let { InboxClaim(it.inboxId, contactId, MessageManager.DIR_INBOUND_GRP) },
-            if (peer.grpInbox != null && peer.grpWc != null)
-                InboxClaim(peer.grpInbox, contactId, MessageManager.DIR_OUTBOUND_GRP) else null,
         )
 
     // The referred contact's row. Writes nothing; it reads the vault only through
@@ -2933,19 +3022,15 @@ class ReferralManager internal constructor(
     // constant, so a redrive repeats the first send's bytes. An older build reads the
     // accept fields by name ([firstStringFieldAnywhere]) and ignores `bv`; an older
     // introducer relays the body verbatim.
-    internal fun acceptBody(introId: String, pub: ByteArray, minted: MintedInboxPair, bootstrapV3: Boolean): String {
-        // The GROUP pair is OPTIONAL on the wire for exactly one reason: a
-        // [StoredAccept] rehydrated from before the group inbox existed carries no
-        // `grp`, and that record is a LIVE handshake — refusing it (or fabricating
-        // an id) would strand the introduction. Absent ⇒ the peer writes no
-        // `outbound-grp` row ⇒ group text rides the text inbox, i.e. today.
-        val grpPart = minted.grp?.let {
-            """"gib":${jsonEscapeString(it.inboxId)},"gwc":${jsonEscapeString(it.writeCapability)},"""
-        } ?: ""
+    //
+    // [kemPk] (RAT2, spec 3.3): our first ML-KEM-768 key, `"kp"`, before `rv`; from the
+    // stored record only, like `bv`. Null on the 2.0 form.
+    internal fun acceptBody(introId: String, pub: ByteArray, minted: MintedInboxPair, bootstrapV3: Boolean, kemPk: ByteArray? = null): String {
+        // 3.0 carries no `gib`/`gwc` (the 2.0 group inbox is gone).
         return """{"ii":${jsonEscapeString(introId)},"pk":${jsonEscapeString(encodeBase64(pub))},""" +
             """"ib":${jsonEscapeString(minted.main.inboxId)},"wc":${jsonEscapeString(minted.main.writeCapability)},""" +
             """"cib":${jsonEscapeString(minted.ctl.inboxId)},"cwc":${jsonEscapeString(minted.ctl.writeCapability)},""" +
-            grpPart +
+            (kemPk?.let { """"$ACCEPT_KEM_FIELD":${jsonEscapeString(encodeBase64(it))},""" } ?: "") +
             """${jsonEscapeString(ROLE_RULE_FIELD)}:${jsonEscapeString(ROLE_RULE_V2)}""" +
             (if (bootstrapV3) ""","$STORED_ACCEPT_BOOTSTRAP_FIELD":"$REFERRAL_BOOTSTRAP_V3"""" else "") + "}"
     }

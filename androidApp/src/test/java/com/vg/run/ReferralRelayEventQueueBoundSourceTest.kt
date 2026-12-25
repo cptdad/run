@@ -18,7 +18,7 @@ import java.io.File
  * appended one more entry and queued one more modal, forever.
  *
  * SOURCE-LEVEL, same technique and same reason as
- * [ForwardSecrecyStalledNoticeSourceTest]: `RunViewModel` is an
+ * [AdminHandoffLeaveGateSourceTest]: `RunViewModel` is an
  * `AndroidViewModel` needing a real `Application` and a live `ReferralManager`,
  * and `AppState` needs a live Kotlin/Native controller — this module's unit-test
  * tier has no Robolectric/mocking framework and cannot execute Swift at all, so

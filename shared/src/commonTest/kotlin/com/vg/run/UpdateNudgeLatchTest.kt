@@ -157,7 +157,8 @@ class UpdateNudgeLatchTest {
         assertEquals(1, http.calls.size)
         assertEquals("GET", http.calls[0].method)
         assertEquals(NUDGE_RELAY, http.calls[0].url)
-        assertTrue(http.calls[0].headers.isEmpty())
+        // The one header the delegate adds itself (build spec 3.0 section 6; RelayProtoHeaderTest).
+        assertEquals(mapOf(RelayProto.HEADER to RelayProto.VALUE), http.calls[0].headers)
     }
 
     @Test

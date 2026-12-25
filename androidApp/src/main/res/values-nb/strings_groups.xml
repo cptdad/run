@@ -10,13 +10,14 @@
     <!-- Legges til etter medlemstallet med « · » i koden -->
     <string name="group_info_not_reachable_suffix">%1$d kan ikke nås ennå</string>
     <string name="group_info_admin_suffix">du er administrator</string>
+    <string name="group_header_members_invited">%1$s, invitert: %2$d</string>
 
     <!-- Gruppesamtale -->
-    <string name="group_member_list_differs">⚠ medlemslisten avviker</string>
     <string name="group_delivery_not_delivered">ikke levert til %1$d</string>
+    <string name="group_delivery_nobody">Ikke levert: ingen andre er med i gruppen.</string>
     <string name="group_notice_not_delivered">Meldingen din nådde ikke %1$d av medlemmene: de kan ikke nås ennå fra denne telefonen, eller relayet avviste kopien deres. Rún beholder ingen kopi for å sende den senere.</string>
     <string name="group_invite_introduction_note">Når du blir med, blir du introdusert, gjennom %1$s, for de medlemmene du ikke allerede har som kontakter.</string>
-    <string name="group_status_joining">Venter på at administratoren legger deg til.</string>
+    <string name="group_status_joining">Du har blitt med. Du kan skrive når administratoren har åpnet Rún. Du trenger ikke gjøre noe mer.</string>
     <string name="group_status_waiting_admin">Venter på telefonen til administratoren. Meldinger kan ikke sendes akkurat nå.</string>
     <string name="group_status_removed">Du er ikke lenger med i denne gruppen.</string>
     <string name="group_status_needs_invite">Denne telefonen er ikke lenger knyttet til gruppen. Be administratoren om en ny invitasjon.</string>
@@ -83,10 +84,5 @@
     <string name="create_group_creating">Oppretter…</string>
     <string name="create_group_select_members">Velg medlemmer</string>
     <string name="create_group_button_label">Opprett gruppe (%1$d)</string>
-    <string name="group_private_from">Privat fra %1$s · bare du ser dette</string>
-    <string name="group_private_to">Privat til %1$s</string>
-    <string name="group_private_reply">Svar privat</string>
-    <string name="group_private_reply_chip">Privat svar til %1$s</string>
-    <string name="group_private_reply_chip_close">Avslutt privat svar</string>
 
 </resources>

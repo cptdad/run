@@ -649,7 +649,7 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
             "vouched_by_contact_id TEXT",
             "vouched_at INTEGER NOT NULL DEFAULT 0",
             // v10 — the GROUP-text channel's counter space (the third pairwise
-            // inbox pair, MessageManager.Chan.GRP). Same idempotent ALTER: on a
+            // inbox pair of 2.0; unused in 3.0, kept so rows decode). Same idempotent ALTER: on a
             // vault created by a build that already has them in the CREATE above
             // it raises "duplicate column" and is ignored; on an older vault it
             // adds them with DEFAULT 0, which is the establish-on-read baseline.
@@ -730,6 +730,44 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
         return try {
             queryRows("SELECT value FROM _meta WHERE key = ?", key)
                 .firstOrNull()?.get("value") as? String
+        } finally { lock.unlock() }
+    }
+
+    /**
+     * [getMeta] that tells absent from failed. The bridge answers "no rows" for a closed
+     * handle or a failed statement, so a plain select cannot. An aggregate always yields
+     * exactly ONE row from a working database (count 0 = absent): no row is a failed read
+     * and throws. A count of 1 without a text value is an inconsistent read and throws too.
+     */
+    override fun getMetaOrThrow(key: String): String? {
+        lock.lock()
+        return try {
+            val row = queryRows("SELECT count(*) AS n, max(value) AS v FROM _meta WHERE key = ?", key).firstOrNull()
+                ?: throw RuntimeException("vault read failed")
+            when (row.num("n")) {
+                0L -> null
+                1L -> row["v"] as? String ?: throw RuntimeException("vault read failed")
+                else -> throw RuntimeException("vault read failed")
+            }
+        } finally { lock.unlock() }
+    }
+
+    /**
+     * Compare-and-swap on one `_meta` row under [lock], which every other read and write of
+     * this connection takes too, so nothing lands between the read and the write. No BEGIN:
+     * the write is one statement, and this may run inside a caller's [withTransaction]
+     * (the lock is reentrant; a nested BEGIN would fail). A failed read answers null to
+     * [expect] (the bridge cannot tell), which a caller comparing against a known value
+     * treats as "changed": nothing is written.
+     */
+    override fun putMetaIf(key: String, value: String, expect: (String?) -> Boolean): Boolean {
+        lock.lock()
+        try {
+            val current = queryRows("SELECT value FROM _meta WHERE key = ?", key)
+                .firstOrNull()?.get("value") as? String
+            if (!expect(current)) return false
+            putMeta(key, value)
+            return true
         } finally { lock.unlock() }
     }
 
@@ -866,6 +904,25 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
         } finally { lock.unlock() }
     }
 
+    /**
+     * The bridge answers "no rows" (or the rows it had) for a failed statement, so the list is
+     * checked against a count made under the same lock: no count, or fewer rows than counted
+     * (a row that did not decode included), is a read that cannot be trusted (null).
+     */
+    override fun getAllContactsOrNull(): List<ContactRecord>? {
+        lock.lock()
+        return try {
+            val counted = queryRows("SELECT count(*) AS n FROM contacts").firstOrNull()?.num("n")
+            val rows = queryRows("SELECT * FROM contacts ORDER BY alias").mapNotNull { it.toContact() }
+            if (counted == null || rows.size.toLong() != counted) {
+                rows.forEach { it.sharedSecret.secureWipe() }
+                null
+            } else rows
+        } catch (_: Throwable) {
+            null
+        } finally { lock.unlock() }
+    }
+
     override fun deleteContact(contactId: String) {
         // All deletes in ONE transaction so a crash mid-delete can't leave a
         // torn vault (the inbox rows gone but the contact row + its live sharedSecret
@@ -911,7 +968,7 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
             //
             // PARKED INVITES (key-scoped, inviter position): `grp_pinv:<group>:<contactId>`
             // is the durable copy of an invite from THIS contact that the user never
-            // answered (GroupInviteStore). Mirrors DatabaseManager.deleteContact
+            // answered (an old-group invite; nothing writes it on 3.0, V3FirstUnlock removes leftovers). Mirrors DatabaseManager.deleteContact
             // statement-for-statement.
             //
             // ADMIN-OF-RECORD TOMBSTONES (value-keyed, REWRITTEN not purged, RÚN-06):
@@ -1038,6 +1095,21 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
     }
 
     /**
+     * Exactly one inbox row (id, contact and direction must all match) — see
+     * [VaultDatabase.deleteInboxRow]. `execChecked`: a failed statement throws, so the
+     * caller's transaction rolls back (Android parity).
+     */
+    override fun deleteInboxRow(contactId: String, direction: String, inboxId: String) {
+        lock.lock()
+        try {
+            execChecked(
+                "DELETE FROM inbox_ids WHERE inbox_id = ? AND contact_id = ? AND direction = ?",
+                inboxId, contactId, direction,
+            )
+        } finally { lock.unlock() }
+    }
+
+    /**
      * Forward-only re-stamp of one row's informational `expires_at` (see
      * [VaultDatabase.touchInboxExpiry]). `exec`, not `execChecked`: this is
      * best-effort hygiene and must never throw into a poll/send path (the interface
@@ -1085,6 +1157,18 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
         } finally { lock.unlock() }
     }
 
+    /** [getAllGroups] checked against a count of the table, like [getAllContactsOrNull]. */
+    override fun getAllGroupsOrNull(): List<GroupRecord>? {
+        lock.lock()
+        return try {
+            val counted = queryRows("SELECT count(*) AS n FROM contact_groups").firstOrNull()?.num("n")
+            val rows = queryRows("SELECT * FROM contact_groups ORDER BY name").mapNotNull { it.toGroup() }
+            if (counted == null || rows.size.toLong() != counted) null else rows
+        } catch (_: Throwable) {
+            null
+        } finally { lock.unlock() }
+    }
+
     override fun deleteGroup(groupId: String) {
         // Both deletes in ONE
         // transaction — a crash between them must not leave orphan group_members
@@ -1108,7 +1192,7 @@ class IosVaultDatabase(dbKey: ByteArray, isProvision: Boolean = false) : VaultDa
             // predicate as Android, so both platforms purge the identical set.
             //
             // PARKED INVITES (same rule, same loop): `grp_pinv:<groupId>:<inviter>` —
-            // the durable copy of an un-answered invite (GroupInviteStore). This is
+            // the durable copy of an un-answered old-group invite (nothing writes it on 3.0). This is
             // also the clause that drops a parked invite when the user LEAVES or is
             // removed from the group, since every such path reaches deleteGroup.
             // Mirrors DatabaseManager.deleteGroup statement-for-statement.

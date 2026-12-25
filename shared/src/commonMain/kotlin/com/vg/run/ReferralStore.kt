@@ -215,6 +215,14 @@ internal class StoredAccept(
     /** Contract 6.4: the relay group and member key of a group introduction (both or neither; absent = an ordinary one). */
     val groupId: String? = null,
     val memberPub: ByteArray? = null,
+    /**
+     * RAT2 (build spec 3.0, 13.1): this side's first ML-KEM-768 key for the introduced contact,
+     * made at `stageAccept`. [kemSeed] (64 bytes) is SECRET and sits here next to [privateKey]
+     * until finalize, which deletes the record; [kemPk] (1184 bytes) rides in the accept body.
+     * Both or neither; a record without them (an older build's) cannot finalize on RAT2.
+     */
+    val kemSeed: ByteArray? = null,
+    val kemPk: ByteArray? = null,
 )
 
 /** A received offer parked for consent (introducee role). */
@@ -334,16 +342,8 @@ internal fun encodeStoredAccept(r: StoredAccept): String =
         "," + f("cr", r.minted.ctl.readCapability) +
         "," + f("cw", r.minted.ctl.writeCapability) +
         "," + f("cx", r.minted.ctl.expiresAt.toString()) +
-        // The GROUP inbox — OPTIONAL, so a record written before it existed still
-        // decodes (migration on read; the next persist writes the fields). Omitted
-        // entirely rather than written empty: the decoder's shape checks are strict,
-        // and an empty id would fail them rather than read as "absent".
-        (r.minted.grp?.let {
-            "," + f("gi", it.inboxId) +
-                "," + f("gr", it.readCapability) +
-                "," + f("gw", it.writeCapability) +
-                "," + f("gx", it.expiresAt.toString())
-        } ?: "") +
+        // No group inbox (`gi`/`gr`/`gw`/`gx`): 3.0 mints none. A record from an earlier
+        // build that carries one decodes with it ignored, and the next persist drops it.
         "," + f("st", if (r.sent) "1" else "0") +
         "," + f("n", r.attempts.toString()) +
         "," + f("ts", r.createdAt.toString()) +
@@ -351,7 +351,9 @@ internal fun encodeStoredAccept(r: StoredAccept): String =
         // Written only when set, so a legacy record re-persisted by this build keeps
         // its exact shape (and its legacy decision).
         (if (r.bootstrapV3) "," + f(STORED_ACCEPT_BOOTSTRAP_FIELD, REFERRAL_BOOTSTRAP_V3) else "") +
-        groupFields(r.groupId, r.memberPub) + "}"
+        groupFields(r.groupId, r.memberPub) +
+        // RAT2: written only when set, both together.
+        (if (r.kemSeed != null && r.kemPk != null) "," + f("ks", encodeBase64(r.kemSeed)) + "," + f("kp", encodeBase64(r.kemPk)) else "") + "}"
 
 /** The [StoredAccept.bootstrapV3] field of a `ref_p` record (absent = legacy). */
 internal const val STORED_ACCEPT_BOOTSTRAP_FIELD = "bv"
@@ -367,6 +369,29 @@ internal const val REFERRAL_BOOTSTRAP_V3 = "3"
  *  export to keep a pending v3-capable introduction off an older importer). */
 internal fun storedAcceptCarriesBootstrapV3(raw: String): Boolean =
     firstStringFieldAnywhere(raw, STORED_ACCEPT_BOOTSTRAP_FIELD) == REFERRAL_BOOTSTRAP_V3
+
+/**
+ * True when a READ, decoded accept record is in the 2.0 form: no `bv` or no ML-KEM key
+ * field (`ks` / `kp`). Positive evidence only: the caller has the record's text.
+ */
+internal fun storedAcceptIsPre30Form(raw: String): Boolean =
+    !storedAcceptCarriesBootstrapV3(raw) ||
+        firstStringFieldAnywhere(raw, "ks") == null || firstStringFieldAnywhere(raw, "kp") == null
+
+/**
+ * (inbox id, read capability) of every inbox THIS side minted for a stored accept: the main
+ * and control inbox of [accept] and, in a record a 2.0 app wrote, its group inbox (`gi` /
+ * `gr`, which [decodeStoredAccept] ignores), each only when id and capability are well
+ * formed. For the relay delete owed when such an accept is refused.
+ */
+internal fun storedAcceptOwnInboxes(raw: String, accept: StoredAccept): List<Pair<String, String>> {
+    val out = ArrayList<Pair<String, String>>()
+    for (m in listOf(accept.minted.main, accept.minted.ctl)) out.add(m.inboxId to m.readCapability)
+    val gi = firstStringFieldAnywhere(raw, "gi")
+    val gr = firstStringFieldAnywhere(raw, "gr")
+    if (gi != null && gr != null) out.add(gi to gr)
+    return out.filter { (id, cap) -> isValidInboxId(id) && isValidCapability(cap) }.distinctBy { it.first }
+}
 
 /**
  * Strict decode: EVERY field must be present and shape-valid, including our own
@@ -393,28 +418,16 @@ internal fun decodeStoredAccept(raw: String): StoredAccept? {
     if (!isValidCapability(mr) || !isValidCapability(mw) ||
         !isValidCapability(cr) || !isValidCapability(cw)
     ) return null
-    // The GROUP inbox: ABSENT is legal (a record from before it existed, migrated on
-    // read — rejecting it would GC a LIVE handshake), but a PRESENT one is held to
-    // exactly the same strict shape rules as its siblings, because it is written
-    // straight into `inbox_ids` at finalize. Partial/malformed ⇒ treated as absent
-    // rather than failing the record: the referral still completes, with the group
-    // pair simply not announced.
-    val gi = firstStringFieldAnywhere(raw, "gi")
-    val gr = firstStringFieldAnywhere(raw, "gr")
-    val gw = firstStringFieldAnywhere(raw, "gw")
-    val gx = longField(raw, "gx")
-    val grp =
-        if (gi != null && gr != null && gw != null && gx != null &&
-            isValidInboxId(gi) && gi != mi && gi != ci &&
-            isValidCapability(gr) && isValidCapability(gw)
-        ) MintedInbox(gi, gr, gw, gx) else null
+    // `gi`/`gr`/`gw`/`gx` (a group-inbox mint from an earlier build) are ignored: 3.0
+    // writes no group-inbox row at finalize and announces none.
     val ts = longField(raw, "ts") ?: return null
+    val kem = storedKemOf(raw)
     return StoredAccept(
         introducerContactId = ic,
         peerAlias = pa,
         privateKey = sk,
         publicKey = pk,
-        minted = MintedInboxPair(MintedInbox(mi, mr, mw, mx), MintedInbox(ci, cr, cw, cx), grp),
+        minted = MintedInboxPair(MintedInbox(mi, mr, mw, mx), MintedInbox(ci, cr, cw, cx)),
         sent = firstStringFieldAnywhere(raw, "st") == "1",
         attempts = firstStringFieldAnywhere(raw, "n")?.toIntOrNull() ?: 0,
         createdAt = ts,
@@ -422,7 +435,17 @@ internal fun decodeStoredAccept(raw: String): StoredAccept? {
         bootstrapV3 = storedAcceptCarriesBootstrapV3(raw),
         groupId = groupOf(raw)?.first,
         memberPub = groupOf(raw)?.second,
+        kemSeed = kem?.first,
+        kemPk = kem?.second,
     )
+}
+
+/** The RAT2 key fields of a `ref_p` record: both present and of the right length, or null (absent or malformed). */
+private fun storedKemOf(raw: String): Pair<ByteArray, ByteArray>? {
+    val ks = b64(firstStringFieldAnywhere(raw, "ks") ?: return null) ?: return null
+    val kp = b64(firstStringFieldAnywhere(raw, "kp") ?: run { ks.secureWipe(); return null }) ?: run { ks.secureWipe(); return null }
+    if (ks.size != ML_KEM_768_SEED_BYTES || kp.size != ML_KEM_768_ENCAPSULATION_KEY_BYTES) { ks.secureWipe(); return null }
+    return ks to kp
 }
 
 /**

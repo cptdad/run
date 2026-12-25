@@ -10,11 +10,12 @@
     </plurals>
     <string name="group_info_not_reachable_suffix">%1$d weli lama gaari karo</string>
     <string name="group_info_admin_suffix">waxaad tahay maamule</string>
-    <string name="group_member_list_differs">⚠ liiska xubnaha ayaa kala duwan</string>
+    <string name="group_header_members_invited">%1$s, la casuumay: %2$d</string>
     <string name="group_delivery_not_delivered">looma gaarsiin %1$d</string>
+    <string name="group_delivery_nobody">Looma gaarsiin: qof kale kuma jiro kooxda.</string>
     <string name="group_notice_not_delivered">Fariintaadu ma gaarin %1$d ka mid ah xubnaha: weli lama gaari karo, laga bilaabo taleefankan, ama relay-ga ayaa diiday nuqulkooda. Rún ma hayo nuqul uu mar dambe diro.</string>
     <string name="group_invite_introduction_note">Markaad ku biirto, %1$s ayaa ku baraya xubnaha aanad weli xiriiriye ahaan u haysan.</string>
-    <string name="group_status_joining">Waxaa la sugayaa in maamuluhu ku daro.</string>
+    <string name="group_status_joining">Waad ku biirtay. Waad qori kartaa marka maamuluhu furo Rún. Wax kale lagaama rabo.</string>
     <string name="group_status_waiting_admin">Waxaa la sugayaa taleefanka maamulaha. Hadda fariimo lama diri karo.</string>
     <string name="group_status_removed">Mar dambe kuma jirtid kooxdan.</string>
     <string name="group_status_needs_invite">Taleefankan mar dambe kuma xidhna kooxda. Maamulaha ka codso casuumad cusub.</string>
@@ -77,9 +78,4 @@
     <string name="create_group_creating">Waa la abuurayaa…</string>
     <string name="create_group_select_members">Dooro xubnaha</string>
     <string name="create_group_button_label">Abuur koox (%1$d)</string>
-    <string name="group_private_from">Gaar ah oo ka timid %1$s · adiga keliya ayaa arki kara</string>
-    <string name="group_private_to">Gaar ah oo loo diray %1$s</string>
-    <string name="group_private_reply">U jawaab si gaar ah</string>
-    <string name="group_private_reply_chip">Jawaab gaar ah oo loo diray %1$s</string>
-    <string name="group_private_reply_chip_close">Soo gabagabee jawaabta gaarka ah</string>
 </resources>

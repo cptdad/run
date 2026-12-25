@@ -33,12 +33,13 @@ class ContactListDialogRoutingSourceTest {
         "update_nudge_store_button", "update_required_button", "introduce_confirm", "introduce_error_dialog", "referral_offer_dialog",
         "referral_approve", "referral_decline", "referral_relayed_dialog", "referral_relayed_ok",
         "group_invite_dialog", "group_invite_join", "group_invite_decline", "settings_button",
+        // A Join tap that did not go through (try later / failed): its notice.
+        "group_invite_join_failed_dialog", "group_invite_join_failed_ok",
         "settings_ext_proxy", "settings_debug_mode", "report_bug_menu_item", "add_contact_button",
         "create_group_menu_button", "move_to_new_device_button", "menu_notifications", "menu_language",
         "menu_about", "menu_about_info", "menu_donate", "change_pin_button", "protection_level_menu_button",
-        // The pairing-kind row, the guide, the (not closable) older-pairing banner and the removed notice.
-        "menu_pairing_kind", "menu_pair_again_help", "pair_again_guide", "pair_again_guide_close",
-        "older_pairing_banner", "older_pairing_removed_alert", "older_pairing_removed_ok",
+        // The "contacts removed" notice (3.0 removed the older contacts).
+        "older_pairing_removed_alert", "older_pairing_removed_ok",
         // "Pair again": the menu row for every contact and its confirmation.
         "menu_pair_again", "pair_again_alert", "pair_again_confirm_button", "pair_again_cancel_button",
     ).associateWith { 1 } + mapOf(
@@ -87,7 +88,6 @@ class ContactListDialogRoutingSourceTest {
             "onIntroduce = { dialog = ContactListDialog.Introduce(c) }",
             "onResetRelay = { dialog = ContactListDialog.ResetRelayConfirm(c) }",
             "onDelete = { dialog = ContactListDialog.DeleteContact(c) }",
-            "onPairAgainHelp = { dialog = ContactListDialog.PairAgainGuide }",
             // Pair again: the relay-group invite guard picks the notice or the confirmation,
             // still ONE assignment of the slot.
             "dialog = if (blocked) ContactListDialog.PairAgainBlocked(c) else ContactListDialog.PairAgainConfirm(c)",
@@ -104,7 +104,6 @@ class ContactListDialogRoutingSourceTest {
             "menu_new_name" to "onClick = onRollAlias",
             "menu_introduce" to "onClick = onIntroduce",
             "menu_reset_relay_access" to "onClick = onResetRelay",
-            "menu_pair_again_help" to "onClick = onPairAgainHelp",
             "menu_pair_again" to "onClick = onPairAgain",
         )) {
             val at = menu.indexOf(".testTag(\"$tag\")")
@@ -120,7 +119,7 @@ class ContactListDialogRoutingSourceTest {
 
     @Test
     fun theTaggedScrims_keepTheTagOnTheScrimBeforeItsBackground() {
-        for (tag in listOf("delete_alert", "leave_group_alert", "mnemonic_alert", "pair_again_guide", "pair_again_alert")) {
+        for (tag in listOf("delete_alert", "leave_group_alert", "mnemonic_alert", "pair_again_alert")) {
             val tagAt = screen.indexOf("testTag = \"$tag\"")
             assertTrue("$tag must exist", tagAt >= 0)
             val callAt = screen.lastIndexOf("RuneScrimOverlay(", tagAt)

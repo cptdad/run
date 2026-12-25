@@ -50,13 +50,15 @@ trap 'rm -f "$viol" "$srcs"' EXIT
 # only, so a raw NSURLSession/NWConnection/getaddrinfo call site in vendored
 # Objective-C (iosApp/Tor, iosApp/Argon2 — see the path filter below) shipped
 # into the App Store binary with this guard reporting green regardless.
+# .c added with iosApp/MlKem: the vendored C of Argon2 and mlkem-native is
+# compiled into the app as well, and was not scanned before.
 list_sources() {
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        git ls-files '*.kt' '*.swift' '*.m' '*.h'
+        git ls-files '*.kt' '*.swift' '*.m' '*.h' '*.c'
     else
         find shared/src/commonMain shared/src/androidMain shared/src/iosMain \
-             androidApp/src iosApp/iosApp iosApp/Tor iosApp/Argon2 \
-             -type f \( -name '*.kt' -o -name '*.swift' -o -name '*.m' -o -name '*.h' \) 2>/dev/null
+             androidApp/src iosApp/iosApp iosApp/Tor iosApp/Argon2 iosApp/MlKem \
+             -type f \( -name '*.kt' -o -name '*.swift' -o -name '*.m' -o -name '*.h' -o -name '*.c' \) 2>/dev/null
     fi
 }
 
@@ -96,10 +98,12 @@ fi
 # PBXFileSystemSynchronizedRootGroups, so every file under them is
 # auto-compiled into the shipped app with no pbxproj edit — same reason
 # scripts/check-logging-gated.sh's SWIFT_DIRS covers iosApp/Argon2 (and its
-# Objective-C block covers iosApp/Tor). iosApp/RunCryptoTests is a
+# Objective-C block covers iosApp/Tor).
+# iosApp/MlKem (vendored mlkem-native + SwiftMlKem.swift) is a synchronized
+# root group of the Run target too, so it is scanned the same way. iosApp/RunCryptoTests is a
 # test target (never shipped) and stays out of scope, same as before.
 list_sources \
-  | grep -E "^(\./)?(shared/src/(commonMain|androidMain|iosMain)|androidApp/src/(${android_dirs_alt})|iosApp/iosApp|iosApp/Tor|iosApp/Argon2)/" \
+  | grep -E "^(\./)?(shared/src/(commonMain|androidMain|iosMain)|androidApp/src/(${android_dirs_alt})|iosApp/iosApp|iosApp/Tor|iosApp/Argon2|iosApp/MlKem)/" \
   | { grep -vE '^(\./)?(shared/src/(commonTest|androidUnitTest|iosTest|jvmTest|[a-z][A-Za-z0-9]*Test)|androidApp/src/(test|androidTest)[A-Za-z0-9]*|iosApp/[^/]+Tests?)/' || [ $? -eq 1 ]; } \
   > "$srcs" || [ $? -eq 1 ]
 

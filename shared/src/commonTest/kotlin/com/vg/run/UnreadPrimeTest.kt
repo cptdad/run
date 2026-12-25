@@ -283,30 +283,6 @@ class PrimeUnreadCountsTest {
     }
 
     @Test
-    fun subtractsGroupPending_andClampsAtZero() = runTest {
-        val vault = InMemoryVault()
-        seedPeekable(vault, "c-bob")
-        val relay = PrimeRelay(mapOf(inbox("c-bob") to 2))
-        val mgr = MessageManager(vault, "http://relay.test", relay)
-        val gm = GroupManager(vault) { mgr }
-        // Two group texts announced on bob's TEXT inbox (KIND_ACTIVITY): they
-        // belong to the group dot, not the 1:1 one.
-        val gid = GroupManager.newGroupId()
-        val me = "0000000000000001"
-        vault.insertGroup(GroupRecord(gid, "crew", 1, adminMemberId = me, myMemberId = me, createdAt = 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid, me, null, 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid, "0000000000000002", "c-bob", 0L))
-        repeat(3) { gm.handleControl("c-bob", gid, GroupManager.KIND_ACTIVITY, "{}") }
-
-        val seen = mutableMapOf<String, Int>()
-        gm.primeUnreadCounts(emptySet()) { id, n -> seen[id] = n }
-
-        // 2 pending on the relay, 3 of them attributed to the group → clamped to 0,
-        // still emitted (the peek SUCCEEDED, so the absence is authoritative).
-        assertEquals(mapOf("c-bob" to 0), seen)
-    }
-
-    @Test
     fun blockedContactIsNeitherPolledNorEmitted() = runTest {
         val vault = InMemoryVault()
         seedPeekable(vault, "keep")

@@ -150,7 +150,7 @@ class MoveRotationReviewTest {
 
     @Test
     fun theBackgroundPass_drainsTheWholeList_andTriesAFailingEntryOnlyOnce() = runTest {
-        val (vault, owned) = movedVault(50)                  // 150 owned inboxes
+        val (vault, owned) = movedVault(50)                  // 100 owned inboxes
         val failing = owned[3]
         val transport = RotationTestTransport(emptyList()).apply {
             rotate = { id, _ -> if (id == failing) null else rotCap("n$id") }
@@ -159,7 +159,7 @@ class MoveRotationReviewTest {
 
         assertEquals(listOf(failing), listedRotations(vault), "only the unconfirmed entry is left")
         assertEquals(1, transport.attempts.count { it == failing }, "one try per pass")
-        assertEquals(150, transport.attempts.size)
+        assertEquals(100, transport.attempts.size)
     }
 
     // ---- findings 2, 4, 5: an EMPTY answer is not evidence -------------------------

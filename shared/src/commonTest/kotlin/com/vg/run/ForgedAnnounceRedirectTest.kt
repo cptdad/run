@@ -71,8 +71,8 @@ private class H1Harness {
         provision(bob,   inText = H1_IN_B, outText = H1_IN_A, inCtl = H1_CTL_B, outCtl = H1_CTL_A, peerWcap = H1_WCAP_A)
         aliceMgr = MessageManager(alice, "http://relay.test", relay)
         bobMgr = MessageManager(bob, "http://relay.test", relay)
-        MessageManager.markRatchetCapable(alice, H1_CONTACT)
-        MessageManager.markRatchetCapable(bob, H1_CONTACT)
+        Rat2Births.adopt(alice, bob, H1_CONTACT)
+        Rat2Births.settle(aliceMgr, alice, H1_CONTACT, bobMgr, bob)
     }
 
     private fun provision(v: InMemoryVault, inText: String, outText: String, inCtl: String, outCtl: String, peerWcap: String) {
@@ -96,8 +96,8 @@ private class H1Harness {
             assertEquals(listOf("b${i + 1}"), aliceMgr.pollMessages(H1_CONTACT).map { it.text })
         }
         assertTrue(relay.sawRatchetWire, "precondition: the text ratchet must be engaged")
-        assertEquals("1", alice.getMeta("dr-on/$H1_CONTACT"))
-        assertEquals("1", bob.getMeta("dr-on/$H1_CONTACT"))
+        assertTrue(alice.getContact(H1_CONTACT)!!.ratchetBootstrapV3)
+        assertTrue(bob.getContact(H1_CONTACT)!!.ratchetBootstrapV3)
     }
 
     /**
@@ -209,7 +209,7 @@ class ForgedAnnounceRedirectTest {
         // by the text ratchet, so a static-key forger cannot produce it.
         val posted = h.relay.blobsIn(H1_CTL_A)
         assertEquals(1, posted.size, "announce must be posted to the control inbox")
-        assertTrue(MessageManager.isRatchetWire(posted.single()), "post-ratchet announce must be ratchet wire, not the static envelope")
+        assertTrue(MessageManager.isRat2Wire(posted.single()), "post-ratchet announce must be ratchet wire, not the static envelope")
 
         h.aliceMgr.pollControlMessages(H1_CONTACT)
 

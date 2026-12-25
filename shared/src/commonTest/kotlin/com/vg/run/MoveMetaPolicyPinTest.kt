@@ -19,14 +19,13 @@ class MoveMetaPolicyPinTest {
     }
 
     /**
-     * The ONE purge-list key that deliberately does NOT travel: the persisted group
-     * unread attribution (a ≤ 24 h display hint; the new phone falls back to the
-     * presence bump). Pinned both ways — it IS purged with the contact, and a bundle
+     * The ONE purge-list key that deliberately does NOT travel: the old groups'
+     * persisted unread attribution (nothing writes it on 3.0). Pinned both ways — it IS purged with the contact, and a bundle
      * never carries it — so the exemption above cannot quietly grow.
      */
     @Test
     fun theGroupUnreadAttributionIsPurgedButNeverCarried() {
-        val k = GroupUnreadMarkerStore.keyFor("c-pin")
+        val k = V3OldData.unreadMarkerKey("c-pin")
         assertTrue(k in ratchetMetaKeysForContact("c-pin"), "it must die with the contact")
         assertFalse(MoveMetaPolicy.isAllowedKey(k), "it must not travel in a move bundle")
         assertFalse(k.startsWith("grp_"), "the hyphen keeps the `grp_` allow prefix off it")
@@ -41,7 +40,7 @@ class MoveMetaPolicyPinTest {
     }
 
     private companion object {
-        val DELIBERATELY_NOT_CARRIED = setOf(GroupUnreadMarkerStore.keyFor("c-pin"))
+        val DELIBERATELY_NOT_CARRIED = setOf(V3OldData.unreadMarkerKey("c-pin"))
     }
 
     /**
@@ -138,36 +137,36 @@ class MoveMetaPolicyPinTest {
             ),
             "cap-pend/<id>/inbound-grp must survive a device move",
         )
-        // The rows themselves are table rows, not `_meta`, so there is nothing else
-        // to allow: every direction travels through VaultSnapshotIo's getAllInboxIds.
-        assertTrue(MessageManager.DIR_INBOUND_GRP in MessageManager.OWNED_READ_DIRECTIONS)
+        // 3.0: the group inbox is no longer an owned direction (no rotation, no push);
+        // its rows are dropped by the import and by the first unlock, and the marker
+        // above is removed by the first unlock's retired-key sweep after the move.
+        assertFalse(MessageManager.DIR_INBOUND_GRP in MessageManager.OWNED_READ_DIRECTIONS)
+        assertTrue(
+            MessageManager.capPendingKey("c-pin", MessageManager.DIR_INBOUND_GRP) in retiredRatchetMetaKeysForContact("c-pin"),
+        )
     }
 
     /**
      * The group-inbox BACKFILL THROTTLE travels, and it is spelled with a
      * HYPHEN so the `grp_` group-manager prefix cannot swallow it by accident.
      *
-     * It is a BOUND, not a cache: `grp-ann/<contactId>` records how much of a
-     * per-contact budget of PoW mints + inbox announces has been spent, and only a
-     * RE-PAIR (the key dies with the contact) or the pairing actually CONVERGING
-     * re-arms it. A move is neither — so a bundle that dropped it would hand the
-     * new phone a full fresh budget for every contact that never converged, i.e. a
-     * burst of 20-bit grinds and control appends on exactly the launch that is
-     * already paying for the read-cap rotations.
+     * `grp-ann/<contactId>`: the old group-inbox backfill throttle. Nothing writes it
+     * on 3.0, but a leftover is not removed by V3FirstUnlock, so it keeps travelling
+     * with its contact exactly as before and dies with it.
      */
     @Test
     fun theGroupInboxBackfillThrottleTravels() {
         assertTrue(
-            MoveMetaPolicy.isAllowedKey(MessageManager.groupBackfillKey("c-pin")),
-            "grp-ann/<id> is a spent-budget record; a move must not re-arm it",
+            MoveMetaPolicy.isAllowedKey(V3OldData.groupInboxBackfillKey("c-pin")),
+            "grp-ann/<id> keeps travelling with its contact",
         )
         // The near-miss that made this need its own entry.
         assertFalse(
-            MessageManager.groupBackfillKey("c-pin").startsWith("grp_"),
+            V3OldData.groupInboxBackfillKey("c-pin").startsWith("grp_"),
             "if this ever becomes true the explicit prefix is redundant — check the key name",
         )
-        // …and it dies with the contact, which IS one of the two legitimate re-arms.
-        assertTrue(MessageManager.groupBackfillKey("c-pin") in ratchetMetaKeysForContact("c-pin"))
+        // …and it dies with the contact.
+        assertTrue(V3OldData.groupInboxBackfillKey("c-pin") in ratchetMetaKeysForContact("c-pin"))
     }
 
     @Test
@@ -180,21 +179,14 @@ class MoveMetaPolicyPinTest {
             // travel — the new phone has no legacy plaintext level to migrate,
             // so carrying the latch would only stop it establishing its own.
             NotificationLevelStore.VAULT_MARKER_KEY,
-            // RÚN-03: the older-pairing banner's dismissal. A new phone shows the
-            // banner again (owner decision).
-            OlderPairingBanner.META_KEY,
+            // The 2.0 older-pairing notice's leftovers (3.0 deletes them at first unlock).
+            *V3FirstUnlock.LEFTOVER_KEYS.toTypedArray(),
             // K-09: the pending-VACUUM marker is housekeeping for THIS phone's file;
             // the new phone's vault never held the legacy table.
             LEGACY_VACUUM_PENDING_META_KEY,
         ).forEach { assertFalse(MoveMetaPolicy.isAllowedKey(it), "must not travel: $it") }
     }
 
-    /**
-     * RÚN-03 (owner decision): the older-pairing banner's ONE global dismissal flag is
-     * not carried to a new phone. Denied explicitly (not merely un-allowed), the same
-     * rule as the screenshot notices, so a future broad allow prefix cannot pick it up
-     * and all four filter sites drop it.
-     */
     /**
      * The contact-list headings (`list_headings_v1`) are the user's own arrangement of the
      * list and travel with the vault: allowed, and matched by NO denied prefix.
@@ -207,21 +199,18 @@ class MoveMetaPolicyPinTest {
         assertTrue(MoveMetaPolicy.isAllowedKey("list_headings_v1"), "the key name itself is pinned")
     }
 
-    @Test
-    fun theOlderPairingBannerDismissalIsNeverCarried() {
-        assertTrue(MoveMetaPolicy.deniedPrefixes.any { OlderPairingBanner.META_KEY.startsWith(it) })
-        assertFalse(MoveMetaPolicy.isAllowedKey(OlderPairingBanner.META_KEY))
-    }
-
     /**
-     * Older-pairing sunset (owner order 2026-12-09): the deadline and the "removed" count stay on
-     * the old phone. A moved vault with older contacts gets its own 30 days on the new phone.
-     * Neither key is matched by any allowed prefix (the key names themselves are pinned).
+     * The 2.0 older-pairing notice's leftovers are denied explicitly (a future broad allow
+     * prefix cannot pick them up), and the count of contacts 3.0 removed stays on the old
+     * phone (a move import sets its own). The key names themselves are pinned.
      */
     @Test
-    fun theOlderPairingSunsetKeysAreNeverCarried() {
-        for (k in listOf(OlderPairingSunset.DEADLINE_META_KEY, OlderPairingSunset.REMOVED_META_KEY,
-                "older_pairing_sunset_v1", "older_pairing_removed_v1")) {
+    fun theOlderPairingLeftovers_andTheRemovedCount_areNeverCarried() {
+        for (k in V3FirstUnlock.LEFTOVER_KEYS) {
+            assertTrue(MoveMetaPolicy.deniedPrefixes.any { k.startsWith(it) }, "$k is denied")
+        }
+        for (k in V3FirstUnlock.LEFTOVER_KEYS + listOf(V3FirstUnlock.REMOVED_CONTACTS_KEY,
+                "older_pairing_sunset_v1", "older_pairing_banner_v1", "older_pairing_removed_v1")) {
             assertFalse(MoveMetaPolicy.allowedPrefixes.any { k.startsWith(it) }, "no allowed prefix matches $k")
             assertFalse(MoveMetaPolicy.isAllowedKey(k), "$k must not travel")
         }

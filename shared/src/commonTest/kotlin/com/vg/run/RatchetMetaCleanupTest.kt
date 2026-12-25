@@ -16,8 +16,8 @@ class RatchetMetaCleanupTest {
                 "m2-chseen/abc", "ib-bound-seen/abc", "dr-rxlock/abc",
                 // The pending read-cap rotation markers hold a LIVE capability
                 // candidate, so EVERY inbound direction must be purged with the contact
-                // — the group inbox's included, the moment DIR_INBOUND_GRP joined
-                // OWNED_READ_DIRECTIONS.
+                // — the 2.0 group inbox's included (CONTACT_DELETE_READ_DIRECTIONS), for
+                // a vault whose first unlock never removed it.
                 "cap-pend/abc/inbound", "cap-pend/abc/inbound-ctl", "cap-pend/abc/inbound-grp",
                 // The consecutive-legacy-fallback counter.
                 "dr-legacyfb/abc",
@@ -37,6 +37,9 @@ class RatchetMetaCleanupTest {
                 "dr-lost/abc",
                 // v3 key confirmation (confirmed, or the first undecryptable wire).
                 "dr-kc/abc",
+                // RAT2: the peer's inbox address is confirmed. Describes this pairing's
+                // peer; a re-paired contact must confirm its address again.
+                "dr-annc/abc",
                 // The two ratchet-ROLE inputs. A re-pair mints
                 // brand-new pairing secrets, so an inherited order bit would be computed
                 // against the wrong pair — and combined with the new pairing's parity it
@@ -50,6 +53,9 @@ class RatchetMetaCleanupTest {
                 // The Maximum shield's per-contact rows: the peer's claim and the last level
                 // announced to it. A re-paired peer is a new device that has heard nothing.
                 "plvl-peer/abc", "plvl-sent/abc",
+                // 3.0: the row secret of this pairing is the 3.0 one (V3FirstUnlock). A
+                // re-paired contact gets a new row, born with its own mark.
+                "dr-ss3/abc",
                 // The persisted group unread attribution (which groups this sender's
                 // pending group texts belong to). A re-paired peer must not inherit dots.
                 "grp-unread/abc",

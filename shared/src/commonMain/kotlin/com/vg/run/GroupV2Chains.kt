@@ -31,7 +31,7 @@ package com.vg.run
 // ---------------------------------------------------------------------------
 
 /** One stored skipped message key. [stampMs] is the caller clock when it was stored. */
-internal class GroupV2SkippedKey(val counter: Long, val stampMs: Long, val mk: ByteArray)
+internal class GroupV2SkippedKey(val counter: Long, var stampMs: Long, val mk: ByteArray)
 
 /**
  * One member chain: [pos] is the next expected counter (receive) or the next counter to
@@ -194,6 +194,9 @@ internal class GroupV2ChainState private constructor(
     /** Every held version, ascending (the last is current). */
     fun heldVersions(): List<Int> = versions.map { it.version }
 
+    /** When held version [version] was superseded (ms); null when it is the current one or not held. */
+    fun supersededAtOf(version: Int): Long? = versions.firstOrNull { it.version == version }?.supersededAtMs?.takeIf { it >= 0 }
+
     /** Classify a message's roster version (3.2 Receiving step 1). Call [prune] first. */
     fun classify(version: Int): GroupV2VersionClass = when {
         version > currentVersion -> GroupV2VersionClass.NEWER
@@ -251,15 +254,18 @@ internal class GroupV2ChainState private constructor(
 
     /**
      * Erases superseded versions older than [PREVIOUS_KEEP_MS] and skipped keys older than
-     * [SKIPPED_KEY_TTL_MS]. A stamp in the future is never treated as expired (fails toward
-     * keeping a key, the convention of DoubleRatchet's skipped keys). Returns true if anything
-     * was erased (the caller should persist).
+     * [SKIPPED_KEY_TTL_MS]. A stamp ahead of [nowMs] (written while the clock was ahead) is
+     * brought back to [nowMs], so such an entry lives at most its window from the first prune
+     * that sees it, never until the clock catches up with the stamp. Returns true if anything
+     * was erased or re-stamped (the caller should persist).
      */
     fun prune(nowMs: Long): Boolean {
         var changed = false
+        val t = if (nowMs < 0) 0L else nowMs
         var i = 0
         while (i < versions.size - 1) {
             val vc = versions[i]
+            if (vc.supersededAtMs > t) { vc.supersededAtMs = t; changed = true }
             if (nowMs - vc.supersededAtMs >= PREVIOUS_KEEP_MS) {
                 vc.wipe()
                 versions.removeAt(i)
@@ -271,6 +277,7 @@ internal class GroupV2ChainState private constructor(
             var j = 0
             while (j < c.skipped.size) {
                 val s = c.skipped[j]
+                if (s.stampMs > t) { s.stampMs = t; changed = true }
                 if (nowMs - s.stampMs >= SKIPPED_KEY_TTL_MS) {
                     s.mk.secureWipe()
                     c.skipped.removeAt(j)
@@ -401,6 +408,21 @@ internal class GroupV2ChainState private constructor(
             }
         }
         return w.toByteArray()
+    }
+
+    /**
+     * An independent copy made through the wire form. The wire bytes hold every chain key and
+     * every skipped message key, so they are wiped before this returns, on every path; the parser
+     * copies what it reads, so the copy does not share them. Null only if the state does not
+     * round-trip (never expected).
+     */
+    fun deepCopy(): GroupV2ChainState? {
+        val wire = serialize()
+        return try {
+            deserialize(wire)
+        } finally {
+            wire.secureWipe()
+        }
     }
 
     /** Erases every key held. The state is empty (version 0) afterwards. */

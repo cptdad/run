@@ -216,7 +216,8 @@ class MigrationBundleGoldenTest {
     fun encoderRefusals_areUnchanged() {
         val good = limitBundle(contacts = 1)
         val cases = linkedMapOf(
-            "version" to good.copy(version = 2),
+            // Version 2 is now this build's own format (MigrationBundleVersionTest); 3 is unknown to both.
+            "version" to good.copy(version = 3),
             "from_empty" to good.copy(from = ""),
             "from_upper" to good.copy(from = "Android"),
             "from_17" to good.copy(from = "abcdefghijklmnopq"),
@@ -229,7 +230,7 @@ class MigrationBundleGoldenTest {
             "ref_bv_needs_11" to good.copy(snapshot = good.snapshot.copy(meta = mapOf("ref_p:x" to "{\"bv\":\"3\"}"))),
         )
         val expected = linkedMapOf(
-            "version" to "ERR:FormatException:refusing to encode bundle version 2",
+            "version" to "ERR:FormatException:refusing to encode bundle version 3",
             "from_empty" to "ERR:FormatException:invalid 'from' tag",
             "from_upper" to "ERR:FormatException:invalid 'from' tag",
             "from_17" to "ERR:FormatException:invalid 'from' tag",

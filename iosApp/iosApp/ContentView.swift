@@ -36,14 +36,6 @@ struct ContentView: View {
     /// String-typed contact route in the same NavigationPath.
     struct GroupRoute: Hashable { let groupId: String }
 
-    /// NO-PARK (2026-10-06): "Open group" from a GROUP_ECHO bubble — pop the screen
-    /// showing it and push the group, so back returns to the contact list (Android:
-    /// popBackStack + navigate in MainActivity).
-    private func openGroupReplacingTop(_ groupId: String) {
-        if !navPath.isEmpty { navPath.removeLast() }
-        navPath.append(GroupRoute(groupId: groupId))
-    }
-
     // Jailbreak detection is a bypassable HEURISTIC, not a boundary (external
     // review #6): surface it as a risk signal the user can acknowledge and
     // continue past, rather than hard-blocking jailbroken-for-privacy users whom
@@ -349,11 +341,7 @@ struct ContentView: View {
                 cancellable: false,
                 explanation: L10n.pinChangeForcedOwnKeysNotice
             )
-            .onAppear {
-                // Says that the screen is shown, never why: nothing about the passphrase is logged.
-                LogBuffer.shared.append(level: "W", tag: "PassphraseGate",
-                    message: "a change of passphrase is required before the session: showing it")
-            }
+            // No log line: this screen has one cause, so a line of its own would name it.
         } else if appState.isUnlocked {
             unlockedRoot
         } else if appState.wipedThisSession {
@@ -448,16 +436,10 @@ struct ContentView: View {
                     onPairAgain:     { id in pairAgainContactId = id }
                 )
                 .navigationDestination(for: String.self) { contactId in
-                    // NO-PARK: a GROUP_ECHO's "Open group" REPLACES this
-                    // conversation (back then returns to the contact list).
-                    ConversationView(contactId: contactId, onOpenGroup: { gid in
-                        openGroupReplacingTop(gid)
-                    })
+                    ConversationView(contactId: contactId)
                 }
                 .navigationDestination(for: GroupRoute.self) { route in
-                    GroupConversationView(groupId: route.groupId, onOpenGroup: { gid in
-                        openGroupReplacingTop(gid)
-                    })
+                    GroupConversationView(groupId: route.groupId)
                 }
                 // Back to the list from a conversation (back button, swipe-back,
                 // dismiss): the next unread sweep runs now (UnreadSweepWake; Android

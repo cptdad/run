@@ -79,6 +79,12 @@ struct PinEntryView: View {
     /// bottom overlay. Set once in onAppear, never re-evaluated mid-session.
     @State private var orphanedVault = false
     @State private var confirmErase = false
+    /// Build spec 11.2: the 3.0 first-unlock sequence (inside the unlock, so this screen stays up
+    /// meanwhile) has run for V3_FIRST_UNLOCK_PROGRESS_DELAY_MS: `v3_first_unlock_progress` shows.
+    /// Never on an ordinary unlock (the flag is not raised when the marker is done).
+    /// Android sibling: ContactListScreen.kt v3FirstUnlockLineShown (Android leaves this screen
+    /// at once and the sequence finishes behind the contact list's connect caption).
+    @State private var firstUnlockLineShown = false
 
     var body: some View {
         ZStack {
@@ -222,6 +228,14 @@ struct PinEntryView: View {
             orphanedVault = UIApplication.shared.isProtectedDataAvailable
                 && appState.controller.orphanedVaultFile()
         }
+        .task(id: appState.v3FirstUnlockRunning) {
+            firstUnlockLineShown = false
+            guard appState.v3FirstUnlockRunning else { return }
+            let delayMs = V3UiBridgeKt.V3_FIRST_UNLOCK_PROGRESS_DELAY_MS
+            try? await Task.sleep(nanoseconds: UInt64(delayMs) * 1_000_000)
+            if Task.isCancelled { return }
+            firstUnlockLineShown = V3UiBridgeKt.v3FirstUnlockProgressShown(running: appState.v3FirstUnlockRunning, runningForMs: delayMs)
+        }
         .onReceive(backoffTick) { _ in
             if backoff.active { backoff.refresh() }
         }
@@ -237,6 +251,15 @@ struct PinEntryView: View {
     /// backoff hint, permanent-key-loss notice, recovery-code entry, orphaned-vault erase.
     private var unlockFooterNotices: some View {
         VStack(spacing: 8) {
+            if firstUnlockLineShown && !isWiped {
+                Text(L10n.v3FirstUnlockProgress)
+                    .font(.runeFootnote)
+                    .foregroundColor(.runTextSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 32)
+                    .accessibilityIdentifier("v3_first_unlock_progress")
+            }
             if backoff.active && !isWiped {
                 Text(L10n.pinBackoffHint(backoff.secondsLeft))
                     .font(.runeFootnote)

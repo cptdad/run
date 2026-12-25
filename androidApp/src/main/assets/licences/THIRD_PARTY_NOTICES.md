@@ -308,6 +308,50 @@ The iOS app has no other third-party Swift Package or CocoaPods dependency: the 
 `XCRemoteSwiftPackageReference` in the Xcode project is `swift-sqlcipher`. System
 frameworks (CryptoKit, Network, StoreKit and so on) are Apple SDKs, see section 5.
 
+### 2.6 mlkem-native (ML-KEM-768): `iosApp/MlKem/`
+
+- Upstream: https://github.com/pq-code-package/mlkem-native, tag `v2.1.0`, commit
+  `4d69d6b0358e678e3a694ea1bb8404a41770f68e`
+- SPDX: `Apache-2.0 OR ISC OR MIT` (our choice below: MIT)
+- Source: `iosApp/MlKem/LICENSE`, `iosApp/MlKem/README-VENDOR.md` and the
+  `SPDX-License-Identifier` headers of the vendored files, read directly.
+
+Only the portable C of upstream's `mlkem/` tree is vendored (no assembly). The vendored
+files carry the header `Copyright (c) The mlkem-native project authors`; the other two
+copyright lines of the upstream MIT block belong to assembly that is not vendored and are
+reproduced because the block is quoted whole. MIT notice (reproduced as the licence
+requires):
+
+```
+Copyright (c) The mlkem-native project authors
+Copyright (c) 2020 Dougall Johnson
+Copyright (c) 2022 Arm Limited
+SPDX-License-Identifier: MIT
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+No upstream file is modified; Rún adds its own build configuration header
+(`mlkem_native_config.h`: ML-KEM-768 only, symbols prefixed `RUN_MLKEM768_`, no
+randomized API). The unmodified licence file lives in `iosApp/MlKem/LICENSE`. Android uses
+Bouncy Castle (section 1.1) for ML-KEM-768, not this code.
+
 ---
 
 ## 3. Fonts

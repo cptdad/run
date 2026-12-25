@@ -64,6 +64,7 @@ private class TimeoutSpyRelay(private vararg val postCodes: Int) : RelayHttp {
 
 private fun seedSendable(vault: InMemoryVault, contactId: String = "c1") {
     vault.insertContact(ContactRecord(contactId, generateSecureRandom(32), 1, "A", 0L))
+    Rat2Births.makeReady(vault, contactId)
     vault.insertInboxId(InboxIdRecord(
         inboxId = SEND_INBOX, contactId = contactId, createdAt = 1L,
         expiresAt = Long.MAX_VALUE, direction = "inbound", cap = SEND_CAP,

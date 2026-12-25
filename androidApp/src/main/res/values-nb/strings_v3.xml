@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">Parkoble på nytt ansikt til ansikt for høyeste sikkerhet</string>
+    <string name="v3_pair_again_banner">For høyeste sikkerhet bør du parkoble på nytt med denne kontakten ansikt til ansikt.</string>
+    <string name="v3_upgrade_waiting_row">Venter på oppdatering</string>
+    <string name="v3_upgrade_waiting_banner">Denne kontakten har ikke oppdatert Rún ennå. Du kan sende meldinger når de har oppdatert.</string>
+    <string name="v3_setting_up_banner">Den sikre kanalen settes opp. Du kan sende om et øyeblikk.</string>
+    <string name="v3_removed_old_title">Tidligere grupper fjernet</string>
+    <string name="v3_removed_old_message">Denne versjonen av Rún bruker nye gruppenøkler. De tidligere gruppene dine og meldingene deres er fjernet fra denne telefonen. Opprett gruppene på nytt og inviter medlemmene.</string>
+    <string name="v3_group_shut_out">Du kan ikke lenger lese eller sende i denne gruppen. Be administratoren invitere deg på nytt.</string>
+    <string name="v3_group_invite_again">Inviter på nytt</string>
+    <string name="v3_group_invite_again_note">Kan ikke lenger lese gruppen</string>
+    <string name="v3_group_handoff_pending">Overfører administratorrollen til %1$s…</string>
+    <string name="v3_group_handoff_frozen">Medlemmer kan ikke legges til eller fjernes før overføringen er fullført eller avbrutt.</string>
+    <string name="v3_group_handoff_cancel">Avbryt overføringen</string>
+    <string name="v3_group_handoff_cancel_title">Avbryte overføringen?</string>
+    <string name="v3_group_handoff_cancel_message">Du er fortsatt administrator for denne gruppen. Du kan velge en ny administrator igjen senere.</string>
+    <string name="v3_group_handoff_keep">Fortsett å vente</string>
+    <string name="v3_group_handoff_cancel_too_late">Overføringen er allerede i gang og kan ikke lenger avbrytes.</string>
+    <string name="v3_first_unlock_progress">Oppdaterer kontaktene dine for denne versjonen. Det kan ta et øyeblikk.</string>
+</resources>

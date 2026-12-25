@@ -115,5 +115,5 @@ class RelayInviteRefreshRaceTest {
     private companion object { const val BOUND_MS = 10_000L }
 
     private fun relayInviteIds(p: HookPhone): Set<String> =
-        p.gm.pendingInvites().filter { it.isRelayGroup }.mapTo(HashSet()) { it.groupId }
+        p.gm.pendingInvites().mapTo(HashSet()) { it.groupId }
 }

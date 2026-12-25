@@ -478,7 +478,7 @@ final class AppState: ObservableObject {
     private var didSeedTestContacts = false
     #endif
 
-    /// Registers the seven Kotlin→Swift bridge holders. Idempotent, and the
+    /// Registers the eight Kotlin→Swift bridge holders. Idempotent, and the
     /// ONLY place the registration order lives (load-bearing:
     /// Kotlin commonMain calls these holders synchronously while constructing
     /// crypto / DB / HTTP, so every holder must be set before the first
@@ -494,8 +494,8 @@ final class AppState: ObservableObject {
     /// "two-read split" that kept the debug-log stream silent on production
     /// phones (the loop's rescue line was the only thing keeping it alive).
     static func registerBridges() {
-        // Keychain is the idempotence sentinel even though it is set 4th (after
-        // AesGcm/X25519/Argon2): registration is synchronous on main, so a
+        // Keychain is the idempotence sentinel even though it is set 5th (after
+        // AesGcm/X25519/Argon2/MlKem): registration is synchronous on main, so a
         // partially-registered state is never observable by a second caller.
         #if DEBUG
         // Debug builds only: the shared code's log lines go to the system log as public text, so
@@ -512,6 +512,9 @@ final class AppState: ObservableObject {
         AesGcmBridgeHolder.shared.bridge = SwiftAesGcm()
         X25519BridgeHolder.shared.bridge = SwiftX25519()
         Argon2BridgeHolder.shared.bridge = SwiftArgon2()
+        // ML-KEM-768 (vendored mlkem-native, MlKem/SwiftMlKem.swift). Nothing calls it
+        // yet; while unset every ML-KEM operation is refused (MlKem768.ios.kt).
+        MlKemBridgeHolder.shared.bridge = SwiftMlKem()
         KeychainBridgeHolder.shared.bridge = KeychainHelper.shared
         DatabaseBridgeHolder.shared.factory = SwiftDatabaseBridgeFactory()
         HttpBridgeHolder.shared.bridge = SwiftTorHttp()
@@ -589,6 +592,7 @@ final class AppState: ObservableObject {
 
         // The hooks and sinks, in this order (each documents itself).
         installVaultSessionRetiredHook()
+        installV3FirstUnlockHook()
         subscribeTorState()
         subscribeSocksPortAndUnlock()
         installMoveHooks()
@@ -632,6 +636,23 @@ final class AppState: ObservableObject {
                 LogBuffer.shared.append(level: "W", tag: "AppState",
                     message: "vault handle retired after a failed re-key — forcing lock")
                 self.lock()
+            }
+        }
+    }
+
+    /// init() step: the 3.0 first-unlock progress flag ([v3FirstUnlockRunning]).
+    private func installV3FirstUnlockHook() {
+        // Build spec 11.2: the 3.0 first-unlock sequence runs inside the unlock (background
+        // queue); the unlock screen shows `v3_first_unlock_progress` while it runs (after
+        // V3_FIRST_UNLOCK_PROGRESS_DELAY_MS). Raised only when its marker is not done.
+        // A count, so a late "false" of an earlier run cannot lower a later run's flag.
+        // Android sibling: RunViewModel.v3FirstUnlockRunning.
+        controller.onV3FirstUnlockRunning = { [weak self] running in
+            let on = running.boolValue
+            hopToMain {
+                guard let self else { return }
+                self.v3FirstUnlockRuns = max(0, self.v3FirstUnlockRuns + (on ? 1 : -1))
+                self.v3FirstUnlockRunning = self.v3FirstUnlockRuns > 0
             }
         }
     }
@@ -1816,6 +1837,15 @@ final class AppState: ObservableObject {
     }
     func dismissPairAgainOldKept() { pairAgainOldKept = nil }
 
+    /// A Join tap answered "read first" (GroupInviteAcceptOutcome.readFirst): messages of the group
+    /// this phone was removed from still wait in its old inbox. The contact list opens that group's
+    /// conversation, which shows one line saying why while it shows this group id. RAM only,
+    /// cleared when that conversation closes and at lock. Android sibling: RunViewModel.inviteReadFirstGroupId.
+    @Published var inviteReadFirstGroupId: String? = nil
+    func clearInviteReadFirst(groupId: String) {
+        if inviteReadFirstGroupId == groupId { inviteReadFirstGroupId = nil }
+    }
+
     // "You left the app before a message was sent": the content-free mark (InterruptedSend,
     // commonMain) was still set at this unlock — IosAppController.adoptOpenedVault turned it into
     // the notice — so the contact list owes the user one modal. Read once per unlock
@@ -1856,6 +1886,30 @@ final class AppState: ObservableObject {
     // @Published, cleared with it). Approve un-defers first so a failed accept
     // re-presents as Retry. Android sibling: RunViewModel.deferredReferralOfferIds.
     var deferredReferralOfferIds: Set<String> = []
+
+    // "Later" remembered across unlocks (DeferredConsents.kt, one vault meta row of tokens).
+    // This session's copy, loaded once right after unlock by loadDeferredConsents(); until it is
+    // in (deferredConsentsLoaded) the contact list presents no consent dialog and nothing is
+    // written (an empty copy must never overwrite the row). The two deferred id sets above are
+    // filled from it lazily when an item is listed (AppState+Conversations prune functions).
+    // Main actor only; cleared at lock / wipe. Android sibling: RunViewModel.deferredConsentTokens.
+    var deferredConsentTokens: Set<String> = []
+    var deferredConsentsLoaded = false
+    /// Serial: each write lands in call order, so the newest set is the one that stays.
+    let deferredConsentWriteQueue = DispatchQueue(label: "run.deferred-consents", qos: .utility)
+
+    // The introducer's one line on the contact list (Android sibling: RunViewModel.ReferralNotice):
+    // .sending from the Introduce tap until every startReferral of every running fan-out has
+    // returned, then .sent / .sentPartly (IntroductionSendOutcome over
+    // ReferralManager.offersDelivered) for referralNoticeShownSeconds, then nil. Main actor only;
+    // cleared at lock / wipe.
+    enum ReferralNoticeKind { case sending, sent, sentPartly }
+    @Published var referralNotice: ReferralNoticeKind?
+    private var referralFanOutsRunning = 0
+    private var referralFanOutAllSent = true
+    private var referralFanOutAnyStarted = false
+    private var referralNoticeToken = 0
+    private let referralNoticeShownSeconds: TimeInterval = 10
 
     // In-app store-review nudge (ReviewPromptPolicy.kt in commonMain — the
     // pure decision function; everything here is orchestration). A one-shot
@@ -2086,9 +2140,9 @@ final class AppState: ObservableObject {
     @Published private(set) var unreadCounts: [String: Int] = [:]
 
     // groupId → count of unread group messages — the GROUP row's unread dot.
-    // Driven by KIND_ACTIVITY control notices (group texts share members' 1:1
-    // inboxes, so the /peek sweep can't attribute them); cleared when the group
-    // conversation opens (markGroupRead).
+    // The /peek depth of the relay group's own delivery inbox plus buffered items
+    // and unseen screenshot notices (GroupManager.groupUnreadCounts); cleared when
+    // the group conversation opens (markGroupRead).
     @Published private(set) var groupUnreadCounts: [String: Int] = [:]
 
     /// THE two writers of the unread dots (the maps above are `private(set)`, so the compiler
@@ -2122,46 +2176,9 @@ final class AppState: ObservableObject {
         return rows
     }
 
-    // contactId → true once IosAppController.forwardSecrecyStalled
-    // reports the per-contact legacy-fallback counter (dr-legacyfb) has crossed the
-    // stall threshold — the responder's ratchet still has no sending chain, so this
-    // device's outbound direction keeps falling through to the no-forward-secrecy
-    // static envelope. A SIGNAL for the 1:1 conversation notice row, never a send
-    // gate. Refreshed on conversation open and after every completed send — see
-    // [refreshForwardSecrecyStalled] and ConversationView's sendMessage; no polling
-    // loop. Android sibling: RunViewModel.forwardSecrecyStalled.
-    @Published var forwardSecrecyStalled: [String: Bool] = [:]
-
-    /// Re-evaluates [forwardSecrecyStalled] for one contact. Cheap — a single `_meta`
-    /// read — so it's fine to call inline like [refreshMoveFrozen]; best-effort like
-    /// every other bridge read off this counter: no transport yet or a transient
-    /// vault-read hiccup both read as "not stalled" (never a false positive).
-    func refreshForwardSecrecyStalled(contactId: String) {
-        forwardSecrecyStalled[contactId] = controller.forwardSecrecyStalled(contactId: contactId)
-    }
-
-    // contactId → true once IosAppController.ratchetRefused reports the
-    // secure channel with this contact has provably failed to establish and sends
-    // are being refused (the role-binding latch). Backs the
-    // `ratchet_refused_notice` conversation row, which takes precedence over
-    // [forwardSecrecyStalled]'s row when both would show. Refreshed on conversation
-    // open, after every completed send, and on every poll tick — the last one
-    // because, unlike [forwardSecrecyStalled], this signal is cleared by an INBOUND
-    // ratchet blob, not only by our own send landing. Android sibling:
-    // RunViewModel.ratchetRefused.
-    @Published var ratchetRefused: [String: Bool] = [:]
-
-    /// Re-evaluates [ratchetRefused] for one contact. Cheap — a single `_meta` read
-    /// — best-effort like [refreshForwardSecrecyStalled]: no transport yet or a
-    /// transient vault-read hiccup both read as "not refused" (never a false
-    /// positive that would tell a user to re-pair a healthy contact).
-    func refreshRatchetRefused(contactId: String) {
-        ratchetRefused[contactId] = controller.ratchetRefused(contactId: contactId)
-    }
-
     // contactId -> true once MessageManager.secureChannelLost reports the one-time-key
     // secure channel with this contact is gone ("pair again"). Backs the
-    // `secure_channel_lost_notice` conversation row (outranks the two notices above)
+    // `secure_channel_lost_notice` conversation row
     // and gates sends. A display signal re-derived from the vault on open, after a
     // send and on every poll tick; cleared on lock / wipe. Android sibling:
     // RunViewModel.secureChannelLost.
@@ -2169,6 +2186,105 @@ final class AppState: ObservableObject {
 
     func refreshSecureChannelLost(contactId: String) {
         secureChannelLost[contactId] = controller.messageManager?.secureChannelLost(contactId: contactId) ?? false
+    }
+
+    // Rún 3.0 contact states (shared ContactV3State; absent key = nothing to show). Backs the
+    // contact row's `contact_pair_again_notice_*` / `contact_upgrade_waiting_*`, the conversation
+    // banners and the composer gate. Read OFF the main thread (one vault meta read per contact),
+    // re-read after every contact-list load and on every conversation open / poll tick / send;
+    // cleared on lock / wipe, and a read that straddles a lock is dropped (epoch).
+    // Android sibling: RunViewModel.contactV3States.
+    @Published var contactV3States: [String: ContactV3State] = [:]
+    private var contactV3StateEpoch = 0
+
+    /// Re-reads the 3.0 state of [contactIds] on a background queue and publishes it on main.
+    /// [replaceAll]: the list load, where the ids are every contact (others are dropped);
+    /// otherwise only those keys are updated.
+    func refreshContactV3States(contactIds: [String], replaceAll: Bool = false) {
+        guard let mm = controller.messageManager else { return }
+        let epoch = contactV3StateEpoch
+        DispatchQueue.global(qos: .utility).async {
+            var out: [String: ContactV3State] = [:]
+            for id in contactIds {
+                if let s = mm.contactV3State(contactId: id) { out[id] = s }
+            }
+            hopToMain { [weak self] in
+                guard let self, self.contactV3StateEpoch == epoch else { return }
+                var next = replaceAll ? [:] : self.contactV3States
+                if !replaceAll { for id in contactIds { next[id] = nil } }
+                for (id, s) in out { next[id] = s }
+                if next != self.contactV3States { self.contactV3States = next }
+            }
+        }
+    }
+
+    func refreshContactV3State(contactId: String) {
+        refreshContactV3States(contactIds: [contactId])
+    }
+
+    /// Re-reads the 3.0 state of EVERY contact (ids from the vault, off the main thread). Called
+    /// from the control poll cycle, so a hello that lands while the list is shown clears
+    /// "waiting" without a reload of the list.
+    func refreshAllContactV3States() {
+        guard let mm = controller.messageManager, let v = vault else { return }
+        let epoch = contactV3StateEpoch
+        DispatchQueue.global(qos: .utility).async {
+            let records = v.getAllContacts()
+            let ids = records.map { $0.contactId }
+            for r in records { r.sharedSecret.secureWipe() }
+            var out: [String: ContactV3State] = [:]
+            for id in ids {
+                if let s = mm.contactV3State(contactId: id) { out[id] = s }
+            }
+            hopToMain { [weak self] in
+                guard let self, self.contactV3StateEpoch == epoch else { return }
+                if out != self.contactV3States { self.contactV3States = out }
+            }
+        }
+    }
+
+    /// The composer of a 1:1 conversation is open only while there is no 3.0 state or it is ready
+    /// and not waiting (the contract: `send_button` enabled iff ready and not waiting).
+    func contactV3ComposerOpen(_ contactId: String) -> Bool {
+        guard let s = contactV3States[contactId] else { return true }
+        return s.ready && !s.waiting
+    }
+
+    /// True while the contact is WAITING (an upgraded contact whose peer has not updated yet):
+    /// the group pickers leave it out.
+    func contactV3Waiting(_ contactId: String) -> Bool {
+        contactV3States[contactId]?.waiting == true
+    }
+
+    // ONE-TIME dialog on the contact list after the first unlock of 3.0 removed something
+    // (`v3_removed_old_alert` / `v3_removed_old_ok`). Default false; the job that performs the
+    // first-unlock removals sets it true (on main) when something WAS removed; the OK button
+    // sets it back to false. Android sibling: RunViewModel.v3RemovedOldAlertPending.
+    @Published var v3RemovedOldAlertPending = false
+
+    // DEBUG hook `debug_v3_first_unlock_done`: set true (on main) by the first-unlock job ONLY
+    // once its sequence has finished and been proven; never set otherwise. Default false.
+    // Android sibling: RunViewModel.v3FirstUnlockDone.
+    @Published var v3FirstUnlockDone = false
+
+    // Build spec 11.2: true (on main) while the 3.0 first-unlock sequence runs inside the unlock.
+    // Never raised on an ordinary unlock (the controller checks the marker first). Default false.
+    // Android sibling: RunViewModel.v3FirstUnlockRunning.
+    @Published var v3FirstUnlockRunning = false
+    var v3FirstUnlockRuns = 0
+
+    /// Reads what the 3.0 first unlock left for this session (IosAppController.adoptOpenedVault
+    /// ran it before the managers). On main, right after the vault opened.
+    private func applyV3FirstUnlockFlags() {
+        v3RemovedOldAlertPending = controller.v3RemovedOldPending()
+        v3FirstUnlockDone = controller.v3FirstUnlockDone()
+    }
+
+    /// The removed-groups dialog was answered: the count leaves the vault (it survives a
+    /// process end until then). Android sibling: RunViewModel.acknowledgeV3RemovedOldAlert.
+    func acknowledgeV3RemovedOldAlert() {
+        v3RemovedOldAlertPending = false
+        controller.acknowledgeV3RemovedOld()
     }
 
     // "Move to new device" (docs/device-move.md). Both are RAM-only by design.
@@ -2351,8 +2467,11 @@ final class AppState: ObservableObject {
         #endif
         // Assigned PROMPTLY, right after the vault opens (see the helper).
         self.installReferralSessionHooks()
-        // The older-pairing sunset: once per unlocked session, off the main thread.
-        self.runOlderPairingSunset()
+        // The remembered "Later" answers, before the list may present a consent dialog.
+        self.loadDeferredConsents()
+        // 3.0: the older (pre-v3) contacts go, once per unlocked session, off the main thread.
+        self.removeOlderContacts()
+        self.applyV3FirstUnlockFlags()
         // Re-arm the per-session push-prompt offer on every unlock.
         // The prompt itself is raised on the FIRST relay answer of
         // the session — see maybeOfferPushPromptOnRelayContact
@@ -2471,7 +2590,10 @@ final class AppState: ObservableObject {
                 outboundGrpCounter: 0,
                 inboundGrpCounter: 0,
                 vouchedByContactId: nil,
-                vouchedAt: 0
+                vouchedAt: 0,
+                // A contact made with the one-time key exchange: 3.0 removes every older
+                // one at each unlock (V3FirstUnlock.removeOlderContacts).
+                ratchetBootstrapV3: true
             )
             _ = try? vault.insertContact(contact: record)
         }
@@ -2718,8 +2840,8 @@ final class AppState: ObservableObject {
         }
         // Final, unconditional session fence: bump the SendSession epoch AFTER the
         // transport is torn down, so a send loop that is still mid-backoff —
-        // ConversationView / sendPrivateReply survive a lock on purpose — cannot
-        // start another attempt or write back (they check isSendSessionCurrent).
+        // ConversationView's survives a lock on purpose — cannot start another
+        // attempt or write back (it checks isSendSessionCurrent).
         // IosAppController.lock() already ends the session on the Kotlin side; this
         // second bump is idempotent apart from the bump.
         SendSession.companion.shared.endSession()
@@ -2828,17 +2950,23 @@ final class AppState: ObservableObject {
         relayNoticeEvaluated = false
         relayThemeEvaluated = false
         pairAgainOldKept = nil
+        inviteReadFirstGroupId = nil
         sendInterruptedOwed = false
         // "Later" group-invite ids: a new session presents each pending invite once again.
         deferredGroupInviteIds = []
         deferredReferralOfferIds = []
-        // contactId-keyed ratchet-health SIGNALS, re-derived from the vault by
-        // refreshForwardSecrecyStalled / refreshRatchetRefused on the next
+        // The remembered "Later" answers stay in the vault row; only this session's copy goes.
+        deferredConsentTokens = []
+        deferredConsentsLoaded = false
+        referralNotice = nil
+        referralFanOutsRunning = 0
+        referralNoticeToken += 1
+        // contactId-keyed channel SIGNALS, re-derived from the vault on the next
         // conversation open, send and poll tick, so clearing them can neither
         // suppress a notice nor lose state.
-        forwardSecrecyStalled = [:]
-        ratchetRefused = [:]
         secureChannelLost = [:]
+        contactV3StateEpoch += 1
+        contactV3States = [:]
         pushPromptOfferedThisSession = true
         reviewSheetRequestedThisSession = false
     }
@@ -2996,22 +3124,21 @@ final class AppState: ObservableObject {
         offMain({ controller.finalizeLeverB(level: level) }, then: completion)
     }
 
-    /// The older-pairing sunset sweep, once per unlocked session (didOpenVault / recoverWithCode):
-    /// deletes the older contacts whose 30 days are up with the same local delete + relay purge
-    /// as the manual delete (a transport that is not up yet is a nil manager there). Blocking, so
-    /// off the main thread; the contact list reloads on `.contactsChanged`. Nothing sensitive is
-    /// logged. Android sibling: RunViewModel.sweepOlderPairingsInBackground.
-    private func runOlderPairingSunset() {
+    /// Removes the older (pre-v3) contacts, once per unlocked session (didOpenVault /
+    /// recoverWithCode): V3FirstUnlock.removeOlderContacts, the same local delete + relay purge
+    /// as the manual delete (a transport that is not up yet is a nil manager there). Blocking,
+    /// so off the main thread; the contact list reloads on `.contactsChanged`. Nothing sensitive
+    /// is logged. Android sibling: RunViewModel.removeOlderContactsInBackground.
+    private func removeOlderContacts() {
         guard let openVault = controller.vault else { return }
         let session = sessionGeneration
         let messageManager = controller.messageManager
         let groupManager = controller.groupManager
         DispatchQueue.global(qos: .utility).async {
-            let removed = OlderPairingSunset.shared.sweep(
+            let removed = V3FirstUnlock.shared.removeOlderContacts(
                 vault: openVault,
                 messageManager: messageManager,
                 groupManager: groupManager,
-                nowMs: Int64(Date().timeIntervalSince1970 * 1000),
                 onLocalDeleted: { _ in
                     DispatchQueue.main.async { NotificationCenter.default.post(name: .contactsChanged, object: nil) }
                 }
@@ -3064,8 +3191,11 @@ final class AppState: ObservableObject {
                     self.refreshSendInterruptedOwed()
                     // Parity with didOpenVault() — assigned PROMPTLY.
                     self.installReferralSessionHooks()
-                    // Parity with didOpenVault(): the older-pairing sunset.
-                    self.runOlderPairingSunset()
+                    // Parity with didOpenVault(): the remembered "Later" answers.
+                    self.loadDeferredConsents()
+                    // Parity with didOpenVault(): the older contacts go.
+                    self.removeOlderContacts()
+                    self.applyV3FirstUnlockFlags()
                     // First-open push-notification prompt — parity with didOpenVault().
                     // (armed here, raised on the first relay answer — see didOpenVault()).
                     self.pushPromptOfferedThisSession = false
@@ -3927,31 +4057,22 @@ final class AppState: ObservableObject {
                 // it for the ConversationView poll to drain + show. (Android's
                 // NotificationPollWorker already peeks for exactly this reason.)
                 //
-                // ALL THREE inboxes are peeked (extended by the group-inbox
-                // pair): the relay wake is contentless and names no inbox, and
-                // since inbound CONTROL inboxes joined the push-registration
-                // surface (allPushableInboxes) a referral offer/accept or a group
-                // invite can be the ONLY thing that woke this device. Peeking text
-                // alone would silently drop the banner for a control-only wake —
-                // this must produce the exact same generic banner as a message
-                // wake, never a distinct copy (no lock-screen leak of "this is an
-                // introduction"). Group texts now land on their OWN inbox
-                // (DIR_INBOUND_GRP), so a group-only wake (text and control both
-                // empty) would otherwise produce NO banner at all — peeking it
-                // here closes that. peekControlPending/peekGroupInboxPending are
-                // both peek-only, never a drain (cc121f8) — see
-                // IosAppController.peekControlPending /
-                // IosAppController.peekGroupInboxPending. peekGroupInboxPending
-                // returns nil instantly (no network call) for a contact with no
-                // group inbox yet, so this costs nothing extra for the majority.
-                let (textPending, ctlPending, grpPending) = await Task.detached(priority: .background) {
+                // BOTH inboxes are peeked: the relay wake is contentless and names
+                // no inbox, and since inbound CONTROL inboxes joined the
+                // push-registration surface (allPushableInboxes) a referral
+                // offer/accept or a group invite can be the ONLY thing that woke
+                // this device. Peeking text alone would silently drop the banner for
+                // a control-only wake — this must produce the exact same generic
+                // banner as a message wake, never a distinct copy (no lock-screen
+                // leak of "this is an introduction"). peekControlPending is
+                // peek-only, never a drain (cc121f8) — see
+                // IosAppController.peekControlPending.
+                let (textPending, ctlPending) = await Task.detached(priority: .background) {
                     (msgManager?.peekInbox(contactId: id)?.intValue,
-                     ctrl.peekControlPending(contactId: id)?.intValue,
-                     ctrl.peekGroupInboxPending(contactId: id)?.intValue)
+                     ctrl.peekControlPending(contactId: id)?.intValue)
                 }.value
                 if let textPending, textPending > 0 { gotAny = true; break }
                 if let ctlPending, ctlPending > 0 { gotAny = true; break }
-                if let grpPending, grpPending > 0 { gotAny = true; break }
             }
             // Relay groups (v2): a relay-group text wakes the phone through the group's
             // DELIVERY inbox, which belongs to no contact — the per-contact peeks above never
@@ -4115,13 +4236,90 @@ final class AppState: ObservableObject {
     /// no-op so this stays source-compatible with any other caller.
     func startReferrals(fromContactId: String, toContactIds: [String], onDone: @escaping @MainActor (Bool) -> Void = { _ in }) {
         let controller = self.controller
+        // The line on the contact list says the offers are on their way until every
+        // startReferral of this tap has returned (two blocking Tor sends each).
+        beginReferralFanOut()
+        let session = sessionGeneration
         Task.detached(priority: .userInitiated) {
             var allStarted = true
+            var started = 0
+            var delivered = 0
             for id in toContactIds {
-                let introId = controller.referralManager?.startReferral(contactAId: fromContactId, contactBId: id)
-                if introId == nil { allStarted = false }
+                guard let introId = controller.referralManager?.startReferral(contactAId: fromContactId, contactBId: id) else {
+                    allStarted = false
+                    continue
+                }
+                started += 1
+                // Read-only, right after this introduction's own two sends: once both people
+                // approve (or it ends) its session is gone, and a missing session read after
+                // the whole loop would count as "still owed".
+                if controller.referralManager?.offersDelivered(introId: introId) == true { delivered += 1 }
             }
-            await MainActor.run { onDone(allStarted) }
+            let outcome = IntroductionSendOutcome.companion.of(started: Int32(started), delivered: Int32(delivered))
+            await MainActor.run { [weak self] in
+                if let self, self.sessionGeneration == session { self.endReferralFanOut(outcome) }
+                onDone(allStarted)
+            }
+        }
+    }
+
+    private func beginReferralFanOut() {
+        if referralFanOutsRunning == 0 { referralFanOutAllSent = true; referralFanOutAnyStarted = false }
+        referralFanOutsRunning += 1
+        referralNoticeToken += 1
+        referralNotice = .sending
+    }
+
+    private func endReferralFanOut(_ outcome: IntroductionSendOutcome) {
+        guard referralFanOutsRunning > 0 else { return }   // a lock reset the count meanwhile
+        referralFanOutsRunning -= 1
+        if outcome == IntroductionSendOutcome.sent {
+            referralFanOutAnyStarted = true
+        } else if outcome == IntroductionSendOutcome.sentPartly {
+            referralFanOutAnyStarted = true
+            referralFanOutAllSent = false
+        }
+        guard referralFanOutsRunning == 0 else { return }
+        guard referralFanOutAnyStarted, isUnlocked else { referralNotice = nil; return }
+        referralNotice = referralFanOutAllSent ? .sent : .sentPartly
+        referralNoticeToken += 1
+        let token = referralNoticeToken
+        hopToMain(after: referralNoticeShownSeconds) { [weak self] in
+            guard let self, self.referralNoticeToken == token else { return }
+            self.referralNotice = nil
+        }
+    }
+
+    /// Introductions this phone approved whose other side has not approved yet
+    /// (ReferralManager.waitingIntroductions, from the stored accept, so they come back after a
+    /// lock). Polled by the contact list with the offers. Android sibling:
+    /// RunViewModel.waitingIntroductions.
+    func waitingIntroductions() -> [WaitingIntroduction] {
+        controller.referralManager?.waitingIntroductions() ?? []
+    }
+
+    /// Loads this session's remembered "Later" answers (DeferredConsents.load: one meta read plus
+    /// a key scan, pruned against the invite / offer records the vault holds now) off the main
+    /// thread. Called right after the vault opens, from every session-opening path.
+    func loadDeferredConsents() {
+        guard let openVault = controller.vault else { return }
+        let session = sessionGeneration
+        DispatchQueue.global(qos: .userInitiated).async {
+            let tokens = DeferredConsents.shared.load(vault: openVault)
+            hopToMain { [weak self] in
+                guard let self, self.isUnlocked, self.sessionGeneration == session else { return }
+                self.deferredConsentTokens = tokens
+                self.deferredConsentsLoaded = true
+            }
+        }
+    }
+
+    /// Writes this session's tokens off the main thread, in call order. No-op before the load.
+    func persistDeferredConsents() {
+        guard deferredConsentsLoaded, let openVault = controller.vault else { return }
+        let tokens = deferredConsentTokens
+        deferredConsentWriteQueue.async {
+            _ = DeferredConsents.shared.save(vault: openVault, tokens: tokens)
         }
     }
 
@@ -4187,7 +4385,6 @@ final class AppState: ObservableObject {
     /// sheet being dismissed. Receiver-side application is idempotent.
     func announceInbox(contactId: String, myInboxId: String, peerWriteCap: String,
                        myCtlInboxId: String? = nil, peerCtlWriteCap: String? = nil,
-                       myGrpInboxId: String? = nil, peerGrpWriteCap: String? = nil,
                        onDelivered: (@MainActor () -> Void)? = nil,
                        onFailed: (@MainActor () -> Void)? = nil) {
         // onDelivered: main actor, once, when the relay has accepted the announce ("Pair again"
@@ -4197,12 +4394,11 @@ final class AppState: ObservableObject {
         let controller = self.controller
         Task.detached(priority: .userInitiated) {
             for attempt in 1...3 {
-                // gib/gwc appended last — Kotlin default arguments do not cross the
-                // ObjC bridge, so every parameter is explicit (§1.3/§1.6).
+                // Kotlin default arguments do not cross the ObjC bridge, so every
+                // parameter is explicit.
                 let ok = controller.messageManager?.sendInboxAnnounce(
                     contactId: contactId, myInboxId: myInboxId, peerWriteCap: peerWriteCap,
-                    myCtlInboxId: myCtlInboxId, peerCtlWriteCap: peerCtlWriteCap,
-                    myGrpInboxId: myGrpInboxId, peerGrpWriteCap: peerGrpWriteCap
+                    myCtlInboxId: myCtlInboxId, peerCtlWriteCap: peerCtlWriteCap
                 ) ?? false
                 if ok {
                     LogBuffer.shared.append(level: "D", tag: "AppState", message: "inbox announce delivered")
@@ -5316,15 +5512,10 @@ final class AppState: ObservableObject {
     /// own thread when done (or immediately if the vault is locked/nil) —
     /// nothing here needs to await it.
     ///
-    /// It DRAINS the group members' CONTROL inboxes before those peeks (never a
-    /// text inbox — those stay peek-only, burn-on-read on the relay), because a
-    /// group text rides the sender's 1:1 text inbox and a /peek returns only a
-    /// count: without the KIND_ACTIVITY notice that drain delivers, a group
-    /// message lights the SENDER's contact row. So this and startControlPoll can
-    /// overlap; GroupManager serialises them (the second one skips) and a batch
-    /// the prime took is still reported to the poll loop's next cycle, so the
-    /// "an applied invite surfaces a group row" nudge is never lost. The blocked
-    /// set passed here gates the pre-drain too.
+    /// It only peeks (no inbox is drained): the contacts' text inboxes first, then
+    /// the relay groups' delivery inboxes, each of which carries only its own
+    /// group's messages, so a group message never lights a contact row. A second
+    /// prime while one is in flight is skipped by GroupManager.
     private func startUnreadPrime() {
         guard isUnlocked, vault != nil else {
             // No sweep is coming — never hold the reveal on it.
@@ -5378,12 +5569,11 @@ final class AppState: ObservableObject {
             // carries the passes that emit NOTHING: a vault with no contacts, a
             // pass where every peek failed, a cancelled one.
             hopToMain { self?.settleUnreadPrime(ConnectReveal.PrimeEvent.passEnded) }
-            // The prime pre-drains group members' CONTROL inboxes (activity
-            // notices) before it peeks, so the per-group counts are already
-            // current — publish them now rather than on the control loop's
-            // first cycle (3–7 s), so the GROUP dot lights in the same beat the
-            // contact dot is (correctly) withheld. Same boxed-Int unwrap as the
-            // control loop's intMap; hop to Main before touching @Published.
+            // The prime has peeked the relay groups' delivery inboxes, so the
+            // per-group counts are already current — publish them now rather
+            // than on the control loop's first cycle (3–7 s). Same boxed-Int
+            // unwrap as the control loop's intMap; hop to Main before touching
+            // @Published.
             guard let gm else { return }
             let primedStamp = ReadStamps.shared.current()
             var groupUnread: [String: Int] = [:]
@@ -5447,6 +5637,8 @@ final class AppState: ObservableObject {
                         NotificationCenter.default.post(name: .contactsChanged, object: nil)
                     }
                 }
+                // Rún 3.0 contact states ride the same cadence (off-main read, main publish).
+                await MainActor.run { self.refreshAllContactV3States() }
                 // Surface contacts the relay has persistently 404'd (inbox lost) so
                 // the list flags them for re-pair. The set is accumulated inside
                 // pollControlMessages above; publish it and, on a change, nudge the
@@ -5542,13 +5734,10 @@ final class AppState: ObservableObject {
                 // payloads are durable on the relay and redriven on this sweep).
                 // Prompt enough for invites to feel live, no fixed beacon for a
                 // traffic observer.
-                // Converging = received control traffic OR resolution still
-                // pending (unresolved group members) — poll FAST until the roster
-                // lands, not just after our own sends.
-                // …OR a group conversation is on screen (the fourth arming condition,
-                // 2026-10-01 — GroupManager.setGroupConversationForeground): THIS cycle
-                // only, never the persistent window, so the peek-before-drain stays on.
-                let converging = received || gm.hasUnresolvedMembers() || gm.isGroupConversationForeground()
+                // Converging = received control traffic OR a group conversation is on
+                // screen (GroupManager.setGroupConversationForeground): THIS cycle only,
+                // never the persistent window, so the peek-before-drain stays on.
+                let converging = received || gm.isGroupConversationForeground()
                 // No-transport fallback: the same 60–90 s idle window
                 // controlPollDelayMs would return, kept in lockstep with
                 // MessageManager.CONTROL_POLL_IDLE_* and with Android's sibling.
@@ -5650,6 +5839,11 @@ final class AppState: ObservableObject {
     /// taken meanwhile is merged into a single pending follow-up (same session only).
     /// Counts only in the log.
     private func screenshotTaken() {
+        // iOS posts the notification even while the screenshot block is in place,
+        // but the picture then holds none of the app's content: nothing to tell
+        // the contact. Without the block (debug default, or the fallback) the
+        // notice goes as before.
+        guard !ScreenshotProtection.shared.blocksScreenshots else { return }
         guard isUnlocked, !screenshotScopes.isEmpty else { return }
         let origins = screenshotScopes.values.flatMap { $0() }
         guard !origins.isEmpty else { return }
@@ -5690,7 +5884,7 @@ final class AppState: ObservableObject {
     /// The merged follow-up stays bounded: one entry per distinct origin.
     private static func mergedOrigins(_ origins: [ScreenshotOrigin]) -> [ScreenshotOrigin] {
         var seen = Set<String>()
-        return origins.filter { seen.insert("\($0.isGroup ? "g" : "c")|\($0.conversationId)|\($0.senderContactId)").inserted }
+        return origins.filter { seen.insert("\($0.isGroup ? "g" : "c")|\($0.conversationId)").inserted }
     }
 
     private func stopRelayCheck() {

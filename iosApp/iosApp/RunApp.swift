@@ -304,6 +304,14 @@ struct RunApp: App {
             let armed = DescriptorHedge.companion.setNoHedgeControl(on: true)
             LogBuffer.shared.append(level: "W", tag: "DiagSwift", message: "test-descriptor-hedge-off armed=\(armed)")
         }
+        // e2e-only: replaces the 3.0 group absence limit by <ms> (`--test-group-absence-ms=<ms>`).
+        // Android sibling: TestHooks.handleTestGroupAbsence (`--el TEST_GROUP_ABSENCE_MS <ms>`).
+        // The shared setter is a no-op outside a debug build, and this block is DEBUG only.
+        if let absenceArg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--test-group-absence-ms=") }),
+           let ms = Int64(absenceArg.dropFirst("--test-group-absence-ms=".count)) {
+            V3UiBridgeKt.setGroupAbsenceOverrideForTest(ms: ms)
+            LogBuffer.shared.append(level: "W", tag: "DiagSwift", message: "test-group-absence-ms armed")
+        }
         // e2e-only: the same A/B control arm for the RENDEZVOUS hedge (shared
         // RendezvousHedge, 2026-10-25). Android sibling: TestHooks
         // (`--ez TEST_REND_HEDGE_OFF true`). Refused outside a debug build.

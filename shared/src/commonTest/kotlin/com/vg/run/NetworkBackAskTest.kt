@@ -27,7 +27,7 @@ class NetworkBackAskTest {
     fun tearDown() {
         SocksPortRedirect.reset()
         UnreadSweepWake.clear()
-        UnreadSweepWake.clockMs = { GroupUnreadTally.monotonicNowMs() }
+        UnreadSweepWake.clockMs = { UnreadCounts.monotonicNowMs() }
     }
 
     private fun ask(

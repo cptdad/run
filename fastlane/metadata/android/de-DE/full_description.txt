@@ -1,4 +1,4 @@
-Rún Messenger ist eine private Chat-App über Tor für alle, die bei Privatsphäre keine Kompromisse machen. Jede Nachricht wird Ende-zu-Ende verschlüsselt, bevor sie dein Gerät verlässt. Schreibt ihr hin und her, rücken die Schlüssel weiter – ein offengelegter Schlüssel gibt nie den Rest des Chats preis.
+Rún Messenger ist eine private Chat-App über Tor für alle, die bei Privatsphäre keine Kompromisse machen. Jede Nachricht wird Ende-zu-Ende verschlüsselt, bevor sie dein Gerät verlässt, mit Post-Quanten-Verschlüsselung (ML-KEM-768 zusammen mit X25519) und neuen Schlüsseln für jede Nachricht. Voller Schutz erfordert persönliches Koppeln.
 
 Rún braucht weder Konto noch Telefonnummer noch E-Mail-Adresse — nichts, was zu deiner Identität zurückführt. Kontakte fügt ihr persönlich per QR-Code hinzu oder über eine verbürgte Vorstellung durch eine Vertrauensperson — kein Verzeichnis, keine Kontaktsuche, kein Social Graph.
 
@@ -23,7 +23,7 @@ Der Quellcode des Clients ist unter der GPL öffentlich: github.com/cptdad/run. 
 Rún ist für Journalisten, Aktivisten, Whistleblower und alle, die private Kommunikation als Grundrecht sehen.
 
 Wichtigste Funktionen:
-- Ende-zu-Ende-Verschlüsselung, mit Forward Secrecy, sobald beide geantwortet haben (AES-256-GCM + Double Ratchet)
+- Post-Quanten-Verschlüsselung mit neuen Schlüsseln für jede Nachricht (ML-KEM-768 + X25519, AES-256-GCM)
 - Aller Verkehr über Tor — IP-Adresse und Standort bleiben verborgen
 - Kein Konto, keine Telefonnummer, keine E-Mail nötig
 - Persönlicher QR-Kontaktaustausch und verbürgte Vorstellungen

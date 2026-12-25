@@ -96,13 +96,13 @@ class GroupV2ReAcceptTest {
         // The conversation is open: its drain holds the text (not committed yet).
         val p = c.mgr.drainPending(gid)
         assertEquals(listOf("on the screen"), p.result.messages.map { it.text })
-        assertEquals(GroupV2OpResult.DRAIN_FIRST, c.mgr.acceptInvite(gid), "a live screen lease")
+        assertEquals(GroupV2OpResult.RETRY_LATER, c.mgr.acceptInvite(gid), "a live screen lease")
         assertTrue(w.relay.inboxes.containsKey(oldInbox))
         // The screen gives them back, but the release never reaches the relay.
         w.relay.faults = { if (it.op == "POST ack") FakeFault.FAIL_BEFORE else null }
         p.abandon()
         w.relay.faults = { null }
-        assertEquals(GroupV2OpResult.DRAIN_FIRST, c.mgr.acceptInvite(gid), "an abandoned lease whose release was lost")
+        assertEquals(GroupV2OpResult.RETRY_LATER, c.mgr.acceptInvite(gid), "an abandoned lease whose release was lost")
         assertTrue(w.relay.inboxes.containsKey(oldInbox))
         // The lease lapses; the screen shows and commits; then the accept goes through.
         w.now += maxOf(w.relay.leaseMs, GroupV2Manager.LEASE_UNKNOWN_MS) + 1
@@ -130,7 +130,7 @@ class GroupV2ReAcceptTest {
         // Lock and unlock: RAM gone, the relay's lease is not.
         c.mgr.scrubInMemory()
         c.mgr.unlock()
-        assertEquals(GroupV2OpResult.DRAIN_FIRST, c.mgr.acceptInvite(gid))
+        assertEquals(GroupV2OpResult.RETRY_LATER, c.mgr.acceptInvite(gid))
         assertTrue(w.relay.inboxes.containsKey(oldInbox))
         // Once the lease can no longer hold, the text is read and the accept goes through.
         w.now += GroupV2Manager.LEASE_UNKNOWN_MS + 1
@@ -141,22 +141,23 @@ class GroupV2ReAcceptTest {
     }
 
     /**
-     * Review 7baa237 (P1): the relay's lease may be configured up to 3 600 s (RELAY_SPEC 3.3). After a
-     * lost release, two minutes later the blobs can still be hidden: the re-accept waits.
+     * Review 7baa237 (P1) set the re-accept's hold to the relay's longest lease (3 600 s, RELAY_SPEC
+     * 3.3). Since 2026-12-24 the hold is LEASE_EVICT_GUARD_MS (both relays run the default 60 s
+     * lease): inside it the re-accept waits. A relay configured with a longer lease is the stated
+     * residual (docs/vault-relay-internals.md); not pinned here.
      */
     @Test
-    fun aLongerRelayLease_isCoveredByTheFence() {
+    fun aLostRelease_holdsTheReAccept_forTheDefaultLeasePlusMargin() {
         if (!gv2Up()) return
         val (w, c, gid) = removedAndInvitedAgain { _, _, b, gid ->
-            assertEquals(GroupV2SendStatus.DELIVERED, b.mgr.sendDetailed(gid, "under a long lease").status)
+            assertEquals(GroupV2SendStatus.DELIVERED, b.mgr.sendDetailed(gid, "behind a lost release").status)
         }
-        w.relay.leaseMs = 600_000L
         val oldInbox = c.memberInbox(gid)
         w.relay.faults = { if (it.op == "POST ack") FakeFault.FAIL_BEFORE else null }
         assertTrue(c.mgr.acceptInvite(gid) !in ACCEPTED)
         w.relay.faults = { null }
-        w.now += 120_000L
-        assertEquals(GroupV2OpResult.DRAIN_FIRST, c.mgr.acceptInvite(gid), "still inside the relay's lease")
+        w.now += 30_000L
+        assertEquals(GroupV2OpResult.RETRY_LATER, c.mgr.acceptInvite(gid), "still inside the hold")
         assertTrue(w.relay.inboxes.containsKey(oldInbox))
     }
 

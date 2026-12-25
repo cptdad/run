@@ -60,6 +60,12 @@ run_gate "$r" check-logging-gated.sh; check "logging C4 NSLog in iosApp/Tor" 1 $
 r="$(logging_fx)"; mkdir -p "$r/iosApp/Tor"; printf 'void f(void){}\n' > "$r/iosApp/Tor/x.m"
 printf 'func g() { TORInstallEventLogging(nil) }\n' > "$r/iosApp/iosApp/Arm.swift"
 run_gate "$r" check-logging-gated.sh; check "logging C5 TORInstallEventLogging" 1 $? "$BASE/last.log"
+lcase "C9 printf in vendored mlkem C" 1 iosApp/MlKem/src/leak.c 'void f(void) { printf("x"); }'
+lcase "C9b Swift print in iosApp/MlKem" 1 iosApp/MlKem/Leak.swift 'print("x")'
+lcase "C9c fputs to stderr in vendored C" 1 iosApp/MlKem/src/leak.c 'void f(void) { fputs("x", stderr); }'
+lcase "C9d os_log_error in vendored Argon2" 1 iosApp/Argon2/leak.c 'void f(void) { os_log_error(l, "x"); }'
+lcase "C9e write to fd 2 in vendored C" 1 iosApp/MlKem/src/leak.h 'static void f(void) { write(2, "x", 1); }'
+lcase "C9f snprintf is not output" 0 iosApp/MlKem/src/ok.c 'void f(char *b) { snprintf(b, 2, "x"); }'
 lcase "C6 canary in a dir with a space" 1 "androidApp/src/main/my dir/Leak.kt" 'fun f() { Log.e("t", "m") }'
 r="$(new_fixture)"; cp "$HERE/check-logging-gated.sh" "$r/scripts/"
 run_gate "$r" check-logging-gated.sh; check "logging C7 empty tree" 2 $? "$BASE/last.log"
@@ -92,8 +98,64 @@ ncase "N3 InetAddress.getByName" 1 androidApp/src/main/Leak.kt 'val a = java.net
 ncase "N3b URLConnection" 1 androidApp/src/main/Leak2.kt 'val c = url.openConnection() as URLConnection'
 ncase "N4 main package named test/" 1 shared/src/commonMain/kotlin/com/vg/run/test/Leak.kt 'val c = OkHttpClient()'
 ncase "N4b test source set is skipped" 0 androidApp/src/test/Leak.kt 'val c = OkHttpClient()'
+ncase "N6 URLSession in iosApp/MlKem" 1 iosApp/MlKem/Leak.swift 'let s = URLSession.shared'
+ncase "N7 getaddrinfo in vendored C" 1 iosApp/MlKem/src/leak.c 'int f(void) { return getaddrinfo(0, 0, 0, 0); }'
 r="$(new_fixture)"; cp "$HERE/check-network-api-usage.sh" "$r/scripts/"; rm -rf "$r/shared"
 run_gate "$r" check-network-api-usage.sh; check "network N5 empty tree" 2 $? "$BASE/last.log"
+
+# ------------------------------------------------- vendored mlkem-native pin
+# The checksum pin of iosApp/MlKem (verify-mlkem-src.sh) on a copy of the real folder:
+# green as checked in, red on a one-byte change to a pinned file, red on an added
+# (auto-compiled, unpinned) source, red on a removed pinned file.
+mlkem_fx() {
+    local r; r="$(new_fixture)"
+    cp "$HERE/verify-mlkem-src.sh" "$r/scripts/"
+    mkdir -p "$r/iosApp"; cp -R "$REPO/iosApp/MlKem" "$r/iosApp/MlKem"
+    echo "$r"
+}
+echo "== verify-mlkem-src.sh"
+r="$(mlkem_fx)"; run_gate "$r" verify-mlkem-src.sh; check "M0 checked-in copy" 0 $? "$BASE/last.log"
+r="$(mlkem_fx)"; printf ' ' >> "$r/iosApp/MlKem/src/kem.c"
+run_gate "$r" verify-mlkem-src.sh; check "M1 pinned source changed" 1 $? "$BASE/last.log"
+r="$(mlkem_fx)"; printf 'int x;\n' > "$r/iosApp/MlKem/src/extra.c"
+run_gate "$r" verify-mlkem-src.sh; check "M2 unpinned source added" 1 $? "$BASE/last.log"
+r="$(mlkem_fx)"; printf '.text\n' > "$r/iosApp/MlKem/src/extra.S"
+run_gate "$r" verify-mlkem-src.sh; check "M2b unpinned assembly added" 1 $? "$BASE/last.log"
+for ext in cxx mm m swift; do
+    r="$(mlkem_fx)"; printf 'x\n' > "$r/iosApp/MlKem/src/extra.$ext"
+    run_gate "$r" verify-mlkem-src.sh; check "M2c unexpected .$ext in the folder" 1 $? "$BASE/last.log"
+done
+r="$(mlkem_fx)"; printf 'x\n' > "$r/iosApp/MlKem/.DS_Store"
+run_gate "$r" verify-mlkem-src.sh; check "M2d Finder .DS_Store is exempt" 0 $? "$BASE/last.log"
+r="$(mlkem_fx)"; chmod 000 "$r/iosApp/MlKem/src/kem.c"
+( cd "$r" && bash scripts/verify-mlkem-src.sh --update ) >"$BASE/last.log" 2>&1
+check "M4 --update with an unreadable source fails" 2 $? "$BASE/last.log"
+cmp -s "$REPO/iosApp/MlKem/mlkem-src.sha256" "$r/iosApp/MlKem/mlkem-src.sha256"
+check "M4b ...and leaves the record untouched" 0 $? "$BASE/last.log"
+chmod 644 "$r/iosApp/MlKem/src/kem.c"
+
+# Same body, Argon2 folder.
+argon2_fx() {
+    local r; r="$(new_fixture)"
+    cp "$HERE/verify-argon2-src.sh" "$r/scripts/"
+    mkdir -p "$r/iosApp"; cp -R "$REPO/iosApp/Argon2" "$r/iosApp/Argon2"
+    echo "$r"
+}
+echo "== verify-argon2-src.sh"
+r="$(argon2_fx)"; run_gate "$r" verify-argon2-src.sh; check "A0 checked-in copy" 0 $? "$BASE/last.log"
+r="$(argon2_fx)"; printf ' ' >> "$r/iosApp/Argon2/core.c"
+run_gate "$r" verify-argon2-src.sh; check "A1 pinned source changed" 1 $? "$BASE/last.log"
+for ext in c cpp m S; do
+    r="$(argon2_fx)"; printf 'x\n' > "$r/iosApp/Argon2/blake2/extra.$ext"
+    run_gate "$r" verify-argon2-src.sh; check "A2 unpinned .$ext added" 1 $? "$BASE/last.log"
+done
+r="$(mlkem_fx)"; rm "$r/iosApp/MlKem/src/fips202/keccakf1600.c"
+run_gate "$r" verify-mlkem-src.sh; check "M3 pinned source removed" 1 $? "$BASE/last.log"
+
+# ---------------------------------------------- security-deps vendored-tag parser
+echo "== security-deps-report.sh (vendored tag parser)"
+bash "$HERE/security-deps-report.sh" --self-test-tag-parser >"$BASE/last.log" 2>&1
+check "D1 only plain vX.Y.Z release tags parse (prerelease rejected)" 0 $? "$BASE/last.log"
 
 # --------------------------------------------------------- release-clean gate
 R_FILES="androidApp/src/main/java/com/vg/run/AddContactScreen.kt

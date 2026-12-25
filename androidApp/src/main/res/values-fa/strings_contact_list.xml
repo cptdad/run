@@ -55,6 +55,11 @@
     <string name="referral_no_candidates">مخاطب دیگری برای معرفی نیست.</string>
     <string name="referral_introduce_error">هنوز متصل نیستید — چند لحظهٔ دیگر دوباره تلاش کنید.</string>
     <string name="contact_list_referral_offer_row">معرفی: «%1$s»</string>
+    <string name="referral_sending">در حال ارسال معرفی… Rún را باز نگه دارید تا ارسال شود.</string>
+    <string name="referral_sent">معرفی ارسال شد. هر دو نفر باید تأیید کنند تا مخاطب هم شوند.</string>
+    <string name="referral_sent_partly">معرفی آغاز شد. Rún بقیه را دفعهٔ بعد که برنامه را باز کنید می‌فرستد.</string>
+    <string name="contact_list_referral_waiting_row">معرفی: «%1$s»</string>
+    <string name="contact_list_referral_waiting_hint">در انتظار تأیید</string>
     <string name="referral_offer_title">درخواست ارتباط</string>
     <string name="referral_offer_message">%1$s می‌خواهد شما را به «%2$s» معرفی کند. برای افزودن او به مخاطبان، تأیید کنید.</string>
     <string name="referral_offer_message_group">%1$s «%2$s» را به گروه «%3$s» اضافه کرده و می‌خواهد شما را به یکدیگر معرفی کند. برای افزودن او به مخاطبان، تأیید کنید.</string>
@@ -72,8 +77,8 @@
     <string name="contact_list_pending_row_hint">برای پاسخ بزنید</string>
     <string name="contact_list_group_invite_joining">در حال پیوستن…</string>
     <string name="contact_list_group_invite_message">%1$s شما را به گروه «%2$s» دعوت کرده است.</string>
-    <string name="contact_list_group_invite_mismatch">⚠️ %1$s شما را به «%2$s» دعوت کرده است، اما این گروه را قبلاً زیر نظر مدیر «دیگری» داشتید. فقط در صورتی بپیوندید که به %1$s برای کنترل عضویت این گروه اعتماد دارید.</string>
-    <string name="contact_list_group_invite_mismatch_with_prior">⚠️ %1$s شما را به «%2$s» دعوت کرده است، اما این گروه را قبلاً زیر نظر مدیر «دیگری» داشتید (در اصل با مدیریت «%3$s»). فقط در صورتی بپیوندید که به %1$s برای کنترل عضویت این گروه اعتماد دارید.</string>
+    <string name="contact_list_group_invite_read_first">ابتدا پیام‌هایی را بخوانید که هنوز در این گروه منتظر شما هستند، سپس دوباره بپیوندید.</string>
+    <string name="contact_list_group_invite_failed">اکنون امکان پیوستن نبود. کمی بعد دوباره تلاش کنید.</string>
 
     <!-- Delete-contact confirmation (Android wording) -->
     <string name="contact_list_delete_confirm_title">%1$s حذف شود؟</string>
@@ -129,17 +134,6 @@
     <string name="contact_list_reset_relay_in_progress">در حال بازنشانی دسترسی رله…</string>
     <string name="contact_list_reset_relay_button">بازنشانی دسترسی رله</string>
     <string name="contact_list_delete_contact_button">حذف مخاطب</string>
-    <string name="contact_list_pairing_label">جفت‌سازی</string>
-    <string name="contact_list_pairing_older">جفت‌سازی قدیمی‌تر</string>
-    <plurals name="contact_list_pairing_older_note_days">
-        <item quantity="one">با نسخهٔ قدیمی‌تر Rún ساخته شده است. اگر دوباره جفت‌سازی نکنید، این مخاطب تا %1$d روز دیگر حذف می‌شود.</item>
-        <item quantity="other">با نسخهٔ قدیمی‌تر Rún ساخته شده است. اگر دوباره جفت‌سازی نکنید، این مخاطب تا %1$d روز دیگر حذف می‌شود.</item>
-    </plurals>
-    <string name="contact_list_pairing_older_note_soon">با نسخهٔ قدیمی‌تر Rún ساخته شده است. اگر دوباره جفت‌سازی نکنید، این مخاطب به‌زودی حذف می‌شود.</string>
-    <string name="contact_list_pair_again_button">نحوهٔ جفت‌سازی دوباره</string>
-    <string name="contact_list_pair_again_why">اگر دوباره جفت‌سازی نکنید، مخاطبان دارای جفت‌سازی قدیمی‌تر ۳۰ روز پس از نخستین باز شدن این نسخه از Rún حذف می‌شوند.\n\nمخاطبی را لمس کنید و نگه دارید تا ببینید از کدام جفت‌سازی استفاده می‌کند.\n\nدر جفت‌سازی قدیمی‌تر، کسی که پیام‌های شما را در مسیرشان ضبط کرده و بعداً کلید این جفت‌سازی را به دست می‌آورد — از یکی از دو گوشی شما یا، اگر حضوری جفت‌سازی کرده‌اید، از عکسی از هر دو کد — می‌تواند نخستین پیام‌هایتان به یکدیگر (تا زمانی که هر دو پیامی نوشته باشید) و برخی پیام‌های گروهی و معرفی را بخواند. پیام‌های ضبط‌شده به‌تنهایی کافی نیستند. پیام‌های بعدی همان‌طور محافظت می‌شوند که در جفت‌سازی به‌روز.\n\nجفت‌سازی دوباره فقط از پیام‌هایی محافظت می‌کند که پس از آن فرستاده می‌شوند.</string>
-    <string name="contact_list_pair_again_steps">۱. هر دوی شما Rún را به‌روزرسانی کنید.\n۲. همدیگر را ببینید. هر کدام مخاطب دیگری را لمس کنید و نگه دارید و «جفت‌سازی دوباره» را بزنید.\n۳. کدهای همدیگر را اسکن کنید، مثل بار اول که جفت‌سازی کردید.\n۴. مخاطب نام و یادداشت یادآوری‌اش را نگه می‌دارد و کلیدهای تازه می‌گیرد. بررسی کنید که در منوی خود دیگر «جفت‌سازی قدیمی‌تر» را نشان ندهد و پیام‌ها در هر دو جهت برسند.</string>
-    <string name="contact_list_pair_again_groups">گروه‌هایی که با هم دارید همان‌طور که هستند می‌مانند. آنجا ممکن است آن شخص مدتی بدون نام دیده شود؛ ممکن است بیش از یک ساعت طول بکشد.</string>
     <string name="contact_list_pair_again_action">جفت‌سازی دوباره</string>
     <string name="contact_list_pair_again_confirm_title">جفت‌سازی دوباره با %1$s؟</string>
     <string name="contact_list_pair_again_confirm_message">باید در یک جا باشید و هر دو در مخاطب دیگری «جفت‌سازی دوباره» را انتخاب کنید. کدهای همدیگر را اسکن کنید، مثل بار اول که جفت‌سازی کردید.\n\nمخاطب نام و یادداشت یادآوری‌اش را نگه می‌دارد و کلیدهای تازه می‌گیرد. گروه‌هایی که با هم دارید همان‌طور که هستند می‌مانند؛ آنجا ممکن است آن شخص مدتی بدون نام دیده شود و ممکن است بیش از یک ساعت طول بکشد. پیام‌های این مخاطب که هنوز باز نکرده‌اید از بین می‌روند. این کار قابل بازگشت نیست.</string>
@@ -175,11 +169,6 @@
         <item quantity="one">%1$d مخاطب به جفت‌سازی دوباره نیاز دارد. برای افزودن دوباره ضربه بزنید.</item>
         <item quantity="other">%1$d مخاطب به جفت‌سازی دوباره نیاز دارند. برای افزودن دوباره ضربه بزنید.</item>
     </plurals>
-    <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">اگر دوباره جفت‌سازی نکنید، مخاطبان دارای جفت‌سازی قدیمی‌تر تا %1$d روز دیگر حذف می‌شوند.</item>
-        <item quantity="other">اگر دوباره جفت‌سازی نکنید، مخاطبان دارای جفت‌سازی قدیمی‌تر تا %1$d روز دیگر حذف می‌شوند.</item>
-    </plurals>
-    <string name="contact_list_older_pairing_banner_soon">مخاطبان دارای جفت‌سازی قدیمی‌تر به‌زودی حذف می‌شوند. برای نگه داشتن آن‌ها دوباره جفت‌سازی کنید.</string>
     <string name="contact_list_older_removed_title">مخاطبان حذف شدند</string>
     <plurals name="contact_list_older_removed_body">
         <item quantity="one">%1$d مخاطب دارای جفت‌سازی قدیمی‌تر حذف شد. برای گفتگو با او دوباره با او جفت‌سازی کنید.</item>

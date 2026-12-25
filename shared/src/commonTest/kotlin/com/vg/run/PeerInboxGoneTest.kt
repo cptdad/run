@@ -70,11 +70,13 @@ private class GoneFixture {
         mgr.peerInboxEvidenceClockMs = { now }
         mgr.sendRetrySleep = { }
         vault.insertContact(ContactRecord("bb", generateSecureRandom(32), 0, "Bob", 0L))
+        Rat2Births.makeReady(vault, "bb")
         vault.insertContact(ContactRecord("cc", generateSecureRandom(32), 0, "Carol", 0L))
+        Rat2Births.makeReady(vault, "cc")
         vault.insertInboxId(InboxIdRecord(PG_B_CTL_OUT, "bb", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, PG_CAP))
         vault.insertInboxId(InboxIdRecord(PG_C_CTL_OUT, "cc", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, PG_CAP))
         vault.insertInboxId(InboxIdRecord(PG_C_CTL_IN, "cc", 1L, Long.MAX_VALUE, MessageManager.DIR_INBOUND_CTL, PG_CAP))
-        rm = preSunsetReferralManager(vault) { mgr }
+        rm = ReferralManager(vault) { mgr }
         rm.clockMs = { now }
     }
 
@@ -205,6 +207,7 @@ class PeerInboxGoneReferralTest {
         mgr.peerInboxEvidenceClockMs = { now }
         mgr.sendRetrySleep = { }
         vault.insertContact(ContactRecord("bb", generateSecureRandom(32), 0, "Bob", 0L))
+        Rat2Births.makeReady(vault, "bb")
         vault.insertInboxId(InboxIdRecord(PG_B_CTL_OUT, "bb", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, PG_CAP))
         assertNotNull(mgr.mintInbox(), "the mint itself succeeds")
         now += 1_000
@@ -270,7 +273,7 @@ class PeerInboxGoneReferralTest {
         f.vault.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "gone1",
             encodeStoredAccept(
-                StoredAccept(
+                threePointOhStoredAccept(
                     "bb", "Carol", ByteArray(32) { (it + 1).toByte() }, ByteArray(32) { (it + 9).toByte() },
                     MintedInboxPair(
                         MintedInbox("mi" + "M".repeat(30), PG_CAP, PG_CAP, Long.MAX_VALUE),
@@ -280,7 +283,7 @@ class PeerInboxGoneReferralTest {
                 )
             ),
         )
-        val rm = preSunsetReferralManager(f.vault) { f.mgr }.also { it.clockMs = { f.now } }
+        val rm = ReferralManager(f.vault) { f.mgr }.also { it.clockMs = { f.now } }
         f.vault.putMeta(
             PeerInboxGonePolicy.keyFor("bb"),
             PeerInboxGonePolicy.encode(listOf(PeerInboxGonePolicy.Entry(PeerInboxGonePolicy.inboxTag(PG_B_CTL_OUT), 3, now)))!!,

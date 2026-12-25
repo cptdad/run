@@ -6,14 +6,6 @@
     <string name="conversation_pending_banner">در انتظار صندوق ورودی این مخاطب — به‌زودی می‌توانید پیام بفرستید.</string>
     <string name="conversation_alias_unknown">ناشناس</string>
     <string name="conversation_contact_fallback">مخاطب</string>
-    <string name="conversation_fs_stalled_title">محرمانگی پیشرو هنوز فعال نشده است</string>
-    <string name="conversation_fs_stalled_body">پیام‌هایی که به این مخاطب می‌فرستید همچنان رمزگذاری می‌شوند، اما هنوز از آن حفاظت اضافی برخوردار نیستند که اگر بعداً کلیدی لو برود، پیام‌های گذشته را ایمن نگه می‌دارد. معمولاً به‌محض اینکه مخاطب پاسخ بدهد، این وضعیت برطرف می‌شود. اگر ادامه داشت، دوباره جفت‌سازی کنید و سپس مخاطب قدیمی را حذف کنید.</string>
-    <string name="conversation_ratchet_refused_body">برقراری کانال امن با این مخاطب ممکن نشد. پیام‌ها ارسال نمی‌شوند. دوباره جفت‌سازی کنید و سپس این مخاطب را حذف کنید.</string>
-    <plurals name="conversation_older_pairing_notice">
-        <item quantity="one">جفت‌سازی قدیمی‌تر: اگر دوباره جفت‌سازی نکنید، این مخاطب تا %1$d روز دیگر حذف می‌شود.</item>
-        <item quantity="other">جفت‌سازی قدیمی‌تر: اگر دوباره جفت‌سازی نکنید، این مخاطب تا %1$d روز دیگر حذف می‌شود.</item>
-    </plurals>
-    <string name="conversation_older_pairing_notice_soon">جفت‌سازی قدیمی‌تر: اگر دوباره جفت‌سازی نکنید، این مخاطب به‌زودی حذف می‌شود.</string>
     <string name="conversation_secure_channel_lost_body">کانال امن با این مخاطب از دست رفته است. پیام‌ها ارسال نمی‌شوند. دوباره جفت‌سازی کنید و سپس این مخاطب را حذف کنید.</string>
 
     <!-- iOS-only report/block sheet (Guideline 1.2) -->
@@ -25,8 +17,6 @@
 
     <!-- iOS-only manual-screenshot warning banner -->
     <string name="conversation_screenshot_warning_banner">⚠ اسکرین‌شات در «عکس‌ها» ذخیره شد — آن تصویر رمزگذاری نشده است و می‌تواند با iCloud همگام شود.</string>
-    <string name="conversation_group_echo_label">پیام گروهی در %1$s</string>
-    <string name="conversation_group_echo_open">باز کردن گروه</string>
     <string name="conversation_copy_warning_title">در کلیپ‌بورد کپی شود؟</string>
     <string name="conversation_copy_warning_body">کلیپ‌بورد بیرون از Rún است. شاید برنامه‌های دیگر و صفحه‌کلید شما بتوانند متن را بخوانند، و ممکن است پس از قفل شدن یا پاک‌سازی Rún هم آنجا بماند.</string>
     <string name="conversation_key_new_line">خط جدید</string>

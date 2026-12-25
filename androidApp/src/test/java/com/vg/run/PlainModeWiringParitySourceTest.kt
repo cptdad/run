@@ -228,7 +228,7 @@ class PlainModeWiringParitySourceTest {
         assertTrue(iosRow.contains("Image(systemName: \"textformat\")"))
         // Rows already on screen redraw at once: every row / banner struct observes the store.
         for (n in listOf("RelayConnectingCaption", "ContactRow", "GroupInviteListRow", "ReferralOfferListRow",
-            "PendingAnswerRowBody", "GroupListRow", "RepairBanner", "OlderPairingBannerRow", "EditMnemonicView")) {
+            "PendingAnswerRowBody", "GroupListRow", "RepairBanner", "EditMnemonicView")) {
             assertTrue("$n must observe PlainModeStore",
                 ios.substringAfter("private struct $n: View {\n").startsWith("    @ObservedObject private var plain = PlainModeStore.shared"))
         }

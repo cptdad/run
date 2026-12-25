@@ -79,7 +79,8 @@ internal object StoreBuildPairingParser {
                 PairingScan(
                     inboxId, writeCap, ctlInboxId, ctlWriteCap, secretB64,
                     roleRuleV2 = strField(ROLE_RULE_FIELD) == ROLE_RULE_V2,
-                    grpInboxId = grpInboxId, grpWriteCap = grpWriteCap,
+                    // (The store build also returned the group pair; 3.0's PairingScan
+                    // has no field for it any more. The validation above is kept verbatim.)
                 )
             } finally {
                 secretBytes.secureWipe()

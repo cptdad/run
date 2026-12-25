@@ -1,4 +1,4 @@
-Rún pikaviestin tarjoaa yksityisen chatin Tor-verkon kautta niille, jotka eivät tingi yksityisyydestä. Jokainen viesti salataan päästä päähän, ennen kuin se lähtee laitteeltasi. Kun viestit kulkevat molempiin suuntiin, avaimet kiertyvät eteenpäin — vaikka yksi avain paljastuisi, loput pysyvät sinetöityinä.
+Rún pikaviestin tarjoaa yksityisen chatin Tor-verkon kautta niille, jotka eivät tingi yksityisyydestä. Jokainen viesti salataan päästä päähän, ennen kuin se lähtee laitteeltasi, post-kvanttisalauksella (ML-KEM-768 ja X25519 yhdessä) ja jokaiselle viestille uusilla avaimilla. Täysi suoja edellyttää paritusta kasvokkain.
 
 Rún ei vaadi tiliä, puhelinnumeroa eikä sähköpostiosoitetta. Mikään ei linkity henkilöllisyyteesi. Kontaktit lisätään kasvokkain QR-koodeja lukemalla tai taatun esittelyn kautta — ei keskitettyä hakemistoa, ei kontaktien etsintää, ei sosiaalista verkostoa.
 
@@ -23,7 +23,7 @@ Asiakasohjelman lähdekoodi on julkinen GPL-lisenssillä osoitteessa github.com/
 Rún on rakennettu toimittajille, aktivisteille, väärinkäytösten paljastajille ja kaikille, joiden mielestä yksityinen keskustelu on perusoikeus.
 
 Tärkeimmät ominaisuudet:
-- Päästä päähän -salaus ja forward secrecy, kun keskustelu kulkee molempiin suuntiin (AES-256-GCM + Double Ratchet)
+- Post-kvanttisalaus ja uudet avaimet jokaiselle viestille (ML-KEM-768 + X25519, AES-256-GCM)
 - Kaikki liikenne Tor-verkon kautta — IP-osoitteesi ja sijaintisi pysyvät piilossa
 - Ei tiliä, puhelinnumeroa tai sähköpostia
 - Kontaktien vaihto QR-koodilla kasvokkain sekä taatut esittelyt

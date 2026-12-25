@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">برای بالاترین امنیت، دوباره و حضوری جفت‌سازی کنید</string>
+    <string name="v3_pair_again_banner">برای بالاترین امنیت، با این مخاطب دوباره و حضوری جفت‌سازی کنید.</string>
+    <string name="v3_upgrade_waiting_row">در انتظار به‌روزرسانی</string>
+    <string name="v3_upgrade_waiting_banner">این مخاطب هنوز Rún را به‌روزرسانی نکرده است. پس از به‌روزرسانی او می‌توانید پیام بفرستید.</string>
+    <string name="v3_setting_up_banner">کانال امن در حال راه‌اندازی است. چند لحظهٔ دیگر می‌توانید پیام بفرستید.</string>
+    <string name="v3_removed_old_title">گروه‌های قبلی حذف شدند</string>
+    <string name="v3_removed_old_message">این نسخهٔ Rún از کلیدهای گروهی جدید استفاده می‌کند. گروه‌های قبلی شما و پیام‌هایشان از این گوشی حذف شدند. گروه‌ها را دوباره بسازید و اعضا را دعوت کنید.</string>
+    <string name="v3_group_shut_out">دیگر نمی‌توانید در این گروه بخوانید یا بفرستید. از مدیر بخواهید دوباره شما را دعوت کند.</string>
+    <string name="v3_group_invite_again">دعوت دوباره</string>
+    <string name="v3_group_invite_again_note">دیگر نمی‌تواند گروه را بخواند</string>
+    <string name="v3_group_handoff_pending">در حال واگذاری مدیریت به %1$s…</string>
+    <string name="v3_group_handoff_frozen">تا پایان یا لغو واگذاری، نمی‌توان عضوی را افزود یا حذف کرد.</string>
+    <string name="v3_group_handoff_cancel">لغو واگذاری</string>
+    <string name="v3_group_handoff_cancel_title">واگذاری لغو شود؟</string>
+    <string name="v3_group_handoff_cancel_message">شما همچنان مدیر این گروه می‌مانید. بعداً می‌توانید دوباره مدیر جدیدی انتخاب کنید.</string>
+    <string name="v3_group_handoff_keep">ادامه انتظار</string>
+    <string name="v3_group_handoff_cancel_too_late">واگذاری از قبل در حال انجام است و دیگر قابل لغو نیست.</string>
+    <string name="v3_first_unlock_progress">در حال به‌روزرسانی مخاطبان شما برای این نسخه. ممکن است کمی طول بکشد.</string>
+</resources>

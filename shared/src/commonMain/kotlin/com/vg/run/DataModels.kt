@@ -32,13 +32,10 @@ data class ContactRecord(
     //                     background poller), so a single shared counter
     //                     space would false-reject cross-channel reordering.
     //                     One inboundEpoch covers both: a re-pair resets all.
-    //   *GrpCounter     — the SAME machinery again for the GROUP-text channel
-    //                     ([MessageManager.Chan.GRP], the third pairwise inbox
-    //                     pair). Independent for exactly the reason above: the
-    //                     group inbox is drained on its own schedule, so a
-    //                     shared space would false-reject cross-channel
-    //                     reordering as a replay. Still epoch-scoped by the one
-    //                     [inboundEpoch] — a re-pair resets all THREE channels.
+    //   *GrpCounter     — the counter space of the 2.0 GROUP-text channel (the
+    //                     third pairwise inbox pair). 3.0 has no such channel
+    //                     and never reads or advances them; they stay in the row
+    //                     (and the move bundle) only so stored rows keep decoding.
     val outboundCounter: Long = 0,
     val inboundCounter: Long = 0,
     val inboundEpoch: String = "",
@@ -130,7 +127,7 @@ data class InboxIdRecord(
     val contactId: String,
     val createdAt: Long,            // Unix timestamp (ms)
     val expiresAt: Long,            // Unix timestamp (ms)
-    val direction: String,          // "outbound"/"inbound" (1:1 text), "outbound-ctl"/"inbound-ctl" (control) or "outbound-grp"/"inbound-grp" (group text)
+    val direction: String,          // "outbound"/"inbound" (1:1 text) or "outbound-ctl"/"inbound-ctl" (control); "outbound-grp"/"inbound-grp" only in a 2.0 vault, removed by V3FirstUnlock
     val cap: String? = null,        // base64url-no-pad capability — meaning depends on direction
 ) {
     // #39: the default data-class toString would print the full inboxId and the

@@ -5,8 +5,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Android platform wiring for the third
- * GROUP-text pairing inbox.
+ * Platform wiring after the removal of the 2.0 third (group) pairing inbox: no
+ * app code on either platform mints, codes, saves or announces one, and the
+ * contact dot is published only from the shared contact API.
  *
  * Source-level, same idiom as [AddContactDoneStateTest]: AddContactScreen is a
  * Composable and RunViewModel's unread sweep runs against a live vault + transport,
@@ -24,81 +25,40 @@ class GroupInboxAndroidWiringTest {
     }
 
     // -----------------------------------------------------------------------
-    // 1. The QR/paste payload and the vault write carry the three pairs.
+    // 1. 3.0 has no group inbox: no app code mints, codes, saves or announces one.
     // -----------------------------------------------------------------------
 
-    /** The Done-step / paste QR must call the extended [PairingPayload.buildFull]
-     *  signature with the group pair, not the pre-group-inbox positional call. */
-    @Test
-    fun theFullPayloadCarriesTheGroupPair() {
-        val call = screen.functionCall("pairing.fullCode(")
-        assertTrue(
-            "fullCode must pass grpInboxId from the third mint",
-            call.contains("grpInboxId = ready.grpMinted?.inboxId"),
-        )
-        assertTrue(
-            "fullCode must pass grpWriteCap from the third mint",
-            call.contains("grpWriteCap = ready.grpMinted?.writeCapability"),
-        )
-    }
+    /** The 2.0 group-inbox symbols, as the pairing wiring named them on either platform. */
+    private val groupInboxSymbols = listOf(
+        "grpMinted", "grpInboxId", "grpWriteCap", "myGrpInboxId", "myGrpReadCap",
+        "peerGrpInboxId", "peerGrpWriteCap", "result.grp", ".grp?", "DIR_INBOUND_GRP", "DIR_OUTBOUND_GRP",
+    )
 
-    /** Both the camera-save and the paste-save paths must persist the peer's and
-     *  our own group inbox rows via [PairingVault.savePairedContact]'s optional
-     *  grp parameters (routed through saveScannedContact). */
     @Test
-    fun bothSavePathsWireTheGroupRows() {
-        // Distinguishes the two CALL sites from the function DEFINITION, which
-        // also contains the bare substring "saveScannedContact(".
-        val saveCalls = screen.functionBodyOccurrences("pairing.save(")
-        assertTrue(
-            "expected the camera-scan save and the paste-exchange save (2 call sites), found ${saveCalls.size}",
-            saveCalls.size >= 2,
-        )
-        for (call in saveCalls) {
-            // The peer's group pair rides inside the parsed scan (`peer`), which the
-            // shared session hands to PairingVault.savePairedContact.
-            assertTrue("pairing.save call must pass the peer's parsed code:\n$call", call.contains("peer ="))
-            assertTrue(
-                "pairing.save call must forward our minted group inbox id:\n$call",
-                call.contains("myGrpInboxId = r.grpMinted?.inboxId"),
-            )
-            assertTrue(
-                "pairing.save call must forward our minted group read cap:\n$call",
-                call.contains("myGrpReadCap = r.grpMinted?.readCapability"),
-            )
+    fun theAndroidPairingWiring_namesNoGroupInbox() {
+        for (src in listOf(screen, viewModel)) {
+            for (sym in groupInboxSymbols) {
+                assertFalse("the Android pairing wiring must not name `$sym`", src.contains(sym))
+            }
         }
-    }
-
-    /** The in-band announce fired after a full-code scan must carry the group
-     *  pair too, so the scan-back peer learns our group inbox without waiting
-     *  for the backfill sweep. */
-    @Test
-    fun theAnnounceAfterPairingCarriesTheGroupPair() {
-        val call = screen.functionCall("viewModel.announceInbox(")
         assertTrue(
-            "announceInbox call must pass our minted group inbox + write cap:\n$call",
-            call.contains("r.grpMinted?.inboxId, r.grpMinted?.writeCapability"),
+            "the mint pipeline builds Ready from the two mints only",
+            screen.contains("MintState.Ready(result.main, result.ctl, mySecret)"),
         )
         val def = viewModel.functionSignature("fun announceInbox(")
-        assertTrue("announceInbox must accept myGrpInboxId", def.contains("myGrpInboxId"))
-        assertTrue("announceInbox must accept peerGrpWriteCap", def.contains("peerGrpWriteCap"))
-        val body = viewModel.functionBody("fun announceInbox(")
-        assertTrue(
-            "announceInbox must forward the group pair into sendInboxAnnounce",
-            body.contains("myGrpInboxId, peerGrpWriteCap"),
-        )
+        assertFalse("announceInbox takes no group pair", def.contains("Grp"))
     }
 
-    /** The mint pipeline's Ready state must carry the third (group) mint result,
-     *  not just the text + control pair. */
     @Test
-    fun theMintReadyStateCarriesTheGroupMint() {
-        val def = screen.functionBody("data class Ready(")
-        assertTrue("MintState.Ready must carry the group-inbox mint result", def.contains("grpMinted"))
-        assertTrue(
-            "the mint pipeline must construct Ready with all three mint results",
-            screen.contains("MintState.Ready(result.main, result.ctl, result.grp, mySecret)"),
-        )
+    fun theIosPairingWiring_namesNoGroupInbox() {
+        val addContact = stripComments(java.io.File(repoRoot(), "iosApp/iosApp/AddContactView.swift").readText())
+        val appState = stripComments(iosAppStateSources())
+        for (src in listOf(addContact, appState)) {
+            for (sym in groupInboxSymbols - listOf("DIR_INBOUND_GRP", "DIR_OUTBOUND_GRP")) {
+                assertFalse("the iOS pairing wiring must not name `$sym`", src.contains(sym))
+            }
+        }
+        assertTrue("the iOS ready state holds the two mints only", addContact.contains("case ready(MintedInbox, MintedInbox)"))
     }
 
     // -----------------------------------------------------------------------
@@ -188,58 +148,4 @@ class GroupInboxAndroidWiringTest {
         val end = indexOf(")", start).let { if (it < 0) length else it }
         return substring(start, end)
     }
-
-    private fun String.functionBody(signature: String): String {
-        val start = indexOf(signature)
-        assertTrue("precondition: `$signature` must exist", start >= 0)
-        val end = indexOf("\n}", start)
-        assertTrue("precondition: `$signature` must be closed", end > start)
-        return substring(start, end)
-    }
-
-    /** The full parenthesised call starting at [call], balanced by paren depth —
-     *  robust to the multi-line, named-argument call style this codebase uses. */
-    private fun String.functionCall(call: String): String {
-        val start = indexOf(call)
-        assertTrue("precondition: `$call` must exist", start >= 0)
-        var depth = 0
-        var i = start
-        while (i < length) {
-            when (this[i]) {
-                '(' -> depth++
-                ')' -> {
-                    depth--
-                    if (depth == 0) return substring(start, i + 1)
-                }
-            }
-            i++
-        }
-        throw AssertionError("precondition: `$call` call must be closed")
-    }
-
-    /** Every balanced call to [call] in the source, in order. */
-    private fun String.functionCallOccurrences(call: String): List<String> {
-        val results = mutableListOf<String>()
-        var from = 0
-        while (true) {
-            val start = indexOf(call, from)
-            if (start < 0) break
-            var depth = 0
-            var i = start
-            while (i < length) {
-                when (this[i]) {
-                    '(' -> depth++
-                    ')' -> {
-                        depth--
-                        if (depth == 0) { results += substring(start, i + 1); break }
-                    }
-                }
-                i++
-            }
-            from = start + call.length
-        }
-        return results
-    }
-
-    private fun String.functionBodyOccurrences(call: String): List<String> = functionCallOccurrences(call)
 }

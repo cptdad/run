@@ -1,4 +1,3 @@
-• Fixed: a long-press on text in the message field could close the app.
 • On Maximum, Rún's own keys replace the phone's keyboard (a passphrase they cannot type must be replaced once); no Debug mode.
 • The app closes soon after you leave it, and on Maximum at every lock.
 • Copying or cutting a draft asks first.

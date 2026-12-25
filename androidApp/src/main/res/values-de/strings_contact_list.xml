@@ -55,6 +55,11 @@
     <string name="referral_no_candidates">Keine weiteren Kontakte zum Vorstellen.</string>
     <string name="referral_introduce_error">Noch nicht verbunden — versuch es gleich erneut.</string>
     <string name="contact_list_referral_offer_row">Vorstellung: „%1$s“</string>
+    <string name="referral_sending">Vorstellung wird gesendet… Lass Rún geöffnet, bis sie gesendet ist.</string>
+    <string name="referral_sent">Vorstellung gesendet. Beide müssen bestätigen, bevor sie Kontakte werden.</string>
+    <string name="referral_sent_partly">Vorstellung begonnen. Rún sendet den Rest, wenn du die App das nächste Mal öffnest.</string>
+    <string name="contact_list_referral_waiting_row">Vorstellung: „%1$s“</string>
+    <string name="contact_list_referral_waiting_hint">Wartet auf Bestätigung</string>
     <string name="referral_offer_title">Verbindungsanfrage</string>
     <string name="referral_offer_message">%1$s möchte dich „%2$s“ vorstellen. Bestätige, um die Person als Kontakt hinzuzufügen.</string>
     <string name="referral_offer_message_group">%1$s hat „%2$s“ zur Gruppe „%3$s“ hinzugefügt und möchte euch einander vorstellen. Bestätige, um die Person als Kontakt hinzuzufügen.</string>
@@ -72,8 +77,8 @@
     <string name="contact_list_pending_row_hint">Zum Antworten tippen</string>
     <string name="contact_list_group_invite_joining">Tritt bei…</string>
     <string name="contact_list_group_invite_message">%1$s hat dich in die Gruppe „%2$s“ eingeladen.</string>
-    <string name="contact_list_group_invite_mismatch">⚠️ %1$s hat dich zu „%2$s“ eingeladen, aber du hattest diese Gruppe zuvor unter einem ANDEREN Administrator. Tritt nur bei, wenn du darauf vertraust, dass %1$s über die Mitglieder dieser Gruppe bestimmt.</string>
-    <string name="contact_list_group_invite_mismatch_with_prior">⚠️ %1$s hat dich zu „%2$s“ eingeladen, aber du hattest diese Gruppe zuvor unter einem ANDEREN Administrator (ursprünglich verwaltet von „%3$s“). Tritt nur bei, wenn du darauf vertraust, dass %1$s über die Mitglieder dieser Gruppe bestimmt.</string>
+    <string name="contact_list_group_invite_read_first">Lies zuerst die Nachrichten, die in dieser Gruppe noch warten, und tritt dann erneut bei.</string>
+    <string name="contact_list_group_invite_failed">Beitreten ist gerade nicht möglich. Versuche es gleich noch einmal.</string>
 
     <!-- Delete-contact confirmation (Android wording) -->
     <string name="contact_list_delete_confirm_title">%1$s löschen?</string>
@@ -129,17 +134,6 @@
     <string name="contact_list_reset_relay_in_progress">Relay-Zugang wird zurückgesetzt…</string>
     <string name="contact_list_reset_relay_button">Relay-Zugang zurücksetzen</string>
     <string name="contact_list_delete_contact_button">Kontakt löschen</string>
-    <string name="contact_list_pairing_label">Kopplung</string>
-    <string name="contact_list_pairing_older">Ältere Kopplung</string>
-    <plurals name="contact_list_pairing_older_note_days">
-        <item quantity="one">Mit einer älteren Version von Rún hergestellt. Dieser Kontakt wird in %1$d Tag entfernt, wenn ihr euch nicht erneut koppelt.</item>
-        <item quantity="other">Mit einer älteren Version von Rún hergestellt. Dieser Kontakt wird in %1$d Tagen entfernt, wenn ihr euch nicht erneut koppelt.</item>
-    </plurals>
-    <string name="contact_list_pairing_older_note_soon">Mit einer älteren Version von Rún hergestellt. Dieser Kontakt wird bald entfernt, wenn ihr euch nicht erneut koppelt.</string>
-    <string name="contact_list_pair_again_button">So koppelt ihr euch erneut</string>
-    <string name="contact_list_pair_again_why">Kontakte mit einer älteren Kopplung werden 30 Tage nach dem ersten Öffnen dieser Version von Rún entfernt, wenn ihr euch nicht erneut koppelt.\n\nHalte einen Kontakt gedrückt, um zu sehen, welche Kopplung er nutzt.\n\nBei einer älteren Kopplung könnte jemand, der deine Nachrichten auf ihrem Weg aufgezeichnet hat und später den Schlüssel dieser Kopplung erhält — von einem eurer beiden Telefone oder, wenn ihr euch persönlich gekoppelt habt, von einem Foto beider Codes —, eure ersten Nachrichten aneinander lesen (bis ihr beide geschrieben hattet) sowie einige Gruppen- und Vorstellungsnachrichten. Aufgezeichnete Nachrichten allein reichen nicht aus. Spätere Nachrichten sind genauso geschützt wie bei einer aktuellen Kopplung.\n\nEine neue Kopplung schützt nur die Nachrichten, die danach gesendet werden.</string>
-    <string name="contact_list_pair_again_steps">1. Ihr aktualisiert beide Rún.\n2. Trefft euch. Jeder hält den Kontakt des anderen gedrückt und wählt Erneut koppeln.\n3. Scannt gegenseitig eure Codes, wie bei der ersten Kopplung.\n4. Der Kontakt behält Namen und Gedächtnisstütze und erhält neue Schlüssel. Prüft, ob er in seinem Menü nicht mehr „Ältere Kopplung“ anzeigt und Nachrichten in beide Richtungen ankommen.</string>
-    <string name="contact_list_pair_again_groups">Die Gruppen, die ihr teilt, bleiben, wie sie sind. Dort kann die Person eine Weile ohne Namen erscheinen; das kann länger als eine Stunde dauern.</string>
     <string name="contact_list_pair_again_action">Erneut koppeln</string>
     <string name="contact_list_pair_again_confirm_title">Erneut mit %1$s koppeln?</string>
     <string name="contact_list_pair_again_confirm_message">Ihr müsst am selben Ort sein, und ihr beide wählt beim Kontakt des anderen Erneut koppeln. Scannt gegenseitig eure Codes, wie bei der ersten Kopplung.\n\nDer Kontakt behält Namen und Gedächtnisstütze und erhält neue Schlüssel. Die Gruppen, die ihr teilt, bleiben, wie sie sind; dort kann die Person eine Weile ohne Namen erscheinen, und das kann länger als eine Stunde dauern. Nachrichten dieses Kontakts, die du noch nicht geöffnet hast, gehen verloren. Das lässt sich nicht rückgängig machen.</string>
@@ -175,11 +169,6 @@
         <item quantity="one">%1$d Kontakt muss neu gekoppelt werden. Tippe, um ihn erneut hinzuzufügen.</item>
         <item quantity="other">%1$d Kontakte müssen neu gekoppelt werden. Tippe, um sie erneut hinzuzufügen.</item>
     </plurals>
-    <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">Kontakte mit einer älteren Kopplung werden in %1$d Tag entfernt, wenn ihr euch nicht erneut koppelt.</item>
-        <item quantity="other">Kontakte mit einer älteren Kopplung werden in %1$d Tagen entfernt, wenn ihr euch nicht erneut koppelt.</item>
-    </plurals>
-    <string name="contact_list_older_pairing_banner_soon">Kontakte mit einer älteren Kopplung werden bald entfernt. Koppelt euch erneut, um sie zu behalten.</string>
     <string name="contact_list_older_removed_title">Kontakte entfernt</string>
     <plurals name="contact_list_older_removed_body">
         <item quantity="one">%1$d Kontakt mit einer älteren Kopplung wurde entfernt. Koppelt euch erneut mit dieser Person, um mit ihr zu schreiben.</item>

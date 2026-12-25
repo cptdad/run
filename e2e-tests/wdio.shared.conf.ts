@@ -146,7 +146,12 @@ export const sharedConfig: Partial<Options.Testrunner> = {
             const attempt = typeof result.retries === 'number'
                 ? result.retries
                 : (typeof result.retries?.attempts === 'number' ? result.retries.attempts : undefined)
-            logClassifiedFailure('test', test?.title, result.error, attempt)
+            if (!result.error) {
+                // Mocha skip (this.skip() / it.skip at runtime) reports passed=false with no error object.
+                console.log(`[TEST-SKIP] test "${test?.title}" — skipped, not a failure`)
+            } else {
+                logClassifiedFailure('test', test?.title, result.error, attempt)
+            }
         }
     },
 }

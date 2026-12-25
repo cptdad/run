@@ -20,18 +20,16 @@ class ReceiveRoutingCharacterisationTest {
     @Test
     fun aRatchetTextSplicedOntoTheControlInbox_isDropped_butItsEvidenceAndAdvertsCount() {
         if (!legacyEnvelopeCryptoUp()) return
-        val h = LaHarness(ratchet = true)
+        val h = LaHarness()
         h.alice.deleteMeta(MessageManager.drCtlCapKey(LA))
         h.alice.putMeta(MessageManager.drRatUnackedKey(LA), "3")
         assertTrue(h.bobMgr.sendMessage(LA, "spliced"))
         val wire = h.relay.blobsOf(LA_IN_A).single()
-        assertTrue(MessageManager.isRatchetWire(wire), "precondition: a ratchet text")
+        assertTrue(MessageManager.isRat2Wire(wire), "precondition: a ratchet text")
         val splicedId = h.relay.deliver(LA_CTL_A, wire)
 
         assertTrue(h.aliceMgr.pollControlMessages(LA).isEmpty(), "a bare ratchet text on the control inbox is a splice")
         assertTrue(splicedId in h.relay.ackedIds(LA_CTL_A), "it decrypted: acked like any authenticated blob")
-        assertEquals("1", h.alice.getMeta(MessageManager.drCtlCapKey(LA)), "the advert is a fact about the peer")
-        assertEquals(0, h.aliceMgr.ratchetUnackedCount(LA), "a decrypted blob is the both-Alice counter-evidence")
         assertTrue(h.aliceMgr.pollMessages(LA).isEmpty(), "the drop consumed the message key")
     }
 }

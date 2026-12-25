@@ -10,11 +10,12 @@
     </plurals>
     <string name="group_info_not_reachable_suffix">%1$d сè уште недостапни</string>
     <string name="group_info_admin_suffix">вие сте администратор</string>
-    <string name="group_member_list_differs">⚠ листата на членови се разликува</string>
+    <string name="group_header_members_invited">%1$s, поканети: %2$d</string>
     <string name="group_delivery_not_delivered">не е доставено до %1$d</string>
+    <string name="group_delivery_nobody">Не е доставено: никој друг не е во групата.</string>
     <string name="group_notice_not_delivered">Вашата порака не стигна до %1$d од членовите: сè уште недостапни од овој телефон, или релето ја одби нивната копија. Rún не чува копија за подоцнежно испраќање.</string>
     <string name="group_invite_introduction_note">Со приклучувањето, преку %1$s ќе бидете претставени на членовите што сè уште не ги имате како контакти.</string>
-    <string name="group_status_joining">Се чека администраторот да ве додаде.</string>
+    <string name="group_status_joining">Се приклучивте. Ќе можете да пишувате штом администраторот го отвори Rún. Не треба ништо повеќе да правите.</string>
     <string name="group_status_waiting_admin">Се чека телефонот на администраторот. Пораките не можат да се испраќаат во моментов.</string>
     <string name="group_status_removed">Повеќе не сте во оваа група.</string>
     <string name="group_status_needs_invite">Овој телефон повеќе не е поврзан со групата. Побарајте нова покана од администраторот.</string>
@@ -77,9 +78,4 @@
     <string name="create_group_creating">Се креира…</string>
     <string name="create_group_select_members">Изберете членови</string>
     <string name="create_group_button_label">Креирај група (%1$d)</string>
-    <string name="group_private_from">Приватно од %1$s · го гледате само вие</string>
-    <string name="group_private_to">Приватно до %1$s</string>
-    <string name="group_private_reply">Одговори приватно</string>
-    <string name="group_private_reply_chip">Приватен одговор до %1$s</string>
-    <string name="group_private_reply_chip_close">Заврши го приватниот одговор</string>
 </resources>

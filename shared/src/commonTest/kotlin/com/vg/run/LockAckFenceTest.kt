@@ -20,7 +20,7 @@ class LockAckFenceTest {
     @Test
     fun aDrainFinishingAfterTheTeardownScrub_acksNothing_evenWhenTheContactReadsGone() {
         if (!legacyEnvelopeCryptoUp()) return
-        val h = LaHarness(ratchet = true)
+        val h = LaHarness()
         assertTrue(h.bobMgr.sendMessage(LA, "in flight"))
         val id = h.relay.idsOf(LA_IN_A).single()
         h.relay.beforeGet = { url ->
@@ -36,13 +36,12 @@ class LockAckFenceTest {
     }
 
     // A drain still waiting for the relay when the session ends opens nothing: no text comes
-    // back, the counter baseline stays, the blob stays on the relay. Both message formats, and
-    // both ways a session ends (the manager scrubbed; only the process-wide receive state ended).
+    // back, the counter baseline stays, the blob stays on the relay. Both ways a session ends (the manager scrubbed; only the process-wide receive state ended).
     @Test
     fun aDrainInFlightWhenTheSessionEnds_decryptsNothing() {
         if (!legacyEnvelopeCryptoUp()) return
-        for (ratchet in listOf(false, true)) for (scrub in listOf(true, false)) {
-            val h = LaHarness(ratchet = ratchet)
+        for (scrub in listOf(true, false)) {
+            val h = LaHarness()
             assertTrue(h.bobMgr.sendMessage(LA, "synthetic, in flight"))
             val baseline = h.textBaseline()
             val state = h.ratchetState()
@@ -51,7 +50,7 @@ class LockAckFenceTest {
                     if (scrub) h.aliceMgr.scrubInMemory() else MessageManager.endProcessReceiveSession()
                 }
             }
-            val case = "ratchet=$ratchet scrub=$scrub"
+            val case = "scrub=$scrub"
             assertEquals(emptyList(), h.aliceMgr.pollMessages(LA), "nothing is opened after the session: $case")
             h.relay.beforeGet = null
             assertEquals(baseline, h.textBaseline(), case)
@@ -66,7 +65,7 @@ class LockAckFenceTest {
     fun aQueuedDrainWhoseSessionEnded_asksTheRelayForNothing() {
         if (!legacyEnvelopeCryptoUp()) return
         for (scrub in listOf(true, false)) {
-            val h = LaHarness(ratchet = false)
+            val h = LaHarness()
             assertTrue(h.bobMgr.sendMessage(LA, "synthetic, queued"))
             val prepared = h.aliceMgr.prepareDrain(LA, MessageManager.Chan.MAIN)!!
             if (scrub) h.aliceMgr.scrubInMemory() else MessageManager.endProcessReceiveSession()
@@ -82,7 +81,7 @@ class LockAckFenceTest {
     // lock() scrubs twice (the fence, then endSessionRam): the scrub is idempotent.
     @Test
     fun theTeardownScrub_isIdempotent() {
-        val h = LaHarness(ratchet = false)
+        val h = LaHarness()
         h.aliceMgr.scrubInMemory()
         h.aliceMgr.scrubInMemory()
     }

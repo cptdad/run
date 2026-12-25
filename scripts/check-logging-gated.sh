@@ -75,7 +75,7 @@ done
 
 # iosApp/RunCryptoTests is a test target (never shipped) and is excluded; the
 # rest of iosApp's Swift is compiled into the app.
-for d in "$ROOT/iosApp/iosApp" "$ROOT/iosApp/Argon2"; do
+for d in "$ROOT/iosApp/iosApp" "$ROOT/iosApp/Argon2" "$ROOT/iosApp/MlKem"; do
     [ -d "$d" ] && SWIFT_DIRS+=("$d")
 done
 
@@ -161,6 +161,26 @@ if [ -d "$ROOT/iosApp/Tor" ]; then
         fail=1
     done <<< "$hits"
 fi
+
+# --- C: the vendored crypto (iosApp/Argon2, iosApp/MlKem; compiled into the app)
+# Upstream ships no output in the vendored subsets (mlkem-native's debug.c, the one
+# file that prints, is not vendored). Any stdio / syslog / os_log call that appears
+# there later would write unconditionally from release code, so it is flagged:
+# the printf family that writes (printf, fprintf, vprintf, vfprintf, dprintf; NOT the
+# buffer-only sprintf/snprintf), fputs/fputc/putc/putchar/puts, perror, syslog/vsyslog,
+# asl_log, NSLog, every os_log* and os_signpost* call, and write() to fd 1 / 2.
+VENDORED_C_OUTPUT='(^|[^A-Za-z0-9_])((v?f|v|d)?printf|fputs|fputc|putchar|putc|puts|perror|v?syslog|NSLog|asl_log|os_log[A-Za-z0-9_]*|os_signpost[A-Za-z0-9_]*)[[:space:]]*\(|(^|[^A-Za-z0-9_])write[[:space:]]*\([[:space:]]*(1|2|STDOUT_FILENO|STDERR_FILENO)[[:space:]]*,'
+for d in "$ROOT/iosApp/Argon2" "$ROOT/iosApp/MlKem"; do
+    [ -d "$d" ] || continue
+    hits="$(scan -rn --include='*.c' --include='*.h' --include='*.inc' --include='*.m' \
+                --include='*.mm' --include='*.cc' --include='*.cpp' --include='*.cxx' \
+                -E "$VENDORED_C_OUTPUT" "$d")" || exit 2
+    while IFS= read -r hit; do
+        [ -z "$hit" ] && continue
+        echo "  $hit: output call in vendored C"
+        fail=1
+    done <<< "$hits"
+done
 
 if [ "$fail" -ne 0 ]; then
     echo ""

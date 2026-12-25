@@ -87,17 +87,6 @@ class ContactListItemTest {
         records.forEach { r -> assertArrayEquals(ByteArray(4), r.sharedSecret) }
     }
 
-    // --- RÚN-03: the pairing kind rides in the projection -----------------------------
-
-    @Test
-    fun toListItem_carriesThePairingKind_fromTheRowFlag() {
-        assertEquals(ContactPairingKind.OLDER, sampleRecord().toListItem().pairingKind)
-        assertEquals(
-            ContactPairingKind.CURRENT,
-            sampleRecord().copy(ratchetBootstrapV3 = true).toListItem().pairingKind,
-        )
-    }
-
     /**
      * A VaultDatabase answering only what the contact-list load reads (the interface
      * is large and androidApp's tests cannot see the commonTest InMemoryVault). Any
@@ -125,48 +114,23 @@ class ContactListItemTest {
             }
         } as VaultDatabase
 
-    private fun storedDeadline(): MutableMap<String, String> = mutableMapOf(
-        OlderPairingSunset.DEADLINE_META_KEY to (System.currentTimeMillis() + 10L * 24 * 60 * 60 * 1000).toString(),
-    )
-
     @Test
-    fun loadContactListSnapshot_carriesEachKind_countsOlder_andWipesTheSecrets() {
-        val secrets = List(3) { ByteArray(32) { 7 } }
+    fun loadContactListSnapshot_carriesTheRemovedCount_andWipesTheSecrets() {
+        val secrets = List(2) { ByteArray(32) { 7 } }
         val records = listOf(
-            sampleRecord(contactId = "old-1", secret = secrets[0]),
-            sampleRecord(contactId = "new-1", secret = secrets[1]).copy(ratchetBootstrapV3 = true),
-            sampleRecord(contactId = "old-2", secret = secrets[2]),
+            sampleRecord(contactId = "new-1", secret = secrets[0]).copy(ratchetBootstrapV3 = true),
+            sampleRecord(contactId = "new-2", secret = secrets[1]).copy(ratchetBootstrapV3 = true),
         )
-        // A deadline is already stored (establishing one logs, and android.util.Log is not
-        // available in a plain JVM test; OlderPairingSunsetTest covers the establish path).
-        val meta = storedDeadline()
+        val meta = mutableMapOf(V3FirstUnlock.REMOVED_CONTACTS_KEY to "3")
         val snap = loadContactListSnapshot(fakeVault({ records }, meta))
-
-        assertEquals(
-            listOf(ContactPairingKind.OLDER, ContactPairingKind.CURRENT, ContactPairingKind.OLDER),
-            snap.contacts.map { it.pairingKind },
-        )
-        assertEquals(2, snap.olderPairingCount)
-        assertTrue("the banner shows while an older pairing exists", snap.showOlderPairingBanner)
+        assertEquals(listOf("new-1", "new-2"), snap.contacts.map { it.contactId })
+        assertEquals(3, snap.olderRemovedCount)
         secrets.forEach { assertArrayEquals("every source secret is wiped", ByteArray(32), it) }
     }
 
+    /** The row flag the older-contact removal reads survives a new name. */
     @Test
-    fun theBanner_showsWhileAnOlderPairingExists_andNeverWithoutOne() {
-        val older = listOf(sampleRecord())
-        val vault = fakeVault({ older.map { it.copy(sharedSecret = ByteArray(32)) } }, storedDeadline())
-        assertTrue(loadContactListSnapshot(vault).showOlderPairingBanner)
-
-        val current = listOf(sampleRecord().copy(ratchetBootstrapV3 = true))
-        assertFalse(
-            "no older pairing, no banner",
-            loadContactListSnapshot(fakeVault({ current.map { it.copy(sharedSecret = ByteArray(32)) } }, mutableMapOf()))
-                .showOlderPairingBanner,
-        )
-    }
-
-    @Test
-    fun rollContactAlias_keepsThePairingKind() {
+    fun rollContactAlias_keepsTheRowFlag() {
         var row = sampleRecord().copy(ratchetBootstrapV3 = true)
         val vault = Proxy.newProxyInstance(VaultDatabase::class.java.classLoader, arrayOf(VaultDatabase::class.java)) { _, m, args ->
             when (m.name) {
@@ -185,6 +149,6 @@ class ContactListItemTest {
         val before = row.toListItem()
         val after = rollContactAlias(vault, before)
         assertTrue("the name really changed", after.alias != before.alias)
-        assertEquals(ContactPairingKind.CURRENT, after.pairingKind)
+        assertTrue("the row keeps its one-time key exchange flag", row.ratchetBootstrapV3)
     }
 }

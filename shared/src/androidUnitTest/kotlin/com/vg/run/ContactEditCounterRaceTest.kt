@@ -27,6 +27,7 @@ class ContactEditCounterRaceTest {
 
     private val inboundId  = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX"
     private val outboundId = "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
+    private val outboundCtlId = "YYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY"
 
     /** Always-200 relay: this test is about the vault write ordering, not the wire. */
     private val http = object : RelayHttp {
@@ -40,6 +41,7 @@ class ContactEditCounterRaceTest {
 
     private fun seed(vault: InMemoryVault, contactId: String) {
         vault.insertContact(ContactRecord(contactId, generateSecureRandom(32), 1, "T", 0L))
+        Rat2Births.makeReady(vault, contactId)
         vault.insertInboxId(InboxIdRecord(
             inboxId = inboundId, contactId = contactId,
             createdAt = 1L, expiresAt = Long.MAX_VALUE, direction = "inbound", cap = "A".repeat(43),
@@ -47,6 +49,10 @@ class ContactEditCounterRaceTest {
         vault.insertInboxId(InboxIdRecord(
             inboxId = outboundId, contactId = contactId,
             createdAt = 1L, expiresAt = Long.MAX_VALUE, direction = "outbound", cap = "B".repeat(43),
+        ))
+        vault.insertInboxId(InboxIdRecord(
+            inboxId = outboundCtlId, contactId = contactId,
+            createdAt = 1L, expiresAt = Long.MAX_VALUE, direction = MessageManager.DIR_OUTBOUND_CTL, cap = "C".repeat(43),
         ))
     }
 
@@ -77,6 +83,7 @@ class ContactEditCounterRaceTest {
         val inner = InMemoryVault()
         val contactId = "c-edit-race"
         seed(inner, contactId)
+        inner.putMeta(MessageManager.drLostKey(contactId), MessageManager.DR_LOST_NOTICE_OWED)
 
         val editor = java.util.concurrent.atomic.AtomicReference<Thread?>(null)
         val editorHasRead = java.util.concurrent.CountDownLatch(1)
@@ -90,13 +97,15 @@ class ContactEditCounterRaceTest {
         // below slips in, bumps the counter, and the edit then overwrites it with 0.
         assertTrue(editorHasRead.await(5, java.util.concurrent.TimeUnit.SECONDS), "edit never read the row")
 
+        // 3.0: the one send that stamps an outbound counter is the channel-lost notice
+        // (static envelope, control counter); a ratchet send carries none.
         val sent = java.util.concurrent.atomic.AtomicBoolean(false)
-        val tSend = Thread { sent.set(mgr.sendMessage(contactId, "hello")) }
+        val tSend = Thread { sent.set(mgr.redriveChannelLostNotices() == 1) }
         tSend.start()
         tEdit.join(10_000); tSend.join(10_000)
 
         val after = inner.getContact(contactId)!!
-        assertEquals(1L, after.outboundCounter,
+        assertEquals(1L, after.outboundCtlCounter,
             "the alias edit rolled the outbound counter back — the next send would REUSE counter 1 " +
                 "and the peer would drop it as a replay (silent message loss)")
         assertTrue(sent.get(), "the send itself must still succeed")

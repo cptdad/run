@@ -8,29 +8,27 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 // ---------------------------------------------------------------------------
-// RÚN-03: "pair again" for a contact on an OLDER pairing, through the real shared
-// pairing session and the real MessageManager, in the order the in-app guide gives:
-// pair again → check the new contact works both ways → delete the old one.
+// "Pair again" through the real shared pairing session and the real MessageManager, in
+// the order the in-app guide gives: pair again → check the new contact works both ways →
+// delete the old one. In 3.0 the contact paired again is a 3.0 contact: one upgraded in
+// place from 2.0 (birth UPGRADE), or one whose secure channel is lost.
 //
-// Pairing again is NOT an in-place upgrade: it makes a second, independent contact
-// (RepairWhileAlreadyPairedTest pins the independence). These tests pin what the
-// guide tells the user:
-//  - a cancelled pair-again leaves the existing contact usable, still "Older";
-//  - a completed pair-again between two current builds is "Current" and its first
-//    text from either side rides the ratchet; the old contact keeps working until
-//    it is deleted;
+// Pairing again is NOT an in-place upgrade: it makes a second, independent contact born
+// by the QR pairing on RAT2 (RepairWhileAlreadyPairedTest pins the independence). These
+// tests pin what the guide tells the user:
+//  - a cancelled pair-again leaves the existing contact usable;
+//  - a completed pair-again is a new RAT2 row born by the QR pairing, and its first text
+//    from either side rides the ratchet; the old contact keeps working until it is deleted;
+//  - pairing again onto a contact whose channel is lost makes the same new row;
 //  - pairing again with a build that has no one-time key exchange is refused and
-//    changes nothing (older-pairing sunset, 2026-12-09: no new older pairing at all);
-//  - the new pairing's lost-state rule is unchanged (the send is refused);
-//  - in an existing group the re-paired person stays unresolved until the admin
-//    removes and re-adds them (today's behaviour, pinned so the guide's sentence
-//    changes together with it).
+//    changes nothing;
+//  - the new pairing's lost-state rule is unchanged (the send is refused).
 // ---------------------------------------------------------------------------
 class PairAgainFlowTest {
 
-    private fun up() = aeadUp() && x25519Up()
-    private val r = LegacyPairingFixture.READ_CAP
-    private val wc = LegacyPairingFixture.WRITE_CAP
+    private fun up() = aeadUp() && x25519Up() && mlKemUp()   // 3.0: every QR pairing is born on RAT2
+    private val r = V3Messaging.READ_CAP
+    private val wc = V3Messaging.WRITE_CAP
     private fun texts(l: List<ReceivedMessage>) = l.map { it.text }
 
     /** One phone: its vault and its session manager on the shared relay. */
@@ -38,13 +36,19 @@ class PairAgainFlowTest {
 
     private class World(val relay: RecordingLeasingRelay, val a: Phone, val b: Phone)
 
-    /** Two phones that already share the OLDER pairing [OLD]. */
-    private fun withOlderPairing(): World {
+    /**
+     * Two phones that share [OLD], a pairing made by 2.0 and upgraded in place by the first
+     * 3.0 unlock, its key exchange settled by the apps' drains.
+     */
+    private fun withUpgradedPairing(): World {
         val relay = RecordingLeasingRelay()
-        val vA = V3TestVault(); val vB = V3TestVault()
-        LegacyPairingFixture.pair(vA, vB, OLD, OLD_IN_A, OLD_IN_B, OLD_CTL_A, OLD_CTL_B)
+        val p = V3Messaging.pair(twoPointOh = true, relay = relay)
+        for (d in listOf(p.a, p.b)) assertTrue(V3FirstUnlock.run(d.vault).proven, "the first 3.0 unlock upgrades the pairing")
         fun mm(v: VaultDatabase) = MessageManager(v, "http://relay.test", relay).syncAcks()
-        return World(relay, Phone(vA, mm(vA)), Phone(vB, mm(vB)))
+        val w = World(relay, Phone(p.a.vault, mm(p.a.vault)), Phone(p.b.vault, mm(p.b.vault)))
+        Rat2Births.settle(w.a.mm, w.a.vault, OLD, w.b.mm, w.b.vault)
+        assertEquals(Rat2Birth.UPGRADE, birth(w.a, OLD)); assertEquals(Rat2Birth.UPGRADE, birth(w.b, OLD))
+        return w
     }
 
     private fun talk(x: Phone, y: Phone, id: String, tag: String) {
@@ -52,7 +56,11 @@ class PairAgainFlowTest {
         assertTrue(y.mm.sendMessage(id, "$tag y→x")); assertEquals(listOf("$tag y→x"), texts(x.mm.pollMessages(id)))
     }
 
-    private fun kind(p: Phone, id: String) = ContactPairing.kindOf(assertNotNull(p.vault.getContact(id)))
+    /** How the contact's stored RAT2 state was born (QR pairing, introduction, upgrade). */
+    private fun birth(p: Phone, id: String): Rat2Birth {
+        val raw = assertNotNull(p.vault.inner.meta[VaultRatchetStore.stateKey(id, MessageManager.RATCHET_TEXT_CHANNEL)])
+        return assertNotNull(DoubleRatchet.deserialize(decodeBase64(raw)).rat2Status(), "a RAT2 state").birth
+    }
 
     /** Every field of a row except identity-free formatting, secret included (as base64). */
     private fun rowPrint(c: ContactRecord) = listOf(
@@ -65,8 +73,11 @@ class PairAgainFlowTest {
         rowPrint(v.inner.contacts.getValue(OLD)),
         v.inner.inboxes.filter { it.contactId == OLD }.map { Triple(it.inboxId, it.direction, it.cap) },
         // The contact-gain mark (contract 6.3, GroupV2ContactGain) is a singleton that names no
-        // contact: a save writes it, and it is not part of the old pairing.
-        v.inner.meta.filterKeys { NEW !in it && it != GroupV2MetaKeys.CONTACTS_GAINED },
+        // contact: a save writes it, and it is not part of the old pairing. Nor is the relay-purge
+        // queue entry a delete of the new pairing leaves for its own inboxes.
+        v.inner.meta.filterKeys { k ->
+            NEW !in k && k != GroupV2MetaKeys.CONTACTS_GAINED && listOf(NEW_IN_A, NEW_CTL_A, NEW_IN_B, NEW_CTL_B).none { it in k }
+        },
     )
 
     /**
@@ -93,7 +104,7 @@ class PairAgainFlowTest {
     @Test
     fun aPairAgainAbandonedBeforeTheSave_changesNothing_andTheOldContactStillWorks() {
         if (!up()) return
-        val w = withOlderPairing()
+        val w = withUpgradedPairing()
         talk(w.a, w.b, OLD, "before")
         val printA = oldPrint(w.a.vault); val printB = oldPrint(w.b.vault)
         val allMetaA = w.a.vault.inner.meta.toMap()
@@ -106,14 +117,14 @@ class PairAgainFlowTest {
         assertEquals(printA, oldPrint(w.a.vault)); assertEquals(printB, oldPrint(w.b.vault))
         assertEquals(allMetaA, w.a.vault.inner.meta, "nothing at all was written")
         assertEquals(1, w.a.vault.getAllContacts().size)
-        assertEquals(ContactPairingKind.OLDER, kind(w.a, OLD)); assertEquals(ContactPairingKind.OLDER, kind(w.b, OLD))
+        assertEquals(Rat2Birth.UPGRADE, birth(w.a, OLD))
         talk(w.a, w.b, OLD, "after")
     }
 
     @Test
     fun aPairAgainCancelledAfterTheSave_deletesOnlyTheNewContact_andTheOldOneStillWorks() {
         if (!up()) return
-        val w = withOlderPairing()
+        val w = withUpgradedPairing()
         talk(w.a, w.b, OLD, "before")
         val printA = oldPrint(w.a.vault)
 
@@ -130,24 +141,28 @@ class PairAgainFlowTest {
         assertNull(w.a.vault.getContact(NEW))
         assertEquals(printA, oldPrint(w.a.vault), "the old row, its inboxes and its meta are untouched")
         assertTrue(w.a.vault.inner.meta.keys.none { NEW in it }, "no residue of the cancelled pairing")
-        assertEquals(ContactPairingKind.OLDER, kind(w.a, OLD))
         talk(w.a, w.b, OLD, "after")
     }
 
     // --- a completed pair-again ---------------------------------------------------------
 
     @Test
-    fun aCompletedPairAgain_isCurrent_itsFirstTextsRideTheRatchet_andTheOldOneWorksUntilDeleted() {
+    fun aCompletedPairAgain_ontoAnUpgradedContact_isANewQrBornRat2Row_andTheOldOneWorksUntilDeleted() {
         if (!up()) return
-        val w = withOlderPairing()
+        val w = withUpgradedPairing()
         talk(w.a, w.b, OLD, "old")
         val from = w.relay.posted.size
 
         assertEquals(PairingSaveOutcome.SAVED_V3 to PairingSaveOutcome.SAVED_V3, pairAgain(w))
-        assertEquals(ContactPairingKind.CURRENT, kind(w.a, NEW)); assertEquals(ContactPairingKind.CURRENT, kind(w.b, NEW))
-        assertEquals(ContactPairingKind.OLDER, kind(w.a, OLD), "the old contact is not changed by the new pairing")
+        for (p in listOf(w.a, w.b)) {
+            assertTrue(p.vault.getContact(NEW)!!.ratchetBootstrapV3)
+            assertEquals(Rat2Birth.QR_PAIRING, birth(p, NEW), "a new row born by the QR pairing")
+        }
+        assertEquals(Rat2Birth.UPGRADE, birth(w.a, OLD), "the old contact is not changed by the new pairing")
         assertEquals("", w.a.vault.getContact(NEW)!!.mnemonic, "the new contact starts with no memory note")
 
+        // RAT2: the apps' own drains finish the key exchange first (no user action).
+        Rat2Births.settle(w.a.mm, w.a.vault, NEW, w.b.mm, w.b.vault)
         // The FIRST text on the new contact, from each side, is a ratchet message.
         assertTrue(w.a.mm.sendMessage(NEW, "first from A"))
         assertEquals(listOf("first from A"), texts(w.b.mm.pollMessages(NEW)))
@@ -155,10 +170,7 @@ class PairAgainFlowTest {
         assertEquals(listOf("first from B"), texts(w.a.mm.pollMessages(NEW)))
         val sinceRepair = w.relay.posted.drop(from)
         assertTrue(sinceRepair.isNotEmpty())
-        assertTrue(sinceRepair.all { MessageManager.isRatchetWire(it) }, "nothing on the static envelope since the pair-again")
-        for (p in listOf(w.a, w.b)) {
-            assertNull(p.vault.inner.meta[MessageManager.drLegacyFallbackKey(NEW)], "no legacy fallback was counted")
-        }
+        assertTrue(sinceRepair.all { MessageManager.isRat2Wire(it) }, "nothing on the static envelope (nor RAT1) since the pair-again")
 
         // Step 3 of the guide: the old contact still works, then both delete it.
         talk(w.a, w.b, OLD, "still")
@@ -167,14 +179,14 @@ class PairAgainFlowTest {
             assertTrue(p.vault.inner.meta.keys.none { it.endsWith("/$OLD") || it.contains("/$OLD/") }, "no residue of the old pairing")
         }
         talk(w.a, w.b, NEW, "after delete")
-        assertEquals(ContactPairingKind.CURRENT, kind(w.a, NEW))
+        assertEquals(Rat2Birth.QR_PAIRING, birth(w.a, NEW))
     }
 
     /** Older-pairing sunset: B runs a build without the one-time key exchange — A refuses its code. */
     @Test
     fun pairingAgainWithAnOlderBuild_isRefused_andTheOldContactStillWorks() {
         if (!up()) return
-        val w = withOlderPairing()
+        val w = withUpgradedPairing()
         val before = oldPrint(w.a.vault)
         val sA = PairingSession.start()
         val scanA = assertNotNull(
@@ -204,11 +216,14 @@ class PairAgainFlowTest {
     }
 
     /** What the screens do around `PairingSession.save`: carry over, save, then (only then) retire the old one. */
-    private fun savePairingAgain(phone: Phone, session: PairingSession, scan: PairingScan, oldId: String): PairingSaveOutcome {
+    private fun savePairingAgain(
+        phone: Phone, session: PairingSession, scan: PairingScan, oldId: String,
+        myIn: String = NEW_IN_A, myCtl: String = NEW_CTL_A,
+    ): PairingSaveOutcome {
         val old = assertNotNull(phone.vault.getContact(oldId))
         val carry = PairAgain.carryOver(old)
         val outcome = session.save(
-            phone.vault, NEW, scan, NEW_IN_A, r, NEW_CTL_A, r, alias = carry.alias, mnemonic = carry.mnemonic,
+            phone.vault, NEW, scan, myIn, r, myCtl, r, alias = carry.alias, mnemonic = carry.mnemonic,
         )
         if (PairAgain.replacesOld(outcome)) assertTrue(deleteContactAndPurgeRelay(phone.vault, null, oldId))
         return outcome
@@ -217,7 +232,7 @@ class PairAgainFlowTest {
     @Test
     fun aCompletedPairAgain_replacesTheOldContact_carryingOnlyTheNameAndTheNote() {
         if (!up()) return
-        val w = withOlderPairing()
+        val w = withUpgradedPairing()
         dressOldContactOnA(w)
 
         val sA = PairingSession.start(); val sB = PairingSession.start()
@@ -247,7 +262,7 @@ class PairAgainFlowTest {
     @Test
     fun aPairAgainThatFailsOrIsCancelled_leavesTheOldContactAloneAndSavesNothing() {
         if (!up()) return
-        val w = withOlderPairing()
+        val w = withUpgradedPairing()
         dressOldContactOnA(w)
         val before = oldPrint(w.a.vault)
         val sB = PairingSession.start()
@@ -270,39 +285,13 @@ class PairAgainFlowTest {
         assertNull(w.a.vault.getContact(NEW))
     }
 
-    /** Older-pairing sunset: an OLDER contact is no longer replaced by another older pairing either. */
-    @Test
-    fun aPairAgainOfAnOlderContact_withAnOlderBuild_isRefused_andTheOldContactStays() {
-        if (!up()) return
-        val w = withOlderPairing()
-        dressOldContactOnA(w)
-        val before = oldPrint(w.a.vault)
-        val sA = PairingSession.start()
-        val scan = assertNotNull(
-            sA.parsePeerCode(PairingPayload.buildSecretOnly(encodeBase64(generateSecureRandom(32))), NEW_IN_A, requireFull = false)
-        )
-        val outcome = savePairingAgain(w.a, sA, scan, OLD)
-        sA.end()
-        assertEquals(PairingSaveOutcome.OLDER_REFUSED, outcome)
-        assertEquals(listOf(OLD), w.a.vault.getAllContacts().map { it.contactId })
-        assertEquals(before, oldPrint(w.a.vault), "the old contact, its inboxes and its meta are untouched")
-        assertNull(w.a.vault.getContact(NEW))
-    }
-
     // --- D-02: pairing again never ends with a weaker pairing -----------------------------
-
-    /** The label reads the row flag: A's old contact now uses the current pairing. */
-    private fun makeOldContactCurrentOnA(w: World) {
-        w.a.vault.inner.contacts[OLD] = w.a.vault.inner.contacts.getValue(OLD).copy(ratchetBootstrapV3 = true)
-        assertEquals(ContactPairingKind.CURRENT, kind(w.a, OLD))
-    }
 
     @Test
     fun d02_aPairAgainOfACurrentContact_withAnOlderBuild_isRefused_andNothingChanges() {
         if (!up()) return
-        val w = withOlderPairing()
+        val w = withUpgradedPairing()
         dressOldContactOnA(w)
-        makeOldContactCurrentOnA(w)
         val before = oldPrint(w.a.vault)
         val sA = PairingSession.start()
         val scan = assertNotNull(
@@ -322,21 +311,50 @@ class PairAgainFlowTest {
         assertEquals(PairingSaveOutcome.SAVED_V3, savePairingAgain(w.a, sA, scan2, OLD))
         sA.end(); sB.end()
         assertEquals(listOf(NEW), w.a.vault.getAllContacts().map { it.contactId })
-        assertEquals(ContactPairingKind.CURRENT, kind(w.a, NEW))
+        assertTrue(w.a.vault.getContact(NEW)!!.ratchetBootstrapV3)
     }
 
     @Test
     fun d02_retire_keepsACurrentContact_whenTheNewOneIsAnOlderPairing() {
         if (!up()) return
-        val w = withOlderPairing()
+        val w = withUpgradedPairing()
         // A new OLDER contact exists beside the old one (a caller that got past the save rule —
         // the save refuses it since the older-pairing sunset; e.g. one that came in by a move).
-        w.a.vault.inner.contacts[NEW] = w.a.vault.inner.contacts.getValue(OLD).copy(contactId = NEW)
-        assertEquals(ContactPairingKind.OLDER, kind(w.a, NEW))
-        makeOldContactCurrentOnA(w)
+        w.a.vault.inner.contacts[NEW] = w.a.vault.inner.contacts.getValue(OLD).copy(contactId = NEW, ratchetBootstrapV3 = false)
         assertFalse(PairAgain.retire(w.a.vault, null, null, OLD, NEW), "the delete itself refuses the downgrade")
         assertNotNull(w.a.vault.getContact(OLD))
-        assertEquals(ContactPairingKind.CURRENT, kind(w.a, OLD))
+    }
+
+    // --- pairing again onto a contact whose secure channel is lost ------------------------
+
+    @Test
+    fun aCompletedPairAgain_ontoALostContact_isANewQrBornRat2Row_andReplacesIt() {
+        if (!up()) return
+        val w = withUpgradedPairing()
+        val stateKey = VaultRatchetStore.stateKey(OLD, MessageManager.RATCHET_TEXT_CHANNEL)
+        w.a.vault.inner.meta[stateKey] = encodeBase64(ByteArray(48) { if (it == 0) DoubleRatchet.SER_VERSION_RAT2 else (it * 7 + 3).toByte() })
+        assertFalse(w.a.mm.sendMessage(OLD, "after corruption"))
+        // Proven corrupt by the load of the next receive.
+        assertTrue(w.b.mm.sendMessage(OLD, "to a corrupt state")); w.a.mm.pollMessages(OLD)
+        assertTrue(w.a.mm.secureChannelLost(OLD), "precondition: the old contact's channel is lost")
+
+        val sA = PairingSession.start(); val sB = PairingSession.start()
+        val scanA = assertNotNull(sA.parsePeerCode(sB.secretOnlyCode()!!, NEW_IN_A, requireFull = false))
+        assertEquals(PairingSaveOutcome.SAVED_V3, savePairingAgain(w.a, sA, scanA, OLD))
+        val scanB = assertNotNull(sB.parsePeerCode(sA.fullCode(NEW_IN_A, wc, NEW_CTL_A, wc)!!, NEW_IN_B, requireFull = true))
+        assertEquals(PairingSaveOutcome.SAVED_V3, savePairingAgain(w.b, sB, scanB, OLD, myIn = NEW_IN_B, myCtl = NEW_CTL_B))
+        sA.end(); sB.end()
+        assertTrue(w.b.mm.sendInboxAnnounce(NEW, NEW_IN_B, wc, NEW_CTL_B, wc), "B's announce leaves")
+        w.a.mm.pollControlMessages(NEW)
+
+        for (p in listOf(w.a, w.b)) {
+            assertEquals(listOf(NEW), p.vault.getAllContacts().map { it.contactId }, "the lost contact is replaced")
+            assertEquals(Rat2Birth.QR_PAIRING, birth(p, NEW))
+            assertTrue(p.vault.inner.meta.keys.none { OLD in it }, "nothing of the lost contact survives")
+        }
+        assertFalse(w.a.mm.secureChannelLost(NEW))
+        Rat2Births.settle(w.a.mm, w.a.vault, NEW, w.b.mm, w.b.vault)
+        talk(w.a, w.b, NEW, "new")
     }
 
     // --- the new pairing keeps the lost-state rule ----------------------------------------
@@ -344,8 +362,9 @@ class PairAgainFlowTest {
     @Test
     fun afterAPairAgain_aLostStateStillRefusesTheSend_andTheLabelStaysCurrent() {
         if (!up()) return
-        val w = withOlderPairing()
+        val w = withUpgradedPairing()
         pairAgain(w)
+        Rat2Births.settle(w.a.mm, w.a.vault, NEW, w.b.mm, w.b.vault)
         val stateKey = VaultRatchetStore.stateKey(NEW, MessageManager.RATCHET_TEXT_CHANNEL)
 
         // Absent state: the send fails, nothing is posted, nothing falls back to static.
@@ -356,77 +375,21 @@ class PairAgainFlowTest {
         w.a.vault.inner.meta[stateKey] = saved
 
         // Proven corrupt: latched lost, still refused, still "Current" (kind is not health).
-        w.a.vault.inner.meta[stateKey] = encodeBase64(ByteArray(48) { (it * 7 + 3).toByte() })
+        w.a.vault.inner.meta[stateKey] = encodeBase64(ByteArray(48) { if (it == 0) DoubleRatchet.SER_VERSION_RAT2 else (it * 7 + 3).toByte() })
         posts = w.relay.posted.size
         assertFalse(w.a.mm.sendMessage(NEW, "after corruption"))
         assertEquals(posts, w.relay.posted.size, "never on the static envelope")
+        // Proven corrupt by the load of the next receive.
+        assertTrue(w.b.mm.sendMessage(NEW, "to a corrupt state")); w.a.mm.pollMessages(NEW)
         assertTrue(w.a.mm.secureChannelLost(NEW))
-        assertEquals(ContactPairingKind.CURRENT, kind(w.a, NEW))
+        assertTrue(w.a.vault.getContact(NEW)!!.ratchetBootstrapV3, "the row stays a 3.0 contact (lost is not a kind)")
         // The old pairing is a different contact and is unaffected.
         talk(w.a, w.b, OLD, "old still")
     }
 
-    // --- groups: today's behaviour, which the guide discloses ------------------------------
-
-    @Test
-    fun inAnExistingGroup_theRePairedPerson_staysUnresolvedUntilTheAdminRemovesAndReAddsThem() {
-        // We are a member (not admin). Bob is in the group, resolved through our OLD
-        // pairing with him. We pair again with Bob and delete the old contact.
-        val vault = InMemoryVault()
-        val gm = GroupManager(vault) { null }
-        seed(vault, "admin-contact", generateSecureRandom(32))
-        val bobOld = generateSecureRandom(32)
-        seed(vault, "bob-old", bobOld)
-        val gid = GroupManager.newGroupId()
-        val adm = mid(10); val me = mid(20); val bob = mid(30)
-        gm.handleControl("admin-contact", gid, GroupManager.KIND_INVITE,
-            """{"n":"crew","ep":1,"adm":"$adm","you":"$me","mem":["$adm","$me","$bob"]}""")
-        gm.acceptInvite(gid)
-        val oldTag = GroupManager.boundTag(bobOld, gid, bob)
-        fun roster(ep: Int, vararg entries: String) = gm.handleControl("admin-contact", gid, GroupManager.KIND_ROSTER,
-            """{"n":"crew","ep":$ep,"adm":"$adm","mem":[${entries.joinToString(",") { "\"$it\"" }}]}""")
-        fun bobRow(id: String = bob) = vault.getGroupMembers(gid).firstOrNull { it.memberId == id }
-
-        roster(2, "$adm:", "$me:", "$bob:$oldTag")
-        assertEquals("bob-old", bobRow()?.contactId)
-
-        // Pair again, then delete the old contact: the member row goes unresolved.
-        val bobNew = generateSecureRandom(32)
-        seed(vault, "bob-new", bobNew)
-        vault.deleteContact("bob-old")
-        assertNull(bobRow()?.contactId, "the old pairing's member row is unresolved after the delete")
-
-        // The admin's next roster still carries the tag Bob's JOIN computed over the old
-        // pairing (nothing re-sends a join for an existing membership): no resolution.
-        roster(3, "$adm:", "$me:", "$bob:$oldTag")
-        assertNull(bobRow()?.contactId, "the new pairing does not take over the old membership")
-        assertTrue(vault.getGroupMembers(gid).none { it.contactId == "bob-new" })
-
-        // What the guide asks for: the admin removes Bob and adds him again. The re-add
-        // is a fresh membership whose tag is computed over the NEW pairing.
-        roster(4, "$adm:", "$me:")
-        assertNull(bobRow())
-        val bob2 = mid(40)
-        roster(5, "$adm:", "$me:", "$bob2:${GroupManager.boundTag(bobNew, gid, bob2)}")
-        assertEquals("bob-new", bobRow(bob2)?.contactId, "after remove + re-add the new contact is in the group")
-    }
-
-    private fun mid(seed: Int) = bytesToHex(ByteArray(8) { (seed + it).toByte() })
-
-    private fun seed(vault: InMemoryVault, contactId: String, secret: ByteArray) {
-        vault.insertContact(ContactRecord(contactId, secret, 1, "A-$contactId", 0L))
-        val base = contactId.hashCode().toUInt().toString(16).padStart(8, '0')
-        vault.insertInboxId(InboxIdRecord(("in$base".padEnd(32, 'A')).take(32), contactId, 1L, Long.MAX_VALUE, "inbound", "A".repeat(43)))
-        vault.insertInboxId(InboxIdRecord(("ou$base".padEnd(32, 'B')).take(32), contactId, 1L, Long.MAX_VALUE, "outbound", "B".repeat(43)))
-    }
-
     private companion object {
-        const val OLD = "c-old"
+        const val OLD = V3Messaging.CID
         const val NEW = "c-new"
-        val OLD_IN_A = "G".repeat(32)
-        val OLD_IN_B = "H".repeat(32)
-        val OLD_CTL_A = "g".repeat(32)
-        val OLD_CTL_B = "h".repeat(32)
         val NEW_IN_A = "J".repeat(32)
         val NEW_IN_B = "K".repeat(32)
         val NEW_CTL_A = "j".repeat(32)

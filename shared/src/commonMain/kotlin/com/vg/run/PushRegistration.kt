@@ -557,7 +557,7 @@ private fun collectInboundInboxes(vault: VaultDatabase, directions: Array<String
 fun allInboundInboxes(vault: VaultDatabase): List<InboundInboxRef> =
     collectInboundInboxes(
         vault,
-        arrayOf("inbound", MessageManager.DIR_INBOUND_CTL, MessageManager.DIR_INBOUND_GRP),
+        arrayOf("inbound", MessageManager.DIR_INBOUND_CTL),
     ) + groupV2InboundInboxes(vault)
 
 /**
@@ -582,17 +582,14 @@ fun allInboundTextInboxes(vault: VaultDatabase): List<InboundInboxRef> =
 /**
  * The PUSH-REGISTRATION surface: every inbound inbox the relay may fire a
  * contentless wake for — the text surface ([allInboundTextInboxes]) PLUS every
- * inbound CONTROL row (`MessageManager.DIR_INBOUND_CTL`) and every inbound GROUP
- * row (`MessageManager.DIR_INBOUND_GRP`).
+ * inbound CONTROL row (`MessageManager.DIR_INBOUND_CTL`), plus every relay group's
+ * delivery inbox ([groupV2InboundInboxes]).
  *
- * `inbox_ids` only ever holds six directions, all PER CONTACT — `"inbound"`,
- * `"outbound"`, `inbound-ctl`, `outbound-ctl`, `inbound-grp`, `outbound-grp`
- * (written by `PairingVault`,
- * `MessageManager.applyInboxAnnounce` and `ReferralManager`'s finalize). GROUPS
- * still mint no inbox rows of their own: group control fans out over the members'
- * per-contact control inboxes and group TEXT over their per-contact GROUP
- * inboxes, so the three inbound directions below really are the complete inbound
- * set, direct and group alike.
+ * 3.0 writes four per-contact directions to `inbox_ids` — `"inbound"`, `"outbound"`,
+ * `inbound-ctl`, `outbound-ctl` (written by `PairingVault`,
+ * `MessageManager.applyInboxAnnounce` and `ReferralManager`'s finalize). The 2.0
+ * group-inbox rows (`inbound-grp` / `outbound-grp`) are removed by the first unlock
+ * and are never registered.
  *
  * WHY CONTROL INBOXES ARE NOW REGISTERED. A referral offer, a relayed
  * referral accept and a group invite all ride the CONTROL channel, and with the
@@ -668,12 +665,9 @@ fun allPushableInboxes(db: VaultDatabase): List<InboundInboxRef> {
     }
     return collectInboundInboxes(
         db,
-        // The GROUP inbox is on the wake surface for the same reason the text inbox
-        // is: a group TEXT used to arrive on the sender's 1:1 text inbox and fire
-        // that inbox's wake, and it now arrives here instead. Leaving it out would
-        // silently make every group message unable to wake a sleeping device —
-        // the wake semantics must be preserved EXACTLY, not merely not-regressed.
-        arrayOf("inbound", MessageManager.DIR_INBOUND_CTL, MessageManager.DIR_INBOUND_GRP),
+        // The 2.0 per-contact group inbox is NOT on the wake surface: 3.0 delivers
+        // nothing there (a relay group wakes through its own delivery inbox, below).
+        arrayOf("inbound", MessageManager.DIR_INBOUND_CTL),
     ) +
         // Relay groups (v2): each group's delivery inbox is an ordinary inbox this
         // device owns and the relay wakes it on every fan-out append, so it is on the

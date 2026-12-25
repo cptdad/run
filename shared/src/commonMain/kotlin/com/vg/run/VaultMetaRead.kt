@@ -11,7 +11,7 @@ package com.vg.run
 //  - [MetaRead.Read]: the vault answered. A null [MetaRead.Read.raw] (the row is
 //    gone) or a value the caller's decoder refuses is POSITIVE evidence the row
 //    can never be used, so the caller may delete it as residue.
-// Used by GroupInviteStore and ScreenshotNoticeStore; each keeps its own decode.
+// Used by ScreenshotNoticeStore and ReferralManager; each keeps its own decode.
 // ---------------------------------------------------------------------------
 internal sealed interface MetaRead {
     object Unreadable : MetaRead

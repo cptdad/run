@@ -1,7 +1,4 @@
-• Behoben: Langes Drücken auf Text im Nachrichtenfeld schloss teils die App.
-• Auf Maximum tippst du auf Tasten von Rún (evtl. neue Passphrase nötig); kein Debug-Modus.
-• Die App beendet sich kurz nach dem Verlassen, auf Maximum bei jeder Sperre.
-• Entwurf kopieren oder ausschneiden fragt erst nach.
-• Kontakte mit „Ältere Kopplung“ entfallen nach 30 Tagen ohne neue Kopplung.
-• Fehlgeschlagene Nachrichten werden nicht selbst neu gesendet.
-• Schnellere Neuverbindung; Sicherheitskorrekturen.
+• Alle müssen aktualisieren: Kontakte mit einer älteren Version sind erst danach erreichbar. Alte Gruppen werden entfernt; erstelle sie neu.
+• Nachrichten sind mit Post-Quanten-Verschlüsselung (ML-KEM-768 zusammen mit X25519) geschützt, mit neuen Schlüsseln für jede Nachricht.
+• Kontakte bleiben erhalten; erneutes persönliches Koppeln gibt die höchste Sicherheit. Kontakte mit „Ältere Kopplung“ werden entfernt.
+• Klarerer Status für Vorstellungen und Einladungen.

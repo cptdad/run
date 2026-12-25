@@ -80,7 +80,9 @@ class ExternalProxyModeSourceTest {
         // The transport branches moved into onVaultOpened's connectRelayForSession() (R5 it3).
         assertTrue(
             "onVaultOpened must connect through connectRelayForSession",
-            viewModel.functionBody("    fun onVaultOpened(openedVault: VaultDatabase) {")
+            // The session's rest runs after the 3.0 first unlock, in startSessionAfterFirstUnlock.
+            (viewModel.functionBody("    fun onVaultOpened(openedVault: VaultDatabase) {") +
+                viewModel.functionBody("    private fun startSessionAfterFirstUnlock(openedVault: VaultDatabase, removedGroups: Int, proven: Boolean) {"))
                 .contains("connectRelayForSession(openedVault)"),
         )
         val fn = viewModel.functionBody("    private fun connectRelayForSession(openedVault: VaultDatabase) {")

@@ -104,6 +104,31 @@ private final class OwnKeysModel: ObservableObject {
     @Published var numeric = false
 }
 
+/// The secure text field that carries the keys' view for the screenshot block: a container
+/// only. It is never first responder, shows no caret, text, placeholder, clear button or
+/// background, and is not itself an accessibility element (its subtree is).
+private final class KeysSecureField: UITextField {
+    override var canBecomeFirstResponder: Bool { false }
+
+    init() {
+        super.init(frame: .zero)
+        borderStyle = .none
+        backgroundColor = .clear
+        clearButtonMode = .never
+        autocorrectionType = .no
+        spellCheckingType = .no
+        smartQuotesType = .no
+        smartDashesType = .no
+        smartInsertDeleteType = .no
+        isAccessibilityElement = false
+        accessibilityElementsHidden = false
+        isOpaque = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+}
+
 /// The app's keys, shown by the system in place of its keyboard. One for the whole app; it
 /// types into the field that is being edited (`target`).
 final class OwnKeysInputView: UIInputView {
@@ -121,6 +146,12 @@ final class OwnKeysInputView: UIInputView {
 
     private let model = OwnKeysModel()
     private var host: UIHostingController<OwnKeysBoard>?
+    private var intrinsicHeightSeen: CGFloat = 0
+    /// The secure text field the keys sit in (screenshot block); never takes the focus,
+    /// shows nothing of its own. Its subtree stays accessible and takes touches.
+    private let keysField = KeysSecureField()
+    /// The secure field's content view while the keys are covered.
+    private var canvas: UIView?
 
     private init() {
         super.init(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 280), inputViewStyle: .keyboard)
@@ -133,18 +164,53 @@ final class OwnKeysInputView: UIInputView {
                                  onDeleteHeld: { [weak self] in self?.deleteWord() },
                                  onDone: { [weak self] in self?.done() })
         let host = UIHostingController(rootView: board)
-        host.sizingOptions = [.intrinsicContentSize]
         host.view.backgroundColor = .clear
-        host.view.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(host.view)
-        // The keys end where the home indicator's strip begins; the plate goes on to the edge.
-        NSLayoutConstraint.activate([
-            host.view.topAnchor.constraint(equalTo: topAnchor),
-            host.view.leadingAnchor.constraint(equalTo: leadingAnchor),
-            host.view.trailingAnchor.constraint(equalTo: trailingAnchor),
-            host.view.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
-        ])
+        // Placed by frame, never by Auto Layout constraints to this view, and (on a build
+        // with the screenshot block) as a real subview of a secure text field's content
+        // view, so a screenshot or recording leaves the keys out. The view tree and the
+        // layer tree agree: UIKit re-adding this shared input view needs no repair.
+        host.view.translatesAutoresizingMaskIntoConstraints = true
         self.host = host
+        if let canvas = ScreenshotProtection.shared.secureCanvas(for: keysField) {
+            keysField.gestureRecognizers?.forEach { $0.isEnabled = false }
+            addSubview(keysField)
+            canvas.addSubview(host.view)
+            self.canvas = canvas
+        } else {
+            addSubview(host.view)
+        }
+        ScreenshotProtection.shared.registerOwnKeys(container: self, field: keysField, content: host.view)
+    }
+
+    /// The keys end where the home indicator's strip begins; the plate goes on to the edge.
+    private var keysHeight: CGFloat {
+        let width = bounds.width > 0 ? bounds.width : UIScreen.main.bounds.width
+        return ceil(host?.view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height ?? 280)
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: keysHeight + safeAreaInsets.bottom)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let view = host?.view else { return }
+        let size = CGSize(width: bounds.width, height: max(0, bounds.height - safeAreaInsets.bottom))
+        let rect = CGRect(origin: .zero, size: size)
+        if let canvas = canvas {
+            if keysField.frame != rect {
+                keysField.frame = rect
+                keysField.layoutIfNeeded()
+            }
+            if canvas.frame != rect { canvas.frame = rect }
+            if view.frame != rect { view.frame = rect }
+        } else if view.frame != rect {
+            view.frame = rect
+        }
+        if keysHeight + safeAreaInsets.bottom != intrinsicHeightSeen {
+            intrinsicHeightSeen = keysHeight + safeAreaInsets.bottom
+            invalidateIntrinsicContentSize()
+        }
     }
 
     @available(*, unavailable)

@@ -1,0 +1,4 @@
+• Tout le monde doit mettre à jour : un contact sur une ancienne version est injoignable d’ici là. Les anciens groupes sont supprimés ; recréez-les.
+• Les messages sont protégés par un chiffrement post-quantique (ML-KEM-768 associé à X25519), avec de nouvelles clés pour chaque message.
+• Les contacts sont conservés ; un nouvel appairage en personne offre la plus haute sécurité. Les contacts « Ancien appairage » sont supprimés.
+• Statut plus clair des présentations et invitations.

@@ -6,16 +6,16 @@ enum L10n {
     static var aboutContactsBody: String { NSLocalizedString("about_contacts_body", value: "No emails, no sign-ups — and no stranger can add you. You meet in person and scan each other's QR. Each contact gets a random codename; add a private note only you can see, so only you know who they really are.", comment: "") }
     /// en: "Contacts you choose"
     static var aboutContactsTitle: String { NSLocalizedString("about_contacts_title", value: "Contacts you choose", comment: "") }
-    /// en: "Every message is sealed with a key only you and your contact hold. Once you have written back and forth, that key ratchets forward as you keep chatting — so exposing a single key then leaves the rest sealed. A contact you add with both phones on this version or newer also starts with a one-time key exchange, so a later copy of either phone cannot recreate its first keys; existing contacts get this only if you add each other again."
-    static var aboutE2eBody: String { NSLocalizedString("about_e2e_body", value: "Every message is sealed with a key only you and your contact hold. Once you have written back and forth, that key ratchets forward as you keep chatting — so exposing a single key then leaves the rest sealed. A contact you add with both phones on this version or newer also starts with a one-time key exchange, so a later copy of either phone cannot recreate its first keys; existing contacts get this only if you add each other again.", comment: "") }
+    /// en: "Every message is sealed with keys only you and your contact hold. Messages are protected with post-quantum encryption (ML-KEM-768 together with X25519), with new keys for every message — so traffic recorded today is not opened by keys taken from a phone later, or by a future quantum computer. Full protection needs pairing in person: a contact carried over from an earlier version, or one someone introduced to you, is marked until you have scanned each other's QR codes. Let nobody film the codes while you pair."
+    static var aboutE2eBody: String { NSLocalizedString("about_e2e_body", value: "Every message is sealed with keys only you and your contact hold. Messages are protected with post-quantum encryption (ML-KEM-768 together with X25519), with new keys for every message — so traffic recorded today is not opened by keys taken from a phone later, or by a future quantum computer. Full protection needs pairing in person: a contact carried over from an earlier version, or one someone introduced to you, is marked until you have scanned each other's QR codes. Let nobody film the codes while you pair.", comment: "") }
     /// en: "End-to-end encrypted"
     static var aboutE2eTitle: String { NSLocalizedString("about_e2e_title", value: "End-to-end encrypted", comment: "") }
-    /// en: "A seized phone gives up nothing useful. Everything at rest is sealed with SQLCipher, and a wipe erases the keys themselves — leaving only noise, no caches or fragments. How hard it is to open is your choice: Decent leans on your PIN; Secure binds the key to this phone's security chip, behind your fingerprint or face; Maximum swaps the PIN for a passphrase only you know — so even a fully imaged phone stays shut."
-    static var aboutForensicBody: String { NSLocalizedString("about_forensic_body", value: "A seized phone gives up nothing useful. Everything at rest is sealed with SQLCipher, and a wipe erases the keys themselves — leaving only noise, no caches or fragments. How hard it is to open is your choice: Decent leans on your PIN; Secure binds the key to this phone's security chip, behind your fingerprint or face; Maximum swaps the PIN for a passphrase only you know — so even a fully imaged phone stays shut.", comment: "") }
+    /// en: "A seized phone gives up nothing useful. Everything at rest is sealed with SQLCipher, and a wipe erases the keys themselves — leaving only noise, no caches or fragments. How hard it is to open is your choice: Decent leans on your PIN; Secure binds the key to this phone's security chip, behind your fingerprint or face; Maximum swaps the PIN for a passphrase only you know — so even a fully imaged phone stays shut. While Rún is unlocked, the keys of that session are in the phone's memory; they are gone when it locks. Keys for messages that arrived out of order, and some group notices, can wait in the sealed vault for up to two days."
+    static var aboutForensicBody: String { NSLocalizedString("about_forensic_body", value: "A seized phone gives up nothing useful. Everything at rest is sealed with SQLCipher, and a wipe erases the keys themselves — leaving only noise, no caches or fragments. How hard it is to open is your choice: Decent leans on your PIN; Secure binds the key to this phone's security chip, behind your fingerprint or face; Maximum swaps the PIN for a passphrase only you know — so even a fully imaged phone stays shut. While Rún is unlocked, the keys of that session are in the phone's memory; they are gone when it locks. Keys for messages that arrived out of order, and some group notices, can wait in the sealed vault for up to two days.", comment: "") }
     /// en: "Forensic-safe"
     static var aboutForensicTitle: String { NSLocalizedString("about_forensic_title", value: "Forensic-safe", comment: "") }
-    /// en: "A group's member list and every message are encrypted on the members' phones. The relay knows the group only as a random number with one inbox per member, so it can pass each message on. It can see that the group exists, how many inboxes it has and when a message is sent — never the group's name, who is in it, or a word of what's said. You see each member under the name in your own contacts; someone you have not met yet appears under the name the admin uses for them, or as a numbered member. Groups made before this version keep working the old way: each message is sent privately to every member."
-    static var aboutGroupsBody: String { NSLocalizedString("about_groups_body", value: "A group's member list and every message are encrypted on the members' phones. The relay knows the group only as a random number with one inbox per member, so it can pass each message on. It can see that the group exists, how many inboxes it has and when a message is sent — never the group's name, who is in it, or a word of what's said. You see each member under the name in your own contacts; someone you have not met yet appears under the name the admin uses for them, or as a numbered member. Groups made before this version keep working the old way: each message is sent privately to every member.", comment: "") }
+    /// en: "A group's member list and every message are encrypted on the members' phones. The relay knows the group only as a random number with one inbox per member, so it can pass each message on. It can see that the group exists, how many inboxes it has and when a message is sent — never the group's name, who is in it, or a word of what's said. You see each member under the name in your own contacts; someone you have not met yet appears under the name the admin uses for them, or as a numbered member. Groups made before version 3.0 are not carried over: make them again."
+    static var aboutGroupsBody: String { NSLocalizedString("about_groups_body", value: "A group's member list and every message are encrypted on the members' phones. The relay knows the group only as a random number with one inbox per member, so it can pass each message on. It can see that the group exists, how many inboxes it has and when a message is sent — never the group's name, who is in it, or a word of what's said. You see each member under the name in your own contacts; someone you have not met yet appears under the name the admin uses for them, or as a numbered member. Groups made before version 3.0 are not carried over: make them again.", comment: "") }
     /// en: "Group chats"
     static var aboutGroupsTitle: String { NSLocalizedString("about_groups_title", value: "Group chats", comment: "") }
     /// en: "%1$s opens in your browser over the normal internet — not Tor. The website and your network can see your device's IP address."
@@ -64,8 +64,8 @@ enum L10n {
     static var aboutRelayTitle: String { NSLocalizedString("about_relay_title", value: "A relay that can't read", comment: "") }
     /// en: "Screenshots, screen recording, and the recent-apps preview are all blocked, so nothing leaks to your gallery or the app switcher."
     static var aboutScreenPrivacyBodyAndroid: String { NSLocalizedString("about_screen_privacy_body_android", value: "Screenshots, screen recording, and the recent-apps preview are all blocked, so nothing leaks to your gallery or the app switcher.", comment: "") }
-    /// en: "The app-switcher preview and screen recording are covered. iOS can't block a manual screenshot, so take care with sensitive chats — Rún warns you if one is taken."
-    static var aboutScreenPrivacyBodyIos: String { NSLocalizedString("about_screen_privacy_body_ios", value: "The app-switcher preview and screen recording are covered. iOS can't block a manual screenshot, so take care with sensitive chats — Rún warns you if one is taken.", comment: "") }
+    /// en: "Screenshots, screen recording and the app-switcher preview show none of Rún's content. Should an iOS update stop the screenshot block from working, Rún warns you when a screenshot is taken."
+    static var aboutScreenPrivacyBodyIos: String { NSLocalizedString("about_screen_privacy_body_ios", value: "Screenshots, screen recording and the app-switcher preview show none of Rún's content. Should an iOS update stop the screenshot block from working, Rún warns you when a screenshot is taken.", comment: "") }
     /// en: "Screen privacy"
     static var aboutScreenPrivacyTitle: String { NSLocalizedString("about_screen_privacy_title", value: "Screen privacy", comment: "") }
     /// en: "Everything Rún sends rides Tor — a global network that relays your traffic through several hops, hiding your IP and location. Not even Rún's own relay learns who or where you are, and Rún connects no other way."
@@ -292,16 +292,16 @@ enum L10n {
     static var contactListEditMemoryButton: String { NSLocalizedString("contact_list_edit_memory_button", value: "Edit", comment: "") }
     /// en: "Group · admin"
     static var contactListGroupAdminLabel: String { NSLocalizedString("contact_list_group_admin_label", value: "Group · admin", comment: "") }
+    /// en: "Could not join right now. Try again in a moment."
+    static var contactListGroupInviteFailed: String { NSLocalizedString("contact_list_group_invite_failed", value: "Could not join right now. Try again in a moment.", comment: "") }
     /// en: "Join"
     static var contactListGroupInviteJoin: String { NSLocalizedString("contact_list_group_invite_join", value: "Join", comment: "") }
     /// en: "Joining…"
     static var contactListGroupInviteJoining: String { NSLocalizedString("contact_list_group_invite_joining", value: "Joining…", comment: "") }
     /// en: "%1$s invited you to the group “%2$s”."
     static func contactListGroupInviteMessage(_ p1: String, _ p2: String) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_group_invite_message", value: "%1$@ invited you to the group “%2$@”.", comment: ""), p1, p2) }
-    /// en: "⚠️ %1$s invited you to “%2$s”, but you previously had this group under a DIFFERENT administrator. Only join if you trust %1$s to control this group’s membership."
-    static func contactListGroupInviteMismatch(_ p1: String, _ p2: String) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_group_invite_mismatch", value: "⚠️ %1$@ invited you to “%2$@”, but you previously had this group under a DIFFERENT administrator. Only join if you trust %1$@ to control this group’s membership.", comment: ""), p1, p2) }
-    /// en: "⚠️ %1$s invited you to “%2$s”, but you previously had this group under a DIFFERENT administrator (originally administered by “%3$s”). Only join if you trust %1$s to control this group’s membership."
-    static func contactListGroupInviteMismatchWithPrior(_ p1: String, _ p2: String, _ p3: String) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_group_invite_mismatch_with_prior", value: "⚠️ %1$@ invited you to “%2$@”, but you previously had this group under a DIFFERENT administrator (originally administered by “%3$@”). Only join if you trust %1$@ to control this group’s membership.", comment: ""), p1, p2, p3) }
+    /// en: "Read the messages still waiting in this group first, then join again."
+    static var contactListGroupInviteReadFirst: String { NSLocalizedString("contact_list_group_invite_read_first", value: "Read the messages still waiting in this group first, then join again.", comment: "") }
     /// en: "Invitation: “%1$s”"
     static func contactListGroupInviteRow(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_group_invite_row", value: "Invitation: “%1$@”", comment: ""), p1) }
     /// en: "Group invitation"
@@ -336,10 +336,6 @@ enum L10n {
     static var contactListNoMemoryYet: String { NSLocalizedString("contact_list_no_memory_yet", value: "No memory yet", comment: "") }
     /// en: "Notifications"
     static var contactListNotifications: String { NSLocalizedString("contact_list_notifications", value: "Notifications", comment: "") }
-    /// en (other): "Contacts with an older pairing are removed in %1$d days unless you pair again."
-    static func contactListOlderPairingBanner(_ n: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_older_pairing_banner", comment: ""), n) }
-    /// en: "Contacts with an older pairing are about to be removed. Pair again to keep them."
-    static var contactListOlderPairingBannerSoon: String { NSLocalizedString("contact_list_older_pairing_banner_soon", value: "Contacts with an older pairing are about to be removed. Pair again to keep them.", comment: "") }
     /// en (other): "%1$d contacts with an older pairing were removed. Pair again with them to talk to them."
     static func contactListOlderRemovedBody(_ n: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_older_removed_body", comment: ""), n) }
     /// en: "Contacts removed"
@@ -348,30 +344,14 @@ enum L10n {
     static var contactListPairAgainAction: String { NSLocalizedString("contact_list_pair_again_action", value: "Pair again", comment: "") }
     /// en: "A group invitation between you and %1$s is not finished yet. Answer it or withdraw it, then pair again."
     static func contactListPairAgainBlockedMessage(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_pair_again_blocked_message", value: "A group invitation between you and %1$@ is not finished yet. Answer it or withdraw it, then pair again.", comment: ""), p1) }
-    /// en: "How to pair again"
-    static var contactListPairAgainButton: String { NSLocalizedString("contact_list_pair_again_button", value: "How to pair again", comment: "") }
     /// en: "You both need to be in the same place, and both of you choose Pair again on each other's contact. Scan each other's codes, as when you first paired.\n\nThe contact keeps its name and memory note and gets new keys. The groups you share stay as they are; there the person may show without a name for a while, and it can take more than an hour. Messages from this contact that you have not opened yet are lost. This cannot be undone."
     static var contactListPairAgainConfirmMessage: String { NSLocalizedString("contact_list_pair_again_confirm_message", value: "You both need to be in the same place, and both of you choose Pair again on each other's contact. Scan each other's codes, as when you first paired.\n\nThe contact keeps its name and memory note and gets new keys. The groups you share stay as they are; there the person may show without a name for a while, and it can take more than an hour. Messages from this contact that you have not opened yet are lost. This cannot be undone.", comment: "") }
     /// en: "Pair again with %1$s?"
     static func contactListPairAgainConfirmTitle(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_pair_again_confirm_title", value: "Pair again with %1$@?", comment: ""), p1) }
-    /// en: "The groups you share stay as they are. There the person may show without a name for a while; it can take more than an hour."
-    static var contactListPairAgainGroups: String { NSLocalizedString("contact_list_pair_again_groups", value: "The groups you share stay as they are. There the person may show without a name for a while; it can take more than an hour.", comment: "") }
     /// en: "The new pairing is saved, but the old contact was not removed. You now have two contacts for the same person. If a group invitation between you is not finished, first wait until the invited person is in the group, or decline or withdraw the invitation. Then, when messages work with the new one, delete the old one."
     static var contactListPairAgainKeptMessage: String { NSLocalizedString("contact_list_pair_again_kept_message", value: "The new pairing is saved, but the old contact was not removed. You now have two contacts for the same person. If a group invitation between you is not finished, first wait until the invited person is in the group, or decline or withdraw the invitation. Then, when messages work with the new one, delete the old one.", comment: "") }
     /// en: "The old contact is still there"
     static var contactListPairAgainKeptTitle: String { NSLocalizedString("contact_list_pair_again_kept_title", value: "The old contact is still there", comment: "") }
-    /// en: "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it no longer shows “Older pairing” in its menu and that messages get through both ways."
-    static var contactListPairAgainSteps: String { NSLocalizedString("contact_list_pair_again_steps", value: "1. Both of you update Rún.\n2. Meet. Each of you presses and holds the other's contact and chooses Pair again.\n3. Scan each other's codes, as when you first paired.\n4. The contact keeps its name and memory note and gets new keys. Check that it no longer shows “Older pairing” in its menu and that messages get through both ways.", comment: "") }
-    /// en: "Contacts with an older pairing are removed 30 days after this version of Rún was first opened, unless you pair again.\n\nPress and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing's key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it."
-    static var contactListPairAgainWhy: String { NSLocalizedString("contact_list_pair_again_why", value: "Contacts with an older pairing are removed 30 days after this version of Rún was first opened, unless you pair again.\n\nPress and hold a contact to see which pairing it uses.\n\nWith an older pairing, someone who has recorded your messages on their way and later gets this pairing's key — from one of your two phones or, if you paired in person, from a photo of both codes — could read your first messages to each other (until you had both written), and some group and introduction messages. Recorded messages alone are not enough. Later messages are protected the same way as with a current pairing.\n\nPairing again protects only the messages sent after it.", comment: "") }
-    /// en: "Pairing"
-    static var contactListPairingLabel: String { NSLocalizedString("contact_list_pairing_label", value: "Pairing", comment: "") }
-    /// en: "Older pairing"
-    static var contactListPairingOlder: String { NSLocalizedString("contact_list_pairing_older", value: "Older pairing", comment: "") }
-    /// en (other): "Made with an older version of Rún. This contact is removed in %1$d days unless you pair again."
-    static func contactListPairingOlderNoteDays(_ n: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_pairing_older_note_days", comment: ""), n) }
-    /// en: "Made with an older version of Rún. This contact is about to be removed unless you pair again."
-    static var contactListPairingOlderNoteSoon: String { NSLocalizedString("contact_list_pairing_older_note_soon", value: "Made with an older version of Rún. This contact is about to be removed unless you pair again.", comment: "") }
     /// en: "Tap to answer"
     static var contactListPendingRowHint: String { NSLocalizedString("contact_list_pending_row_hint", value: "Tap to answer", comment: "") }
     /// en: "Would you like to report this contact for objectionable content or abuse? Reports are reviewed and acted on within 24 hours. Your report is sent from your own email app, so it will show us your email address — and the draft is stored by that app, outside Rún, where it won't be erased if you wipe Rún."
@@ -382,6 +362,10 @@ enum L10n {
     static var contactListPushNotifications: String { NSLocalizedString("contact_list_push_notifications", value: "Push notifications", comment: "") }
     /// en: "Introduction: “%1$s”"
     static func contactListReferralOfferRow(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_referral_offer_row", value: "Introduction: “%1$@”", comment: ""), p1) }
+    /// en: "Waiting for them to approve"
+    static var contactListReferralWaitingHint: String { NSLocalizedString("contact_list_referral_waiting_hint", value: "Waiting for them to approve", comment: "") }
+    /// en: "Introduction: “%1$s”"
+    static func contactListReferralWaitingRow(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("contact_list_referral_waiting_row", value: "Introduction: “%1$@”", comment: ""), p1) }
     /// en: "Remove"
     static var contactListRemoveMemoryButton: String { NSLocalizedString("contact_list_remove_memory_button", value: "Remove", comment: "") }
     /// en (other): "%1$d contacts need re-pairing. Tap to add them again."
@@ -422,24 +406,10 @@ enum L10n {
     static var conversationCopyWarningBody: String { NSLocalizedString("conversation_copy_warning_body", value: "The clipboard is outside Rún. Other apps and your keyboard may be able to read the text, and it can stay there after Rún is locked or wiped.", comment: "") }
     /// en: "Copy to the clipboard?"
     static var conversationCopyWarningTitle: String { NSLocalizedString("conversation_copy_warning_title", value: "Copy to the clipboard?", comment: "") }
-    /// en: "Messages to this contact are still encrypted, but they don't yet get the extra protection that keeps past messages safe if a key is later exposed. This usually clears once they reply. If it persists, pair again, then delete the old contact."
-    static var conversationFsStalledBody: String { NSLocalizedString("conversation_fs_stalled_body", value: "Messages to this contact are still encrypted, but they don't yet get the extra protection that keeps past messages safe if a key is later exposed. This usually clears once they reply. If it persists, pair again, then delete the old contact.", comment: "") }
-    /// en: "Forward secrecy hasn't engaged"
-    static var conversationFsStalledTitle: String { NSLocalizedString("conversation_fs_stalled_title", value: "Forward secrecy hasn't engaged", comment: "") }
-    /// en: "Group message in %1$s"
-    static func conversationGroupEchoLabel(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("conversation_group_echo_label", value: "Group message in %1$@", comment: ""), p1) }
-    /// en: "Open group"
-    static var conversationGroupEchoOpen: String { NSLocalizedString("conversation_group_echo_open", value: "Open group", comment: "") }
     /// en: "New line"
     static var conversationKeyNewLine: String { NSLocalizedString("conversation_key_new_line", value: "New line", comment: "") }
-    /// en (other): "Older pairing: this contact is removed in %1$d days unless you pair again."
-    static func conversationOlderPairingNotice(_ n: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("conversation_older_pairing_notice", comment: ""), n) }
-    /// en: "Older pairing: this contact is about to be removed unless you pair again."
-    static var conversationOlderPairingNoticeSoon: String { NSLocalizedString("conversation_older_pairing_notice_soon", value: "Older pairing: this contact is about to be removed unless you pair again.", comment: "") }
     /// en: "Waiting for this contact's inbox — you'll be able to send in a moment."
     static var conversationPendingBanner: String { NSLocalizedString("conversation_pending_banner", value: "Waiting for this contact's inbox — you'll be able to send in a moment.", comment: "") }
-    /// en: "Secure channel could not be established with this contact. Messages are not being sent. Pair again, then delete this contact."
-    static var conversationRatchetRefusedBody: String { NSLocalizedString("conversation_ratchet_refused_body", value: "Secure channel could not be established with this contact. Messages are not being sent. Pair again, then delete this contact.", comment: "") }
     /// en: "Report"
     static var conversationReportAction: String { NSLocalizedString("conversation_report_action", value: "Report", comment: "") }
     /// en: "Report to Rún"
@@ -562,8 +532,12 @@ enum L10n {
     static var gatePasscodeWarningTitle: String { NSLocalizedString("gate_passcode_warning_title", value: "No device passcode", comment: "") }
     /// en: "Rún closes in %1$d…"
     static func gateReauthCountdown(_ p1: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("gate_reauth_countdown", value: "Rún closes in %1$lld…", comment: ""), p1) }
+    /// en: "Not delivered: nobody else is in the group."
+    static var groupDeliveryNobody: String { NSLocalizedString("group_delivery_nobody", value: "Not delivered: nobody else is in the group.", comment: "") }
     /// en: "not delivered to %1$d"
     static func groupDeliveryNotDelivered(_ p1: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("group_delivery_not_delivered", value: "not delivered to %1$lld", comment: ""), p1) }
+    /// en: "%1$s, %2$d invited"
+    static func groupHeaderMembersInvited(_ p1: String, _ p2: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("group_header_members_invited", value: "%1$@, %2$lld invited", comment: ""), p1, p2) }
     /// en: "Add member"
     static var groupInfoAddMember: String { NSLocalizedString("group_info_add_member", value: "Add member", comment: "") }
     /// en: "No eligible contacts — everyone you've paired with is already in the group."
@@ -668,8 +642,6 @@ enum L10n {
     static var groupKeysRenew: String { NSLocalizedString("group_keys_renew", value: "Renew keys", comment: "") }
     /// en: "Keys"
     static var groupKeysTitle: String { NSLocalizedString("group_keys_title", value: "Keys", comment: "") }
-    /// en: "⚠ member list differs"
-    static var groupMemberListDiffers: String { NSLocalizedString("group_member_list_differs", value: "⚠ member list differs", comment: "") }
     /// en: "Member %1$d"
     static func groupMemberUnnamed(_ p1: Int) -> String { String.localizedStringWithFormat(NSLocalizedString("group_member_unnamed", value: "Member %1$lld", comment: ""), p1) }
     /// en: "You"
@@ -690,18 +662,8 @@ enum L10n {
     static func groupNoticeRemoved(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_notice_removed", value: "%1$@ was removed from the group", comment: ""), p1) }
     /// en: "A message you sent may not have been delivered."
     static var groupNoticeSendNotDelivered: String { NSLocalizedString("group_notice_send_not_delivered", value: "A message you sent may not have been delivered.", comment: "") }
-    /// en: "Private from %1$s · only you can see this"
-    static func groupPrivateFrom(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_private_from", value: "Private from %1$@ · only you can see this", comment: ""), p1) }
-    /// en: "Reply privately"
-    static var groupPrivateReply: String { NSLocalizedString("group_private_reply", value: "Reply privately", comment: "") }
-    /// en: "Private reply to %1$s"
-    static func groupPrivateReplyChip(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_private_reply_chip", value: "Private reply to %1$@", comment: ""), p1) }
-    /// en: "End private reply"
-    static var groupPrivateReplyChipClose: String { NSLocalizedString("group_private_reply_chip_close", value: "End private reply", comment: "") }
-    /// en: "Private to %1$s"
-    static func groupPrivateTo(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("group_private_to", value: "Private to %1$@", comment: ""), p1) }
-    /// en: "Waiting for the admin to add you."
-    static var groupStatusJoining: String { NSLocalizedString("group_status_joining", value: "Waiting for the admin to add you.", comment: "") }
+    /// en: "You have joined. You can write once the admin has opened Rún. Nothing more is needed from you."
+    static var groupStatusJoining: String { NSLocalizedString("group_status_joining", value: "You have joined. You can write once the admin has opened Rún. Nothing more is needed from you.", comment: "") }
     /// en: "This phone is no longer connected to the group. Ask the admin for a new invite."
     static var groupStatusNeedsInvite: String { NSLocalizedString("group_status_needs_invite", value: "This phone is no longer connected to the group. Ask the admin for a new invite.", comment: "") }
     /// en (other): "%1$d members aren't receiving messages."
@@ -1194,6 +1156,12 @@ enum L10n {
     static func referralRelayedQueued(_ p1: String, _ p2: String) -> String { String.localizedStringWithFormat(NSLocalizedString("referral_relayed_queued", value: "%1$@ approved your introduction to %2$@. Rún could not reach the relay just now and will pass their details on automatically next time you open the app.", comment: ""), p1, p2) }
     /// en: "Introduction accepted"
     static var referralRelayedTitle: String { NSLocalizedString("referral_relayed_title", value: "Introduction accepted", comment: "") }
+    /// en: "Sending the introduction… Keep Rún open until it is sent."
+    static var referralSending: String { NSLocalizedString("referral_sending", value: "Sending the introduction… Keep Rún open until it is sent.", comment: "") }
+    /// en: "Introduction sent. Both have to approve before they become contacts."
+    static var referralSent: String { NSLocalizedString("referral_sent", value: "Introduction sent. Both have to approve before they become contacts.", comment: "") }
+    /// en: "Introduction started. Rún sends the rest the next time you open the app."
+    static var referralSentPartly: String { NSLocalizedString("referral_sent_partly", value: "Introduction started. Rún sends the rest the next time you open the app.", comment: "") }
     /// en: "A message from Rún"
     static var relayNoticeTitle: String { NSLocalizedString("relay_notice_title", value: "A message from Rún", comment: "") }
     /// en: "I want to report a contact for objectionable content or abusive behaviour.\n\nContact (the name I gave them on my device): %1$s\n\nWhat happened (please describe in your own words):\n\n\n---\nRún reviews every report within 24 hours and acts on it — barring abusive\nsenders where technically possible and reporting illegal content to the\nappropriate authorities.\n\nThis email is stored by your mail app, outside Rún's encrypted storage, so\nplease include only what you are comfortable keeping there."
@@ -1308,4 +1276,40 @@ enum L10n {
     static var unusedAppSettingNameA13: String { NSLocalizedString("unused_app_setting_name_a13", value: "Pause app activity if unused", comment: "") }
     /// en: "Manage app if unused"
     static var unusedAppSettingNameA15: String { NSLocalizedString("unused_app_setting_name_a15", value: "Manage app if unused", comment: "") }
+    /// en: "Updating your contacts for this version. This can take a moment."
+    static var v3FirstUnlockProgress: String { NSLocalizedString("v3_first_unlock_progress", value: "Updating your contacts for this version. This can take a moment.", comment: "") }
+    /// en: "Cancel hand-over"
+    static var v3GroupHandoffCancel: String { NSLocalizedString("v3_group_handoff_cancel", value: "Cancel hand-over", comment: "") }
+    /// en: "You stay the admin of this group. You can choose a new admin again later."
+    static var v3GroupHandoffCancelMessage: String { NSLocalizedString("v3_group_handoff_cancel_message", value: "You stay the admin of this group. You can choose a new admin again later.", comment: "") }
+    /// en: "Cancel the hand-over?"
+    static var v3GroupHandoffCancelTitle: String { NSLocalizedString("v3_group_handoff_cancel_title", value: "Cancel the hand-over?", comment: "") }
+    /// en: "The hand-over is already going through and can no longer be cancelled."
+    static var v3GroupHandoffCancelTooLate: String { NSLocalizedString("v3_group_handoff_cancel_too_late", value: "The hand-over is already going through and can no longer be cancelled.", comment: "") }
+    /// en: "Members cannot be added or removed until the hand-over is finished or cancelled."
+    static var v3GroupHandoffFrozen: String { NSLocalizedString("v3_group_handoff_frozen", value: "Members cannot be added or removed until the hand-over is finished or cancelled.", comment: "") }
+    /// en: "Keep waiting"
+    static var v3GroupHandoffKeep: String { NSLocalizedString("v3_group_handoff_keep", value: "Keep waiting", comment: "") }
+    /// en: "Handing over admin to %1$s…"
+    static func v3GroupHandoffPending(_ p1: String) -> String { String.localizedStringWithFormat(NSLocalizedString("v3_group_handoff_pending", value: "Handing over admin to %1$@…", comment: ""), p1) }
+    /// en: "Invite again"
+    static var v3GroupInviteAgain: String { NSLocalizedString("v3_group_invite_again", value: "Invite again", comment: "") }
+    /// en: "Can no longer read the group"
+    static var v3GroupInviteAgainNote: String { NSLocalizedString("v3_group_invite_again_note", value: "Can no longer read the group", comment: "") }
+    /// en: "You can no longer read or send in this group. Ask the admin to invite you again."
+    static var v3GroupShutOut: String { NSLocalizedString("v3_group_shut_out", value: "You can no longer read or send in this group. Ask the admin to invite you again.", comment: "") }
+    /// en: "For the highest security, pair again with this contact in person."
+    static var v3PairAgainBanner: String { NSLocalizedString("v3_pair_again_banner", value: "For the highest security, pair again with this contact in person.", comment: "") }
+    /// en: "Pair again in person for the highest security"
+    static var v3PairAgainRowNotice: String { NSLocalizedString("v3_pair_again_row_notice", value: "Pair again in person for the highest security", comment: "") }
+    /// en: "This version of Rún uses new group keys. Your earlier groups and their messages were removed from this phone. Create the groups again and invite the members."
+    static var v3RemovedOldMessage: String { NSLocalizedString("v3_removed_old_message", value: "This version of Rún uses new group keys. Your earlier groups and their messages were removed from this phone. Create the groups again and invite the members.", comment: "") }
+    /// en: "Earlier groups removed"
+    static var v3RemovedOldTitle: String { NSLocalizedString("v3_removed_old_title", value: "Earlier groups removed", comment: "") }
+    /// en: "Setting up the secure channel. You can send in a moment."
+    static var v3SettingUpBanner: String { NSLocalizedString("v3_setting_up_banner", value: "Setting up the secure channel. You can send in a moment.", comment: "") }
+    /// en: "This contact has not updated Rún yet. You can send messages when they have updated."
+    static var v3UpgradeWaitingBanner: String { NSLocalizedString("v3_upgrade_waiting_banner", value: "This contact has not updated Rún yet. You can send messages when they have updated.", comment: "") }
+    /// en: "Waiting for update"
+    static var v3UpgradeWaitingRow: String { NSLocalizedString("v3_upgrade_waiting_row", value: "Waiting for update", comment: "") }
 }

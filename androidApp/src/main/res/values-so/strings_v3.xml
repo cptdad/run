@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">Si toos ah u lammaan mar kale amniga ugu sarreeya awgeed</string>
+    <string name="v3_pair_again_banner">Amniga ugu sarreeya awgeed, xiriiriyahan si toos ah (kulan) ula lammaan mar kale.</string>
+    <string name="v3_upgrade_waiting_row">Waxaa la sugayaa cusboonaysiin</string>
+    <string name="v3_upgrade_waiting_banner">Xiriiriyahan weli ma cusboonaysiin Rún. Fariimo ayaad diri kartaa marka uu cusboonaysiiyo.</string>
+    <string name="v3_setting_up_banner">Kanaalka ammaanka ah waa la dejinayaa. Waad diri kartaa wax yar kadib.</string>
+    <string name="v3_removed_old_title">Kooxihii hore waa la saaray</string>
+    <string name="v3_removed_old_message">Nooca Rún ee hadda wuxuu isticmaalaa furayaal kooxeed oo cusub. Kooxihii hore iyo fariimahoodii waa laga saaray taleefankan. Kooxaha mar kale samee oo xubnaha casuun.</string>
+    <string name="v3_group_shut_out">Mar dambe kooxdan ma akhriyi kartid ama wax kuma diri kartid. Weydii maamulaha inuu mar kale ku casuumo.</string>
+    <string name="v3_group_invite_again">Mar kale casuun</string>
+    <string name="v3_group_invite_again_note">Mar dambe ma akhriyi karo kooxda</string>
+    <string name="v3_group_handoff_pending">Maamulnimada waxaa loo wareejinayaa %1$s…</string>
+    <string name="v3_group_handoff_frozen">Xubno lama kordhin karo lamana saari karo ilaa wareejintu dhammaato ama la joojiyo.</string>
+    <string name="v3_group_handoff_cancel">Jooji wareejinta</string>
+    <string name="v3_group_handoff_cancel_title">Ma joojisaa wareejinta?</string>
+    <string name="v3_group_handoff_cancel_message">Waxaad weli tahay maamulaha kooxdan. Mar dambe waad dooran kartaa maamule cusub.</string>
+    <string name="v3_group_handoff_keep">Sii sug</string>
+    <string name="v3_group_handoff_cancel_too_late">Wareejintu horeba way socotaa lagumana joojin karo.</string>
+    <string name="v3_first_unlock_progress">Waa la cusboonaysiinayaa xiriiradaada nooca cusub. Waxay qaadan kartaa wax yar.</string>
+</resources>

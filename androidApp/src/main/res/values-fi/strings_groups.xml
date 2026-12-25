@@ -10,13 +10,14 @@
     <!-- Appended after the member count with a " · " separator added in code -->
     <string name="group_info_not_reachable_suffix">%1$d ei vielä tavoitettavissa</string>
     <string name="group_info_admin_suffix">olet ylläpitäjä</string>
+    <string name="group_header_members_invited">%1$s, kutsuttu: %2$d</string>
 
     <!-- Group conversation -->
-    <string name="group_member_list_differs">⚠ jäsenluettelo poikkeaa</string>
     <string name="group_delivery_not_delivered">toimittamatta: %1$d</string>
+    <string name="group_delivery_nobody">Toimittamatta: ryhmässä ei ole muita.</string>
     <string name="group_notice_not_delivered">Viestisi ei tavoittanut %1$d jäsenistä: ei vielä tavoitettavissa tästä puhelimesta, tai välityspalvelin hylkäsi heidän kopionsa. Rún ei säilytä kopiota myöhemmin lähetettäväksi.</string>
     <string name="group_invite_introduction_note">Kun liityt, %1$s esittelee sinut niille jäsenille, jotka eivät vielä ole kontaktejasi.</string>
-    <string name="group_status_joining">Odotetaan, että ylläpitäjä lisää sinut.</string>
+    <string name="group_status_joining">Olet liittynyt ryhmään. Voit kirjoittaa, kun ylläpitäjä on avannut Rún-sovelluksen. Sinun ei tarvitse tehdä muuta.</string>
     <string name="group_status_waiting_admin">Odotetaan ylläpitäjän puhelinta. Viestejä ei voi lähettää juuri nyt.</string>
     <string name="group_status_removed">Et ole enää tässä ryhmässä.</string>
     <string name="group_status_needs_invite">Tämä puhelin ei ole enää mukana ryhmässä. Pyydä ylläpitäjältä uusi kutsu.</string>
@@ -84,10 +85,5 @@
     <string name="create_group_creating">Luodaan…</string>
     <string name="create_group_select_members">Valitse jäsenet</string>
     <string name="create_group_button_label">Luo ryhmä (%1$d)</string>
-    <string name="group_private_from">Yksityinen viesti, lähettäjä %1$s · vain sinä näet tämän</string>
-    <string name="group_private_to">Yksityinen viesti, vastaanottaja %1$s</string>
-    <string name="group_private_reply">Vastaa yksityisesti</string>
-    <string name="group_private_reply_chip">Yksityinen vastaus: %1$s</string>
-    <string name="group_private_reply_chip_close">Lopeta yksityinen vastaus</string>
 
 </resources>

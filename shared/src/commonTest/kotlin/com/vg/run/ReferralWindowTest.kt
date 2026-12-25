@@ -50,7 +50,7 @@ private fun rwMint() = MintedInboxPair(
 private fun rwAcceptJson(introId: String, peerPub: ByteArray) =
     """{"ii":${jsonEscapeString(introId)},"pk":${jsonEscapeString(encodeBase64(peerPub))},""" +
         """"ib":${jsonEscapeString(RW_PEER_IB)},"wc":${jsonEscapeString(RW_CAP_W)},""" +
-        """"cib":${jsonEscapeString(RW_PEER_CIB)},"cwc":${jsonEscapeString(RW_CAP_X)}}"""
+        """"cib":${jsonEscapeString(RW_PEER_CIB)},"cwc":${jsonEscapeString(RW_CAP_X)}}""".let(::threePointOhAccept)
 
 private fun rwTs(vault: InMemoryVault, key: String): Long? =
     vault.getMeta(key)?.let { firstStringFieldAnywhere(it, "ts")?.toLongOrNull() }
@@ -69,7 +69,7 @@ class ReferralTtlBoundaryTest {
     fun aRecordExactlyAtTheIdleTtl_isStillLive_oneMsPastItIsReclaimed() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         rm.handleControl("alice", RW_OFFER, referralOfferJson("tb1", "Carol"))
         val ts = assertNotNull(
             rwTs(vault, ReferralMetaKeys.OFFER_PREFIX + "tb1"),
@@ -115,10 +115,10 @@ class ReferralTtlBoundaryTest {
         vault.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "tb2",
             encodeStoredAccept(
-                StoredAccept("alice", "Carol", ByteArray(32) { 5 }, ByteArray(32) { 6 }, rwMint(), false, 0, t0)
+                threePointOhStoredAccept("alice", "Carol", ByteArray(32) { 5 }, ByteArray(32) { 6 }, rwMint(), false, 0, t0)
             ),
         )
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         assertEquals(listOf("tb2"), rm.pendingOffers().map { it.introId }, "precondition: the offer rehydrated")
 
         // A peer accept lands EXACTLY at the ceiling: the refresh is honoured…
@@ -182,7 +182,7 @@ class ReferralWindowClosedTest {
         seedReferralContact(vault, "alice", "Alice")
         val http = RecordingRelayHttp()
         val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
-        val rm = preSunsetReferralManager(vault) { mgr }
+        val rm = ReferralManager(vault) { mgr }
         rm.handleControl("alice", RW_OFFER, referralOfferJson("wc1", "Carol"))
         val ts = assertNotNull(rwTs(vault, ReferralMetaKeys.OFFER_PREFIX + "wc1"))
 
@@ -209,10 +209,10 @@ class ReferralWindowClosedTest {
         vault.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "wc2",
             encodeStoredAccept(
-                StoredAccept("alice", "Carol", ByteArray(32) { 1 }, ByteArray(32) { 2 }, rwMint(), true, 0, expired)
+                threePointOhStoredAccept("alice", "Carol", ByteArray(32) { 1 }, ByteArray(32) { 2 }, rwMint(), true, 0, expired)
             ),
         )
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         assertTrue(
             vault.meta.keys.none { it.startsWith(ReferralMetaKeys.ACCEPT_PREFIX) },
             "precondition: rehydration reclaimed the expired accept",
@@ -234,7 +234,7 @@ class ReferralWindowClosedTest {
     fun windowClosedByDecline_aLatePeerAcceptIsDroppedWithoutResidue() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         rm.handleControl("alice", RW_OFFER, referralOfferJson("wc3", "Carol"))
         rm.declineOffer("wc3")
         assertTrue(rm.pendingOffers().isEmpty(), "precondition: the offer is declined")

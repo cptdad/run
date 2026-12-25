@@ -225,7 +225,7 @@ internal fun NSData.toByteArray(): ByteArray {
  *     key, vault/device AES key, the SQLCipher DB key) into these to hand them
  *     to the Swift bridges.
  *  2. **An NSData RETURNED BY ONE OF OUR OWN SWIFT BRIDGES** — `SwiftAesGcm`,
- *     `SwiftArgon2`, `SwiftX25519` or `SecureEnclaveHelper`. Each of those
+ *     `SwiftArgon2`, `SwiftX25519`, `SwiftMlKem` or `SecureEnclaveHelper`. Each of those
  *     returns a freshly allocated per-call `Data`/`CFData` (CryptoKit output, a
  *     deliberate independent copy, or a Create-Rule `SecKeyCreateDecryptedData`
  *     result) that aliases none of its inputs, is held by no cache or

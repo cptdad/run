@@ -18,7 +18,6 @@ class ConsentToShowTest {
     private val offerB = ReferralOffer("intro-b", "c1", "Introducer", "Peer B")
     private fun invite(id: String) = GroupInvite(
         groupId = id, inviterContactId = "c2", inviterAlias = "Inviter", groupName = "G",
-        epoch = 1L, adminMemberId = "m0", myMemberId = "m1", memberIds = listOf("m0", "m1"),
     )
     private val inviteA = invite("g-a")
     private val inviteB = invite("g-b")

@@ -144,6 +144,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
          */
         private const val CONSENT_TICK_MS = 4_000L
 
+        /** How long the "Introduction sent" / "started" line stays on the contact list. */
+        private const val REFERRAL_NOTICE_SHOWN_MS = 10_000L
+
         /**
          * Mirrors `ReferralManager.MAX_PENDING_RELAY_EVENTS`
          * (a `private const val` in ReferralManager.kt — not visible from this
@@ -1687,9 +1690,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     private val _unreadCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val unreadCounts: StateFlow<Map<String, Int>> = _unreadCounts.asStateFlow()
 
-    // groupId → unread group-message count. Group texts share members' 1:1
-    // inboxes, so the /peek sweep can't attribute them; the GROUP dot is driven
-    // by KIND_ACTIVITY control notices (GroupManager), cleared on group open.
+    // groupId → unread group-message count: the /peek depth of the relay group's own
+    // delivery inbox plus buffered items and unseen screenshot notices
+    // (GroupManager.groupUnreadCounts), cleared on group open.
     private val _groupUnreadCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val groupUnreadCounts: StateFlow<Map<String, Int>> = _groupUnreadCounts.asStateFlow()
 
@@ -1724,58 +1727,6 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     }
     private val dotLogLock = Any()
 
-    // contactId → true once MessageManager.forwardSecrecyStalled
-    // reports the per-contact legacy-fallback counter (dr-legacyfb) has crossed
-    // RATCHET_FALLBACK_STALL_THRESHOLD — the responder's ratchet still has no sending
-    // chain, so this device's outbound direction keeps falling through to the
-    // no-forward-secrecy static envelope. A SIGNAL for the 1:1 conversation notice
-    // row, never a send gate (see MessageManager's KDoc). Refreshed on conversation
-    // open and after every completed send — see [refreshForwardSecrecyStalled] and
-    // [sendMessageInBackground]; no polling loop.
-    private val _forwardSecrecyStalled = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    val forwardSecrecyStalled: StateFlow<Map<String, Boolean>> = _forwardSecrecyStalled.asStateFlow()
-
-    /**
-     * Re-evaluates [forwardSecrecyStalled] for one contact from the current
-     * [messageManager]. Best-effort like the rest of this flag's read path: no
-     * transport yet or a transient vault-read failure both read as "not stalled"
-     * (never a false positive — see MessageManager.ratchetFallbackCount's KDoc).
-     */
-    fun refreshForwardSecrecyStalled(contactId: String) {
-        val epoch = SendSession.shared.sessionEpoch
-        val stalled = try { messageManager?.forwardSecrecyStalled(contactId) ?: false } catch (_: Exception) { false }
-        // The read above may have straddled a lock / wipe: never re-key the map
-        // with this contact's id after the teardown emptied it.
-        if (!sessionStillCurrent(epoch)) return
-        _forwardSecrecyStalled.value = _forwardSecrecyStalled.value + (contactId to stalled)
-    }
-
-    // contactId → true once
-    // MessageManager.ratchetRefused reports the secure channel with this contact has
-    // provably failed to establish and sends are being refused. Backs the
-    // `ratchet_refused_notice` row, which takes precedence over the
-    // `fs_stalled_notice` row when both would show. Refreshed on conversation open,
-    // after every completed send, and on every poll tick — the last one because,
-    // unlike [forwardSecrecyStalled], this signal is cleared by an INBOUND ratchet
-    // blob, not only by our own send landing. See [refreshRatchetRefused] and
-    // [sendMessageInBackground]. iOS sibling: AppState.ratchetRefused.
-    private val _ratchetRefused = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    val ratchetRefused: StateFlow<Map<String, Boolean>> = _ratchetRefused.asStateFlow()
-
-    /**
-     * Re-evaluates [ratchetRefused] for one contact from the current
-     * [messageManager]. Best-effort like [refreshForwardSecrecyStalled]: no
-     * transport yet or a transient vault-read failure both read as "not refused" —
-     * never a false positive that would tell a user to re-pair a healthy contact.
-     */
-    fun refreshRatchetRefused(contactId: String) {
-        val epoch = SendSession.shared.sessionEpoch
-        val refused = try { messageManager?.ratchetRefused(contactId) ?: false } catch (_: Exception) { false }
-        // Same straddle guard as [refreshForwardSecrecyStalled].
-        if (!sessionStillCurrent(epoch)) return
-        _ratchetRefused.value = _ratchetRefused.value + (contactId to refused)
-    }
-
     // contactId -> true once MessageManager.secureChannelLost reports the one-time-key
     // secure channel with this contact is gone ("pair again"). Backs the
     // `secure_channel_lost_notice` conversation row, which outranks the two notices
@@ -1792,6 +1743,68 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         _secureChannelLost.value = _secureChannelLost.value + (contactId to lost)
     }
 
+    // Rún 3.0 contact states (ContactV3State; an absent key = nothing to show). Backs the contact
+    // row's `contact_pair_again_notice_*` / `contact_upgrade_waiting_*`, the conversation banners
+    // and the composer gate. Read on IO (one vault meta read per contact; callers are already off
+    // Main), re-read after every contact-list load, every control-poll cycle, and on a
+    // conversation's open / poll tick / send; cleared on lock / wipe, and a read that straddles a
+    // lock is dropped. iOS sibling: AppState.contactV3States.
+    private val _contactV3States = MutableStateFlow<Map<String, ContactV3State>>(emptyMap())
+    val contactV3States: StateFlow<Map<String, ContactV3State>> = _contactV3States.asStateFlow()
+
+    /** Re-reads one contact's 3.0 state; call off Main. */
+    fun refreshContactV3State(contactId: String) {
+        val epoch = SendSession.shared.sessionEpoch
+        val s = try { messageManager?.contactV3State(contactId) } catch (_: Exception) { null }
+        if (!sessionStillCurrent(epoch)) return
+        _contactV3States.update { cur -> if (s == null) cur - contactId else cur + (contactId to s) }
+    }
+
+    /** Re-reads the 3.0 state of every listed contact (the last loaded list); call off Main. */
+    fun refreshAllContactV3States() {
+        val epoch = SendSession.shared.sessionEpoch
+        val mm = messageManager ?: return
+        val ids = _contactList.value?.contacts?.map { it.contactId } ?: return
+        val out = HashMap<String, ContactV3State>()
+        for (id in ids) {
+            val s = try { mm.contactV3State(id) } catch (_: Exception) { null }
+            if (s != null) out[id] = s
+        }
+        if (!sessionStillCurrent(epoch)) return
+        if (_contactV3States.value != out) _contactV3States.value = out
+    }
+
+    // ONE-TIME dialog on the contact list after the first unlock of 3.0 removed something
+    // (`v3_removed_old_alert` / `v3_removed_old_ok`). Default false. The job that performs the
+    // first-unlock removals calls [setV3RemovedOldAlertPending] (true) when something WAS
+    // removed; the OK button calls [acknowledgeV3RemovedOldAlert]. iOS sibling:
+    // AppState.v3RemovedOldAlertPending.
+    private val _v3RemovedOldAlertPending = MutableStateFlow(false)
+    val v3RemovedOldAlertPending: StateFlow<Boolean> = _v3RemovedOldAlertPending.asStateFlow()
+    fun setV3RemovedOldAlertPending(pending: Boolean) { _v3RemovedOldAlertPending.value = pending }
+    fun acknowledgeV3RemovedOldAlert() {
+        _v3RemovedOldAlertPending.value = false
+        // The count lives in the vault until the user answered (V3FirstUnlock.REMOVED_GROUPS_KEY).
+        val v = vault ?: return
+        viewModelScope.launch(Dispatchers.IO) { V3FirstUnlock.acknowledgeRemovedGroups(v) }
+    }
+
+    // DEBUG hook `debug_v3_first_unlock_done` (only drawn in a debug build): set true by the
+    // first-unlock job ONLY once its sequence has finished and been proven. Default false.
+    // iOS sibling: AppState.v3FirstUnlockDone.
+    private val _v3FirstUnlockDone = MutableStateFlow(false)
+    val v3FirstUnlockDone: StateFlow<Boolean> = _v3FirstUnlockDone.asStateFlow()
+    fun setV3FirstUnlockDone(done: Boolean) { _v3FirstUnlockDone.value = done }
+
+    // Build spec 11.2: true while the 3.0 first-unlock sequence runs behind the session barrier
+    // (raised ONLY when its marker is not done yet, so never on an ordinary unlock). The contact
+    // list shows `v3_first_unlock_progress` once it has run for
+    // V3_FIRST_UNLOCK_PROGRESS_DELAY_MS. A count, so an earlier session's run that ends late
+    // cannot lower a later one's flag. iOS sibling: AppState.v3FirstUnlockRunning.
+    private val v3FirstUnlockRuns = java.util.concurrent.atomic.AtomicInteger(0)
+    private val _v3FirstUnlockRunning = MutableStateFlow(false)
+    val v3FirstUnlockRunning: StateFlow<Boolean> = _v3FirstUnlockRunning.asStateFlow()
+
     /** Clears [groupId]'s unread dot immediately when its conversation opens
      *  (pollGroup also clears it shared-side; this removes the poll-cycle lag). */
     fun markGroupRead(groupId: String) {
@@ -1804,12 +1817,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * NO-PARK: a screen just took a GROUP_ECHO item, i.e. a group text was shown in
-     * a 1:1 (or another group). The shared count already gave that unit back
-     * (GroupUnreadTally.shownElsewhere), but the published map only refreshed
-     * on the control loop's next cycle (60–90 s idle), so the group row kept a dot
-     * with nothing behind it. Republish now. Off-main: groupUnreadCounts can read
-     * the vault.
+     * Republishes the group dots now instead of on the control loop's next cycle
+     * (60–90 s idle), e.g. after joining a group. Off-main: groupUnreadCounts can
+     * read the vault.
      */
     fun refreshGroupUnreadCounts() {
         val gm = groupManager ?: return
@@ -1891,6 +1901,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     if (snap != null && sessionStillCurrent(epoch)) _contactList.value = snap
+                    // Rún 3.0 states ride the same load (already on a worker; one meta read per contact).
+                    if (snap != null) withContext(Dispatchers.IO) { refreshAllContactV3States() }
                 }
         }
     }
@@ -1899,8 +1911,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * The next referral offer and group invite waiting for consent. RAM reads only
      * (both managers hold them under a lock), so [refreshPendingConsent] is cheap
      * and callable from any thread. Refreshed right after every control-poll cycle,
-     * at the end of the unread prime's control pre-drain (it parks invites without
-     * bumping [vaultEvents]), at unlock (restored offers and invites), after every
+     * at the end of the unread prime, at unlock (restored offers and invites), after every
      * accept/decline, and by the [CONSENT_TICK_MS] backstop [consentTickJob]. The
      * tick keeps the e2e bound: `dismissGroupInviteIfPresent` polls for up to 6 s.
      * Cleared on every lock and wipe, because an offer carries aliases.
@@ -1915,23 +1926,54 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         val epoch = SendSession.shared.sessionEpoch
         val rm = referralManager
         val gm = groupManager
+        var waiting: List<WaitingIntroduction>? = null
+        try { waiting = rm?.waitingIntroductions() } catch (_: Exception) { }
+        if (SendSession.shared.sessionEpoch != epoch) return
+        // The approved introductions still waiting on the other side (rows on the list). Not
+        // gated on the remembered "Later" answers below: these rows open nothing.
+        if (waiting != null || rm == null) _waitingIntroductions.value = waiting ?: emptyList()
+        // Nothing is presented until this session's remembered "Later" answers are in
+        // ([loadDeferredConsents]): a dialog the user already put off must not flash up.
+        if (!deferredConsentsLoaded) return
         var invites: List<GroupInvite>? = null
         try { invites = gm?.pendingInvites() } catch (_: Exception) { }
         var offers: List<ReferralOffer>? = null
         try { offers = rm?.pendingOffers() } catch (_: Exception) { }
         // Read in one session, never published into what a lock just cleared or into the next.
         if (SendSession.shared.sessionEpoch != epoch) return
+        var tokensChanged = false
         if (invites != null) {
-            // Only after a SUCCESSFUL read: a withdrawn / declined invite's "Later"
-            // must not outlive it (a re-invite of the same group presents afresh).
-            val pruned = GroupInvitePresentation.pruneDeferred(invites.map { it.inviteKey }, _deferredGroupInviteIds.value)
-            if (pruned.size != _deferredGroupInviteIds.value.size) _deferredGroupInviteIds.value = pruned
+            val keys = invites.map { it.inviteKey }
+            // A pending invite the user answered "Later" to in an earlier session joins the
+            // deferred set the moment it is listed (DeferredConsents).
+            val stored = DeferredConsents.invitesDeferredAmong(keys, deferredConsentTokens)
+            val current = _deferredGroupInviteIds.value.let { if (stored.all { id -> id in it }) it else it + stored }
+            // Only after a SUCCESSFUL read: a withdrawn / declined invite's "Later" goes
+            // with it, so a re-invite seen after that presents afresh. A re-invite by the
+            // same person for the same group that is read together with the withdrawal
+            // (both arrived while locked) has the same key and stays a row: accepted.
+            val pruned = GroupInvitePresentation.pruneDeferred(keys, current)
+            if (pruned != _deferredGroupInviteIds.value) _deferredGroupInviteIds.value = pruned
+            val gone = current - pruned
+            if (gone.isNotEmpty()) {
+                synchronized(deferredConsentLock) { deferredConsentTokens = DeferredConsents.removeInvites(deferredConsentTokens, gone.toList()) }
+                tokensChanged = true
+            }
         }
         if (offers != null) {
+            val ids = offers.map { it.introId }
+            val stored = DeferredConsents.offersDeferredAmong(ids, deferredConsentTokens)
+            val current = _deferredReferralOfferIds.value.let { if (stored.all { id -> id in it }) it else it + stored }
             // Same rule as invites: a consumed / expired offer's "Later" must not outlive it.
-            val prunedOffers = GroupInvitePresentation.pruneDeferred(offers.map { it.introId }, _deferredReferralOfferIds.value)
-            if (prunedOffers.size != _deferredReferralOfferIds.value.size) _deferredReferralOfferIds.value = prunedOffers
+            val prunedOffers = GroupInvitePresentation.pruneDeferred(ids, current)
+            if (prunedOffers != _deferredReferralOfferIds.value) _deferredReferralOfferIds.value = prunedOffers
+            val gone = current - prunedOffers
+            if (gone.isNotEmpty()) {
+                synchronized(deferredConsentLock) { deferredConsentTokens = DeferredConsents.removeOffers(deferredConsentTokens, gone.toList()) }
+                tokensChanged = true
+            }
         }
+        if (tokensChanged) persistDeferredConsents()
         _pendingConsent.value = PendingConsent(
             offer = offers?.firstOrNull(),
             offers = offers ?: emptyList(),
@@ -1953,7 +1995,60 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deferGroupInvite(inviteKey: String) {
         _deferredGroupInviteIds.value = _deferredGroupInviteIds.value + inviteKey
+        synchronized(deferredConsentLock) { deferredConsentTokens = DeferredConsents.addInvites(deferredConsentTokens, listOf(inviteKey)) }
+        persistDeferredConsents()
     }
+
+    /**
+     * "Later" remembered across unlocks ([DeferredConsents], one vault meta row of tokens).
+     * [deferredConsentTokens] is this session's copy, loaded once right after unlock by
+     * [loadDeferredConsents]; until that load finished ([deferredConsentsLoaded]) no consent
+     * dialog is presented and nothing is written (an empty copy must never overwrite the row).
+     * The deferred id sets above are filled from it lazily in [refreshPendingConsent], when the
+     * item is listed. Cleared with them at lock / wipe. iOS sibling: AppState.deferredConsentTokens.
+     */
+    private val deferredConsentLock = Any()
+    @Volatile private var deferredConsentTokens: Set<String> = emptySet()
+    @Volatile private var deferredConsentsLoaded = false
+    private val deferredConsentWriteLock = Any()
+
+    private fun loadDeferredConsents(openedVault: VaultDatabase) {
+        val epoch = SendSession.shared.sessionEpoch
+        viewModelScope.launch(Dispatchers.IO) {
+            val tokens = DeferredConsents.load(openedVault)
+            if (!sessionStillCurrent(epoch) || vault !== openedVault) return@launch
+            synchronized(deferredConsentLock) {
+                deferredConsentTokens = tokens
+                deferredConsentsLoaded = true
+            }
+            refreshPendingConsent()
+        }
+    }
+
+    /** Writes this session's tokens (OFF the main thread; each write writes the CURRENT copy, so
+     *  two racing writes cannot leave an older set behind). No-op before the load finished. */
+    private fun persistDeferredConsents() {
+        val v = vault ?: return
+        val epoch = SendSession.shared.sessionEpoch
+        viewModelScope.launch(Dispatchers.IO) {
+            synchronized(deferredConsentWriteLock) {
+                if (!deferredConsentsLoaded || !sessionStillCurrent(epoch) || vault !== v) return@synchronized
+                DeferredConsents.save(v, deferredConsentTokens)
+            }
+        }
+    }
+
+    /**
+     * A Join tap answered "read first" ([GroupInviteAcceptOutcome.READ_FIRST]): messages of the
+     * group this phone was removed from still wait in its old inbox. The contact list opens that
+     * group's conversation and the conversation shows one line saying why, while it shows this
+     * group id. RAM only (a group id), cleared when that conversation closes and at lock.
+     * iOS sibling: AppState.inviteReadFirstGroupId.
+     */
+    private val _inviteReadFirstGroupId = MutableStateFlow<String?>(null)
+    val inviteReadFirstGroupId: StateFlow<String?> = _inviteReadFirstGroupId.asStateFlow()
+    fun noteInviteReadFirst(groupId: String) { _inviteReadFirstGroupId.value = groupId }
+    fun clearInviteReadFirst(groupId: String) { if (_inviteReadFirstGroupId.value == groupId) _inviteReadFirstGroupId.value = null }
 
     /**
      * Referral offers (introIds, base64url) the user closed with "Later" this
@@ -1965,11 +2060,25 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deferReferralOffer(introId: String) {
         _deferredReferralOfferIds.value = _deferredReferralOfferIds.value + introId
+        synchronized(deferredConsentLock) { deferredConsentTokens = DeferredConsents.addOffers(deferredConsentTokens, listOf(introId)) }
+        persistDeferredConsents()
     }
 
     fun undeferReferralOffer(introId: String) {
         _deferredReferralOfferIds.value = _deferredReferralOfferIds.value - introId
+        synchronized(deferredConsentLock) { deferredConsentTokens = DeferredConsents.removeOffers(deferredConsentTokens, listOf(introId)) }
+        persistDeferredConsents()
     }
+
+    /**
+     * The introductions this phone approved whose other side has not approved yet
+     * ([ReferralManager.waitingIntroductions], derived from the stored accept, so they come
+     * back after a lock). Refreshed with [pendingConsent]; shown as untappable rows on the
+     * contact list. Carries aliases: cleared at lock / wipe. iOS sibling: ContactListView
+     * (referralWaitingRows via AppState.waitingIntroductions).
+     */
+    private val _waitingIntroductions = MutableStateFlow<List<WaitingIntroduction>>(emptyList())
+    val waitingIntroductions: StateFlow<List<WaitingIntroduction>> = _waitingIntroductions.asStateFlow()
 
     private fun startConsentTick() {
         val epoch = SendSession.shared.sessionEpoch
@@ -2014,33 +2123,31 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * The "contacts removed" dialog was answered: acknowledges the removals OFF the main
      * thread, then reloads the list. iOS sibling: ContactListView's older-removed alert.
      */
-    fun acknowledgeOlderPairingRemovedInBackground() {
+    fun acknowledgeOlderContactsRemovedInBackground() {
         val v = vault
         viewModelScope.launch(Dispatchers.IO) {
-            try { if (v != null) OlderPairingSunset.acknowledgeRemoved(v) } catch (e: Exception) {
-                LogBuffer.append("W", "Contact", "older-pairing acknowledge failed: ${e::class.simpleName}")
+            try { if (v != null) V3FirstUnlock.acknowledgeRemovedContacts(v) } catch (e: Exception) {
+                LogBuffer.append("W", "Contact", "removed-contacts acknowledge failed: ${e::class.simpleName}")
             }
             withContext(Dispatchers.Main) { refreshContactList() }
         }
     }
 
     /**
-     * The older-pairing sunset sweep, once per unlocked session ([onVaultOpened]). Blocking
-     * (local deletes, best-effort relay purge), so Dispatchers.IO. The managers are read
-     * when the work runs: a null [messageManager] (transport not up yet) is handled inside.
+     * Removes the older (pre-v3) contacts, once per unlocked session ([onVaultOpened]):
+     * [V3FirstUnlock.removeOlderContacts]. Blocking (local deletes, best-effort relay purge),
+     * so Dispatchers.IO. The managers are read when the work runs: a null [messageManager]
+     * (transport not up yet) is handled inside. iOS sibling: AppState.removeOlderContacts.
      */
-    private fun sweepOlderPairingsInBackground(sweepVault: VaultDatabase) {
+    private fun removeOlderContactsInBackground(sweepVault: VaultDatabase) {
         val epoch = SendSession.shared.sessionEpoch
         viewModelScope.launch(Dispatchers.IO) {
             val removed = try {
-                OlderPairingSunset.sweep(
-                    sweepVault, messageManager, groupManager,
-                    System.currentTimeMillis(),
-                ) { refreshContactList() }
+                V3FirstUnlock.removeOlderContacts(sweepVault, messageManager, groupManager) { refreshContactList() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                LogBuffer.append("W", "Contact", "older-pairing sweep failed: ${e::class.simpleName}")
+                LogBuffer.append("W", "Contact", "older-contact removal failed: ${e::class.simpleName}")
                 0
             }
             if (removed > 0 && sessionStillCurrent(epoch)) refreshContactList()
@@ -2173,13 +2280,14 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 return@launchInSession
             }
             val transferred = try {
-                gm.transferAdmin(groupId, newAdminMemberId)
+                gm.transferAdminOutcome(groupId, newAdminMemberId)
             } catch (e: Exception) {
                 LogBuffer.append("W", "ViewModel", "transferAdmin (pre-leave) failed: ${e::class.simpleName}")
-                false
+                GroupAdminTransferOutcome.FAILED
             }
-            if (!transferred) {
-                LogBuffer.append("W", "ViewModel", "transferAdmin (pre-leave) returned false; NOT leaving")
+            if (transferred != GroupAdminTransferOutcome.DONE) {
+                // PENDING = the hand-over is open, not finished: do not leave yet either.
+                LogBuffer.append("W", "ViewModel", "transferAdmin (pre-leave) not done (${transferred.name}); NOT leaving")
                 report(onTransferFailed)
                 return@launchInSession
             }
@@ -2219,15 +2327,11 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             // no text is kept for a later automatic attempt. [sendToken] is the
             // bubble id; deleting the bubble cancels this job ([cancelUndeliveredSend]).
             var transportDown = false
-            // A durable ratchet-role-collision refusal short-circuits
-            // the retry loop entirely — zero HTTP, matching MessageManager's own
-            // no-throw refusal contract. Counts only, never an identifier.
-            // A lost secure channel (one-time-key pairing) is refused the same way:
-            // the shared layer fails the send, so looping three times would only burn
-            // backoff; the conversation shows why.
-            val refused = try { messageManager?.ratchetRefused(contactId) ?: false } catch (_: Exception) { false }
+            // A lost secure channel short-circuits the retry loop entirely — zero
+            // HTTP: the shared layer fails the send, so looping three times would only
+            // burn backoff; the conversation shows why.
             val lost = try { messageManager?.secureChannelLost(contactId) ?: false } catch (_: Exception) { false }
-            if (!refused && !lost) {
+            if (!lost) {
                 // The content-free "a send is in flight" mark (InterruptedSend): set before
                 // the first attempt, cleared below ONLY when the outcome is known while this
                 // send's session is still current. A cancelled job (lock / wipe) or a moved
@@ -2278,14 +2382,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
             // blocked) must not write this contact's id back into the per-contact
             // maps the teardown just emptied.
             if (sessionStillCurrent(sendEpoch)) {
-                // Re-check the forward-secrecy-stalled signal once the whole
-                // retry sequence has concluded — success or exhausted — never per
-                // attempt. Already on IO here, so this costs one more vault read.
-                refreshForwardSecrecyStalled(contactId)
-                // Re-check the refusal signal too — cleared by an inbound
-                // ratchet blob, independent of anything this send did.
-                refreshRatchetRefused(contactId)
+                // Re-check the channel signals once the whole retry sequence has
+                // concluded — success or exhausted — never per attempt.
                 refreshSecureChannelLost(contactId)
+                refreshContactV3State(contactId)
             }
         }
         inFlightSendJobs.add(job)
@@ -2444,8 +2544,13 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         onDone: (allStarted: Boolean) -> Unit = {},
     ) {
         val rm = referralManager
+        // The line on the contact list says the offers are on their way until every
+        // startReferral of this tap has returned (two blocking Tor sends each).
+        beginReferralFanOut()
         launchInSession { report ->
             var allStarted = true
+            var started = 0
+            var delivered = 0
             for (toId in toContactIds) {
                 val introId = try {
                     rm?.startReferral(fromContactId, toId)
@@ -2453,9 +2558,60 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                     LogBuffer.append("W", "Referral", "startReferral failed: ${e::class.simpleName}")
                     null
                 }
-                if (introId == null) allStarted = false
+                if (introId == null) { allStarted = false; continue }
+                started++
+                // Read-only, right after this introduction's own two sends: once both people
+                // approve (or it ends) its session is gone, and a missing session read after
+                // the whole loop would count as "still owed".
+                if (try { rm?.offersDelivered(introId) == true } catch (_: Exception) { false }) delivered++
             }
-            report { onDone(allStarted) }
+            val outcome = IntroductionSendOutcome.of(started, delivered)
+            // On Main, only while this session is open (a lock already cleared the line).
+            report {
+                endReferralFanOut(outcome)
+                onDone(allStarted)
+            }
+        }
+    }
+
+    /**
+     * The introducer's one-line status on the contact list ([ReferralNotice]): SENDING from the
+     * Introduce tap until every fan-out running has returned, then SENT / SENT_PARTLY
+     * ([IntroductionSendOutcome], from [ReferralManager.offersDelivered]) for
+     * [REFERRAL_NOTICE_SHOWN_MS], then nothing. Nothing started at all shows no line (the
+     * "not connected" alert covers it). Main thread only; cleared at lock / wipe.
+     * iOS sibling: AppState.referralNotice.
+     */
+    enum class ReferralNotice { SENDING, SENT, SENT_PARTLY }
+    private val _referralNotice = MutableStateFlow<ReferralNotice?>(null)
+    val referralNotice: StateFlow<ReferralNotice?> = _referralNotice.asStateFlow()
+    private var referralNoticeClearJob: Job? by sessionJobs.slot()
+    private var referralFanOutsRunning = 0
+    private var referralFanOutAllSent = true
+    private var referralFanOutAnyStarted = false
+
+    private fun beginReferralFanOut() {
+        if (referralFanOutsRunning == 0) { referralFanOutAllSent = true; referralFanOutAnyStarted = false }
+        referralFanOutsRunning++
+        referralNoticeClearJob?.cancel()
+        _referralNotice.value = ReferralNotice.SENDING
+    }
+
+    private fun endReferralFanOut(outcome: IntroductionSendOutcome) {
+        if (referralFanOutsRunning == 0) return   // a lock reset the count meanwhile
+        referralFanOutsRunning--
+        when (outcome) {
+            IntroductionSendOutcome.NONE_STARTED -> Unit
+            IntroductionSendOutcome.SENT -> referralFanOutAnyStarted = true
+            IntroductionSendOutcome.SENT_PARTLY -> { referralFanOutAnyStarted = true; referralFanOutAllSent = false }
+        }
+        if (referralFanOutsRunning > 0) return
+        if (!referralFanOutAnyStarted || vault == null) { _referralNotice.value = null; return }
+        _referralNotice.value = if (referralFanOutAllSent) ReferralNotice.SENT else ReferralNotice.SENT_PARTLY
+        referralNoticeClearJob?.cancel()
+        referralNoticeClearJob = viewModelScope.launch {
+            delay(REFERRAL_NOTICE_SHOWN_MS)
+            _referralNotice.value = null
         }
     }
 
@@ -2638,17 +2794,40 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         noteUserInteraction()
         applySessionPolicy()
         recordUnlockBookkeeping(openedVault)
+        // 3.0 first unlock (V3FirstUnlock, build spec 5.1 / 11.2): the session's managers,
+        // drains and sends wait until it has run. On every later unlock it is one meta read.
+        if (V3FirstUnlock.isDone(openedVault)) {
+            startSessionAfterFirstUnlock(openedVault, V3FirstUnlock.removedGroupsPending(openedVault), proven = true)
+        } else {
+            val epoch = SendSession.shared.sessionEpoch
+            _v3FirstUnlockRunning.value = v3FirstUnlockRuns.incrementAndGet() > 0
+            viewModelScope.launch(Dispatchers.IO) {
+                val outcome = try {
+                    V3FirstUnlock.run(openedVault)
+                } finally {
+                    _v3FirstUnlockRunning.value = v3FirstUnlockRuns.decrementAndGet() > 0
+                }
+                withContext(Dispatchers.Main) {
+                    if (sessionStillCurrent(epoch) && vault === openedVault) {
+                        startSessionAfterFirstUnlock(openedVault, outcome.removedGroups, outcome.proven)
+                    }
+                }
+            }
+        }
+    }
+
+    /** The rest of [onVaultOpened], once the 3.0 first unlock has run (or was proven done). */
+    private fun startSessionAfterFirstUnlock(openedVault: VaultDatabase, removedGroups: Int, proven: Boolean) {
+        setV3RemovedOldAlertPending(removedGroups > 0)
+        setV3FirstUnlockDone(proven)
         // Build + cross-wire both session managers in one shared place so the
         // referral-control bridge can't be forgotten on one platform.
         val managers = createSessionManagers(
             openedVault,
-            // Eager group-inbox establishment, OFF the critical path: a membership
-            // event converges the pair's group inbox ahead of the first group text
-            // (so its dot is the durable, peek-derivable presence bump). Cancelled
-            // with the session (viewModelScope dies in onCleared); blocking PoW +
-            // network, so Dispatchers.IO. Fail-soft — a drop just leaves the lazy
-            // control-sweep backfill.
-            groupBackfillLauncher = { work -> launchInSession { work() } },
+            // Session work OFF the critical path (relay-group work, the group offer pass,
+            // the Maximum shield), cancelled with the session (viewModelScope dies in
+            // onCleared); blocking PoW + network, so Dispatchers.IO.
+            backgroundLauncher = { work -> launchInSession { work() } },
             // The shield's "am I at MAXIMUM" read — authenticated-only (VaultSelector.maximumShieldLevel).
             maximumLevelProbe = { vaultSelector.maximumShieldLevel() },
         ) { messageManager }
@@ -2663,7 +2842,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // contact list picks up a newly-committed referred contact without a
         // dedicated observer. Best-effort/never-throwing by construction — see
         // ReferralManager.onIntroFinalized's kdoc.
-        referralManager?.onIntroFinalized = { _vaultEvents.value += 1 }
+        // The waiting row of that introduction goes with the same signal (a RAM read).
+        referralManager?.onIntroFinalized = { _vaultEvents.value += 1; refreshPendingConsent() }
         // Introducer side of the same handshake: surfaces a "your intro was
         // relayed" info modal (ContactListScreen) as a FIFO queue — see
         // [referralRelayEvents]. Mirrors onIntroFinalized's wiring exactly
@@ -2673,13 +2853,16 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         // The contact list and the consent prompts now that the managers exist: a
         // first load, the restored offers/invites, and the 4 s consent backstop.
         startContactListLoader()
+        // The remembered "Later" answers first (off the main thread); the consent refresh
+        // below presents nothing until they are in, then the load refreshes it itself.
+        loadDeferredConsents(openedVault)
         refreshPendingConsent()
         startConsentTick()
-        // The older-pairing sunset: once per unlocked session, OFF the main thread, delete the
-        // older contacts whose 30 days are up (the same local-delete + relay purge as the manual
-        // delete; a not-yet-up transport is a null manager there). The list reloads when any went.
-        // iOS sibling: AppState.runOlderPairingSunset.
-        sweepOlderPairingsInBackground(openedVault)
+        // 3.0: once per unlocked session, OFF the main thread, delete the older (pre-v3)
+        // contacts (the same local-delete + relay purge as the manual delete; a not-yet-up
+        // transport is a null manager there). The list reloads when any went.
+        // iOS sibling: AppState.removeOlderContacts.
+        removeOlderContactsInBackground(openedVault)
         // Background notifications (the WorkManager background poll has been
         // removed entirely, matching iOS, which never had an on-device poll):
         // (re)register whichever push transport the user opted into. This is now
@@ -4261,6 +4444,8 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                     received = groupManager?.pollAllControls() == true
                     controlPassOk = groupManager != null
                     if (received) _vaultEvents.value += 1
+                    // Rún 3.0 contact states ride the same cadence (this thread is IO).
+                    refreshAllContactV3States()
                     // Relay-loss flags are accumulated inside pollControlMessages
                     // above; publish the current set (read on this poll thread) so
                     // the contact list can flag lost contacts for re-pair.
@@ -4360,14 +4545,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 // payloads are durable on the relay and redriven on this sweep).
                 // Prompt enough for invites to feel live, no fixed beacon for a
                 // traffic observer.
-                // Converging = we just received control traffic OR resolution is
-                // still pending (unresolved group members) — keep polling FAST
-                // until the roster lands, not just after our own sends.
-                // …OR a group conversation is on screen (the fourth arming condition,
-                // GroupManager.setGroupConversationForeground): THIS cycle
+                // Converging = we just received control traffic OR a group conversation
+                // is on screen (GroupManager.setGroupConversationForeground): THIS cycle
                 // only, never the persistent window, so the peek-before-drain stays on.
-                val converging = received || (groupManager?.hasUnresolvedMembers() == true) ||
-                    (groupManager?.isGroupConversationForeground() == true)
+                val converging = received || (groupManager?.isGroupConversationForeground() == true)
                 // No-transport fallback: the SAME 60–90 s idle window
                 // controlPollDelayMs would return, kept in lockstep with
                 // MessageManager.CONTROL_POLL_IDLE_* and with iOS's sibling.
@@ -4406,13 +4587,10 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
      * steady-state whole-map replace above is untouched and still wins once
      * its first cycle lands.
      *
-     * It DRAINS the group members' CONTROL inboxes before those peeks (never a text
-     * inbox), because a group text rides the sender's 1:1 text inbox and a /peek
-     * returns only a count: without the KIND_ACTIVITY notice that drain delivers, a
-     * group message lights the SENDER's contact row. The two sweeps can therefore
-     * overlap, and GroupManager serialises them — whichever gets there second skips
-     * that pass, and a batch the prime took is still reported to [startControlPoll]'s
-     * next cycle so the "an applied invite surfaces a group row" nudge is never lost.
+     * It only peeks (no inbox is drained): the contacts' text inboxes first, then the
+     * relay groups' delivery inboxes, each of which carries only its own group's
+     * messages, so a group message never lights a contact row. A second prime while one
+     * is in flight is skipped by GroupManager.
      */
     private fun startUnreadPrime() {
         // Move freeze (docs/device-move.md D2): while this device is the OLD phone
@@ -4463,11 +4641,9 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                         // compare-and-set for exactly that reason.
                         settleUnreadPrime(ConnectReveal.PrimeEvent.FIRST_DOT)
                     }
-                    // The prime pre-drains group members' CONTROL inboxes (activity
-                    // notices) before it peeks, so the per-group counts are already
-                    // current here — publish them now instead of waiting for the
-                    // control loop's first cycle (3–7 s), so the GROUP dot lights in
-                    // the same beat the contact dot is (correctly) withheld.
+                    // The prime has peeked the relay groups' delivery inboxes, so the
+                    // per-group counts are already current here — publish them now
+                    // instead of waiting for the control loop's first cycle (3–7 s).
                     val primedStamp = ReadStamps.current()
                     val primedGroupCounts = gm.groupUnreadCounts()
                     // Once per session the line is written also when no dot changed: a session
@@ -4478,8 +4654,7 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         setContactDots(UnreadDotLog.PRIME_DONE, evenIfSame = true) { it }
                     }
-                    // The same control pre-drain may have parked an invite or offer
-                    // without bumping [vaultEvents]: surface it now, not at the tick.
+                    // Surface any offer or invite parked meanwhile now, not at the tick.
                     if (sessionStillCurrent(primeEpoch)) refreshPendingConsent()
                 }
             } catch (e: Exception) {
@@ -4893,8 +5068,6 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         peerWriteCap: String,
         myCtlInboxId: String? = null,
         peerCtlWriteCap: String? = null,
-        myGrpInboxId: String? = null,
-        peerGrpWriteCap: String? = null,
         // Main thread, once, when the relay has accepted the announce ("Pair again" waits for
         // this before the old contact goes). Never called when all attempts fail.
         onDelivered: (() -> Unit)? = null,
@@ -4907,7 +5080,6 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
                 val ok = try {
                     messageManager?.sendInboxAnnounce(
                         contactId, myInboxId, peerWriteCap, myCtlInboxId, peerCtlWriteCap,
-                        myGrpInboxId, peerGrpWriteCap,
                     ) ?: false
                 } catch (_: Exception) { false }
                 if (ok) {
@@ -5569,6 +5741,15 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         _pendingConsent.value = PendingConsent(null, null)
         _deferredGroupInviteIds.value = emptySet()
         _deferredReferralOfferIds.value = emptySet()
+        // The remembered "Later" answers stay in the vault row; only this session's copy goes.
+        synchronized(deferredConsentLock) {
+            deferredConsentTokens = emptySet()
+            deferredConsentsLoaded = false
+        }
+        _waitingIntroductions.value = emptyList()
+        referralNoticeClearJob?.cancel()
+        _referralNotice.value = null
+        referralFanOutsRunning = 0
         // Silent: every session begins with no dot, and after an emergency wipe the log that
         // was just emptied must not be told what the list held.
         setContactDots(why = null) { emptyMap() }
@@ -5582,21 +5763,18 @@ class RunViewModel(application: Application) : AndroidViewModel(application) {
         relayNoticeEvaluated = false
         relayThemeEvaluated = false
         _pairAgainOldKept.value = null
+        _inviteReadFirstGroupId.value = null
         _sendInterruptedOwed.value = false
         _unusedAppPauseAsk.value = false
         // Contact aliases are identifying material too — drop any undismissed
         // relay-info modal the same way (same reasoning as above).
         _referralRelayEvents.value = emptyList()
-        // These two are contactId-keyed maps like
-        // the ones above — same heap, same acquisition target — and they were the
-        // only per-contact StateFlows missing from this list. They are pure
-        // SIGNALS re-derived from the vault by [refreshForwardSecrecyStalled] /
-        // [refreshRatchetRefused] on the next conversation open, send and poll
-        // tick, so dropping them here costs nothing and cannot suppress a notice.
-        // iOS sibling: AppState.lock()/emergencyWipe() clear the same two.
-        _forwardSecrecyStalled.value = emptyMap()
-        _ratchetRefused.value = emptyMap()
+        // These are contactId-keyed maps like the ones above — same heap, same
+        // acquisition target. They are pure SIGNALS re-derived from the vault on the
+        // next conversation open, send and poll tick, so dropping them here costs
+        // nothing and cannot suppress a notice. iOS sibling: AppState.lock()/emergencyWipe().
         _secureChannelLost.value = emptyMap()
+        _contactV3States.value = emptyMap()
     }
 
     /**

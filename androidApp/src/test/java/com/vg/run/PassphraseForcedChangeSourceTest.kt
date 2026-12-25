@@ -254,10 +254,15 @@ class PassphraseForcedChangeSourceTest {
     @Test
     fun theChooserHandsOnToWhatTheDecisionSays_andNeverToItself() {
         for (must in listOf(false, true)) {
-            for (route in listOf("contacts", "protection_forced", "passphrase_forced")) {
+            for (route in listOf("protection_forced", "passphrase_forced")) {
                 assertEquals(route, afterChooserRoute(route, mustChangePassphrase = must))
             }
         }
+        assertEquals("contacts", afterChooserRoute("contacts", mustChangePassphrase = false))
+        // The two answers come from two store reads. The level read a lower level while the
+        // direct question failed toward strict: the gate holds, as at the contact list's entry,
+        // so the list is never composed first.
+        assertEquals("passphrase_forced", afterChooserRoute("contacts", mustChangePassphrase = true))
         // The level still reads as "not chosen": on, as before, unless the passphrase gate holds.
         assertEquals("contacts", afterChooserRoute("protection_setup", mustChangePassphrase = false))
         assertEquals("passphrase_forced", afterChooserRoute("protection_setup", mustChangePassphrase = true))
@@ -294,8 +299,8 @@ class PassphraseForcedChangeSourceTest {
         // read can say "forced" again in this session.
         assertTrue(viewModel.contains("fun mustChangePassphraseNow(): Boolean = sessionPassphraseLacksKeys && "))
         // The route is named as a destination by the three pure functions only; the rest is
-        // its declaration, its own exit (two) and the condition of the one log line.
-        assertEquals(7, count(mainActivity, "Routes.PASSPHRASE_FORCED"))
+        // its declaration and its own exit (two).
+        assertEquals(6, count(mainActivity, "Routes.PASSPHRASE_FORCED"))
         for (pure in listOf("contactListEntryRoute", "afterChooserRoute", "sessionRouteFor")) {
             val body = mainActivity.substringAfter("internal fun $pure(").substringBefore("else -> Routes.CONTACTS }")
             assertEquals("$pure names it once, and only when it must change", 1, count(body, "Routes.PASSPHRASE_FORCED"))
@@ -304,32 +309,36 @@ class PassphraseForcedChangeSourceTest {
     }
 
     @Test
-    fun theGatesLogLinesSayThatItIsShown_neverWhy() {
-        // The fact is never logged, and a line that names the condition would log it in other
-        // words. Every log call in the gate's code, on both platforms:
+    fun theGateWritesNoLogLineOfItsOwn() {
+        // The screen is shown for one reason only (the passphrase holds a character the app's
+        // keys cannot type), so ANY line that belongs to it, whatever its wording, tells that
+        // reason to whoever reads the log. Every log call in the gate's code, on both platforms:
         val activity = SourcePins.stripped(SourcePins.MAIN_ACTIVITY)
-        val android = flatten(
-            functionBody(activity, "internal fun postUnlockRoute(") +
-                braceBody(activity, activity.indexOf('{', activity.indexOf("composable(Routes.PASSPHRASE_FORCED) {"))) +
-                activity.substringAfter("composable(Routes.CONTACTS) {").substringBefore("ContactListScreen("),
+        val gateScreen = flatten(
+            braceBody(activity, activity.indexOf('{', activity.indexOf("composable(Routes.PASSPHRASE_FORCED) {"))),
         )
+        val decision = flatten(functionBody(activity, "internal fun postUnlockRoute("))
         val iPhone = contentView.substringAfter("} else if appState.isUnlocked && needsForcedPassphraseChange {")
             .substringBefore("} else if appState.isUnlocked { unlockedRoot")
-        val call = Regex("""LogBuffer(?:\.shared)?\.append\([^)]*\)""")
-        val androidLogs = call.findAll(android).map { it.value }.toList()
-        val iPhoneLogs = call.findAll(iPhone).map { it.value }.toList()
-        assertEquals("postUnlockRoute's two, the BACK handler's two, the contact list's one", 5, androidLogs.size)
-        assertEquals(1, iPhoneLogs.size)
-        val telling = Regex("""(?i)\bkeys?\b|keyboard|character|cannot be typed|typed|typeable|\bfits?\b|lacks""")
-        for (log in androidLogs + iPhoneLogs) {
-            assertTrue("a whole call, text included: $log", log.endsWith("\")"))
-            assertFalse("says what the passphrase lacks: $log", telling.containsMatchIn(log))
+        val call = Regex("""LogBuffer(?:\.shared)?\.append\(""")
+        assertEquals("the forced screen logs nothing on Android", 0, call.findAll(gateScreen).count())
+        assertEquals("the forced screen logs nothing on iPhone", 0, call.findAll(iPhone).count())
+        // The decision keeps the forced LEVEL change's line (another gate, another cause) only.
+        assertEquals(1, call.findAll(decision).count())
+        assertTrue(decision.contains("LogBuffer.append(\"W\", \"ProtectionLevel\""))
+        // The contact list's entry check turns the session to either gate. Its one line is
+        // written for the level gate only: for this gate it would stand alone in the log
+        // (the level gate writes its own line first), and so name it.
+        val entry = flatten(activity.substringAfter("composable(Routes.CONTACTS) {").substringBefore("ContactListScreen("))
+        assertEquals(1, call.findAll(entry).count())
+        assertTrue(
+            entry.contains(
+                "if (next != Routes.CONTACTS) { if (next == Routes.PROTECTION_FORCED) { LogBuffer.append(",
+            ),
+        )
+        for (source in listOf(flatten(activity), contentView, appState)) {
+            assertFalse("no log tag of the gate's own anywhere", source.contains("\"PassphraseGate\""))
         }
-        // One wording for "shown" on both platforms, and Android's for BACK.
-        val shown = "\"a change of passphrase is required before the session: showing it\""
-        assertEquals(1, androidLogs.count { it.contains(shown) })
-        assertEquals(1, iPhoneLogs.count { it.contains(shown) })
-        assertEquals(1, androidLogs.count { it.contains("\"back on the required passphrase change: finishing\"") })
     }
 
     @Test
@@ -385,12 +394,7 @@ class PassphraseForcedChangeSourceTest {
         assertEquals(0, count(route, "popBackStack"))
         // BACK: swallowed while a write is in flight, else out of the app. Never dead, never in
         // (it does not even ask the decision: only the finished change does, through onDone).
-        assertTrue(
-            Regex(
-                """BackHandler\(enabled = true\) \{ if \(changeInFlight\) \{ LogBuffer\.append\([^)]*\) \} """ +
-                    """else \{ LogBuffer\.append\(.*?\) activity\.finish\(\) \} \}""",
-            ).containsMatchIn(route),
-        )
+        assertTrue(route.contains("BackHandler(enabled = true) { if (!changeInFlight) activity.finish() }"))
         assertEquals("the decision is asked on leaving by the finished change only", 2, count(route, "leaveIfNoLongerForced"))
         assertEquals(1, count(route, "activity.finish()"))
         assertTrue(flat(main + "Routes.kt").contains("const val PASSPHRASE_FORCED = \"passphrase_forced\""))

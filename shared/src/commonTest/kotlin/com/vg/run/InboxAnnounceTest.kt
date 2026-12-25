@@ -52,6 +52,7 @@ class InboxAnnounceTest {
             // B: scanned A's secret-only QR — inbound only, outbound PENDING.
             bVault.insertContact(ContactRecord("peer-a", shared, 0, "A", 0L))
             bVault.insertInboxId(InboxIdRecord(B_INBOX, "peer-a", 1L, Long.MAX_VALUE, "inbound", B_RCAP))
+            Rat2Births.adoptReady(aVault, bVault, "peer-b", "peer-a")
         }
 
         /**
@@ -92,7 +93,7 @@ class InboxAnnounceTest {
 
     @Test
     fun announce_completesThePendingPairing_withoutSurfacingAMessage() {
-        if (!aeadUp()) return
+        if (!(aeadUp() && x25519Up() && mlKemUp())) return
         val h = Harness()
         assertTrue(contactAwaitingPeerInbox(h.bVault, "peer-a"), "B must start pending")
         assertEquals(false, contactFullyPaired(h.bVault, "peer-a"))
@@ -108,27 +109,23 @@ class InboxAnnounceTest {
         assertEquals(A_WCAP, outbound.cap)
         assertEquals(false, contactAwaitingPeerInbox(h.bVault, "peer-a"))
         assertTrue(contactFullyPaired(h.bVault, "peer-a"))
-        // The anti-replay baseline advanced — announces consume counter space.
-        assertEquals(1L, h.bVault.getContact("peer-a")!!.inboundCounter)
     }
 
     @Test
-    fun replayedAnnounce_isRejectedByTheCounter() {
-        if (!aeadUp()) return
+    fun replayedAnnounce_isRejectedByTheRatchet() {
+        if (!(aeadUp() && x25519Up() && mlKemUp())) return
         val h = Harness()
         h.deliverAnnounce()
-        val blobBody = h.bHttp.calls.last()  // poll GET — re-serve the same blob
-        // Manually re-serve the identical blob: counter 1 <= baseline 1 → drop.
+        val state = h.bVault.getMeta(VaultRatchetStore.stateKey("peer-a", MessageManager.RATCHET_TEXT_CHANNEL))
+        // Re-serve the identical blob: its message key is spent, so it opens nothing.
         val firstBlob = h.aHttp.calls.last().body
         h.bHttp.script(
             HttpResult(code = 200, body = """{"blobs":["${encodeBase64(firstBlob)}"]}""", isSuccess = true)
         )
-        h.bMgr.pollMessages("peer-a")
-        // Baseline unchanged, outbound unchanged (no duplicate rows / resets).
-        assertEquals(1L, h.bVault.getContact("peer-a")!!.inboundCounter)
+        assertEquals(0, h.bMgr.pollMessages("peer-a").size)
+        // Outbound unchanged (no duplicate rows / resets), state untouched.
         assertEquals(A_INBOX, h.bVault.getInboxIdForContact("peer-a", "outbound")!!.inboxId)
-        // (suppress unused-variable warning)
-        assertNotNull(blobBody)
+        assertEquals(state, h.bVault.getMeta(VaultRatchetStore.stateKey("peer-a", MessageManager.RATCHET_TEXT_CHANNEL)))
     }
 
     @Test

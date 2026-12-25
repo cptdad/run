@@ -41,6 +41,11 @@
     <string name="referral_no_candidates">Ma jiraan xiriiriyayaal kale oo la isu bari karo.</string>
     <string name="referral_introduce_error">Weli lama xidhiidhin — dib u isku day daqiiqad gudaheed.</string>
     <string name="contact_list_referral_offer_row">Isbarasho: “%1$s”</string>
+    <string name="referral_sending">Isbarashada ayaa la dirayaa… Rún furan ku hay ilaa laga diro.</string>
+    <string name="referral_sent">Isbarashada waa la diray. Labaduba waa inay ansixiyaan ka hor intaanay xiriiriyeyaal noqon.</string>
+    <string name="referral_sent_partly">Isbarashada waa la bilaabay. Rún ayaa inta kale diri doona marka xigta ee aad app-ka furto.</string>
+    <string name="contact_list_referral_waiting_row">Isbarasho: “%1$s”</string>
+    <string name="contact_list_referral_waiting_hint">Waxaa la sugayaa ansixintooda</string>
     <string name="referral_offer_title">Codsi xidhiidh</string>
     <string name="referral_offer_message">Waxaa jira codsi ka yimid %1$s oo ah in lagu soo baro “%2$s”. Ansixi si aad xiriiriye ahaan ugu darto.</string>
     <string name="referral_offer_message_group">%1$s wuxuu “%2$s” ku daray kooxda “%3$s” wuxuuna doonayaa inuu idin is baro. Ansixi si aad xiriiriye ahaan ugu darto.</string>
@@ -56,8 +61,8 @@
     <string name="contact_list_pending_row_hint">Taabo si aad uga jawaabto</string>
     <string name="contact_list_group_invite_joining">Ku biirayaa…</string>
     <string name="contact_list_group_invite_message">Waxaad heshay casuumad ka timid %1$s oo ah inaad ku biirto kooxda “%2$s”.</string>
-    <string name="contact_list_group_invite_mismatch">⚠️ Waxaad heshay casuumad ka timid %1$s oo ah kooxda “%2$s”, laakiin hore ayaad kooxdan u haysay maamule KALE. Kaliya ku biir haddii aad kalsoonaan ku qabto maamulka %1$s ee xubinnimada kooxdan.</string>
-    <string name="contact_list_group_invite_mismatch_with_prior">⚠️ Waxaad heshay casuumad ka timid %1$s oo ah kooxda “%2$s”, laakiin hore ayaad kooxdan u haysay maamule KALE (asal ahaan waxaa maamuli jiray “%3$s”). Kaliya ku biir haddii aad kalsoonaan ku qabto maamulka %1$s ee xubinnimada kooxdan.</string>
+    <string name="contact_list_group_invite_read_first">Marka hore akhri fariimaha kooxdan ku sugan, kadibna mar kale ku biir.</string>
+    <string name="contact_list_group_invite_failed">Hadda ma suurtagalin in lagu biiro. Wax yar kadib isku day mar kale.</string>
     <string name="contact_list_delete_confirm_title">Tirtir %1$s?</string>
     <string name="contact_list_delete_confirm_message">Dhammaan fariimaha si joogto ah ayaa loo baabbi\'in doonaa</string>
     <string name="contact_list_delete_contact_title">Tirtir xiriiriyaha</string>
@@ -99,17 +104,6 @@
     <string name="contact_list_reset_relay_in_progress">Dib u dejinta gelitaanka relay-ga…</string>
     <string name="contact_list_reset_relay_button">Dib u deji gelitaanka relay-ga</string>
     <string name="contact_list_delete_contact_button">Tirtir xiriiriyaha</string>
-    <string name="contact_list_pairing_label">Lammaanaan</string>
-    <string name="contact_list_pairing_older">Lammaanaan hore</string>
-    <plurals name="contact_list_pairing_older_note_days">
-        <item quantity="one">Lagu sameeyay nooc hore oo Rún ah. Xiriiriyahan waa la tirtiri doonaa %1$d maalin gudaheed haddii aadan mar kale lammaanaan samayn.</item>
-        <item quantity="other">Lagu sameeyay nooc hore oo Rún ah. Xiriiriyahan waa la tirtiri doonaa %1$d maalmood gudahood haddii aadan mar kale lammaanaan samayn.</item>
-    </plurals>
-    <string name="contact_list_pairing_older_note_soon">Lagu sameeyay nooc hore oo Rún ah. Xiriiriyahan dhawaan ayaa la tirtiri doonaa haddii aadan mar kale lammaanaan samayn.</string>
-    <string name="contact_list_pair_again_button">Sida lammaanaanta mar kale loo sameeyo</string>
-    <string name="contact_list_pair_again_why">Xiriiriyaasha leh lammaanaan hore waa la tirtiraa 30 maalmood ka dib markii nooca Rún la furay markii ugu horreysay, haddii aadan mar kale lammaanaan samayn.\n\nTaabo oo hay xiriiriye si aad u aragto lammaanaanta uu isticmaalo.\n\nMarka lammaanaantu hore tahay, qof duubay fariimahaaga intay socdeen oo goor dambe hela furaha lammaanaantan — mid ka mid ah labadiinna taleefan ama, haddii aad si toos ah isu lammaaneen, sawir laga qaaday labada koodh — wuxuu akhrin karaa fariimihii ugu horreeyay ee aad isu dirteen (ilaa aad labadiinuba wax qorteen), iyo qaar ka mid ah fariimaha kooxda iyo isbarashada. Fariimaha la duubay oo keliya kuma filna. Fariimaha dambe waxaa loo ilaaliyaa si la mid ah lammaanaan casri ah.\n\nLammaanaanta mar kale la sameeyo waxay ilaalisaa oo keliya fariimaha la diro kadib.</string>
-    <string name="contact_list_pair_again_steps">1. Labadiinuba cusboonaysiiya Rún.\n2. Kulma. Mid kasta wuxuu taabanayaa oo haynayaa xiriiriyaha kan kale, wuxuuna doortaa Lammaanaanta mar kale samee.\n3. Iskaaniya koodhadhka midba midka kale, sidii markii aad hore u lammaaneen.\n4. Xiriiriyuhu wuxuu haystaa magaciisa iyo xusuusinta, wuxuuna helaa furayaal cusub. Hubi in liiskiisa mar dambe aan lagu muujinayn “Lammaanaan hore” iyo in fariimuhu labada dhinac u gudbayaan.</string>
-    <string name="contact_list_pair_again_groups">Kooxaha aad wadaagtaan sidoodii ayay ahaanayaan. Halkaas qofku wuxuu muddo ku muuqan karaa magac la\'aan; waxay qaadan kartaa in ka badan hal saac.</string>
     <string name="contact_list_pair_again_action">Lammaanaanta mar kale samee</string>
     <string name="contact_list_pair_again_confirm_title">Lammaanaanta mar kale la %1$s samee?</string>
     <string name="contact_list_pair_again_confirm_message">Labadiinuba waa inaad meel isku mid ah joogtaan, labadiinuna waxaad xiriiriyaha midba midka kale ka dooranaysaan Lammaanaanta mar kale samee. Iskaaniya koodhadhka midba midka kale, sidii markii aad hore u lammaaneen.\n\nXiriiriyuhu wuxuu haystaa magaciisa iyo xusuusinta, wuxuuna helaa furayaal cusub. Kooxaha aad wadaagtaan sidoodii ayay ahaanayaan; halkaas qofku wuxuu muddo ku muuqan karaa magac la\'aan, waxayna qaadan kartaa in ka badan hal saac. Fariimaha xiriiriyahan ee aadan weli furin waa lumaan. Lama celin karo.</string>
@@ -139,11 +133,6 @@
         <item quantity="one">%1$d xiriiriye ayaa u baahan in dib loo isku xidho. Taabo si aad mar kale ugu darto.</item>
         <item quantity="other">%1$d xiriiriye ayaa u baahan in dib loo isku xidho. Taabo si aad mar kale ugu darto.</item>
     </plurals>
-    <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">Xiriiriyaasha leh lammaanaan hore waa la tirtiri doonaa %1$d maalin gudaheed haddii aadan mar kale lammaanaan samayn.</item>
-        <item quantity="other">Xiriiriyaasha leh lammaanaan hore waa la tirtiri doonaa %1$d maalmood gudahood haddii aadan mar kale lammaanaan samayn.</item>
-    </plurals>
-    <string name="contact_list_older_pairing_banner_soon">Xiriiriyaasha leh lammaanaan hore dhawaan ayaa la tirtiri doonaa. Mar kale lammaanaan samee si aad u haysato.</string>
     <string name="contact_list_older_removed_title">Xiriiriyaal la tirtiray</string>
     <plurals name="contact_list_older_removed_body">
         <item quantity="one">%1$d xiriiriye oo leh lammaanaan hore ayaa la tirtiray. Mar kale lammaanaan la samee qofkaas si aad ula hadashid.</item>

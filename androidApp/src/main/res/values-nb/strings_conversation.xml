@@ -6,14 +6,6 @@
     <string name="conversation_pending_banner">Venter på innboksen til denne kontakten – du kan sende om et øyeblikk.</string>
     <string name="conversation_alias_unknown">Ukjent</string>
     <string name="conversation_contact_fallback">Kontakt</string>
-    <string name="conversation_fs_stalled_title">Forward secrecy er ikke aktivert ennå</string>
-    <string name="conversation_fs_stalled_body">Meldinger til denne kontakten er fremdeles kryptert, men de får ennå ikke den ekstra beskyttelsen som holder tidligere meldinger trygge hvis en nøkkel skulle bli eksponert senere. Dette ordner seg som regel når kontakten svarer. Hvis det vedvarer, parkoble på nytt og slett deretter den gamle kontakten.</string>
-    <string name="conversation_ratchet_refused_body">Kunne ikke opprette en sikker kanal med denne kontakten. Meldinger blir ikke sendt. Parkoble på nytt, og slett deretter denne kontakten.</string>
-    <plurals name="conversation_older_pairing_notice">
-        <item quantity="one">Eldre parkobling: Denne kontakten fjernes om %1$d dag hvis du ikke parkobler på nytt.</item>
-        <item quantity="other">Eldre parkobling: Denne kontakten fjernes om %1$d dager hvis du ikke parkobler på nytt.</item>
-    </plurals>
-    <string name="conversation_older_pairing_notice_soon">Eldre parkobling: Denne kontakten fjernes snart hvis du ikke parkobler på nytt.</string>
     <string name="conversation_secure_channel_lost_body">Den sikre kanalen med denne kontakten gikk tapt. Meldinger sendes ikke. Parkoble på nytt, og slett deretter denne kontakten.</string>
 
     <!-- Rapporter/blokker (kun iOS) -->
@@ -25,8 +17,6 @@
 
     <!-- Advarsel om manuelt skjermbilde (kun iOS) -->
     <string name="conversation_screenshot_warning_banner">⚠ Skjermbildet er lagret i Bilder – det bildet er IKKE kryptert og kan synkroniseres til iCloud.</string>
-    <string name="conversation_group_echo_label">Gruppemelding i %1$s</string>
-    <string name="conversation_group_echo_open">Åpne gruppen</string>
     <string name="conversation_copy_warning_title">Kopiere til utklippstavlen?</string>
     <string name="conversation_copy_warning_body">Utklippstavlen ligger utenfor Rún. Andre apper og tastaturet ditt kan kanskje lese teksten, og den kan bli liggende der etter at Rún er låst eller slettet.</string>
     <string name="conversation_key_new_line">Ny linje</string>

@@ -66,7 +66,7 @@ class PairingSessionGlueSourceTest {
 
     @Test
     fun bothPlatforms_switchOnEverySaveOutcome() {
-        for (o in listOf("SAVED_V3", "SAVED_LEGACY", "INBOX_IN_USE", "INVALID_CODE", "START_AGAIN")) {
+        for (o in listOf("SAVED_V3", "INBOX_IN_USE", "INVALID_CODE", "START_AGAIN", "OLDER_REFUSED")) {
             assertTrue("Android must handle $o", android.contains("PairingSaveOutcome.$o"))
         }
         for (o in listOf("inboxInUse", "invalidCode", "startAgain")) {

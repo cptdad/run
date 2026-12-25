@@ -55,6 +55,11 @@
     <string name="referral_no_candidates">لا توجد جهات اتصال أخرى لتقديمها.</string>
     <string name="referral_introduce_error">لم يكتمل الاتصال بعد — حاول مجددًا بعد لحظات.</string>
     <string name="contact_list_referral_offer_row">تقديم: «%1$s»</string>
+    <string name="referral_sending">جارٍ إرسال التقديم… أبقِ Rún مفتوحًا حتى يُرسَل.</string>
+    <string name="referral_sent">أُرسل التقديم. يجب أن يوافق الطرفان قبل أن يصبحا جهتَي اتصال.</string>
+    <string name="referral_sent_partly">بدأ التقديم. سيُرسل Rún الباقي في المرة القادمة التي تفتح فيها التطبيق.</string>
+    <string name="contact_list_referral_waiting_row">تقديم: «%1$s»</string>
+    <string name="contact_list_referral_waiting_hint">بانتظار الموافقة</string>
     <string name="referral_offer_title">طلب تواصل</string>
     <string name="referral_offer_message">يريد %1$s تقديمك إلى «%2$s». وافق لإضافته كجهة اتصال.</string>
     <string name="referral_offer_message_group">أضاف %1$s «%2$s» إلى المجموعة «%3$s» ويريد تعريف كل منكما بالآخر. وافق لإضافته كجهة اتصال.</string>
@@ -72,8 +77,8 @@
     <string name="contact_list_pending_row_hint">اضغط للرد</string>
     <string name="contact_list_group_invite_joining">جارٍ الانضمام…</string>
     <string name="contact_list_group_invite_message">دعاك %1$s إلى المجموعة «%2$s».</string>
-    <string name="contact_list_group_invite_mismatch">⚠️ دعاك %1$s إلى «%2$s»، لكن هذه المجموعة كانت لديك سابقًا تحت مشرف مختلف تمامًا. لا تنضم إلا إذا كنت تأتمن %1$s على التحكم في عضوية هذه المجموعة.</string>
-    <string name="contact_list_group_invite_mismatch_with_prior">⚠️ دعاك %1$s إلى «%2$s»، لكن هذه المجموعة كانت لديك سابقًا تحت مشرف مختلف تمامًا (كان يديرها في الأصل «%3$s»). لا تنضم إلا إذا كنت تأتمن %1$s على التحكم في عضوية هذه المجموعة.</string>
+    <string name="contact_list_group_invite_read_first">اقرأ أولًا الرسائل التي ما زالت في انتظارك في هذه المجموعة، ثم انضم مرة أخرى.</string>
+    <string name="contact_list_group_invite_failed">تعذّر الانضمام الآن. حاول مرة أخرى بعد قليل.</string>
 
     <!-- Delete-contact confirmation (Android wording) -->
     <string name="contact_list_delete_confirm_title">هل تريد حذف %1$s؟</string>
@@ -129,21 +134,6 @@
     <string name="contact_list_reset_relay_in_progress">جارٍ إعادة تعيين الوصول إلى المُرحّل…</string>
     <string name="contact_list_reset_relay_button">إعادة تعيين الوصول إلى المُرحّل</string>
     <string name="contact_list_delete_contact_button">حذف جهة الاتصال</string>
-    <string name="contact_list_pairing_label">الاقتران</string>
-    <string name="contact_list_pairing_older">اقتران أقدم</string>
-    <plurals name="contact_list_pairing_older_note_days">
-        <item quantity="zero">صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه اليوم ما لم تعد الاقتران.</item>
-        <item quantity="one">صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه خلال يوم واحد ما لم تعد الاقتران.</item>
-        <item quantity="two">صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه خلال يومين ما لم تعد الاقتران.</item>
-        <item quantity="few">صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه خلال %1$d أيام ما لم تعد الاقتران.</item>
-        <item quantity="many">صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه خلال %1$d يومًا ما لم تعد الاقتران.</item>
-        <item quantity="other">صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه خلال %1$d يوم ما لم تعد الاقتران.</item>
-    </plurals>
-    <string name="contact_list_pairing_older_note_soon">صُنع باستخدام إصدار أقدم من Rún. ستُحذف جهة الاتصال هذه قريبًا ما لم تعد الاقتران.</string>
-    <string name="contact_list_pair_again_button">كيف تعيد الاقتران</string>
-    <string name="contact_list_pair_again_why">تُحذف جهات الاتصال ذات الاقتران الأقدم بعد 30 يومًا من أول فتح لهذا الإصدار من Rún، ما لم تعد الاقتران.\n\nاضغط مطولًا على جهة اتصال لترى أي اقتران تستخدم.\n\nمع اقتران أقدم، فإن من سجّل رسائلك في طريقها ثم حصل لاحقًا على مفتاح هذا الاقتران — من أحد هاتفيكما أو، إذا اقترنتما شخصيًا، من صورة للرمزين معًا — قد يتمكن من قراءة رسائلكما الأولى المتبادلة (إلى أن يكون كلاكما قد كتب)، وبعض رسائل المجموعات والتقديم. الرسائل المسجّلة وحدها لا تكفي. أما الرسائل اللاحقة فمحمية بالطريقة نفسها كما في الاقتران الحديث.\n\nإعادة الاقتران لا تحمي إلا الرسائل المُرسَلة بعدها.</string>
-    <string name="contact_list_pair_again_steps">1. حدِّثا Rún كلاكما.\n2. التقيا. يضغط كلٌّ منكما مطولًا على جهة اتصال الآخر ويختار «إعادة الاقتران».\n3. امسحا رمزي بعضكما، كما فعلتما عند اقترانكما أول مرة.\n4. تحتفظ جهة الاتصال باسمها وبملاحظة التذكير وتحصل على مفاتيح جديدة. تحقّقا من أنها لم تعد تُظهر «اقتران أقدم» في قائمتها وأن الرسائل تصل في الاتجاهين.</string>
-    <string name="contact_list_pair_again_groups">المجموعات التي تشتركان فيها تبقى كما هي. وقد يظهر الشخص فيها بلا اسم لبعض الوقت؛ وقد يستغرق ذلك أكثر من ساعة.</string>
     <string name="contact_list_pair_again_action">إعادة الاقتران</string>
     <string name="contact_list_pair_again_confirm_title">إعادة الاقتران مع %1$s؟</string>
     <string name="contact_list_pair_again_confirm_message">يجب أن تكونا في المكان نفسه، ويختار كلاكما «إعادة الاقتران» على جهة اتصال الآخر. امسحا رمزي بعضكما، كما فعلتما عند اقترانكما أول مرة.\n\nتحتفظ جهة الاتصال باسمها وبملاحظة التذكير وتحصل على مفاتيح جديدة. تبقى المجموعات التي تشتركان فيها كما هي؛ وقد يظهر الشخص فيها بلا اسم لبعض الوقت، وقد يستغرق ذلك أكثر من ساعة. الرسائل الواردة من جهة الاتصال هذه التي لم تفتحها بعد تضيع. لا يمكن التراجع عن ذلك.</string>
@@ -185,15 +175,6 @@
         <item quantity="many">%1$d جهة اتصال تحتاج إلى إعادة الاقتران. انقر لإضافتها من جديد.</item>
         <item quantity="other">%1$d جهة اتصال تحتاج إلى إعادة الاقتران. انقر لإضافتها من جديد.</item>
     </plurals>
-    <plurals name="contact_list_older_pairing_banner">
-        <item quantity="zero">ستُحذف جهات الاتصال ذات الاقتران الأقدم اليوم ما لم تعد الاقتران.</item>
-        <item quantity="one">ستُحذف جهات الاتصال ذات الاقتران الأقدم خلال يوم واحد ما لم تعد الاقتران.</item>
-        <item quantity="two">ستُحذف جهات الاتصال ذات الاقتران الأقدم خلال يومين ما لم تعد الاقتران.</item>
-        <item quantity="few">ستُحذف جهات الاتصال ذات الاقتران الأقدم خلال %1$d أيام ما لم تعد الاقتران.</item>
-        <item quantity="many">ستُحذف جهات الاتصال ذات الاقتران الأقدم خلال %1$d يومًا ما لم تعد الاقتران.</item>
-        <item quantity="other">ستُحذف جهات الاتصال ذات الاقتران الأقدم خلال %1$d يوم ما لم تعد الاقتران.</item>
-    </plurals>
-    <string name="contact_list_older_pairing_banner_soon">ستُحذف جهات الاتصال ذات الاقتران الأقدم قريبًا. أعد الاقتران للاحتفاظ بها.</string>
     <string name="contact_list_older_removed_title">حُذفت جهات اتصال</string>
     <plurals name="contact_list_older_removed_body">
         <item quantity="zero">لم تُحذف جهات اتصال ذات اقتران أقدم.</item>

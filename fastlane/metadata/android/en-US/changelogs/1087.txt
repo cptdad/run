@@ -1,7 +1,4 @@
-• Fixed: a long-press on text in the message field could close the app.
-• On Maximum, Rún's own keys replace the phone's keyboard (a passphrase they cannot type must be replaced once); no Debug mode.
-• The app closes soon after you leave it, and on Maximum at every lock.
-• Copying or cutting a draft asks first.
-• Contacts marked “Older pairing” are removed after 30 days unless you pair again.
-• Failed messages are not re-sent by themselves.
-• Faster reconnect; security fixes.
+• Everyone must update: contacts on an older version cannot be reached until they do. Old groups are removed; create them again.
+• Messages use post-quantum encryption (ML-KEM-768 together with X25519), with new keys for every message.
+• Contacts are kept; pairing again in person gives the highest security. “Older pairing” contacts are removed.
+• Clearer status for introductions and invitations.

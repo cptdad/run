@@ -38,15 +38,31 @@ package com.vg.run
  * admin capabilities, tried in order); [inboxes] = (inbox id, read capability) to delete afterwards.
  * Encoded `kind|n|args…|m|id|cap|…`; every part is an id, a number or a base64url capability, so
  * none holds `|`. Names no member, holds no group key or name.
+ *
+ * Lifetime (build spec 11.6): [expiresAt] (wall-clock ms, the clock [RelayPurgeQueue] uses) is a
+ * trailing `|e<decimal>` part. 2.0.17 and the 3.0 builds before the ceiling wrote no such part: a
+ * value without it decodes with [expiresAt] = null and is stamped at first sight
+ * ([GroupV2LeaveLifetime]). The two layouts cannot be confused: n and m sit at fixed places, so the
+ * part count is either exactly `3+n+2m` (no stamp) or exactly one more, and that last part must be
+ * `e` followed by digits only.
  */
-internal class GroupV2LeaveObligation(val kind: String, val args: List<String>, val inboxes: List<Pair<String, String>>) {
+internal class GroupV2LeaveObligation(
+    val kind: String,
+    val args: List<String>,
+    val inboxes: List<Pair<String, String>>,
+    val expiresAt: Long? = null,
+) {
     fun encode(): String = (listOf(kind, args.size.toString()) + args + listOf(inboxes.size.toString()) +
-        inboxes.flatMap { listOf(it.first, it.second) }).joinToString("|")
+        inboxes.flatMap { listOf(it.first, it.second) } + listOfNotNull(expiresAt?.let { "$EXPIRY_MARK$it" })).joinToString("|")
+
+    fun withExpiry(at: Long) = GroupV2LeaveObligation(kind, args, inboxes, at)
 
     companion object {
         const val LEAVE = "L"
         const val DISSOLVE = "D"
         private const val MAX_PARTS = 8
+        private const val EXPIRY_MARK = "e"
+        private const val MAX_EXPIRY_DIGITS = 18
 
         fun decode(v: String): GroupV2LeaveObligation? {
             val f = v.split('|')
@@ -54,11 +70,60 @@ internal class GroupV2LeaveObligation(val kind: String, val args: List<String>, 
             val n = f[1].toIntOrNull() ?: return null
             if (n !in 0..MAX_PARTS || f.size < 3 + n) return null
             val m = f[2 + n].toIntOrNull() ?: return null
-            if (m !in 0..MAX_PARTS || f.size != 3 + n + 2 * m) return null
+            if (m !in 0..MAX_PARTS) return null
+            val base = 3 + n + 2 * m
+            val expiresAt = when (f.size) {
+                base -> null
+                base + 1 -> {
+                    val t = f[base]
+                    val digits = t.removePrefix(EXPIRY_MARK)
+                    if (!t.startsWith(EXPIRY_MARK) || digits.isEmpty() || digits.length > MAX_EXPIRY_DIGITS ||
+                        !digits.all { it in '0'..'9' }) return null
+                    digits.toLongOrNull() ?: return null
+                }
+                else -> return null
+            }
             val ib = (0 until m).map { f[3 + n + 2 * it] to f[4 + n + 2 * it] }
-            return GroupV2LeaveObligation(f[0], f.subList(2, 2 + n).toList(), ib)
+            return GroupV2LeaveObligation(f[0], f.subList(2, 2 + n).toList(), ib, expiresAt)
         }
     }
+}
+
+/**
+ * The ceiling of a leave obligation (build spec 11.6). For [LIFETIME_MS] from the moment this build
+ * first saw it, every resume and sweep tries the relay half again and keeps it while the relay does
+ * not answer. Past that ([Verdict.EXPIRED]) the next call with a transport makes ONE last attempt (the
+ * same leave or dissolve) and deletes the obligation whatever the answer: when it did not get
+ * through, the delivery inbox(es) it names go into the relay purge queue ([RelayPurgeQueue]) in the
+ * same vault write, because at the relay a deleted delivery inbox frees its slot and drops its push
+ * registration, and once the obligation is gone nothing else can name that inbox. An obligation no
+ * call with a transport ever reached is deleted at unlock once it is [LIFETIME_MS] past its expiry
+ * ([Verdict.OVERDUE], twice the lifetime after the stamp), its inboxes queued the same way. Until it is
+ * deleted, whatever its verdict, its inboxes stay on the push surface and it holds a re-join back.
+ * Clock = the wall clock, as [RelayPurgeQueue] (an absolute expiry, `now >= expiresAt` = expired).
+ *  * A forward clock jump can make it expire early; it then still gets its last attempt, unless the
+ *    jump is so large that the next unlock finds it overdue (then only the queued inbox delete is left).
+ *  * A backward jump never ends it early, and never makes it live longer than [LIFETIME_MS] from the
+ *    moment the jump is seen: an expiry more than [LIFETIME_MS] ahead of now is lowered to
+ *    now + [LIFETIME_MS] ([Verdict.CLAMP]). The real time that passed before the jump cannot be known, so
+ *    that much (at most [LIFETIME_MS]) can be added once per backward jump; the purge queue, which
+ *    keeps its expiry, would add the whole jump.
+ */
+internal object GroupV2LeaveLifetime {
+    const val LIFETIME_MS = RelayPurgeQueue.LIFETIME_MS
+
+    enum class Verdict { LIVE, STAMP, CLAMP, EXPIRED, OVERDUE }
+
+    fun verdict(ob: GroupV2LeaveObligation, nowMs: Long): Verdict {
+        val at = ob.expiresAt ?: return Verdict.STAMP
+        if (nowMs >= at) return if (nowMs - at >= LIFETIME_MS) Verdict.OVERDUE else Verdict.EXPIRED
+        return if (at - nowMs > LIFETIME_MS) Verdict.CLAMP else Verdict.LIVE
+    }
+
+    /** Past the lifetime: the next call with a transport makes the last attempt (or unlock drops it, [Verdict.OVERDUE]). */
+    fun isFinal(v: Verdict): Boolean = v == Verdict.EXPIRED || v == Verdict.OVERDUE
+
+    fun freshExpiry(nowMs: Long): Long = nowMs + LIFETIME_MS
 }
 
 internal object GroupV2MetaKeys {
@@ -70,7 +135,10 @@ internal object GroupV2MetaKeys {
     /**
      * `grp_v2l:<groupId>` = a [GroupV2LeaveObligation]: the relay half of a leave or dissolve whose
      * local delete is done (finding D02, see GroupV2Manager.forgetThenRelay). Names no member, holds no group key
-     * or name. Deleted once the relay answered. Survives the group's purge on purpose.
+     * or name. Deleted once the relay answered; past its 7-day lifetime ([GroupV2LeaveLifetime], stamped
+     * inside the value) after one last attempt whatever the answer, or at unlock 14 days after the stamp,
+     * its own inboxes queued for the relay delete ([RelayPurgeQueue]) in the same write when the relay
+     * half did not get through. Survives the group's purge on purpose.
      */
     const val LEAVE_PREFIX = "grp_v2l:"
     /**
@@ -259,15 +327,9 @@ internal class GroupV2Lost(val pub: ByteArray, val slot: Int)
 /**
  * Contract revision 7: a member key pair of this phone — the pending next key ([announcedAt] = when
  * the relay last took its kind-6 announcement, 0 = not yet) or a retired one ([announcedAt] unused).
+ * A format-8 group keeps the pending key's chain value in [GroupV3Record.pendingChain].
  */
-internal class GroupV2NextKey(
-    val priv: ByteArray, val pub: ByteArray, var announcedAt: Long = 0L,
-    /** Contract revision 8: the wrap secret made with a pending key (null: none; unused for a retired key). */
-    var secret: ByteArray? = null,
-)
-
-/** Contract revision 8, admin: the wrap secret the holder of member key [pub] sent with it (`g2join` / `g2key`). */
-internal class GroupV2WrapSecret(val pub: ByteArray, val secret: ByteArray)
+internal class GroupV2NextKey(val priv: ByteArray, val pub: ByteArray, var announcedAt: Long = 0L)
 
 /**
  * Contract revision 7: member key [old] said its successor is [new] (a kind 6 it posted, or, on the
@@ -391,14 +453,12 @@ internal class GroupV2State(
     /** Contract revision 7, admin: when the last automatic key rosters were installed (last 48 h, at most 8). */
     var keyRosterAt: MutableList<Long> = ArrayList(),
     /**
-     * Contract revision 8: the wrap secret of the own member key. A member made it with the key and
-     * sent it to the admin with that key (`g2join` / `g2key`); the admin made its own and sends it to
-     * nobody (its own wrap). Null: none (the key predates revision 8, or the admin of the last roster
-     * held none for it — then it is forgotten, 9.2). Format 7.
+     * The format-8 part of the group (docs/build-spec-3.0.md 13.6 / 14.3): the chain values, the
+     * admin's chain table, the shut-out flag, absence deadlines and hand-off state. Every stored
+     * record has it (only format 8 is read); null only between the constructor and the line of the
+     * create / accept that sets it, and a record without it is never written ([GroupV2Store.encodeState]).
      */
-    var ownSecret: ByteArray? = null,
-    /** Contract revision 8, admin: the wrap secrets of the other members' keys (members, answered invites, received next keys). */
-    var secrets: MutableList<GroupV2WrapSecret> = ArrayList(),
+    var v3: GroupV3Record? = null,
 ) {
     /**
      * RAM only, never encoded: posts an older build wrote ahead WITH their sealed bytes. The decoder
@@ -409,22 +469,12 @@ internal class GroupV2State(
 
     val isAdmin: Boolean get() = adminCap != null || adminCapNew != null
 
-    /** True when a revision-8 field is in use (the record is then written as format 7). */
-    val usesWrapSecrets: Boolean get() =
-        ownSecret != null || pending?.secret != null || secrets.isNotEmpty() || pendingRoster?.purpose == GroupV2PendingRoster.PURPOSE_OWN_KEY
-
-    /** True when a revision-7 field is in use (the record is then written as format 6). */
-    val usesKeyRenewal: Boolean get() =
-        pending != null || promotedAt != 0L || retired.isNotEmpty() || keyLinks.isNotEmpty() || keyReqs.isNotEmpty() || keyRosterAt.isNotEmpty()
-
     fun wipe() {
         ownPriv.secureWipe()
         chains.secureWipe()
         pending?.priv?.secureWipe()
-        pending?.secret?.secureWipe()
         for (r in retired) r.priv.secureWipe()
-        ownSecret?.secureWipe()
-        for (x in secrets) x.secret.secureWipe()
+        v3?.wipe()
     }
 
     companion object {
@@ -474,41 +524,30 @@ internal sealed class GroupV2Read {
 internal class GroupV2Store(private val vault: VaultDatabase) {
     companion object {
         private const val TAG = "GroupV2Store"
-        private val MAGIC_STATE = "RG2G".encodeToByteArray()
-        private val MAGIC_INVITE = "RG2I".encodeToByteArray()
+        internal val MAGIC_STATE = "RG2G".encodeToByteArray()
+        internal val MAGIC_INVITE = "RG2I".encodeToByteArray()
         private val MAGIC_CREATE = "RG2K".encodeToByteArray()
         /** A declined invite (tombstone) kept under the invite's own key until it lapses. */
-        private val MAGIC_DECLINED = "RG2D".encodeToByteArray()
+        internal val MAGIC_DECLINED = "RG2D".encodeToByteArray()
+        /** Format byte of a decline tombstone. */
         private const val FMT = 1
+        /** Format byte of a parked invite: a format-8 invite (`g2inv` v "3"). The only one read. */
+        internal const val INVITE_FMT = 8
         /** Create-op format. 2 (contract revision 5): no nickname. Format 1 is not read (the op is dropped). */
         private const val CREATE_FMT = 2
         /**
-         * Group record format. 4 (contract revision 5, 2026-11-29): no nickname of any kind; adds the
-         * contact-tag state (heard members, due / last-send times), the first roster's members and
-         * the admin's owed introductions. Formats 1 to 3 (relay groups before 2.0 was released) are
-         * NOT read: such a record is reported as corrupt and left untouched, like any record that
-         * does not decode. 5 (2026-11-30) appends [GroupV2State.tagsOwed] after `everJoined`; format 4
-         * still reads (owed = false) and is rewritten as 5 on the next commit.
+         * Group record format: 8 (Rún 3.0, format-8 groups) is the only one written and read. Its
+         * layout is the earlier formats' (contract revisions 5, 7 and 8) plus one [GroupV3Record]
+         * block before the chain state; the three wrap-secret fields of revision 8 are kept in the
+         * layout and are always empty. A record of an older format does not decode (it is reported
+         * as corrupt and left untouched); the first unlock removes it by its format byte
+         * ([V3OldData.stateFormatOf]).
          *
-         * 2026-12-09 (no format change): the "pending posts" slot, which held the sealed bytes of a
-         * send in flight, is always written with count 0 in every format; a non-empty slot written
-         * by an older build is still read, its bytes discarded and each post counted in `undelivered`.
+         * The "pending posts" slot (which held the sealed bytes of a send in flight before
+         * 2026-12-09) is always written with count 0; a non-empty one is still read, its bytes
+         * discarded and each post counted in `undelivered`.
          */
-        const val STATE_FMT = 5
-        private const val STATE_FMT_V4 = 4
-        /**
-         * Contract revision 7 (2026-12-03, member-key renewal): format 5 plus the renewal fields after
-         * `tagsOwed`. Written ONLY while one of them is in use ([GroupV2State.usesKeyRenewal]); every
-         * other record stays format 5, so an app without revision 7 still reads it. 4 and 5 still read.
-         */
-        const val STATE_FMT_V6 = 6
-        /**
-         * Contract revision 8 (2026-12-04, wrap secrets and the admin's own key): format 6 plus the
-         * secrets after the key-roster times. Written ONLY while one of them is in use
-         * ([GroupV2State.usesWrapSecrets]); 4, 5 and 6 still read.
-         */
-        const val STATE_FMT_V7 = 7
-        const val MAX_WRAP_SECRETS = 192
+        const val STATE_FMT_V8 = 8
         const val MAX_RETIRED = 4
         const val MAX_KEY_LINKS = 64
         const val MAX_KEY_REQS = 64
@@ -607,10 +646,9 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
         // ---------------------------------------------------- group record
 
         fun encodeState(s: GroupV2State): String {
+            val v3 = requireNotNull(s.v3) { "a group record without its format-8 part" }
             val w = W()
-            val v7 = s.usesWrapSecrets
-            val v6 = v7 || s.usesKeyRenewal
-            w.bytes(MAGIC_STATE); w.u8(if (v7) STATE_FMT_V7 else if (v6) STATE_FMT_V6 else STATE_FMT)
+            w.bytes(MAGIC_STATE); w.u8(STATE_FMT_V8)
             w.str(s.groupId)
             w.u8(s.status.code)
             w.u8(s.ownSlot)
@@ -667,7 +705,7 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             w.pubs(s.introsDue, MAX_INTROS_DUE)
             w.u8(if (s.everJoined) 1 else 0)
             w.u8(if (s.tagsOwed) 1 else 0)
-            if (v6) {
+            run {
                 val p = s.pending
                 if (p == null) w.u8(0) else { w.u8(1); w.bytes(p.priv); w.bytes(p.pub); w.u64(p.announcedAt.coerceAtLeast(0)) }
                 w.u64(s.promotedAt.coerceAtLeast(0))
@@ -686,14 +724,10 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
                 val ka = s.keyRosterAt.takeLast(MAX_KEY_ROSTER_AT)
                 w.u8(ka.size); for (t in ka) w.u64(t.coerceAtLeast(0))
             }
-            if (v7) {
-                val os = s.ownSecret
-                if (os == null) w.u8(0) else { w.u8(1); w.bytes(os) }
-                val ps = s.pending?.secret
-                if (ps == null) w.u8(0) else { w.u8(1); w.bytes(ps) }
-                val ws = s.secrets.takeLast(MAX_WRAP_SECRETS)
-                w.u8(ws.size); for (x in ws) { w.bytes(x.pub); w.bytes(x.secret) }
-            }
+            // The three wrap-secret fields of contract revision 8 (own secret, pending key's secret,
+            // the members' secrets): always absent / empty in a format-8 record.
+            w.u8(0); w.u8(0); w.u8(0)
+            GroupV3Record.encode(v3).let { b -> w.bytes(b); b.secureWipe() }
             w.blob(s.chains)
             val bytes = w.toByteArray()
             return try { encodeBase64(bytes) } finally { bytes.secureWipe() }
@@ -707,9 +741,8 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
         private fun decodeStateInner(expectedGroupId: String, bytes: ByteArray): GroupV2State? {
             val r = R(bytes)
             if (!(r.bytes(4) ?: return null).contentEquals(MAGIC_STATE)) return null
-            // Contract revision 5: formats 4 and 5. Older (nickname) formats are not read.
-            val fmt = r.u8()
-            if (fmt != STATE_FMT && fmt != STATE_FMT_V4 && fmt != STATE_FMT_V6 && fmt != STATE_FMT_V7) return null
+            // Format 8 only (an older record is left to the first unlock).
+            if (r.u8() != STATE_FMT_V8) return null
             val gid = r.str() ?: return null
             if (gid != expectedGroupId || !isGroupId(gid)) return null
             val status = GroupV2Status.of(r.u8()) ?: return null
@@ -858,7 +891,7 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             if (tagsDueAt < 0 || lastTagsAt < 0 || lastAskAt < 0) return null
             val introsDue = r.pubs(MAX_INTROS_DUE) ?: return null
             val everJoined = r.u8(); if (everJoined !in 0..1) return null
-            val owed = if (fmt >= STATE_FMT) r.u8() else 0
+            val owed = r.u8()
             if (owed !in 0..1) return null
             var pending: GroupV2NextKey? = null
             var promotedAt = 0L
@@ -866,7 +899,7 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             val keyLinks = ArrayList<GroupV2KeyLink>()
             val keyReqs = ArrayList<GroupV2KeyReq>()
             val keyRosterAt = ArrayList<Long>()
-            if (fmt == STATE_FMT_V6 || fmt == STATE_FMT_V7) {
+            run {
                 pending = when (r.u8()) {
                     0 -> null
                     1 -> {
@@ -913,38 +946,29 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
                     keyRosterAt.add(t)
                 }
             }
-            var ownSecret: ByteArray? = null
-            val secrets = ArrayList<GroupV2WrapSecret>()
-            if (fmt == STATE_FMT_V7) {
-                ownSecret = when (r.u8()) { 0 -> null; 1 -> r.bytes(GroupV2Wire.WRAP_SECRET_BYTES) ?: return null; else -> return null }
-                val ps = when (r.u8()) { 0 -> null; 1 -> r.bytes(GroupV2Wire.WRAP_SECRET_BYTES) ?: return null; else -> return null }
-                if (ps != null) { (pending ?: return null).secret = ps }
-                val sn = r.u8(); if (sn < 0 || sn > MAX_WRAP_SECRETS) return null
-                repeat(sn) {
-                    val p = r.bytes(32) ?: return null
-                    val x = r.bytes(GroupV2Wire.WRAP_SECRET_BYTES) ?: return null
-                    secrets.add(GroupV2WrapSecret(p, x))
-                }
-            }
+            // The three wrap-secret fields: a format-8 record never holds one (one that does is
+            // not a record this app wrote).
+            if (r.u8() != 0 || r.u8() != 0 || r.u8() != 0) return null
             // The admin's own-key roster is sealed with the pending key. Without that key it can never
             // be installed from here (the relay's copy is met by the fetch, like any roster): it is
             // dropped, never a reason to refuse the whole record (that would lose the group).
             val prKept = if (pr?.purpose == GroupV2PendingRoster.PURPOSE_OWN_KEY && pending == null) null else pr
-            val chains = r.blob(MAX_CHAINS_BYTES) ?: return null
-            if (r.remaining() != 0) return null
+            val v3 = GroupV3Record.decode(r) ?: return null
+            val chains = r.blob(MAX_CHAINS_BYTES).also { if (it == null) v3.wipe() } ?: return null
+            if (r.remaining() != 0) { v3.wipe(); return null }
             // The chain state must parse and belong to this phone's slot (or be the empty slot-0
             // state of a not-yet-joined record).
-            val cs = GroupV2ChainState.deserialize(chains) ?: return null
+            val cs = GroupV2ChainState.deserialize(chains) ?: run { v3.wipe(); return null }
             val csSlot = cs.ownSlot
             val csVersion = cs.currentVersion
             cs.wipe()
-            if (version > 0L && (csSlot != ownSlot || csVersion != version.toInt())) return null
+            if (version > 0L && (csSlot != ownSlot || csVersion != version.toInt())) { v3.wipe(); return null }
             return GroupV2State(
                 gid, status, ownSlot, priv, pub, mc, inbox, rc, adminSlot, pin, ac, acNew, acKept, name, version.toInt(),
                 members, handoffs, inviter, createdAt, lastRoster, jt, joinStage, invites, prKept, lost, links, heal,
                 nr, rb == 1, chains, announced, removals, (undelivered + pcount).coerceAtMost(MAX_UNDELIVERED), departed,
                 heard, first, tagsDueAt, askDue == 1, lastTagsAt, lastAskAt, introsDue, everJoined == 1,
-                owed == 1, pending, promotedAt, retired, keyLinks, keyReqs, keyRosterAt, ownSecret, secrets,
+                owed == 1, pending, promotedAt, retired, keyLinks, keyReqs, keyRosterAt, v3,
             ).also { it.legacyPosts = pcount }
         }
 
@@ -952,7 +976,7 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
 
         fun encodeInvite(i: GroupV2ReceivedInvite): String {
             val w = W()
-            w.bytes(MAGIC_INVITE); w.u8(FMT)
+            w.bytes(MAGIC_INVITE); w.u8(INVITE_FMT)
             w.str(i.name); w.u8(i.slot); w.str(i.joinToken); w.u8(i.adminSlot); w.bytes(i.adminPub); w.u8(i.memberCount); w.u64(i.receivedAt)
             return encodeBase64(w.toByteArray())
         }
@@ -962,7 +986,8 @@ internal class GroupV2Store(private val vault: VaultDatabase) {
             val parts = key.removePrefix(GroupV2MetaKeys.INVITE_PREFIX).split(':')
             if (parts.size != 2 || !isGroupId(parts[0]) || !isStorableId(parts[1])) return null
             val r = R(decodeBase64(value))
-            if (!(r.bytes(4) ?: return null).contentEquals(MAGIC_INVITE) || r.u8() != FMT) return null
+            if (!(r.bytes(4) ?: return null).contentEquals(MAGIC_INVITE)) return null
+            if (r.u8() != INVITE_FMT) return null
             val name = r.str() ?: return null
             if (!nameOk(name)) return null
             val slot = r.u8(); if (!GroupV2Wire.isSlot(slot)) return null

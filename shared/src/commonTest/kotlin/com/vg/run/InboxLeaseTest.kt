@@ -44,6 +44,7 @@ private fun seedAgedContact(vault: InMemoryVault, contactId: String, ageDays: Lo
     val created = currentTimeMillis() - ageDays * DAY_MS
     val expires = created + VaultSeedDefaults.INBOX_LIFETIME_MS
     vault.insertContact(ContactRecord(contactId, generateSecureRandom(32), 1, "Aged", 0L))
+    Rat2Births.makeReady(vault, contactId)
     vault.insertInboxId(InboxIdRecord(LEASE_INBOX_IN, contactId, created, expires, "inbound", LEASE_CAP_R))
     vault.insertInboxId(InboxIdRecord(LEASE_INBOX_OUT, contactId, created, expires, "outbound", LEASE_CAP_W))
     return expires
@@ -242,6 +243,7 @@ class InboxLeaseRepairTest {
         val vault = InMemoryVault()
         val now = currentTimeMillis()
         vault.insertContact(ContactRecord("fresh", generateSecureRandom(32), 1, "F", 0L))
+        Rat2Births.makeReady(vault, "fresh")
         vault.insertInboxId(InboxIdRecord(
             LEASE_INBOX_IN, "fresh", now, now + VaultSeedDefaults.INBOX_LIFETIME_MS, "inbound", LEASE_CAP_R,
         ))

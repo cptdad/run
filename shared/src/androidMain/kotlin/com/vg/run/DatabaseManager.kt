@@ -761,7 +761,7 @@ class DatabaseManager(
                 droppedLegacyMessagesTable = true
             }
             // v9 → v10: the GROUP-text channel's anti-replay counter space (the
-            // third pairwise inbox pair — MessageManager.Chan.GRP). Additive, in
+            // 2.0 third pairwise inbox pair; unused in 3.0, kept so rows decode). Additive, in
             // the exact shape of the v6 → v7 step above: defaults 0, so an existing
             // contact reads 0 and the first group blob on that channel establishes
             // the baseline (the same establish-on-read the v4 and v7 counters use).
@@ -988,6 +988,19 @@ class DatabaseManager(
     }
 
     /**
+     * Exactly one inbox row (id, contact and direction must all match) — see
+     * [VaultDatabase.deleteInboxRow]. Throws on failure (no swallow), so the caller's
+     * transaction rolls back; mirrors IosVaultDatabase's `execChecked`.
+     */
+    override fun deleteInboxRow(contactId: String, direction: String, inboxId: String) {
+        db.delete(
+            TABLE_INBOX_IDS,
+            "$COL_INBOX_ID = ? AND $COL_CONTACT_ID = ? AND $COL_DIRECTION = ?",
+            arrayOf(inboxId, contactId, direction),
+        )
+    }
+
+    /**
      * Forward-only re-stamp of one row's informational `expiresAt` (see
      * [VaultDatabase.touchInboxExpiry]). The `expiresAt < ?` predicate makes
      * "never lower it" an SQL-level property, so even a racing caller with an older
@@ -1060,7 +1073,7 @@ class DatabaseManager(
             // shared predicate so Android + iOS stay identical.
             //
             // PARKED INVITES (same rule, same loop): `grp_pinv:<groupId>:<inviter>` —
-            // the durable copy of an un-answered invite (GroupInviteStore). This is
+            // the durable copy of an un-answered old-group invite (nothing writes it on 3.0). This is
             // also the clause that drops a parked invite when the user LEAVES or is
             // removed from the group, since every such path reaches deleteGroup.
             for (key in metaKeys()) {
@@ -1164,7 +1177,7 @@ class DatabaseManager(
             //
             // PARKED INVITES (key-scoped, inviter position): `grp_pinv:<group>:<contactId>`
             // is the durable copy of an invite from THIS contact that the user never
-            // answered (GroupInviteStore). It names a group the user is not in and
+            // answered (an old-group invite; nothing writes it on 3.0, V3FirstUnlock removes leftovers). It names a group the user is not in and
             // cannot act on any more, so it must go with them.
             //
             // ADMIN-OF-RECORD TOMBSTONES (value-keyed, REWRITTEN not purged, RÚN-06):

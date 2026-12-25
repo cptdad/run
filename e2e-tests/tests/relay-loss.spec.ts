@@ -22,6 +22,9 @@ const PIN = '111111'
 //   secret      : 32 bytes (the parser asserts the decoded length == 32)
 //   inbox+wcap  : 32-char id + 43-char cap → a real outbound ⇒ contact NOT stale
 //   cib+cwcap   : the matching control pair (32-char id + 43-char cap)
+//   ek          : the one-time X25519 key (any 32 bytes that are not a low-order point)
+//   h           : the hash of the first ML-KEM key (any 32 bytes; required since 3.0,
+//                 a code without it does not parse)
 function pairingCode(): string {
     const json = JSON.stringify({
         secret: Buffer.alloc(32, 7).toString('base64'),
@@ -29,6 +32,9 @@ function pairingCode(): string {
         wcap: 'A'.repeat(43),
         cib: 'B'.repeat(32),
         cwcap: 'B'.repeat(43),
+        rv: '2',
+        ek: Buffer.alloc(32, 9).toString('base64url'),
+        h: Buffer.alloc(32, 11).toString('base64url'),
     })
     return Buffer.from(json).toString('base64')
 }

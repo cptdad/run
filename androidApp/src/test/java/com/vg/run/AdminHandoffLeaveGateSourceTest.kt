@@ -19,7 +19,7 @@ import java.io.File
  * membership. iOS already gated this correctly (`GroupViews.swift`'s
  * `chooseAdminAndLeave`, `guard transferred else { ... return }`).
  *
- * SOURCE-LEVEL, same technique and same reason as [ForwardSecrecyStalledNoticeSourceTest]:
+ * SOURCE-LEVEL, same technique and same reason as [VendorPushOptOutTeardownSourceTest]:
  * `RunViewModel` is an `AndroidViewModel` needing a real `Application` and a live
  * `GroupManager`, and `GroupInfoScreen` needs a live vault + relay to reach the
  * state this decision depends on. This module's unit-test tier has no
@@ -66,16 +66,16 @@ class AdminHandoffLeaveGateSourceTest {
             "the transferAdmin call must be assigned to a variable, never a discarded " +
                 "statement. Body was:\n$fn",
             fn.contains("val transferred = try {") &&
-                fn.contains("gm.transferAdmin(groupId, newAdminMemberId)"),
+                fn.contains("gm.transferAdminOutcome(groupId, newAdminMemberId)"),
         )
         val firstCatchAt = fn.indexOf("catch (e: Exception) {")
-        val transferredGateAt = fn.indexOf("if (!transferred)")
+        val transferredGateAt = fn.indexOf("if (transferred != GroupAdminTransferOutcome.DONE)")
         assertTrue("precondition: a catch block must precede the transferred gate", firstCatchAt in 0 until transferredGateAt)
         assertTrue(
             "a thrown exception from transferAdmin must be treated as a failed transfer " +
                 "(false), never silently swallowed into a leave. Catch block was:\n" +
                 fn.substring(firstCatchAt, transferredGateAt),
-            fn.substring(firstCatchAt, transferredGateAt).contains("false"),
+            fn.substring(firstCatchAt, transferredGateAt).contains("GroupAdminTransferOutcome.FAILED"),
         )
     }
 
@@ -92,7 +92,7 @@ class AdminHandoffLeaveGateSourceTest {
     @Test
     fun transferAdminThenLeaveInBackground_neverLeavesOnAFailedTransfer() {
         val fn = viewModel.functionBody("    fun transferAdminThenLeaveInBackground(")
-        val gateAt = fn.indexOf("if (!transferred) {")
+        val gateAt = fn.indexOf("if (transferred != GroupAdminTransferOutcome.DONE) {")
         val onTransferFailedCallAt = fn.indexOf("report(onTransferFailed)")
         val gatedReturnAt = fn.indexOf("return@launch", gateAt)
         val leaveGroupAt = fn.indexOf("gm.leaveGroup(")
@@ -228,7 +228,7 @@ class AdminHandoffLeaveGateSourceTest {
         assertTrue(
             "GroupViews.swift's chooseAdminAndLeave must still gate the leave on the " +
                 "transfer's result — this Android fix mirrors that gate",
-            groupViewsSwift.contains("guard transferred else"),
+            groupViewsSwift.contains("guard transferred == GroupAdminTransferOutcome.done else"),
         )
     }
 

@@ -3,6 +3,7 @@ package com.vg.run
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 // ---------------------------------------------------------------------------
@@ -31,7 +32,7 @@ private fun acceptBodyFor(
     val wc = "W".repeat(43)
     val cwc = "X".repeat(43)
     return """{"ii":${jsonEscapeString(introId)},"pk":${jsonEscapeString(encodeBase64(peerPub))},""" +
-        """"ib":${jsonEscapeString(ib)},"wc":${jsonEscapeString(wc)},"cib":${jsonEscapeString(cib)},"cwc":${jsonEscapeString(cwc)}}"""
+        """"ib":${jsonEscapeString(ib)},"wc":${jsonEscapeString(wc)},"cib":${jsonEscapeString(cib)},"cwc":${jsonEscapeString(cwc)}}""".let(::threePointOhAccept)
 }
 
 class ReferralManagerTest {
@@ -45,7 +46,7 @@ class ReferralManagerTest {
     fun offer_fromKnownContact_isStoredForConsent_andDedup() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         // A conforming alias (ContactAliasGenerator.matchesGeneratedFormat)
         // survives sanitization verbatim — no collision, nothing to re-roll.
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("intro1", "Running Fox"))
@@ -62,7 +63,7 @@ class ReferralManagerTest {
     @Test
     fun offer_fromUnknownContact_isIgnored() {
         val vault = InMemoryVault()
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         // No "stranger" contact seeded → offer must be dropped (no auto-trust).
         rm.handleControl("stranger", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("x", "Carol"))
         assertTrue(rm.pendingOffers().isEmpty())
@@ -72,7 +73,7 @@ class ReferralManagerTest {
     fun offerAlone_neverCreatesAContact_consentRequired() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("i", "Carol"))
         // Receiving an accept BEFORE we accepted (no keypair) must not pair.
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_ACCEPT, acceptBodyFor("i", ByteArray(32)))
@@ -84,7 +85,7 @@ class ReferralManagerTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
 
         // Bob (this device) gets the offer and accepts (inject material, no mint).
         // A conforming alias survives sanitization verbatim.
@@ -120,7 +121,8 @@ class ReferralManagerTest {
         assertNotNull(vault.getInboxIdForContact(c.contactId, "outbound-ctl"))
         // a referred contact MUST be ratchet-capable, exactly
         // like a QR-paired one — else its text channel never gets forward secrecy.
-        assertEquals("1", vault.getMeta(MessageManager.drIntentKey(c.contactId)))
+        assertNotNull(vault.getMeta(VaultRatchetStore.stateKey(c.contactId, MessageManager.RATCHET_TEXT_CHANNEL)), "the ratchet state is written")
+        assertNull(vault.getMeta(MessageManager.drIntentKey(c.contactId)), "the retired 2.0 marker is not written")
     }
 
     /** a referral finalize whose deterministic contactId collides with an
@@ -131,7 +133,7 @@ class ReferralManagerTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
 
         // A real "victim" contact already sits at the id this introId deterministically maps to.
         val victimId = ReferralManager.referredContactIdFor("i7")
@@ -199,7 +201,7 @@ class ReferralManagerTest {
         vault.insertInboxId(InboxIdRecord(PEER_IB, "victim", 1L, Long.MAX_VALUE, "outbound", "V".repeat(43)))
         assertTrue(contactFullyPaired(vault, "victim"), "precondition: the victim starts sendable")
 
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         driveFinalize(rm, "h2a", x25519GenerateKeypair().publicKey)
 
         // The victim's outbound route is untouched — same owner, direction and cap.
@@ -223,7 +225,7 @@ class ReferralManagerTest {
         // carrying the peer's WRITE cap, destroying our read cap for alice.
         vault.insertInboxId(InboxIdRecord(PEER_IB, "alice", 1L, Long.MAX_VALUE, "inbound", "A".repeat(43)))
 
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         driveFinalize(rm, "h2b", x25519GenerateKeypair().publicKey)
 
         val row = assertNotNull(vault.getInboxId(PEER_IB))
@@ -244,7 +246,7 @@ class ReferralManagerTest {
         // destructive, so the gate covers OUR ids too, not only the peer's.
         vault.insertInboxId(InboxIdRecord(MY_IB, "victim", 1L, Long.MAX_VALUE, "inbound", "V".repeat(43)))
 
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         driveFinalize(rm, "h2c", x25519GenerateKeypair().publicKey)
 
         val row = assertNotNull(vault.getInboxId(MY_IB))
@@ -265,7 +267,7 @@ class ReferralManagerTest {
         seedReferralContact(vault, "victim", "Victim")
         vault.insertInboxId(InboxIdRecord(PEER_IB, "victim", 1L, Long.MAX_VALUE, "outbound", "V".repeat(43)))
 
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         val carol = x25519GenerateKeypair()
         driveFinalize(rm, "h2d", carol.publicKey)
         assertTrue(rm.pendingOffers().isEmpty(), "the offer must not be left pending")
@@ -284,7 +286,7 @@ class ReferralManagerTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
 
         // Full finalize (as above), leaving a referred contact and no offers.
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("i7", "Carol"))
@@ -310,7 +312,7 @@ class ReferralManagerTest {
     fun reDeliveredOffer_afterDecline_isDropped() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
 
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("d1", "Carol"))
         assertEquals(1, rm.pendingOffers().size)
@@ -330,7 +332,7 @@ class ReferralManagerTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("i8", "Carol"))
         val offer = rm.pendingOffers().single()
         val bob = x25519GenerateKeypair()
@@ -354,7 +356,7 @@ class ReferralManagerTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
 
         // A conforming alias survives sanitization verbatim.
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("i9", "Running Fox"))
@@ -394,7 +396,7 @@ class ReferralManagerTest {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
         seedReferralContact(vault, "mallory", "Mallory")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("i", "Carol"))
         val offer = rm.pendingOffers().single()
         rm.registerAccepted("i", offer, x25519GenerateKeypair(),
@@ -415,7 +417,7 @@ class ReferralManagerTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("iz", "Carol"))
         val offer = rm.pendingOffers().single()
         val bob = x25519GenerateKeypair()
@@ -440,7 +442,7 @@ class ReferralManagerTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("iw", "Carol"))
         val offer = rm.pendingOffers().single()
         val bob = x25519GenerateKeypair()
@@ -465,7 +467,7 @@ class ReferralManagerTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("ir", "Carol"))
         val offer = rm.pendingOffers().single()
         val minted = MintedInboxPair(
@@ -499,7 +501,7 @@ class ReferralManagerTest {
         if (!x25519Up()) return
         val vault = CapturingVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, offerBody("is", "Carol"))
         val offer = rm.pendingOffers().single()
         val bob = x25519GenerateKeypair()

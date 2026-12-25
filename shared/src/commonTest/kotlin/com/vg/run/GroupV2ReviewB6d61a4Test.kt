@@ -2,6 +2,7 @@ package com.vg.run
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -72,7 +73,10 @@ class GroupV2SelectedMemberTest {
         assertTrue(a.mgr.memberNames(gid).any { it.name == "D" }, "D is still a member")
         // The real targets work.
         assertEquals(GroupV2OpResult.OK, a.mgr.removeMemberById(gid, a.idOfMember(gid, "C")))
-        assertEquals(GroupV2OpResult.OK, a.mgr.transferAdminById(gid, a.idOfMember(gid, "D")))
+        // A format-8 hand-off: the values go to D first (PENDING), the roster after its acknowledgement.
+        assertEquals(GroupV2OpResult.PENDING, a.mgr.transferAdminById(gid, a.idOfMember(gid, "D")))
+        w.deliver()
+        assertFalse(a.mgr.memberNames(gid).single { it.isSelf }.isAdmin, "D's acknowledgement carried it through")
     }
 }
 

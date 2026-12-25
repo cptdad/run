@@ -45,7 +45,10 @@ package com.vg.run
  * DATABASE version the snapshot was taken from. They move independently.
  */
 data class MigrationBundle(
-    /** Bundle format version. See [MigrationBundleCodec.CURRENT_VERSION]; decode rejects anything else. */
+    /**
+     * Bundle format version. [MigrationBundleCodec.CURRENT_VERSION] (2) is what an export
+     * writes; decode also accepts 1. Default 1 = the pinned 2.0 layout the codec tests use.
+     */
     val version: Int = 1,
     /** Vault schema (`DatabaseManager.DATABASE_VERSION`) of the EXPORTING device. Surfaced, never enforced here. */
     val schema: Int,
@@ -68,8 +71,31 @@ data class MigrationBundle(
 
 object MigrationBundleCodec {
 
-    /** The only bundle format version this build can read. Decode REJECTS anything else. */
-    const val CURRENT_VERSION = 1
+    /**
+     * The bundle format version an export writes (3.0). Version 2 has the same layout as 1;
+     * the number exists so a 2.0 app, which reads ONLY version 1, refuses a 3.0 vault
+     * cleanly: its RAT2 ratchet states (serialization version 4) would fail to load there and
+     * latch every contact as lost while the old phone is already frozen.
+     */
+    const val CURRENT_VERSION = 2
+
+    /**
+     * Version 1: what 2.0 writes. Still read, so a 2.0 → 3.0 move keeps working (its
+     * contacts arrive with older ratchet states). Encoded only for a snapshot without a
+     * RAT2 state ([holdsRat2State]); never by an export.
+     */
+    const val LEGACY_VERSION = 1
+
+    private fun isReadableVersion(v: Int): Boolean = v == CURRENT_VERSION || v == LEGACY_VERSION
+
+    /**
+     * True when [s] holds a RAT2 ratchet state: a `dr/<contact>/<channel>` row whose base64
+     * value starts with serialization version 4 (positive evidence only: a value that is not
+     * base64 is not a state this build wrote). Exports never write version 1 anyway.
+     */
+    internal fun holdsRat2State(s: VaultSnapshot): Boolean = s.meta.any { (k, v) ->
+        k.startsWith("dr/") && (try { decodeBase64(v).firstOrNull() == DoubleRatchet.SER_VERSION_RAT2 } catch (_: Exception) { false })
+    }
 
     /**
      * The vault schema a bundle written by THIS build carries.
@@ -200,7 +226,10 @@ object MigrationBundleCodec {
     /** [encode] into a caller-supplied sink — the seam MigrationBundleBufferHygieneTest observes. */
     internal fun encodeInto(b: MigrationBundle, out: WipingByteSink): ByteArray {
         try {
-            if (b.version != CURRENT_VERSION) throw FormatException("refusing to encode bundle version ${b.version}")
+            if (!isReadableVersion(b.version)) throw FormatException("refusing to encode bundle version ${b.version}")
+            if (b.version == LEGACY_VERSION && holdsRat2State(b.snapshot)) {
+                throw FormatException("a RAT2 ratchet state needs bundle version $CURRENT_VERSION")
+            }
             if (!isValidFrom(b.from)) throw FormatException("invalid 'from' tag")
             if (!MoveHandleCodec.isValidBundleId(b.bundleId)) throw FormatException("invalid bundleId")
             val s = b.snapshot
@@ -316,7 +345,7 @@ object MigrationBundleCodec {
     /**
      * Parses bundle bytes produced by [encode].
      *
-     * Fails CLOSED with [FormatException] on: a version other than [CURRENT_VERSION],
+     * Fails CLOSED with [FormatException] on: a version other than [CURRENT_VERSION] or [LEGACY_VERSION],
      * malformed JSON, nesting inside records/meta, a missing required field, a non-string/non-numeric field
      * of the wrong kind, an invalid `from` tag or bundleId, a record with an empty
      * identity field, or an un-decodable base64 `sharedSecret`.
@@ -343,7 +372,7 @@ object MigrationBundleCodec {
         val version = doc.int(K_VERSION) ?: throw FormatException("missing bundle version")
         // Version FIRST: nothing else in the document may be interpreted under an
         // unknown format (a v2 field could mean something else entirely).
-        if (version != CURRENT_VERSION) throw FormatException("unsupported bundle version $version")
+        if (!isReadableVersion(version)) throw FormatException("unsupported bundle version $version")
 
         val schema = doc.int(K_SCHEMA) ?: throw FormatException("missing schema")
         val from = doc.string(K_FROM) ?: throw FormatException("missing 'from'")

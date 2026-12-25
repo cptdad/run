@@ -22,8 +22,10 @@ import java.util.concurrent.TimeUnit
  * from the overall header layout (and from Tor circuit timing). This reduces, not
  * eliminates, header-order fingerprinting.
  */
+// Every request this transport makes is a relay request, so `X-Proto: 3` is added here,
+// the one place all five request methods build their headers (RelayProto).
 private fun Request.Builder.addSortedHeaders(headers: Map<String, String>): Request.Builder =
-    apply { headers.toSortedMap().forEach { (k, v) -> addHeader(k, v) } }
+    apply { RelayProto.withHeader(headers).toSortedMap().forEach { (k, v) -> addHeader(k, v) } }
 
 // The ROUTE SHAPE of a request path for a log line: its first segment only
 // (`/inbox/<id>/push` → `/inbox`, `/` → `/`). Every relay route starts with a

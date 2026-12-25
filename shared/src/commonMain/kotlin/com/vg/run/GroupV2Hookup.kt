@@ -6,12 +6,9 @@ package com.vg.run
 // (section 5 wins over 2-4); plan: docs/plan-relay-groups-2026-11-27.md.
 //
 //  * GroupV2Presence  — "is this group id a relay group?" from the vault record.
-//  * GroupV1VaultView — the vault as the OLD group code sees it: relay groups are
-//    invisible to it (their member rows mostly have no contact, which the v1 code
-//    would treat as "resolution in flight" forever) and it cannot write them.
 //  * MessageManagerGroupV2Host / SessionGroupRelayHttp — the v2 manager's host and
 //    relay transport, both over the session's (gated) MessageManager provider, so
-//    the move freeze stops them exactly like every v1 path.
+//    the move freeze stops them exactly like every other relay path.
 //  * groupV2InboundInboxes — the delivery inboxes for the push surface.
 //  * GroupV2MoveRotation — the post-move read-capability rotation of the
 //    delivery inboxes (they have no inbox_ids row, so the ordinary pass skips them).
@@ -22,43 +19,28 @@ package com.vg.run
 /**
  * Relay-group presence by group id, from the v2 record key (`grp_v2s:<gid>`).
  * Tri-state: true = a v2 record exists, false = positively none, null = the read
- * failed. Only POSITIVE answers are cached (a relay group never becomes an old-style
- * one; a fresh v2 group is written record-first, rows second), so a v1 group costs
- * one indexed lookup per question and can never be cached into the wrong path.
+ * failed. Only POSITIVE answers are cached (a fresh v2 group is written record-first,
+ * rows second), so any other id costs one indexed lookup per question and can never
+ * be cached into the wrong path.
  */
 internal class GroupV2Presence(private val vault: VaultDatabase) {
     private val lock = SyncLock()
     private val known = HashSet<String>()
-    // Ids POSITIVELY known to be old-style groups: no v2 record AND a group row at the
-    // time of the read. Such an id never becomes a relay group (the façade refuses a v2
-    // accept over an existing old-style group, and [noteV2] clears it for any id that
-    // does become one), so the v1 handlers reading the group again after the façade's
-    // check cannot hit a second, failing presence read.
-    private val knownV1 = HashSet<String>()
-
     fun state(groupId: String): Boolean? {
         if (!GroupV2Store.isGroupId(groupId)) return false
         lock.withLock {
             if (groupId in known) return true
-            if (groupId in knownV1) return false
         }
         val present = try {
             vault.getMeta(GroupV2MetaKeys.stateKey(groupId)) != null
         } catch (_: Exception) {
             return null
         }
-        if (present) lock.withLock { known.add(groupId); knownV1.remove(groupId) }
-        else {
-            val oldStyleRow = try { vault.getGroup(groupId) != null } catch (_: Exception) { false }
-            if (oldStyleRow) lock.withLock { if (groupId !in known) knownV1.add(groupId) }
-        }
+        if (present) lock.withLock { known.add(groupId) }
         return present
     }
 
-    /** The v1 view hides anything that is not POSITIVELY an old-style group. */
-    fun hidesFromV1(groupId: String): Boolean = state(groupId) != false
-
-    fun noteV2(groupId: String) = lock.withLock { known.add(groupId); knownV1.remove(groupId) }
+    fun noteV2(groupId: String) = lock.withLock { known.add(groupId) }
 
     /** After a local delete: the next question reads the vault again. */
     fun forget(groupId: String) = lock.withLock { known.remove(groupId) }
@@ -67,48 +49,12 @@ internal class GroupV2Presence(private val vault: VaultDatabase) {
     fun stateUncached(groupId: String): Boolean? {
         if (!GroupV2Store.isGroupId(groupId)) return false
         val present = try { vault.getMeta(GroupV2MetaKeys.stateKey(groupId)) != null } catch (_: Exception) { return null }
-        lock.withLock { if (present) { known.add(groupId); knownV1.remove(groupId) } else known.remove(groupId) }
+        lock.withLock { if (present) known.add(groupId) else known.remove(groupId) }
         return present
     }
 
     /** Group ids are social-graph state: dropped with the session. */
-    fun scrub() = lock.withLock { known.clear(); knownV1.clear() }
-}
-
-/** A write of a relay group's rows attempted through the v1 view. */
-internal class RelayGroupWriteRefused : IllegalStateException("relay group rows are not writable from the old group code")
-
-/**
- * The vault as GroupManager's old-style (v1) code sees it. Every group enumeration
- * and lookup of the v1 code goes through this view, so a relay group is simply not
- * there for it: no pairwise roster, no unresolved-member fast polling, no buffered
- * texts, no unread tally, no redrive. Writes of a relay group's rows throw (every v1
- * writer already handles a throwing vault). Everything else is the real vault.
- */
-internal class GroupV1VaultView(
-    private val inner: VaultDatabase,
-    private val hidden: (String) -> Boolean,
-) : VaultDatabase by inner {
-    override fun getAllGroups(): List<GroupRecord> = inner.getAllGroups().filter { !hidden(it.groupId) }
-    override fun getGroup(groupId: String): GroupRecord? = if (hidden(groupId)) null else inner.getGroup(groupId)
-    override fun getGroupMembers(groupId: String): List<GroupMemberRecord> =
-        if (hidden(groupId)) emptyList() else inner.getGroupMembers(groupId)
-    override fun insertGroup(group: GroupRecord): Long {
-        if (hidden(group.groupId)) throw RelayGroupWriteRefused()
-        return inner.insertGroup(group)
-    }
-    override fun insertGroupMember(member: GroupMemberRecord): Long {
-        if (hidden(member.groupId)) throw RelayGroupWriteRefused()
-        return inner.insertGroupMember(member)
-    }
-    override fun deleteGroup(groupId: String) {
-        if (hidden(groupId)) throw RelayGroupWriteRefused()
-        inner.deleteGroup(groupId)
-    }
-    override fun deleteGroupMember(groupId: String, memberId: String) {
-        if (hidden(groupId)) throw RelayGroupWriteRefused()
-        inner.deleteGroupMember(groupId, memberId)
-    }
+    fun scrub() = lock.withLock { known.clear() }
 }
 
 /**
@@ -137,10 +83,10 @@ internal class MessageManagerGroupV2Host(
         return try {
             mm.sendGroupControl(
                 contactId, groupId, kind, body,
-                // No membership view: the v1 hash machinery never sees relay groups.
+                // No membership view (the field is empty for every relay-group kind).
                 membershipHash = "",
-                // An invite is user-visible (consent prompt) and wakes, like a v1 invite;
-                // a join / decline is bookkeeping, like a v1 join.
+                // An invite is user-visible (consent prompt) and wakes; a join /
+                // decline is bookkeeping.
                 noPush = kind != GroupV2Manager.KIND_INVITE,
                 ttlSeconds = MessageManager.CONTROL_APPEND_TTL_SECONDS,
             )
@@ -214,6 +160,8 @@ internal fun groupV2InboundInboxes(db: VaultDatabase): List<InboundInboxRef> = t
     // then, so its inboxes stay on this list (as the LEAVING record kept them before 2.0.2): an
     // opt-out, a move or a wipe in between still deregisters them.
     // A failed scan or read here never costs the inboxes already collected (review c6370c0).
+    // Past its lifetime too (build spec 11.6, [GroupV2LeaveLifetime]): until its last attempt deleted it
+    // (and queued its inboxes for the relay delete when that failed) it is the only thing naming them.
     val keys = try { db.metaKeys() } catch (_: Exception) { emptyList() }
     for (k in keys) {
         if (!k.startsWith(GroupV2MetaKeys.LEAVE_PREFIX)) continue
@@ -308,6 +256,7 @@ internal object GroupV2MoveRotation {
                 val inboxId = entry.substringAfter('|', "")
                 if (!GroupV2Store.isGroupId(gid) || !isValidInboxId(inboxId)) { settle(db, entry, inboxId); continue }
                 val pend = db.getMeta(PEND_PREFIX + inboxId)
+                if (pend != null && settleGoneGroup(db, entry, gid, inboxId, pend, clock())) continue
                 if (pend != null) {
                     spent++
                     tried.add(entry)
@@ -381,6 +330,37 @@ internal object GroupV2MoveRotation {
             }
             else -> Unit
         }
+    }
+
+    /**
+     * An entry with a marker whose group record is POSITIVELY gone (the counted key list
+     * answers and does not name it, and the read agrees): nothing will ever write the new
+     * capability back, so probing it would never end while the inbox lives. The relay delete
+     * of the inbox is queued with both capabilities of the marker ([RelayPurgeQueue], tried in
+     * order) and the entry and marker are dropped, in one transaction. This also settles an
+     * entry the first unlock of 3.0 could not prove when it removed an old group. True when
+     * settled; a failed read or write changes nothing (the entry stays for the next pass).
+     */
+    private fun settleGoneGroup(db: VaultDatabase, entry: String, gid: String, inboxId: String, pend: String, now: Long): Boolean = try {
+        val stateKey = GroupV2MetaKeys.stateKey(gid)
+        val keys = db.metaKeysOrNull()
+        if (keys == null || stateKey in keys || db.getMeta(stateKey) != null) {
+            false
+        } else {
+            val parts = pend.split('|')
+            val caps = listOf(parts.getOrElse(0) { "" }, parts.getOrElse(1) { "" }).filter { GroupV2Wire.isCapability(it) }.distinct()
+            db.withTransaction {
+                if (caps.isNotEmpty()) db.putMeta(RelayPurgeQueue.key(inboxId), "${now + RelayPurgeQueue.LIFETIME_MS}|${caps.joinToString("|")}")
+                val list = readList(db) ?: throw IllegalStateException("list unreadable")
+                list.remove(entry)
+                writeList(db, list)
+                db.deleteMeta(PEND_PREFIX + inboxId)
+            }
+            true
+        }
+    } catch (e: Exception) {
+        platformLogWarn(TAG, "relay-group rotation of a gone group not settled: ${e::class.simpleName}")
+        false
     }
 
     private fun settle(db: VaultDatabase, entry: String, inboxId: String) {

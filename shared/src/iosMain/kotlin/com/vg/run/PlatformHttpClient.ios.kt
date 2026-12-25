@@ -170,7 +170,7 @@ actual class PlatformHttpClient {
             return r
         }
         val bridge = requireBridge()
-        val result = bridge.post(url, body.toNSData(), contentType, headers, SocksPortRedirect.resolve(socksPort), timeoutSeconds, suppressLog = suppressLog, cancelOnNewCircuit = cancelOnNewCircuit, socksAuth = socksAuthFor())
+        val result = bridge.post(url, body.toNSData(), contentType, RelayProto.withHeader(headers), SocksPortRedirect.resolve(socksPort), timeoutSeconds, suppressLog = suppressLog, cancelOnNewCircuit = cancelOnNewCircuit, socksAuth = socksAuthFor())
         val out = result.toHttpResult()
         logHttp("POST", url, out, suppressLog)
         return out
@@ -191,7 +191,7 @@ actual class PlatformHttpClient {
             return r
         }
         val bridge = requireBridge()
-        val result = bridge.put(url, body.toNSData(), contentType, headers, SocksPortRedirect.resolve(socksPort), timeoutSeconds, suppressLog = false, socksAuth = socksAuthFor())
+        val result = bridge.put(url, body.toNSData(), contentType, RelayProto.withHeader(headers), SocksPortRedirect.resolve(socksPort), timeoutSeconds, suppressLog = false, socksAuth = socksAuthFor())
         val out = result.toHttpResult()
         logHttp("PUT", url, out)
         return out
@@ -217,7 +217,7 @@ actual class PlatformHttpClient {
         // silently defeated the shorter warm-probe budget the caller passes.
         // [firstByteTimeoutSeconds] > 0 arms SwiftTorHttp's first-byte timer
         // once the SOCKS5 CONNECT has succeeded (RelayHttp's five-argument get).
-        val result = bridge.get(url, headers, SocksPortRedirect.resolve(socksPort), timeoutSeconds, suppressLog = false, cancelOnNewCircuit = cancelOnNewCircuit, firstByteTimeoutSeconds = firstByteTimeoutSeconds, socksAuth = socksAuthFor(isolationOverride))
+        val result = bridge.get(url, RelayProto.withHeader(headers), SocksPortRedirect.resolve(socksPort), timeoutSeconds, suppressLog = false, cancelOnNewCircuit = cancelOnNewCircuit, firstByteTimeoutSeconds = firstByteTimeoutSeconds, socksAuth = socksAuthFor(isolationOverride))
         val out = result.toHttpResult(firstByteTimeout = firstByteTimeoutSeconds > 0 && result.firstByteTimeout)
         logHttp("GET", url, out)
         return out
@@ -232,7 +232,7 @@ actual class PlatformHttpClient {
             return r
         }
         val bridge = requireBridge()
-        val result = bridge.delete(url, headers, SocksPortRedirect.resolve(socksPort), timeoutSeconds, suppressLog = false, socksAuth = socksAuthFor())
+        val result = bridge.delete(url, RelayProto.withHeader(headers), SocksPortRedirect.resolve(socksPort), timeoutSeconds, suppressLog = false, socksAuth = socksAuthFor())
         val out = result.toHttpResult()
         logHttp("DELETE", url, out)
         return out
@@ -266,7 +266,8 @@ actual class PlatformHttpClient {
         request.setHTTPMethod(method)
         if (body != null) request.setHTTPBody(body.toNSData())
         if (contentType != null) request.setValue(contentType, forHTTPHeaderField = "Content-Type")
-        headers.forEach { (k, v) ->
+        // Every request is a relay request: `X-Proto: 3` (RelayProto).
+        RelayProto.withHeader(headers).forEach { (k, v) ->
             // Defense-in-depth parity with the SOCKS/SwiftTorHttp path:
             // reject control chars in header keys/values so a relay-
             // controlled cap/token can never inject a header. NSURLSession

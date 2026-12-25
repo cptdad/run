@@ -80,7 +80,10 @@ import com.vg.run.ui.theme.runeFontFamily
 import com.vg.run.ui.theme.RuneDanger
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -148,6 +151,8 @@ import kotlinx.coroutines.CancellationException
 // random 0..POLL_JITTER_MS, so there is no fixed heartbeat for a traffic observer.
 // GroupConversationScreen's POLL_MIN_MS..POLL_MAX_MS (3-8 s) is wider on purpose:
 // one group cycle drains one inbox PER MEMBER, a 1:1 cycle drains one.
+/** Half of the whisper's 1.3 s change: the old caption is gone before the new one starts. */
+private const val WHISPER_HALF_FADE_MS = 650
 private const val POLL_BASE_MS = 500L
 private const val POLL_JITTER_MS = 700L
 
@@ -174,12 +179,6 @@ private data class DisplayMessage(
     // row is dropped on the next poll tick without a vault read. Non-notice
     // rows never expire.
     val expiresAt: Long = Long.MAX_VALUE,
-    // NO-PARK: non-null = a GROUP_ECHO row — a text of this group that
-    // this screen's poll fetched. Shown marked, never counted as a 1:1 message.
-    val echoGroupId: String? = null,
-    val echoGroupName: String = "",
-    // False for an echo of a group we are only INVITED to: nothing to open yet.
-    val echoGroupJoined: Boolean = true,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -188,8 +187,6 @@ fun ConversationScreen(
     viewModel: RunViewModel,
     contactId: String,
     onBack: () -> Unit = {},
-    // NO-PARK: a GROUP_ECHO bubble's "Open group" — navigates the way the contact list does.
-    onOpenGroup: (String) -> Unit = {},
 ) {
     SweepWhenConversationLeaves()   // its texts are garbage once it is gone, vault open or not (LockMemorySweep.kt)
     val vault = viewModel.vault ?: return
@@ -228,7 +225,13 @@ fun ConversationScreen(
     var hasOutbound by remember(contactId) {
         mutableStateOf(vault.getInboxIdForContact(contactId, "outbound") != null)
     }
-    val canSend = isTorReady && viewModel.messageManager != null && isRelayReachable && hasOutbound
+    // Rún 3.0 (ContactV3State): the composer is open only while there is no state or it is ready and
+    // not waiting; a waiting / not-ready contact gets no send and no bubble. iOS sibling:
+    // AppState.contactV3ComposerOpen.
+    val v3States by viewModel.contactV3States.collectAsState()
+    val v3State = v3States[contactId]
+    val v3ComposerOpen = contactV3ComposerOpen(v3State)
+    val canSend = isTorReady && viewModel.messageManager != null && isRelayReachable && hasOutbound && v3ComposerOpen
 
     // Pulse animation for the send button while Tor is bootstrapping.
     val infiniteTransition = rememberInfiniteTransition(label = "sendPulse")
@@ -252,8 +255,7 @@ fun ConversationScreen(
     // pattern / ContactListItem.kt.
     val contactSnapshot = remember {
         val record = vault.getContact(contactId)
-        // Third: whether this contact uses an older pairing (the row flag; read before the wipe).
-        val snapshot = Triple(record?.alias, record?.vouchedByContactId, record != null && ContactPairing.isOlder(record))
+        val snapshot = Pair(record?.alias, record?.vouchedByContactId)
         record?.sharedSecret?.secureWipe()
         snapshot
     }
@@ -267,15 +269,6 @@ fun ConversationScreen(
     }
     val maximumShieldDescription = stringResource(R.string.contact_maximum_shield_description)
     val vouchedByContactId = contactSnapshot.second
-    // Older pairing: days before the sunset removes this contact (null = unknown just now),
-    // read OFF the main thread when the conversation opens. iOS sibling: ConversationView.
-    val olderPairing = contactSnapshot.third
-    var olderDaysLeft by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(contactId, olderPairing) {
-        if (olderPairing) {
-            olderDaysLeft = withContext(Dispatchers.IO) { OlderPairingSunset.state(vault).daysLeft }
-        }
-    }
     // Provenance for a referred contact — the same
     // "Introduced by X" signal ContactListScreen.kt already shows, surfaced
     // here too so it isn't only visible from the contact list. Resolved fresh
@@ -355,16 +348,8 @@ fun ConversationScreen(
         // keeps reporting unread — the exact "relay says pending=1, nothing arrives"
         // stall that was invisible in logcat. Log the transition (not every ~1s tick).
         var loggedNoTransport = false
-        // Evaluate forwardSecrecyStalled on open — off Main,
-        // one meta read. The other evaluation point is after every completed send
-        // (see RunViewModel.sendMessageInBackground); there is no polling loop for
-        // this flag.
-        withContext(Dispatchers.IO) { viewModel.refreshForwardSecrecyStalled(contactId) }
-        // Evaluate ratchetRefused on open too — also re-read on every
-        // poll tick below (unlike forwardSecrecyStalled, this signal is cleared by
-        // an INBOUND ratchet blob, not only by this device's own send landing).
-        withContext(Dispatchers.IO) { viewModel.refreshRatchetRefused(contactId) }
         withContext(Dispatchers.IO) { viewModel.refreshSecureChannelLost(contactId) }
+        withContext(Dispatchers.IO) { viewModel.refreshContactV3State(contactId) }
         // Load-on-open: every UNEXPIRED persisted notice for this conversation,
         // oldest first — this is the persistence fix for the production bug
         // where a notice drained by the background sweep while this screen
@@ -409,9 +394,7 @@ fun ConversationScreen(
             // probe is needed here.)
             // Poll the relay on a background thread — this is blocking I/O.
             // Received messages are appended directly to the in-memory list;
-            // nothing is persisted to disk. The poll goes through GroupManager
-            // so a group text sharing this contact's inboxes is shown HERE as a
-            // marked GROUP_ECHO (NO-PARK, 2026-10-06) instead of being dropped.
+            // nothing is persisted to disk. The poll goes through GroupManager.
                 if (mgr == null && !loggedNoTransport) {
                 loggedNoTransport = true
                 platformLogWarn("Chat", "conversation not draining — no transport yet (waiting for Tor)")
@@ -440,25 +423,16 @@ fun ConversationScreen(
                 // Parked items (FIX B deliveries, system notices) come first in
                 // `messages` and leave the buffer only on commit.
                 val received = drain?.messages ?: emptyList()
-                // NO-PARK: an echoed group text no longer counts on its group row.
-                if (received.any { it.isGroupEcho }) viewModel.refreshGroupUnreadCounts()
                 for (rm in received) {
                     // Stable per-contact id from the sender's monotonic
                     // counter — a real dedupe key, unlike the old
                     // fresh-random UUID which made knownIds a no-op. Also
-                    // de-dupes if the relay re-serves a blob. A GROUP_ECHO row is
-                    // namespaced by its group so it can never collide with a 1:1 id.
-                    val id = if (rm.isGroupEcho) "ge-${rm.groupId}-${rm.dedupeId}"
-                             else rm.dedupeId   // channel-namespaced (rx-/dr-), no legacy/ratchet collision
+                    // de-dupes if the relay re-serves a blob.
+                    val id = rm.dedupeId   // channel-namespaced (rx-/dr-), no legacy/ratchet collision
                     if (id !in knownIds) {
                         knownIds.add(id)
                         messages.add(
-                            DisplayMessage(
-                                id, rm.text, isSent = false, timestamp = rm.timestamp,
-                                echoGroupId = if (rm.isGroupEcho) rm.groupId else null,
-                                echoGroupName = rm.groupName,
-                                echoGroupJoined = rm.groupJoined,
-                            )
+                            DisplayMessage(id, rm.text, isSent = false, timestamp = rm.timestamp)
                         )
                     }
                 }
@@ -493,12 +467,8 @@ fun ConversationScreen(
                     withContext(Dispatchers.IO + NonCancellable) { drain.commit() }
                 }
                 uncommitted = null
-                // Re-read ratchetRefused on every poll tick, not just
-                // on open/after-send — an inbound ratchet blob (possibly one that
-                // carries no visible text, e.g. a control-channel announce) is what
-                // clears the refusal, and this is where those land.
-                withContext(Dispatchers.IO) { viewModel.refreshRatchetRefused(contactId) }
                 withContext(Dispatchers.IO) { viewModel.refreshSecureChannelLost(contactId) }
+                withContext(Dispatchers.IO) { viewModel.refreshContactV3State(contactId) }
                 // The poll may have applied an in-band inbox announce —
                 // unlock the send button without re-entering the screen.
                 // Do the SQLCipher read on IO, not the main
@@ -746,32 +716,26 @@ fun ConversationScreen(
             )
         }
 
-        // Forward-secrecy-stalled notice — a SIGNAL, never
-        // a send gate (MessageManager.forwardSecrecyStalled's KDoc). Non-modal, at
-        // the top of the message list; same muted-row visual family as
-        // conversation_pending_banner below, not a dialog. 1:1 conversations only
-        // — this screen is never used for groups.
-        //
-        // The ratchet-refused notice takes PRECEDENCE when both would
-        // show — it is the strictly worse (send-blocking, not just advisory) state
-        // that forwardSecrecyStalled's own threshold can escalate into, so showing
-        // both would be redundant and confusing about which one to act on.
-        val fsStalledContacts by viewModel.forwardSecrecyStalled.collectAsState()
-        val ratchetRefusedContacts by viewModel.ratchetRefused.collectAsState()
+        // Non-modal, at the top of the message list; same muted-row visual family as
+        // conversation_pending_banner below, not a dialog. 1:1 conversations only.
         val channelLostContacts by viewModel.secureChannelLost.collectAsState()
-        // A lost one-time-key channel outranks both: sends to this contact fail until
-        // it is removed and paired again, and the user is told why.
+        // A lost secure channel: sends to this contact fail until it is removed and
+        // paired again, and the user is told why.
         if (channelLostContacts[contactId] == true) {
             SecureChannelLostNotice()
-        } else if (ratchetRefusedContacts[contactId] == true) {
-            RatchetRefusedNotice()
-        } else if (fsStalledContacts[contactId] == true) {
-            ForwardSecrecyStalledNotice()
         }
-        // An older pairing is removed after the sunset unless paired again: one small,
-        // non-interactive line, beside whichever notice above applies.
-        if (olderPairing) {
-            OlderPairingNotice(olderDaysLeft)
+        // Rún 3.0: not dismissable; present while the state says so. iOS sibling: ConversationView.swift.
+        // Precedence (V3NoticePolicy): lost > waiting > settingUp > in-person notice; at most two
+        // small lines, never three. iOS sibling: ConversationView.swift.
+        val v3Banners = v3ConversationBanners(v3State, channelLostContacts[contactId] == true)
+        if (v3Banners.contains(V3Banner.WAITING)) {
+            V3Notice(stringResource(R.string.v3_upgrade_waiting_banner), "conversation_upgrade_waiting_notice")
+        }
+        if (v3Banners.contains(V3Banner.SETTING_UP)) {
+            V3Notice(stringResource(R.string.v3_setting_up_banner), "conversation_setting_up_notice")
+        }
+        if (v3Banners.contains(V3Banner.PAIR_AGAIN)) {
+            V3Notice(stringResource(R.string.v3_pair_again_banner), "conversation_pair_again_notice")
         }
 
         // (The rune whisper renders as a lower-third overlay on the message area
@@ -795,24 +759,6 @@ fun ConversationScreen(
 
             items(shownMessages, key = { it.id }) { message ->   // stable key, no position re-assoc on delete
                 val delivered = deliveredIds[message.id] == true
-                val echoGroupId = message.echoGroupId
-                if (echoGroupId != null) {
-                    GroupEchoBubble(
-                        groupName = message.echoGroupName,
-                        senderAlias = null,
-                        text = message.text,
-                        timeText = if (message.timestamp > 0) formatTime(context, message.timestamp) else null,
-                        onOpenGroup = if (message.echoGroupJoined) {
-                            { onOpenGroup(echoGroupId) }
-                        } else null,
-                        bubbleTag = "conversation_group_echo_bubble",
-                        labelTag = "conversation_group_echo_label",
-                        openTag = "conversation_group_echo_open",
-                        onPeekTime = { timePeek.show(it) },
-                        onPeekEnd = { timePeek.hide() },
-                    )
-                    return@items
-                }
                 MessageBubble(
                     message = message,
                     delivered = delivered,
@@ -837,9 +783,15 @@ fun ConversationScreen(
             // spacers above to one below ⇒ the whisper sits in the lower third.
             Column(modifier = Modifier.fillMaxSize()) {
                 Spacer(Modifier.weight(2f))
-                Crossfade(
+                // ONE caption at a time: the old one fades out completely, then the new one fades in
+                // (a Crossfade drew both at once, in the same place, and they overlapped as garbled
+                // text). iOS sibling: the asymmetric transition on the whisper in ConversationView.swift.
+                AnimatedContent(
                     targetState = runeWhisper,
-                    animationSpec = tween(durationMillis = 1300),
+                    transitionSpec = {
+                        fadeIn(tween(durationMillis = WHISPER_HALF_FADE_MS, delayMillis = WHISPER_HALF_FADE_MS)) togetherWith
+                            fadeOut(tween(durationMillis = WHISPER_HALF_FADE_MS))
+                    },
                     label = "rune_whisper"
                 ) { whisper ->
                     if (whisper != null) {
@@ -1019,8 +971,9 @@ fun ConversationScreen(
                                 val text = msg.text
                                 actionMessageId = null
                                 // Viewmodel scope: a resend must also survive leaving.
-                                // Same token as the original send (see above).
-                                viewModel.sendMessageInBackground(contactId, text, id) {
+                                // Same token as the original send (see above). Not while the
+                                // contact is waiting (Rún 3.0): no send is made then.
+                                if (v3ComposerOpen) viewModel.sendMessageInBackground(contactId, text, id) {
                                     deliveredIds[id] = true
                                 }
                             },
@@ -1048,55 +1001,6 @@ fun ConversationScreen(
     } // end outer Box
 }
 
-// ---------------------------------------------------------------------------
-// ForwardSecrecyStalledNotice.
-//
-// Same muted-row visual family as conversation_pending_banner (full-width
-// RunSurface background, centered small text) rather than a new banner style:
-// a compact, non-modal advisory that a healthy conversation clears on its own
-// once the peer's first ratchet reply lands (MessageManager clears the
-// underlying counter on that first landed ratchet send — no reset here).
-// ---------------------------------------------------------------------------
-
-@Composable
-private fun ForwardSecrecyStalledNotice() {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(RunSurface)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag("fs_stalled_notice"),
-    ) {
-        Text(
-            text = stringResource(R.string.conversation_fs_stalled_title),
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = RunWhite,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            text = stringResource(R.string.conversation_fs_stalled_body),
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-            color = RunGrey,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 2.dp),
-        )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// RatchetRefusedNotice.
-//
-// Same muted-row visual family as ForwardSecrecyStalledNotice above (full-width
-// RunSurface background, centered small text), title-less: this state is the
-// send-blocking escalation of the advisory above, so it takes precedence rather
-// than stacking with it. Clears on its own once an inbound ratchet blob decrypts
-// (MessageManager clears the underlying latch) — no reset here.
-// ---------------------------------------------------------------------------
-
 @Composable
 private fun SecureChannelLostNotice() {
     Column(
@@ -1116,41 +1020,19 @@ private fun SecureChannelLostNotice() {
     }
 }
 
+/** One Rún 3.0 banner line: the same muted-row look as the notices around it. */
 @Composable
-private fun OlderPairingNotice(daysLeft: Int?) {
+private fun V3Notice(text: String, tag: String) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxWidth()
             .background(RunSurface)
             .padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag("conversation_older_pairing_notice"),
+            .testTag(tag),
     ) {
         Text(
-            text = if (daysLeft != null && daysLeft > 0) {
-                pluralStringResource(R.plurals.conversation_older_pairing_notice, daysLeft, daysLeft)
-            } else {
-                stringResource(R.string.conversation_older_pairing_notice_soon)
-            },
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-            color = RunGrey,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
-private fun RatchetRefusedNotice() {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(RunSurface)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag("ratchet_refused_notice"),
-    ) {
-        Text(
-            text = stringResource(R.string.conversation_ratchet_refused_body),
+            text = text,
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
             color = RunGrey,
             textAlign = TextAlign.Center,

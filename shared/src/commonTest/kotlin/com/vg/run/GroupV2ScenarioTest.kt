@@ -34,14 +34,15 @@ class GroupV2ScenarioTest {
     // ----------------------------------------------------- offline members
 
     @Test
-    fun memberOffline_acrossFiveRosters_catchesUpWithOneFetch() {
+    fun memberOffline_acrossFourRosters_catchesUpWithOneFetch() {
         if (!gv2Up()) return
         val w = GroupV2World()
         val (a, b, c) = w.phones("A", "B", "C")
         val gid = w.formGroup(a, listOf(b, c))
         talk(gid, a, "before", listOf(b, c))
-        // C is offline (no calls) while five rosters land; A and B keep talking (B drains in between).
-        repeat(5) { i ->
+        // C is offline (no calls) while four weekly rosters land; A and B keep talking (B drains in between).
+        // Four, not five: a format-8 admin removes a member after 30 days without a sign of life.
+        repeat(4) { i ->
             w.now += GroupV2Manager.RENEW_MS
             a.mgr.refresh(gid)
             b.mgr.refresh(gid)
@@ -50,11 +51,11 @@ class GroupV2ScenarioTest {
         val held = GroupV2Store.decodeState(gid, c.vault.meta[GroupV2MetaKeys.stateKey(gid)]!!)!!.version
         c.mgr.refresh(gid)
         val now = GroupV2Store.decodeState(gid, c.vault.meta[GroupV2MetaKeys.stateKey(gid)]!!)!!.version
-        assertEquals(held + 5, now)
+        assertEquals(held + 4, now)
         c.drain(gid)
         // The newest roster's messages are readable; texts under rosters C never held cannot be
         // (the relay keeps only the newest roster — reported as a contract limitation).
-        assertTrue("r4" in c.texts(gid))
+        assertTrue("r3" in c.texts(gid))
         talk(gid, c, "back", listOf(a, b))
         assertEquals(GroupV2StatusKind.OK, c.mgr.groupStatus(gid).kind)
     }
@@ -63,13 +64,17 @@ class GroupV2ScenarioTest {
         val w = GroupV2World()
         val (a, b, c, d) = w.phones("A", "B", "C", "D")
         val gid = w.formGroup(a, listOf(b, c, d))
+        // A format-8 hand-off sends its values over the pairwise channel: B and C must be contacts
+        // that know each other's member keys.
+        w.pair(b, c)
+        w.settleTags(gid)
         talk(gid, a, "start", listOf(b, c, d))
         // A → B, then B and C alternate: the offline member's pin (A) appears only in the first record.
         val ring = listOf(a, b, c)
         var from = a
         repeat(n) {
             val to = if (from === b) c else b
-            assertEquals(GroupV2OpResult.OK, from.mgr.transferAdmin(gid, slotOf(to, gid)), "hand-off $it")
+            assertEquals(GroupV2OpResult.OK, from.handOff(gid, slotOf(to, gid)), "hand-off $it")
             to.mgr.refresh(gid)
             for (p in ring) p.mgr.refresh(gid)
             assertTrue(to.mgr.memberNames(gid).first { m -> m.isSelf }.isAdmin)
@@ -378,7 +383,7 @@ class GroupV2ScenarioTest {
         val w = GroupV2World()
         val (a, b, c) = w.phones("A", "B", "C")
         val gid = w.formGroup(a, listOf(b, c))
-        assertEquals(GroupV2OpResult.OK, a.mgr.transferAdmin(gid, slotOf(c, gid)))
+        assertEquals(GroupV2OpResult.OK, a.handOff(gid, slotOf(c, gid)))
         c.mgr.refresh(gid)
         assertEquals(GroupV2OpResult.OK, b.mgr.leave(gid))
         c.mgr.refresh(gid); a.mgr.refresh(gid)
@@ -404,7 +409,7 @@ class GroupV2ScenarioTest {
             val w = GroupV2World()
             val (a, b, c) = w.phones("A", "B", "C")
             val gid = w.formGroup(a, listOf(b, c))
-            assertEquals(GroupV2OpResult.OK, a.mgr.transferAdmin(gid, slotOf(c, gid)))
+            assertEquals(GroupV2OpResult.OK, a.handOff(gid, slotOf(c, gid)))
             c.mgr.refresh(gid)
             assertEquals(GroupV2OpResult.OK, b.mgr.leave(gid))
             c.mgr.refresh(gid); a.mgr.refresh(gid)
@@ -704,7 +709,8 @@ class GroupV2ScenarioTest {
         val w = GroupV2World()
         val (a, b, c) = w.phones("A", "B", "C")
         val gid = w.formGroup(a, listOf(b, c))
-        assertEquals(GroupV2OpResult.OK, a.mgr.transferAdmin(gid, slotOf(b, gid)))
+        w.pair(b, c); w.settleTags(gid)                     // B hands on to C later (pairwise values)
+        assertEquals(GroupV2OpResult.OK, a.handOff(gid, slotOf(b, gid)))
         b.mgr.refresh(gid)                                  // accepts + rotates
         val rotated = w.relay.state(gid)!!.adminCap
         w.relay.rollback(gid, 0)                            // back to the snapshot of the hand-off commit
@@ -714,7 +720,7 @@ class GroupV2ScenarioTest {
         c.mgr.refresh(gid); a.mgr.refresh(gid)
         talk(gid, c, "after-recovery", listOf(a, b))
         // The kept value dies with the next hand-off.
-        assertEquals(GroupV2OpResult.OK, b.mgr.transferAdmin(gid, slotOf(c, gid)))
+        assertEquals(GroupV2OpResult.OK, b.handOff(gid, slotOf(c, gid)))
         val raw = b.vault.meta[GroupV2MetaKeys.stateKey(gid)]!!
         assertEquals(null, GroupV2Store.decodeState(gid, raw)!!.adminCapKept)
     }
@@ -732,7 +738,7 @@ class GroupV2ScenarioTest {
             val gid = w.formGroup(a, listOf(b, c))
             assertEquals(GroupV2OpResult.OK, a.mgr.removeMember(gid, a.mgr.memberNames(gid).first { it.name == "C" }.slot), tag)
             b.mgr.refresh(gid); c.mgr.refresh(gid)
-            assertEquals(GroupV2OpResult.OK, a.mgr.transferAdmin(gid, slotOf(b, gid)), tag)
+            assertEquals(GroupV2OpResult.OK, a.handOff(gid, slotOf(b, gid)), tag)
             b.mgr.refresh(gid); a.mgr.refresh(gid)
             assertEquals(GroupV2OpResult.OK, b.mgr.invite(gid, b.contactOf(c)), tag)
             w.deliver()
@@ -740,7 +746,7 @@ class GroupV2ScenarioTest {
             assertTrue(c.mgr.acceptInvite(gid) in setOf(GroupV2OpResult.OK, GroupV2OpResult.PENDING), tag)
             w.deliver(); w.settle(gid)
             assertEquals(3, b.mgr.memberNames(gid).size, tag)
-            assertEquals(GroupV2OpResult.OK, b.mgr.transferAdmin(gid, slotOf(c, gid)), tag)
+            assertEquals(GroupV2OpResult.OK, b.handOff(gid, slotOf(c, gid)), tag)
             repeat(successorRefreshes) { c.mgr.refresh(gid) }
             // The one that handed off keeps its group screen open: it drains and refreshes before it leaves.
             repeat(leaverRefreshes) { b.drain(gid); b.mgr.refresh(gid) }
@@ -924,7 +930,7 @@ class GroupV2ScenarioTest {
                         if (x.mgr.pendingInvites().any { it.groupId == gid }) {
                             ar = x.mgr.acceptInvite(gid)
                             // A lease whose settlement was lost holds for the relay's longest lease (review 7baa237).
-                            if (ar == GroupV2OpResult.DRAIN_FIRST) { w.now += GroupV2Manager.LEASE_UNKNOWN_MS + 1; x.drain(gid); ar = x.mgr.acceptInvite(gid) }
+                            if (ar == GroupV2OpResult.DRAIN_FIRST || ar == GroupV2OpResult.RETRY_LATER) { w.now += GroupV2Manager.LEASE_UNKNOWN_MS + 1; x.drain(gid); ar = x.mgr.acceptInvite(gid) }
                         }
                         w.deliver(); admin.mgr.refresh(gid); x.mgr.resumePending()
                         if (!x.activeAt(gid)) { w.now += 61_000; admin.drain(gid); admin.mgr.refresh(gid) }

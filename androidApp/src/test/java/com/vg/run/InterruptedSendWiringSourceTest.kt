@@ -150,7 +150,8 @@ class InterruptedSendWiringSourceTest {
         assertEquals(1, viewModel.count(SETTLE))
         assertTrue(android.indexOf("vault = openedVault") < android.indexOf(SETTLE))
         assertTrue(android.indexOf("SendSession.shared.beginSession()") < android.indexOf(SETTLE))
-        assertTrue("before the managers (and so any send) exist", android.indexOf(SETTLE) < android.indexOf("createSessionManagers("))
+        // 3.0: the managers are built in startSessionAfterFirstUnlock, behind the first-unlock barrier.
+        assertTrue("before the managers (and so any send) exist", android.indexOf(SETTLE) < android.indexOf("startSessionAfterFirstUnlock("))
 
         val ios = functionBody(iosController, "private fun adoptOpenedVault(opened: VaultDatabase)")
         assertEquals(1, iosController.count(SETTLE))

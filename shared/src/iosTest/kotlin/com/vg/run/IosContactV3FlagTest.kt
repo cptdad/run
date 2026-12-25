@@ -116,10 +116,10 @@ class IosContactV3FlagTest {
             "the open never rewrites the flag of an existing row",
         )
         fake.contactRows = row(null, includeColumn = false)
-        assertEquals(ContactPairingKind.OLDER, ContactPairing.kindOf(db.getContact("c1")!!), "a pre-v11 row")
+        assertTrue(V3FirstUnlock.isOlderContact(db.getContact("c1")!!), "a pre-v11 row")
         fake.contactRows = row(NSNumber.numberWithLongLong(0))
-        assertEquals(ContactPairingKind.OLDER, ContactPairing.kindOf(db.getContact("c1")!!))
+        assertTrue(V3FirstUnlock.isOlderContact(db.getContact("c1")!!))
         fake.contactRows = row(NSNumber.numberWithLongLong(1))
-        assertEquals(ContactPairingKind.CURRENT, ContactPairing.kindOf(db.getContact("c1")!!))
+        assertFalse(V3FirstUnlock.isOlderContact(db.getContact("c1")!!))
     }
 }

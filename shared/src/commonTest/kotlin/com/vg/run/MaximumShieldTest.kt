@@ -447,6 +447,7 @@ class MaximumShieldTransportTest {
             bVault.insertContact(ContactRecord("a", shared, 0, "Alias-A", 0L))
             bVault.insertInboxId(InboxIdRecord(MS_MAIN_OUT, "a", 1L, Long.MAX_VALUE, "inbound", MS_CAP))
             bVault.insertInboxId(InboxIdRecord(MS_CTL_OUT, "a", 1L, Long.MAX_VALUE, MessageManager.DIR_INBOUND_CTL, MS_CAP))
+            Rat2Births.adoptReady(aVault, bVault, "b", "a")
         }
 
         fun aSends(max: Boolean): String {

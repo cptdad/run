@@ -399,6 +399,8 @@ class MoveManager(
             plaintext = try {
                 bundleEncoder(
                     MigrationBundle(
+                        // 3.0: always the version a 2.0 reader refuses (MigrationBundleCodec.CURRENT_VERSION).
+                        version = MigrationBundleCodec.CURRENT_VERSION,
                         // D4: the new schema only when a v3 contact is in the vault, so a
                         // move to an older build keeps working until the first v3 pairing.
                         schema = MigrationBundleCodec.exportSchemaFor(snapshot),
@@ -788,7 +790,14 @@ class MoveManager(
 
                 onProgress(MoveImportStep.IMPORTING)
                 try {
-                    VaultSnapshotIo.import(db, bundle.snapshot, MoveConstants.COUNTER_JUMP, bundle.bundleId)
+                    // A bundle from 2.0 (version 1) is filtered and upgraded inside the import
+                    // (build spec 5.1, 13.5). Every import, a 3.0 bundle's included, sets the
+                    // first-unlock marker back to "started", so the next session start runs
+                    // V3FirstUnlock.run over what this phone now holds and proves it.
+                    VaultSnapshotIo.import(
+                        db, bundle.snapshot, MoveConstants.COUNTER_JUMP, bundle.bundleId,
+                        firstUnlockWork = bundle.version == MigrationBundleCodec.LEGACY_VERSION,
+                    )
                 } catch (e: Throwable) {
                     platformLogError(TAG, "import transaction failed: ${e::class.simpleName}")
                     return MoveImportResult.Failure(MoveError.IMPORT_FAILED)

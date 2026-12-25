@@ -16,18 +16,26 @@ import kotlin.test.assertTrue
 // can create a v3 contact yet — these tests build one through
 // PairingVault.savePairedContactV3, exactly as step B will.
 // ---------------------------------------------------------------------------
+/** The six markers 2.0 wrote at a one-time-bootstrap pairing; 3.0 has no reader and writes none. */
+private fun retiredBirthMarkers(cid: String) = listOf(
+    MessageManager.drOnKey(cid), MessageManager.drIntentKey(cid), MessageManager.drRecvLockKey(cid),
+    MessageManager.drRoleOrderKey(cid), MessageManager.drPeerRoleRuleV2Key(cid), MessageManager.drCtlCapKey(cid),
+)
+
 class RatchetV3MessageRulesTest {
 
-    private fun up() = aeadUp() && x25519Up()
+    private fun up() = aeadUp() && x25519Up() && mlKemUp()
     private val cid = V3Messaging.CID
+    private val testKem by lazy { Rat2Fixture.kemKey() }
+    private val peerTestKem by lazy { Rat2Fixture.kemKey() }
 
     private fun texts(l: List<ReceivedMessage>) = l.map { it.text }
-    private fun allRatchet(bodies: List<ByteArray>) = bodies.all { MessageManager.isRatchetWire(it) }
+    private fun allRatchet(bodies: List<ByteArray>) = bodies.all { MessageManager.isRat2Wire(it) }
 
     // --- the pairing transaction -------------------------------------------------------
 
     @Test
-    fun pairingTransaction_writesFlagSsPrimeStateAndEveryMarker_failClosed() {
+    fun pairingTransaction_writesFlagSsPrimeAndState_andNoRetiredMarker() {
         if (!up()) return
         val p = V3Messaging.pair()
         for (d in listOf(p.a, p.b)) {
@@ -36,12 +44,13 @@ class RatchetV3MessageRulesTest {
             assertFalse(c.sharedSecret.contentEquals(p.ssHalves), "the row stores ss', never ss_halves (D1)")
             assertNotNull(d.stateBlob(), "the initial ratchet state is written at pairing")
             val m = d.vault.inner.meta
-            assertEquals("1", m[MessageManager.drIntentKey(cid)])
-            assertEquals("1", m[MessageManager.drOnKey(cid)])
-            assertEquals("1", m[MessageManager.drRecvLockKey(cid)], "lock at birth")
-            assertEquals("1", m[MessageManager.drPeerRoleRuleV2Key(cid)])
-            assertEquals("1", m[MessageManager.drCtlCapKey(cid)])
-            assertNotNull(m[MessageManager.drRoleOrderKey(cid)])
+            // The six 2.0 markers have no reader in 3.0 and are no longer written; the
+            // lock at birth is the row's v3 flag.
+            for (k in retiredBirthMarkers(cid)) {
+                assertNull(m[k], "$k is retired and must not be written")
+                assertTrue(k in retiredRatchetMetaKeysForContact(cid), "$k stays on the retired list")
+                assertTrue(k in ratchetMetaKeysForContact(cid), "$k stays on the purge list")
+            }
             assertTrue(d.ekPrivHandedOver.all { it.toInt() == 0 }, "the one-time private key is wiped")
         }
         assertContentEquals(p.a.contact().sharedSecret, p.b.contact().sharedSecret, "both sides store the same ss'")
@@ -79,6 +88,8 @@ class RatchetV3MessageRulesTest {
             myInboxId = V3Messaging.IN_A, myReadCap = V3Messaging.READ_CAP,
             myCtlInboxId = V3Messaging.CTL_A, myCtlReadCap = V3Messaging.READ_CAP,
             alias = "p",
+            myKemSeed = testKem.seed.copyOf(), myKemPk = testKem.encapsulationKey,
+            peerKemPkHash = sha256(peerTestKem.encapsulationKey),
         )
         assertIs<PairingVault.V3SaveResult.WriteFailed>(r)
         assertNull(v.getContact(cid), "no contact row (and no v3 flag) survives an aborted pairing")
@@ -113,6 +124,8 @@ class RatchetV3MessageRulesTest {
                 myInboxId = V3Messaging.IN_A, myReadCap = V3Messaging.READ_CAP,
                 myCtlInboxId = V3Messaging.CTL_A, myCtlReadCap = V3Messaging.READ_CAP,
                 alias = "p",
+                myKemSeed = testKem.seed.copyOf(), myKemPk = testKem.encapsulationKey,
+                peerKemPkHash = sha256(peerTestKem.encapsulationKey),
             )
             val handed = assertNotNull(v.handed, "the store was handed a record").sharedSecret
             assertEquals(32, handed.size)
@@ -140,6 +153,8 @@ class RatchetV3MessageRulesTest {
                 peerInboxId = null, peerWriteCap = null, peerCtlInboxId = null, peerCtlWriteCap = null,
                 myInboxId = V3Messaging.IN_A, myReadCap = V3Messaging.READ_CAP,
                 myCtlInboxId = V3Messaging.CTL_A, myCtlReadCap = V3Messaging.READ_CAP, alias = "p",
+                myKemSeed = testKem.seed.copyOf(), myKemPk = testKem.encapsulationKey,
+                peerKemPkHash = sha256(peerTestKem.encapsulationKey),
             )
         val low = save(x25519GenerateKeypair().privateKey, ByteArray(32))
         assertEquals(PairingVault.V3Refusal.LOW_ORDER_PEER_KEY, assertIs<PairingVault.V3SaveResult.Refused>(low).reason)
@@ -176,6 +191,8 @@ class RatchetV3MessageRulesTest {
             peerCtlInboxId = null, peerCtlWriteCap = null,
             myInboxId = V3Messaging.IN_A, myReadCap = V3Messaging.READ_CAP,
             myCtlInboxId = V3Messaging.CTL_A, myCtlReadCap = V3Messaging.READ_CAP, alias = "p",
+            myKemSeed = testKem.seed.copyOf(), myKemPk = testKem.encapsulationKey,
+            peerKemPkHash = sha256(peerTestKem.encapsulationKey),
         )
         assertIs<PairingVault.V3SaveResult.InboxInUse>(r)
         assertNull(v.getContact(cid)); assertTrue(v.meta.isEmpty())
@@ -185,6 +202,7 @@ class RatchetV3MessageRulesTest {
     // --- text both ways, both role assignments, ratchet-only ---------------------------------
 
     private fun exchange(p: V3Messaging, firstIsA: Boolean) {
+        p.settle()
         val (x, y) = if (firstIsA) p.a to p.b else p.b to p.a
         val first = (0 until 3).map { "first $it" }
         for (t in first) assertTrue(x.mm.sendMessage(cid, t))
@@ -198,8 +216,6 @@ class RatchetV3MessageRulesTest {
             assertTrue(y.mm.sendMessage(cid, "y$i")); assertEquals(listOf("y$i"), texts(x.mm.pollMessages(cid)))
         }
         assertTrue(allRatchet(p.relay.posted), "a v3 pairing never puts text on the static envelope — from the first message")
-        assertFalse(x.mm.forwardSecrecyStalled(cid)); assertFalse(x.mm.ratchetRefused(cid))
-        assertFalse(y.mm.forwardSecrecyStalled(cid)); assertFalse(y.mm.ratchetRefused(cid))
     }
 
     @Test
@@ -232,14 +248,14 @@ class RatchetV3MessageRulesTest {
     @Test
     fun v3Send_ignoresUnreadableDrOnAndCapabilityMarkers_neverStatic() {
         if (!up()) return
-        val p = V3Messaging.pair()
+        val p = V3Messaging.pair().settle()
         p.a.vault.hookedKey = MessageManager.drOnKey(cid); p.a.vault.hook = { null }
         assertTrue(p.a.mm.sendMessage(cid, "dr-on unreadable"))
-        assertTrue(MessageManager.isRatchetWire(p.relay.posted.last()), "text rides the ratchet with dr-on unreadable")
+        assertTrue(MessageManager.isRat2Wire(p.relay.posted.last()), "text rides the ratchet with dr-on unreadable")
         assertEquals(listOf("dr-on unreadable"), texts(p.b.mm.pollMessages(cid)))
         p.a.vault.hookedKey = MessageManager.drCtlCapKey(cid); p.a.vault.hook = { throw RuntimeException("injected") }
         assertTrue(p.a.mm.sendDirectControl(cid, MessageManager.CONTROL_KIND_REFERRAL_OFFER, "{}"))
-        assertTrue(MessageManager.isRatchetWire(p.relay.posted.last()), "sealed control rides the ratchet with the marker unreadable")
+        assertTrue(MessageManager.isRat2Wire(p.relay.posted.last()), "sealed control rides the ratchet with the marker unreadable")
         p.a.vault.hook = null
         assertEquals(listOf(MessageManager.CONTROL_KIND_REFERRAL_OFFER), p.b.mm.pollControlMessages(cid).mapNotNull { it.controlKind })
         assertTrue(allRatchet(p.relay.posted))
@@ -247,30 +263,31 @@ class RatchetV3MessageRulesTest {
 
     // --- lock at birth: legacy is hard-dropped ------------------------------------------------
 
-    /** A forger holding the stored secret ss' and B's routing sends static envelopes. */
-    private fun forger(p: V3Messaging): MessageManager {
-        val v = InMemoryVault()
-        v.insertContact(ContactRecord(cid, p.b.contact().sharedSecret.copyOf(), 0, "f", 0L))
-        v.insertInboxId(InboxIdRecord(V3Messaging.IN_B, cid, 0L, Long.MAX_VALUE, "inbound", V3Messaging.READ_CAP))
-        v.insertInboxId(InboxIdRecord(V3Messaging.IN_A, cid, 0L, Long.MAX_VALUE, "outbound", V3Messaging.WRITE_CAP))
-        v.insertInboxId(InboxIdRecord(V3Messaging.CTL_A, cid, 0L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, V3Messaging.WRITE_CAP))
-        return MessageManager(v, "http://relay.test", p.relay).syncAcks()
+    /**
+     * A forger holding the stored row secret ss' posts a static envelope onto A's [inbox]
+     * (what the stored secret alone can mint), correctly bound to that inbox.
+     */
+    private fun forge(p: V3Messaging, inbox: String, counter: Long, ch: String, fields: String) {
+        val ss = p.b.contact().sharedSecret
+        p.relay.inner.deliver(
+            inbox,
+            sealLegacyEnvelopeBytes(ss, """{"e":"${legacyEpochFor(ss)}","c":$counter,"t":0,"ch":"$ch","di":"$inbox"$fields}"""),
+        )
     }
 
     @Test
     fun legacyTextToAV3Contact_isHardDropped_fromTheFirstDrain() {
         if (!up()) return
         val p = V3Messaging.pair()
-        val f = forger(p)
-        assertTrue(f.sendMessage(cid, "forged static text"))
-        assertFalse(MessageManager.isRatchetWire(p.relay.posted.last()), "precondition: the forger sent a static envelope")
+        forge(p, V3Messaging.IN_A, 1, "m", ""","m":"forged static text"""")
         assertEquals(emptyList(), texts(p.a.mm.pollMessages(cid)), "lock at birth: no legacy text is ever accepted")
         // …even when the `_meta` lock marker reads as absent (an iOS read error answers null).
         p.a.vault.hookedKey = MessageManager.drRecvLockKey(cid); p.a.vault.hook = { null }
-        assertTrue(f.sendMessage(cid, "forged again"))
+        forge(p, V3Messaging.IN_A, 2, "m", ""","m":"forged again"""")
         assertEquals(emptyList(), texts(p.a.mm.pollMessages(cid)), "the lock is read off the contact row, not _meta")
         p.a.vault.hook = null
         // The genuine peer still gets through.
+        p.settle()
         assertTrue(p.b.mm.sendMessage(cid, "genuine"))
         assertEquals(listOf("genuine"), texts(p.a.mm.pollMessages(cid)))
         assertNull(p.a.vault.inner.meta[MessageManager.drRecvLockGraceKey(cid)], "no grace is ever recorded for v3")
@@ -280,11 +297,10 @@ class RatchetV3MessageRulesTest {
     fun legacyAnnounceAndLegacySealedControl_fromAForger_areDropped() {
         if (!up()) return
         val p = V3Messaging.pair()
-        val f = forger(p)
         val before = p.a.vault.inner.inboxes.toList()
-        assertTrue(f.sendInboxAnnounce(cid, "Z".repeat(32), "W".repeat(43)))
-        assertTrue(f.sendDirectControl(cid, MessageManager.CONTROL_KIND_REFERRAL_OFFER, "{}"))
-        assertFalse(MessageManager.isRatchetWire(p.relay.posted.last()), "precondition: static control")
+        val announce = jsonEscapeString("""{"ib":"${"Z".repeat(32)}","wc":"${"W".repeat(43)}"}""")
+        forge(p, V3Messaging.CTL_A, 1, "c", ""","k":"inbox","b":$announce,"m":""""")
+        forge(p, V3Messaging.CTL_A, 2, "c", ""","k":"${MessageManager.CONTROL_KIND_REFERRAL_OFFER}","b":"{}","m":""""")
         val ctl = p.a.mm.pollControlMessages(cid)
         assertTrue(ctl.none { it.controlKind == MessageManager.CONTROL_KIND_REFERRAL_OFFER }, "a legacy sealed kind is a forgery for v3")
         assertEquals(before, p.a.vault.inner.inboxes, "a legacy announce cannot rewrite a v3 contact's routing")
@@ -299,9 +315,10 @@ class RatchetV3MessageRulesTest {
         assertNull(p.a.vault.getInboxIdForContact(cid, "outbound"), "precondition: A is the pending side")
         // B scanned A's full code, so it announces its own inboxes — over the ratchet.
         assertTrue(p.b.mm.sendInboxAnnounce(cid, V3Messaging.IN_B, V3Messaging.WRITE_CAP, V3Messaging.CTL_B, V3Messaging.WRITE_CAP))
-        assertTrue(MessageManager.isRatchetWire(p.relay.posted.last()), "the first announce is ratchet-sealed (no static fallback)")
+        assertTrue(MessageManager.isRat2Wire(p.relay.posted.last()), "the first announce is ratchet-sealed (no static fallback)")
         p.a.mm.pollControlMessages(cid)
         assertEquals(V3Messaging.IN_B, p.a.vault.getInboxIdForContact(cid, "outbound")?.inboxId, "the pending side applied it")
+        p.settle()
         assertTrue(p.a.mm.sendMessage(cid, "hello from the pending side"))
         assertEquals(listOf("hello from the pending side"), texts(p.b.mm.pollMessages(cid)))
         assertTrue(p.b.mm.sendMessage(cid, "and back"))
@@ -327,7 +344,7 @@ class RatchetV3MessageRulesTest {
     @Test
     fun absentState_sendFails_writesNothing_neverLegacy_andRetryWorks() {
         if (!up()) return
-        val p = V3Messaging.pair()
+        val p = V3Messaging.pair().settle()
         val key = p.a.stateKey
         val saved = p.a.vault.inner.meta.remove(key)!!
         val posts = p.relay.posted.size
@@ -344,7 +361,7 @@ class RatchetV3MessageRulesTest {
     @Test
     fun unreadableState_onReceive_leavesTheBlobsForTheNextDrain_thenTheyOpen() {
         if (!up()) return
-        val p = V3Messaging.pair()
+        val p = V3Messaging.pair().settle()
         assertTrue(p.b.mm.sendMessage(cid, "while unreadable"))
         p.a.vault.hookedKey = p.a.stateKey
         p.a.vault.hook = { throw RuntimeException("injected read error") }
@@ -373,7 +390,7 @@ class RatchetV3MessageRulesTest {
     @Test
     fun relayRefusedPost_failsOnTheRatchet_nothingLegacy_andIsTheRefusedOutcomeNotNoChain() {
         if (!up()) return
-        val p = V3Messaging.pair()
+        val p = V3Messaging.pair().settle()
         val refusing = RefusingRelay(p.relay)
         val a = MessageManager(p.a.vault, "http://relay.test", refusing).syncAcks()
 
@@ -384,18 +401,6 @@ class RatchetV3MessageRulesTest {
         assertTrue(refusing.posted.isNotEmpty(), "the encrypt worked and the ratchet blob WAS posted (the refused case, not no-chain)")
         assertTrue(allRatchet(refusing.posted), "nothing went out on the static envelope after the refusal")
         assertFalse(a.secureChannelLost(cid), "a relay refusal never latches the channel as lost")
-
-        // The two failure kinds log distinct, identifier-free lines.
-        val refused = MessageManager.v3RatchetSendFailureLine(false)
-        val noChain = MessageManager.v3RatchetSendFailureLine(null)
-        assertTrue(refused != noChain, "refused and no-chain must not share a log line")
-        assertTrue("relay refused" in refused && "static envelope" in refused)
-        assertTrue("no ratchet send" in noChain)
-        for (line in listOf(refused, noChain)) {
-            for (id in listOf(cid, V3Messaging.IN_A, V3Messaging.IN_B, V3Messaging.CTL_A, V3Messaging.CTL_B, V3Messaging.WRITE_CAP, "peer")) {
-                assertFalse(id in line, "a log line must carry no identifier")
-            }
-        }
 
         // The relay accepts again: the next send rides the ratchet and lands (the
         // refused sends only cost the peer skipped keys).
@@ -409,23 +414,22 @@ class RatchetV3MessageRulesTest {
     @Test
     fun corruptState_latchesLost_resetsNothing_sendsNothingLegacy_andThePeerIsTold() {
         if (!up()) return
-        val p = V3Messaging.pair()
-        val junk = encodeBase64(ByteArray(48) { (it * 5 + 1).toByte() })
+        val p = V3Messaging.pair().settle()
+        // A RAT2 state (its format byte) whose body is damaged.
+        val junk = encodeBase64(ByteArray(48) { if (it == 0) DoubleRatchet.SER_VERSION_RAT2 else (it * 5 + 1).toByte() })
         p.a.vault.inner.meta[p.a.stateKey] = junk
+        assertFalse(p.a.mm.sendMessage(cid, "after corruption"), "a send only refuses")
+        // Proven corrupt by the load of the next receive.
+        assertTrue(p.b.mm.sendMessage(cid, "to a corrupt state"))
         val posts = p.relay.posted.size
-        assertFalse(p.a.mm.sendMessage(cid, "after corruption"))
-        assertEquals(posts, p.relay.posted.size, "nothing sent, and never on the static envelope")
+        assertEquals(emptyList(), texts(p.a.mm.pollMessages(cid)))
         assertTrue(p.a.mm.secureChannelLost(cid))
         assertEquals(MessageManager.DR_LOST_NOTICE_OWED, p.a.vault.inner.meta[MessageManager.drLostKey(cid)])
         // Nothing reset: the corrupt-reinit path never ran.
         val m = p.a.vault.inner.meta
         assertEquals(junk, m[p.a.stateKey], "the stored state is left exactly as it was")
-        for (k in listOf(MessageManager.drOnKey(cid), MessageManager.drRecvLockKey(cid), MessageManager.drIntentKey(cid))) {
-            assertEquals("1", m[k], "$k must survive")
-        }
-        assertFalse(p.a.mm.ratchetRefused(cid), "lost is not the role-collision refusal")
-        // Every ratchet-only kind is blocked: text, group text, announce, sealed control.
-        assertFalse(p.a.mm.sendGroupText(cid, "G".repeat(32), "h", "group text"))
+        for (k in retiredBirthMarkers(cid)) assertNull(m[k], "$k is retired: never written, also not by a reset")
+        // Every ratchet-only kind is blocked: text, announce, sealed control.
         assertFalse(p.a.mm.sendInboxAnnounce(cid, V3Messaging.IN_A, V3Messaging.WRITE_CAP))
         assertFalse(p.a.mm.sendDirectControl(cid, MessageManager.CONTROL_KIND_REFERRAL_OFFER, "{}"))
         assertEquals(posts, p.relay.posted.size)
@@ -449,8 +453,7 @@ class RatchetV3MessageRulesTest {
         val p = V3Messaging.pair()
         // B's row as a legacy contact: the notice must not latch anything.
         p.b.vault.inner.contacts[cid] = p.b.contact().copy(ratchetBootstrapV3 = false)
-        p.a.vault.inner.meta[p.a.stateKey] = encodeBase64(ByteArray(48) { 3 })
-        assertFalse(p.a.mm.sendMessage(cid, "x"))
+        p.a.vault.inner.meta[MessageManager.drLostKey(cid)] = MessageManager.DR_LOST_NOTICE_OWED
         assertEquals(1, p.a.mm.redriveChannelLostNotices())
         p.b.mm.pollControlMessages(cid)
         assertFalse(p.b.mm.secureChannelLost(cid))
@@ -461,7 +464,7 @@ class RatchetV3MessageRulesTest {
     @Test
     fun deleteAndRepair_leavesNoRatchetResidue_andTheNewPairingWorks() {
         if (!up()) return
-        val p = V3Messaging.pair()
+        val p = V3Messaging.pair().settle()
         exchange(p, firstIsA = true)
         p.a.vault.inner.meta[MessageManager.drLostKey(cid)] = MessageManager.DR_LOST_NOTICE_SENT
         for (d in listOf(p.a, p.b)) {
@@ -474,7 +477,7 @@ class RatchetV3MessageRulesTest {
         }
         // Re-pair into the SAME vaults, same contact id: the new pairing starts clean
         // (nothing inherited — not the lost latch, not the old state) and works.
-        val q = V3Messaging.pair(vA = p.a.vault, vB = p.b.vault, relay = p.relay)
+        val q = V3Messaging.pair(vA = p.a.vault, vB = p.b.vault, relay = p.relay).settle()
         assertFalse(q.a.mm.secureChannelLost(cid))
         exchange(q, firstIsA = false)
     }
@@ -484,17 +487,22 @@ class RatchetV3MessageRulesTest {
     private fun move(from: VaultDatabase, to: VaultDatabase, schema: Int) {
         val bundleId = MoveHandleCodec.newBundleId()
         val bundle = MigrationBundle(
+            version = MigrationBundleCodec.CURRENT_VERSION,
             schema = schema, from = MigrationBundle.FROM_ANDROID, createdMs = 1L,
             bundleId = bundleId, snapshot = VaultSnapshotIo.export(from),
         )
         val decoded = MigrationBundleCodec.decodeFromString(MigrationBundleCodec.encodeToString(bundle))
         VaultSnapshotIo.import(to, decoded.snapshot, MoveConstants.COUNTER_JUMP, decoded.bundleId)
+        // Every import arms the 3.0 first unlock again (V3FirstUnlock.MARKER_KEY). This test pins the
+        // move mechanics of a vault in the form before 3.0, so the marker is taken off again; what
+        // 3.0 does after a move (upgrade, removal, refusals) is in Rat2UpgradeTest.
+        to.deleteMeta(V3FirstUnlock.MARKER_KEY)
     }
 
     @Test
     fun move_aV3Contact_flagStateAndMarkersSurvive_andTheMovedPhoneTalks() {
         if (!up()) return
-        val p = V3Messaging.pair()
+        val p = V3Messaging.pair().settle()
         exchange(p, firstIsA = true)
         val snapshot = VaultSnapshotIo.export(p.a.vault)
         assertEquals(MigrationBundleCodec.CURRENT_SCHEMA, MigrationBundleCodec.exportSchemaFor(snapshot), "D4: a v3 contact forces the new schema")
@@ -502,9 +510,7 @@ class RatchetV3MessageRulesTest {
         move(p.a.vault, fresh, MigrationBundleCodec.exportSchemaFor(snapshot))
         val c = fresh.inner.contacts.getValue(cid)
         assertTrue(c.ratchetBootstrapV3, "the flag travels")
-        for (k in listOf(p.a.stateKey, MessageManager.drRecvLockKey(cid), MessageManager.drOnKey(cid),
-                MessageManager.drIntentKey(cid), MessageManager.drRoleOrderKey(cid), MessageManager.drPeerRoleRuleV2Key(cid),
-                MessageManager.drCtlCapKey(cid))) {
+        for (k in listOf(p.a.stateKey) + retiredBirthMarkers(cid)) {
             assertEquals(p.a.vault.inner.meta[k], fresh.inner.meta[k], "$k travels")
         }
         val moved = MessageManager(fresh, "http://relay.test", p.relay).syncAcks()
@@ -537,7 +543,7 @@ class RatchetV3MessageRulesTest {
         if (!up()) return
         val p = V3Messaging.pair()
         val healthy = MigrationBundleCodec.encodeToString(
-            MigrationBundle(schema = MigrationBundleCodec.CURRENT_SCHEMA, from = MigrationBundle.FROM_IOS, createdMs = 1L,
+            MigrationBundle(version = MigrationBundleCodec.CURRENT_VERSION, schema = MigrationBundleCodec.CURRENT_SCHEMA, from = MigrationBundle.FROM_IOS, createdMs = 1L,
                 bundleId = MoveHandleCodec.newBundleId(), snapshot = VaultSnapshotIo.export(p.a.vault)),
         )
         val stateEntry = Regex(""""${Regex.escape(p.a.stateKey)}":"[^"]*"""")
@@ -560,7 +566,7 @@ class RatchetV3MessageRulesTest {
         var encodeRefused = false
         try {
             MigrationBundleCodec.encodeToString(
-                MigrationBundle(schema = MigrationBundleCodec.CURRENT_SCHEMA, from = MigrationBundle.FROM_IOS, createdMs = 1L,
+                MigrationBundle(version = MigrationBundleCodec.CURRENT_VERSION, schema = MigrationBundleCodec.CURRENT_SCHEMA, from = MigrationBundle.FROM_IOS, createdMs = 1L,
                     bundleId = MoveHandleCodec.newBundleId(), snapshot = snap),
             )
         } catch (_: MigrationBundleCodec.FormatException) { encodeRefused = true }
@@ -620,20 +626,8 @@ class RatchetV3MessageRulesTest {
         assertTrue(malformed, "a flag other than 0/1 is a malformed bundle, never 'legacy'")
     }
 
-    // --- the plan's acceptance test G-B at the MessageManager layer ------------------------------
-
-    /** Everything at rest on both phones + both QR codes + every wire the relay recorded. */
-    private fun vaultSnapshot(p: V3Messaging, extra: List<ByteArray> = emptyList()): V3BootstrapOracle.Snapshot {
-        val blobs = mutableListOf<ByteArray>()
-        val secrets = mutableListOf<ByteArray>()
-        for (d in listOf(p.a, p.b)) {
-            d.stateBlob()?.let { blobs += it }
-            // Every 32-byte value at rest, in any encoding (base64 / base64url / hex), in any
-            // contact-row field or `_meta` value — not only the shared secret.
-            secrets += V3BootstrapOracle.secretsAtRest(d.vault.inner, exclude = setOf(d.stateKey))
-        }
-        return V3BootstrapOracle.Snapshot(blobs, secrets + extra, listOf(p.a.half, p.b.half), listOf(p.a.ekPub, p.b.ekPub), p.relay.posted.toList())
-    }
+    // --- nothing of a 3.0 conversation opens under a static key ---------------------------------
+    // (What the stored states and every X25519 key cannot open is Rat2ForwardSecrecyTest.)
 
     private fun conversation(p: V3Messaging, firstIsA: Boolean): List<String> {
         val (x, y) = if (firstIsA) p.a to p.b else p.b to p.a
@@ -652,29 +646,13 @@ class RatchetV3MessageRulesTest {
     }
 
     @Test
-    fun acceptanceGB_responderWritesFirst_afterCommit_nothingOpens() {
+    fun aV3Conversation_opensUnderNoStaticKey_bothFirstSpeakers() {
         if (!up()) return
-        val p = V3Messaging.pairWithAAs(bob = true)
-        val sent = conversation(p, firstIsA = true)
-        assertEquals(emptyList(), V3BootstrapOracle.open(vaultSnapshot(p)))
-        assertEquals(emptyList(), staticOpens(p, sent))
-    }
-
-    @Test
-    fun acceptanceGB_initiatorWritesFirst_afterCommit_nothingOpens() {
-        if (!up()) return
-        val p = V3Messaging.pairWithAAs(bob = false)
-        val sent = conversation(p, firstIsA = true)
-        assertEquals(emptyList(), V3BootstrapOracle.open(vaultSnapshot(p)))
-        assertEquals(emptyList(), staticOpens(p, sent))
-    }
-
-    /** Non-vacuity at this layer: with a one-time private key left unwiped the same oracle opens all of it. */
-    @Test
-    fun acceptanceGB_control_aLeakedOneTimeKeyOpensTheBootstrapEpoch() {
-        if (!up()) return
-        val p = V3Messaging.pairWithAAs(bob = true, leakKeys = true)
-        val sent = conversation(p, firstIsA = true)
-        assertEquals(sent, V3BootstrapOracle.open(vaultSnapshot(p, extra = listOf(p.a.leakedEkPriv!!))))
+        for (bob in listOf(true, false)) {
+            val p = V3Messaging.pairWithAAs(bob = bob).settle()
+            val sent = conversation(p, firstIsA = true)
+            assertTrue(allRatchet(p.relay.posted))
+            assertEquals(emptyList(), staticOpens(p, sent), "bob=$bob")
+        }
     }
 }

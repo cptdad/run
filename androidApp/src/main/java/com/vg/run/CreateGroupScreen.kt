@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +94,10 @@ fun CreateGroupScreen(
         allRecords.forEach { it.sharedSecret.secureWipe() }
         projected
     }
+    // Rún 3.0: a WAITING contact (an upgraded contact whose peer has not updated yet) is not offered.
+    // iOS sibling: CreateGroupView in GroupViews.swift.
+    val v3States by viewModel.contactV3States.collectAsState()
+    val offeredContacts = eligibleContacts.filter { !contactV3Waiting(v3States, it.contactId) }
     val selectedIds = remember { mutableListOf<String>().toMutableStateList() }
     var groupName by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
@@ -185,7 +190,7 @@ fun CreateGroupScreen(
                 .fillMaxWidth()
                 .testTag("group_member_list")
         ) {
-            items(eligibleContacts, key = { it.contactId }) { contact ->
+            items(offeredContacts, key = { it.contactId }) { contact ->
                 val selected = contact.contactId in selectedIds
                 Row(
                     modifier = Modifier
@@ -259,7 +264,7 @@ fun CreateGroupScreen(
                     creating = true
                     createFailed = false
                     val name = groupName.trim()
-                    val members = selectedIds.toList()
+                    val members = selectedIds.toList().filter { !contactV3Waiting(v3States, it) }
                     // Create on viewModelScope so the persist +
                     // invite fan-out (PoW-free pairwise sends with jitter) SURVIVES a
                     // back-out mid-"Creating…". A screen-scoped launch was cancelled on

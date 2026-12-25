@@ -59,6 +59,10 @@ internal open class InMemoryVault : VaultDatabase {
             inboxes[i] = inboxes[i].copy(expiresAt = expiresAt)
         }
     }
+    // Both actuals: DELETE FROM inbox_ids WHERE inbox_id = ? AND contact_id = ? AND direction = ?
+    override fun deleteInboxRow(contactId: String, direction: String, inboxId: String) {
+        inboxes.removeAll { it.inboxId == inboxId && it.contactId == contactId && it.direction == direction }
+    }
     override fun insertGroup(group: GroupRecord): Long {
         groups[group.groupId] = group
         return 1

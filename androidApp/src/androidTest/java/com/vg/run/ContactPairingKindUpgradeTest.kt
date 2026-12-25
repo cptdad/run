@@ -6,7 +6,9 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,7 +20,7 @@ import org.junit.runner.RunWith
  * two contacts, is opened by today's [DatabaseManager] (v11). Both contacts must read
  * "Older pairing" with their secrets and counters intact; a contact saved as a
  * one-time-key pairing afterwards must read "Current", and every label must survive a
- * close and reopen. The label rule is the shared [ContactPairing.kindOf].
+ * close and reopen. The rule is the shared [V3FirstUnlock.isOlderContact].
  *
  * Instrumented because SQLCipher is a native library with no JVM equivalent. The iOS
  * sibling is `IosContactV3FlagTest` (scripted bridge; no SQLCipher in the iOS test
@@ -60,7 +62,7 @@ class ContactPairingKindUpgradeTest {
                 val c = vault.getContact(id)
                 assertNotNull("$id must survive the upgrade", c)
                 c!!
-                assertEquals("$id after the update", ContactPairingKind.OLDER, ContactPairing.kindOf(c))
+                assertTrue("$id after the update", V3FirstUnlock.isOlderContact(c))
                 assertArrayEquals("$id keeps its pairing secret", secret, c.sharedSecret)
                 assertEquals("$id keeps its counters", 41L, c.outboundCounter)
                 assertEquals(7L, c.inboundGrpCounter)
@@ -77,10 +79,10 @@ class ContactPairingKindUpgradeTest {
 
         DatabaseManager(context, TEST_DB_KEY).let { reopened ->
             try {
-                assertEquals(ContactPairingKind.OLDER, ContactPairing.kindOf(reopened.getContact("c-1")!!))
+                assertTrue(V3FirstUnlock.isOlderContact(reopened.getContact("c-1")!!))
                 assertEquals(42L, reopened.getContact("c-1")!!.outboundCounter)
-                assertEquals(ContactPairingKind.OLDER, ContactPairing.kindOf(reopened.getContact("c-2")!!))
-                assertEquals(ContactPairingKind.CURRENT, ContactPairing.kindOf(reopened.getContact("c-3")!!))
+                assertTrue(V3FirstUnlock.isOlderContact(reopened.getContact("c-2")!!))
+                assertFalse(V3FirstUnlock.isOlderContact(reopened.getContact("c-3")!!))
             } finally {
                 reopened.close()
             }

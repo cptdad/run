@@ -81,7 +81,7 @@ class IosAdminTombstoneRewriteTest {
         linkedMapOf(
             "group_admin:g1" to "c1",
             "group_admin:g2" to "c2",
-            "group_admin:g3" to GroupManager.SELF_ADMIN_MARKER,
+            "group_admin:g3" to GroupAdminTombstone.SELF_ADMIN,
             "group_admin:g4" to GroupAdminTombstone.DELETED_ADMIN,
         )
     )

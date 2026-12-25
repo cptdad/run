@@ -40,9 +40,6 @@ private val AO_MINT_1 = "aomainA" + "M".repeat(25)
 private val AO_MINT_2 = "aoctlA" + "N".repeat(26)
 private val AO_MINT_3 = "aomainB" + "P".repeat(25)
 private val AO_MINT_4 = "aoctlB" + "Q".repeat(26)
-/** The THIRD inbox of a pairing mint (group text). Queued between our own pair
- *  and AO_MINT_3/4, which stay reserved for the PEER's announced ids. */
-private val AO_MINT_G = "aogrpA" + "R".repeat(26)
 private val AO_CAP_R = "R".repeat(43)
 private val AO_CAP_W = "W".repeat(43)
 private val AO_CAP_S = "S".repeat(43)
@@ -62,7 +59,6 @@ private class AcceptRelay : MintingRelay(challengeBody = AO_CHALLENGE, deleteRep
     private val mintQueue = mutableListOf(
         Triple(AO_MINT_1, AO_CAP_R, AO_CAP_W),
         Triple(AO_MINT_2, AO_CAP_S, AO_CAP_X),
-        Triple(AO_MINT_G, AO_CAP_R, AO_CAP_X),
         Triple(AO_MINT_3, AO_CAP_R, AO_CAP_W),
         Triple(AO_MINT_4, AO_CAP_S, AO_CAP_X),
     )
@@ -99,12 +95,13 @@ private class IntroduceeFixture {
 
     init {
         vault.insertContact(ContactRecord("alice", generateSecureRandom(32), 0, "Alice", 0L))
+        Rat2Births.makeReady(vault, "alice")
         vault.insertInboxId(
             InboxIdRecord(AO_CTL_OUT, "alice", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, AO_CAP_W)
         )
     }
 
-    fun newManager() = preSunsetReferralManager(vault) { mgr }
+    fun newManager() = ReferralManager(vault) { mgr }
 
     // "Running Fox" is a format-conforming alias (ContactAliasGenerator),
     // so it survives ReferralManager's sanitization verbatim — a non-conforming
@@ -142,9 +139,9 @@ class ReferralAcceptOfferTest {
         // ends of the handshake were still alive).
         assertEquals(1, f.relay.sendUrls.size, "exactly one accept send")
         assertEquals("/inbox/$AO_CTL_OUT?ttl=604800", f.relay.sendUrls.single().removePrefix("http://relay.test"))
-        // All THREE inboxes were minted (three two-request handshakes).
-        assertEquals(3, f.relay.mintsCompleted)
-        assertEquals(6, f.relay.mintPosts)
+        // Both inboxes were minted (two two-request handshakes); 3.0 mints no group inbox.
+        assertEquals(2, f.relay.mintsCompleted)
+        assertEquals(4, f.relay.mintPosts)
 
         // The record is staged and CONFIRMED (st=1), holding exactly the minted pair.
         val rec = assertNotNull(storedAcceptFor(f.vault, "ao1"), "acceptOffer must persist the accept material")
@@ -155,7 +152,7 @@ class ReferralAcceptOfferTest {
         assertEquals(AO_MINT_1, rec.minted.main.inboxId)
         assertEquals(AO_CAP_R, rec.minted.main.readCapability)
         assertEquals(AO_MINT_2, rec.minted.ctl.inboxId)
-        assertEquals(AO_MINT_G, rec.minted.grp?.inboxId, "the staged record carries the group inbox too")
+        assertFalse(encodeStoredAccept(rec).contains("\"gi\""), "the staged record carries no group inbox")
         assertEquals(32, rec.privateKey.size)
         assertEquals(32, rec.publicKey.size)
 
@@ -287,7 +284,7 @@ class ReferralAcceptOfferTest {
             "alice", MessageManager.CONTROL_KIND_REFERRAL_ACCEPT,
             """{"ii":"ao5","pk":${jsonEscapeString(encodeBase64(x25519GenerateKeypair().publicKey))},""" +
                 """"ib":${jsonEscapeString(AO_MINT_3)},"wc":${jsonEscapeString(AO_CAP_W)},""" +
-                """"cib":${jsonEscapeString(AO_MINT_4)},"cwc":${jsonEscapeString(AO_CAP_X)}}""",
+                """"cib":${jsonEscapeString(AO_MINT_4)},"cwc":${jsonEscapeString(AO_CAP_X)}}""".let(::threePointOhAccept),
         )
         assertEquals(1, metaKeysWithPrefix(f.vault, ReferralMetaKeys.STASH_PREFIX).size, "precondition: a stash exists")
 
@@ -373,7 +370,7 @@ class ReferralAcceptOfferTest {
         )
         f.vault.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "ao7",
-            encodeStoredAccept(StoredAccept("alice", "Carol", priv, pub, minted, false, 0, currentTimeMillis())),
+            encodeStoredAccept(threePointOhStoredAccept("alice", "Carol", priv, pub, minted, false, 0, currentTimeMillis())),
         )
         f.vault.putMeta(
             ReferralMetaKeys.OFFER_PREFIX + "ao7",

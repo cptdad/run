@@ -94,6 +94,7 @@ class RelayProbeDiagnosticsTest {
     private fun pairedManager(relay: RelayHttp): MessageManager {
         val vault = InMemoryVault()
         vault.insertContact(ContactRecord("c1", generateSecureRandom(32), 0, "p", 0L))
+        Rat2Births.makeReady(vault, "c1")
         vault.insertInboxId(InboxIdRecord("I".repeat(32), "c1", 0L, Long.MAX_VALUE, "inbound", "R".repeat(43)))
         vault.insertInboxId(InboxIdRecord("O".repeat(32), "c1", 0L, Long.MAX_VALUE, "outbound", "W".repeat(43)))
         return MessageManager(vault, "http://relay.test", relay).also { it.sendRetrySleep = {} }

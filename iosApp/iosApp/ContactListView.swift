@@ -63,18 +63,19 @@ private struct RefOffer: Identifiable {
     var groupName: String? = nil
 }
 
+/// An introduction this phone approved whose other side has not approved yet
+/// (ReferralManager.waitingIntroductions) lifted into a Swift Identifiable.
+private struct WaitingIntro: Identifiable, Equatable {
+    let id: String              // introId
+    let peerAlias: String
+}
+
 /// A parked group invite lifted into a Swift Identifiable for presentation.
 private struct GroupInviteItem: Identifiable {
     let id: String              // GroupInvite.inviteKey: one card = one invitation from one contact
     let groupId: String
     let inviterAlias: String
     let groupName: String
-    // This device previously held this group under a DIFFERENT
-    // admin — warn so the user isn't silently eclipsed by a re-invite.
-    let adminMismatch: Bool
-    let priorAdminAlias: String?
-    // Relay group (v2) invite: joining is an introduction to the members who are not contacts.
-    var isRelayGroup: Bool = false
     // The tapped card's inviter: the relay accept must act on THIS card (review K-L1).
     var inviterContactId: String = ""
 }
@@ -93,6 +94,11 @@ private struct GroupInviteAlert: ViewModifier {
     let onChanged: () -> Void
     /// Fired after "Later" (button or scrim tap) so the list re-derives its rows now.
     let onDeferred: () -> Void
+    /// Join answered "read first": open this group's conversation (it shows the waiting messages
+    /// and one line saying why; AppState.inviteReadFirstGroupId).
+    let onReadFirst: (String) -> Void
+    /// Join did not go through (try later / failed): say so once; the invitation stays as a row.
+    let onJoinFailed: () -> Void
     func body(content: Content) -> some View {
         content.overlay {
             if let inv = invite {
@@ -104,20 +110,9 @@ private struct GroupInviteAlert: ViewModifier {
                     invite = nil
                     onDeferred()
                 }
-                // Loud consent warning — a different contact than the
-                // group's original admin is inviting you (a re-invite eclipse).
                 // Bidi-isolate the peer-supplied group name at the
                 // interpolation point — see bidiIsolate's doc comment below.
-                let isolatedGroupName = bidiIsolate(inv.groupName)
-                let message: String = {
-                    if inv.adminMismatch {
-                        if let prior = inv.priorAdminAlias {
-                            return L10n.contactListGroupInviteMismatchWithPrior(inv.inviterAlias, isolatedGroupName, prior)
-                        }
-                        return L10n.contactListGroupInviteMismatch(inv.inviterAlias, isolatedGroupName)
-                    }
-                    return L10n.contactListGroupInviteMessage(inv.inviterAlias, isolatedGroupName)
-                }()
+                let message = L10n.contactListGroupInviteMessage(inv.inviterAlias, bidiIsolate(inv.groupName))
                 RuneDialogOverlay(
                     title: L10n.contactListGroupInviteTitle,
                     message: message,
@@ -128,17 +123,26 @@ private struct GroupInviteAlert: ViewModifier {
                                          enabled: !busy,
                                          a11yId: "group_invite_join") {
                             let gid = inv.groupId
-                            let isRelay = inv.isRelayGroup
                             let inviterId = inv.inviterContactId
+                            let key = inv.id
                             invite = nil
                             busy = true
                             Task {
-                                if isRelay {
-                                    _ = await appState.acceptGroupInvite(groupId: gid, inviterContactId: inviterId)
-                                } else {
-                                    _ = await appState.acceptGroupInvite(groupId: gid)
-                                }
+                                let outcome = await appState.acceptGroupInviteOutcome(groupId: gid, inviterContactId: inviterId)
                                 busy = false
+                                // Device run 2026-12-23: a refusal used to put the same dialog back at
+                                // once, silently. Every refusal now closes it (the invitation stays, as
+                                // a row, like "Later") and says why. Android sibling: ContactListScreen.kt.
+                                if outcome == GroupInviteAcceptOutcome.readFirst {
+                                    appState.deferGroupInvite(inviteKey: key)
+                                    appState.inviteReadFirstGroupId = gid
+                                    onDeferred()
+                                    onReadFirst(gid)
+                                } else if outcome != GroupInviteAcceptOutcome.joined {
+                                    appState.deferGroupInvite(inviteKey: key)
+                                    onDeferred()
+                                    onJoinFailed()
+                                }
                                 onChanged()
                             }
                         },
@@ -148,7 +152,7 @@ private struct GroupInviteAlert: ViewModifier {
                             invite = nil
                         },
                     ],
-                    accessory: inv.isRelayGroup ? AnyView(introductionNote(inviterAlias: inv.inviterAlias)) : nil
+                    accessory: AnyView(introductionNote(inviterAlias: inv.inviterAlias))
                 )
                 // One identity per INVITATION. The action row keys its buttons by position so a
                 // redraw of this prompt keeps them (and a VoiceOver focus on them). Later on one
@@ -488,6 +492,54 @@ private struct PairAgainKeptDialog: ViewModifier {
     }
 }
 
+/// Rún 3.0: told once, after the first unlock of 3.0 removed something (old groups, old contacts)
+/// (AppState.v3RemovedOldAlertPending). Only the button closes it.
+/// Android sibling: ContactListScreen.kt (RuneDialog `v3_removed_old_alert`).
+private struct V3RemovedOldDialog: ViewModifier {
+    let visible: Bool
+    let onClose: () -> Void
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if visible {
+                RuneDialogOverlay(
+                    title: L10n.v3RemovedOldTitle,
+                    message: L10n.v3RemovedOldMessage,
+                    a11yId: "v3_removed_old_alert",
+                    onScrimTap: nil,
+                    actions: [
+                        RuneDialogAction(L10n.commonOk, a11yId: "v3_removed_old_ok") { onClose() },
+                    ]
+                )
+            }
+        }
+    }
+}
+
+/// DEBUG-only e2e hook `debug_v3_first_unlock_done` (helpers/V3Contract.ts): a 1 pt clear-ink
+/// element, present only once AppState.v3FirstUnlockDone is true. Not compiled into a release
+/// binary. Android sibling: ContactListScreen.kt (BuildConfig.DEBUG).
+private struct V3FirstUnlockDebugMark: ViewModifier {
+    let done: Bool
+
+    func body(content: Content) -> some View {
+        #if DEBUG
+        content.overlay(alignment: .topLeading) {
+            if done {
+                Text(verbatim: "done")
+                    .font(.runeCaption2)
+                    .foregroundColor(.clear)
+                    .frame(width: 1, height: 1)
+                    .clipped()
+                    .accessibilityIdentifier("debug_v3_first_unlock_done")
+            }
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 /// "You left the app before a message was sent" (InterruptedSend, set at unlock): shown once on the
 /// contact list. Only the button closes it (no scrim tap).
 /// Android sibling: ContactListScreen.kt (RuneDialog `send_interrupted_alert`).
@@ -594,19 +646,14 @@ struct ContactListView: View {
     @State private var foldedOverrides: [String: Bool] = [:]
     @State private var headingMenu: HeadingMenuTarget? = nil
     @State private var moveTarget: HeadingMoveTarget? = nil
-    // The "How to pair again" guide (from an older contact's menu or the banner) and the
-    // older-pairing sunset state (how many older contacts, the days left, the removals not yet
-    // acknowledged), read from the vault on every loadContacts. Android sibling:
-    // ContactListSnapshot.olderPairing / olderRemovedCount.
-    @State private var showPairAgainGuide = false
     // "Pair again" confirmation (names the contact; nothing starts until confirmed).
     @State private var showPairAgainConfirm = false
     @State private var pendingPairAgainId: String? = nil
     @State private var pendingPairAgainAlias = ""
     // "Pair again" refused for now: a relay-group invitation with this contact is unfinished.
     @State private var showPairAgainBlocked = false
-    @State private var olderPairingCount = 0
-    @State private var olderPairingDaysLeft: Int? = nil
+    // Older contacts 3.0 removed that the user has not been told about yet, read on every
+    // loadContacts. Android sibling: ContactListSnapshot.olderRemovedCount.
     @State private var olderRemovedCount = 0
     // About modals (cogwheel menu). Static, vault-agnostic.
     @State private var showAbout  = false
@@ -635,11 +682,15 @@ struct ContactListView: View {
     // GROUP-1 consent gate: a parked group invite awaiting accept/decline.
     @State private var pendingGroupInvite: GroupInviteItem? = nil
     @State private var groupInviteBusy = false
+    // A Join tap that did not go through (GroupInviteAcceptOutcome.tryLater / .failed).
+    @State private var showGroupJoinFailed = false
     // Pending invites closed with "Later" (and not in the dialog now): listed as
     // "Invitation: ..." rows in the groups area. See syncGroupInvites().
     @State private var groupInviteRows: [GroupInviteItem] = []
     // Same for referral offers closed with "Later": "Introduction: ..." rows. See syncReferralOffers().
     @State private var referralOfferRows: [RefOffer] = []
+    // Introductions approved here, waiting on the other side: untappable rows. See syncWaitingIntroductions().
+    @State private var referralWaitingRows: [WaitingIntro] = []
     // Guideline 1.2 — block / report a contact.
     @State private var showBlockConfirm = false
     @State private var pendingBlockId: String? = nil
@@ -879,10 +930,6 @@ struct ContactListView: View {
         var introducerAlias: String? = nil
         // Maximum shield: the contact reported Maximum and THIS device is at MAXIMUM.
         var maximumShield: Bool = false
-        // RÚN-03: made with an OLDER pairing (no one-time key exchange), projected from
-        // the row flag by the shared rule (ContactPairing). Drives the menu label and
-        // the banner count; never a row marker.
-        var olderPairing: Bool = false
     }
 
     struct GroupItem: Identifiable {
@@ -919,8 +966,14 @@ struct ContactListView: View {
         .modifier(OlderPairingRemovedDialog(
             count: (appState.contactsReady && !appState.updateRequired && !appState.sendInterruptedOwed
                     && menuContact == nil) ? olderRemovedCount : 0,
-            onClose: acknowledgeOlderPairingRemoved
+            onClose: acknowledgeOlderContactsRemoved
         ))
+        // Rún 3.0: what the first unlock of 3.0 removed, told once (the flag is set by that job).
+        .modifier(V3RemovedOldDialog(
+            visible: appState.v3RemovedOldAlertPending && !appState.updateRequired && menuContact == nil,
+            onClose: { appState.acknowledgeV3RemovedOldAlert() }
+        ))
+        .modifier(V3FirstUnlockDebugMark(done: appState.v3FirstUnlockDone))
         // Debug mode confirm — WITH a title: a title-less RuneDialog flattens
         // its button ids (see ReportBugAlert's container-id note above), and
         // this dialog needs both debug_mode_confirm and debug_mode_cancel
@@ -1052,9 +1105,6 @@ struct ContactListView: View {
             contactMenuOverlay
         }
         .overlay {
-            pairAgainGuideOverlay
-        }
-        .overlay {
             headingMenuOverlay
         }
         .overlay {
@@ -1105,6 +1155,8 @@ struct ContactListView: View {
         .onAppear { loadContacts() }
         .onReceive(NotificationCenter.default.publisher(for: .contactsChanged)) { _ in
             loadContacts()
+            // A finished introduction (onIntroFinalized posts this) takes its waiting row with it.
+            syncWaitingIntroductions()
         }
     }
 
@@ -1208,6 +1260,14 @@ struct ContactListView: View {
                     a11yId: "introduce_error_dialog",
                     actions: [
                         RuneDialogAction(L10n.commonOk) { },
+                    ])
+        // A Join tap that did not go through: said once, the invitation stays as a row.
+        // Android sibling: ContactListScreen.kt (group_invite_join_failed_dialog).
+        .runeDialog(isPresented: $showGroupJoinFailed,
+                    message: L10n.contactListGroupInviteFailed,
+                    a11yId: "group_invite_join_failed_dialog",
+                    actions: [
+                        RuneDialogAction(L10n.commonOk, a11yId: "group_invite_join_failed_ok") { },
                     ])
     }
 
@@ -1465,13 +1525,17 @@ struct ContactListView: View {
             // lingers on an already-accepted offer. Don't touch it mid-accept
             // (referralBusy) so "Connecting…" stays put.
             while !Task.isCancelled {
+                syncWaitingIntroductions()
                 if introduceFrom == nil {
                     syncReferralOffers()
                     // Group invites share the consent surface — present one only
                     // when no referral prompt is up (a single prompt at a time).
                     syncGroupInvites()
                 }
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                // Until the remembered "Later" answers are in (AppState.loadDeferredConsents)
+                // nothing is presented; look again soon rather than in 4 s.
+                let loaded = appState.deferredConsentsLoaded
+                try? await Task.sleep(nanoseconds: loaded ? 4_000_000_000 : 250_000_000)
             }
         }
         .sheet(item: $introduceFrom) { from in
@@ -1519,6 +1583,8 @@ struct ContactListView: View {
             busy: $groupInviteBusy,
             onChanged: { loadContacts() },
             onDeferred: { syncGroupInvites() },
+            onReadFirst: { gid in onGroupTapped(gid) },
+            onJoinFailed: { showGroupJoinFailed = true },
         ))
         // Anonymous "Report bug" — extracted the same way as the two consent
         // gates above (RuneDialogOverlay has no content slot for the free-text
@@ -1563,11 +1629,10 @@ struct ContactListView: View {
               let updated = ContactEdits.shared.rollAlias(vault: vault, contactId: contactId) else { return }
         // Refresh the open menu's title in place.
         if let m = menuContact, m.id == contactId {
-            // Every projected field is carried over (RÚN-03: the pairing label must not
-            // flip to "Current" just because the name changed).
+            // Every projected field is carried over.
             menuContact = ContactItem(id: m.id, alias: updated.alias, mnemonic: m.mnemonic, stale: m.stale, pending: m.pending,
                                       channelLost: m.channelLost, referred: m.referred, introducerAlias: m.introducerAlias,
-                                      maximumShield: m.maximumShield, olderPairing: m.olderPairing)
+                                      maximumShield: m.maximumShield)
         }
         // `updated` is a full ContactRecord (rollAlias
         // preserves every field, including sharedSecret) — only `.alias` is read
@@ -1990,8 +2055,6 @@ struct ContactListView: View {
 
                     contactMenuMemorySection(c)
 
-                    contactMenuPairingSection(c)
-
                     contactMenuActions(c)
                 }
                 ViewThatFits(in: .vertical) {
@@ -2075,114 +2138,14 @@ struct ContactListView: View {
         .padding(.horizontal, 20)
     }
 
-    /// Which pairing this contact uses, from its row flag (an app update never changes it):
-    /// drawn ONLY for an older pairing (label, note with the days left, "How to pair again");
-    /// a current contact shows nothing about pairing. Android sibling: the pairing block in
-    /// ContactMenuDialog (ContactListScreen.kt).
-    @ViewBuilder
-    private func contactMenuPairingSection(_ c: ContactItem) -> some View {
-        if c.olderPairing {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.contactListPairingLabel)
-                    .font(.runeCaption2)
-                    .foregroundColor(.runTextSecondary)
-                Text(L10n.contactListPairingOlder)
-                    .font(.runeSubheadline)
-                    .foregroundColor(.runTextPrimary)
-                    .accessibilityIdentifier("menu_pairing_kind")
-                Text(olderNoteText)
-                    .font(.runeCaption2)
-                    .foregroundColor(.runTextSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 4)
-
-            Button {
-                menuContact = nil
-                showPairAgainGuide = true
-            } label: {
-                Text(L10n.contactListPairAgainButton)
-                    .foregroundColor(.runTextPrimary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 14)
-            }
-            .accessibilityIdentifier("menu_pair_again_help")
-        }
-    }
-
-    private var olderNoteText: String {
-        if let days = olderPairingDaysLeft, days > 0 { return L10n.contactListPairingOlderNoteDays(days) }
-        return L10n.contactListPairingOlderNoteSoon
-    }
-
-    /// RÚN-03: "How to pair again" — generic (names no contact), same card chrome as
-    /// the contact menu. The "Pair again" menu row does the work: the new contact is saved
-    /// first and the old one deleted after. Android sibling: PairAgainGuideDialog.
-    @ViewBuilder
-    private var pairAgainGuideOverlay: some View {
-        if showPairAgainGuide {
-            ZStack {
-                Color.runBackground.opacity(0.8)
-                    .ignoresSafeArea()
-                    .onTapGesture { showPairAgainGuide = false }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(L10n.contactListPairAgainButton)
-                        .font(.runeHeadline)
-                        .foregroundColor(.runTextPrimary)
-                        .padding(.top, 12)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            ForEach([L10n.contactListPairAgainWhy,
-                                     L10n.contactListPairAgainSteps,
-                                     L10n.contactListPairAgainGroups], id: \.self) { paragraph in
-                                Text(paragraph)
-                                    .font(.runeFootnote)
-                                    .foregroundColor(.runTextPrimary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                    Button {
-                        showPairAgainGuide = false
-                    } label: {
-                        Text(L10n.commonClose)
-                            .foregroundColor(.runTextPrimary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                    }
-                    .accessibilityIdentifier("pair_again_guide_close")
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
-                .background(Color.runeCardFill)
-                .clipShape(RoundedRectangle(cornerRadius: 22))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 22)
-                        .strokeBorder(
-                            LinearGradient(colors: [.runeBorderBright, .runeBorderDim],
-                                           startPoint: .top, endPoint: .bottom),
-                            lineWidth: 2
-                        )
-                )
-                .padding(28)
-                .containerA11yId("pair_again_guide")
-            }
-        }
-    }
-
     /// The "contacts removed" dialog was answered: acknowledges the removals off the main
     /// thread, clears it at once and reloads the list. Android sibling:
-    /// RunViewModel.acknowledgeOlderPairingRemovedInBackground.
-    private func acknowledgeOlderPairingRemoved() {
+    /// RunViewModel.acknowledgeOlderContactsRemovedInBackground.
+    private func acknowledgeOlderContactsRemoved() {
         olderRemovedCount = 0
         guard let vault = appState.vault else { return }
         Task.detached(priority: .userInitiated) {
-            OlderPairingSunset.shared.acknowledgeRemoved(vault: vault)
+            V3FirstUnlock.shared.acknowledgeRemovedContacts(vault: vault)
             await MainActor.run { loadContacts() }
         }
     }
@@ -2600,7 +2563,7 @@ struct ContactListView: View {
     private var relayNoticeVisible: Bool {
         guard let notice = appState.relayNotice, RelayNotice.shared.isCurrent(notice: notice) else { return false }
         return appState.contactsReady && listRevealed && menuContact == nil && !appState.reviewRequestedThisSession
-            && !pairAgainKeptVisible
+            && !pairAgainKeptVisible && !appState.v3RemovedOldAlertPending
             && !appState.updateRequired && !appState.showPushPrompt && appState.showUpdateNudge == nil
             && !appState.requestReviewFlow
             && pendingOffer == nil && pendingGroupInvite == nil && appState.referralRelayEvents.isEmpty
@@ -2609,7 +2572,7 @@ struct ContactListView: View {
             && !showReportConfirm && !showLeaveGroupAlert && !showReportBug && !showReportBugThanks
             && !showSettingsSheet && !showAbout && !showAboutInfo && !showSupport && !showBlockedContacts
             && !showPushSettings && !showProtectionLevel && !showExtProxySettings && !showLanguagePicker
-            && !showMoveToNewDevice && !showTermsContact && !showPairAgainGuide && !showPairAgainConfirm && !showPairAgainBlocked && !showEditMnemonic
+            && !showMoveToNewDevice && !showTermsContact && !showPairAgainConfirm && !showPairAgainBlocked && !showEditMnemonic
     }
 
     /// A referral OFFER consent gate (and the debug-mode dialog) always win over
@@ -2788,7 +2751,8 @@ struct ContactListView: View {
                     onContactTapped(contact.id)
                 }
             } label: {
-                ContactRow(contact: contact, unreadCount: appState.unreadCounts[contact.id] ?? 0)
+                ContactRow(contact: contact, unreadCount: appState.unreadCounts[contact.id] ?? 0,
+                           v3: appState.contactV3States[contact.id])
             }
             .accessibilityIdentifier("contact_row_\(contact.id)")
             // Same dim+disable treatment as the group row above.
@@ -3063,20 +3027,36 @@ struct ContactListView: View {
         .accessibilityIdentifier(id)
     }
 
+    /// The introducer's one line on the list, in the style of the group conversation's one-line
+    /// notices: referral_sending_notice while the offers are on their way, referral_sent_notice
+    /// after (both outcomes). Android sibling: ReferralNoticeLine in ContactListScreen.kt.
+    @ViewBuilder
+    private var referralNoticeLine: some View {
+        if let notice = appState.referralNotice {
+            let sending = notice == .sending
+            Text(sending ? L10n.referralSending : (notice == .sent ? L10n.referralSent : L10n.referralSentPartly))
+                .font(.runeCaption)
+                .foregroundColor(Color.runTextSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color.runSurface)
+                .accessibilityIdentifier(sending ? "referral_sending_notice" : "referral_sent_notice")
+        }
+    }
+
     private var contactsList: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 // Top clearance — see topClearance. Sized in WINDOW coordinates
                 // because the ScrollView ignores the top safe area below.
                 Color.clear.frame(height: topClearance)
+                // The introducer's one line (AppState.referralNotice). Android sibling:
+                // ReferralNoticeLine in ContactListScreen.kt.
+                referralNoticeLine
                 if contacts.contains(where: { $0.stale }) {
                     RepairBanner(staleCount: contacts.filter { $0.stale }.count,
                                  onTap: onAddContact)
-                }
-                // While at least one contact uses an older pairing (not closable).
-                if olderPairingCount > 0 {
-                    OlderPairingBannerRow(daysLeft: olderPairingDaysLeft,
-                                          onTap: { showPairAgainGuide = true })
                 }
                 // Pending invitations closed with "Later": not a conversation;
                 // tapping reopens the invitation dialog (Join / Later / Decline).
@@ -3089,6 +3069,12 @@ struct ContactListView: View {
                         ReferralOfferListRow(offer: off)
                     }
                     .accessibilityIdentifier("referral_offer_row_\(off.id)")
+                }
+                // Introductions approved here, waiting on the other side: not tappable.
+                ForEach(referralWaitingRows) { w in
+                    ReferralWaitingListRow(waiting: w)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("referral_waiting_row_\(w.id)")
                 }
                 ForEach(groupInviteRows) { inv in
                     Button {
@@ -3231,6 +3217,10 @@ struct ContactListView: View {
     /// flight keeps / re-adopts the "Connecting…" dialog (Approve un-defers first);
     /// the real busy flag only hides the rows.
     private func syncReferralOffers() {
+        // Nothing is presented (dialog or row) until this session's remembered "Later" answers
+        // are in: a dialog the user already put off must not flash up. Android sibling: the
+        // deferredConsentsLoaded gate in RunViewModel.refreshPendingConsent.
+        guard appState.deferredConsentsLoaded else { return }
         let pending = appState.pendingReferralOffers()
         let pendingIds = pending.map { $0.introId }
         appState.pruneDeferredReferralOffers(pendingIds: pendingIds)
@@ -3258,12 +3248,20 @@ struct ContactListView: View {
         referralOfferRows = rowIds.compactMap(item)
     }
 
+    /// The untappable "waiting for them to approve" rows (AppState.waitingIntroductions, a RAM
+    /// read derived from the stored accepts). Android sibling: RunViewModel.waitingIntroductions.
+    private func syncWaitingIntroductions() {
+        let rows = appState.waitingIntroductions().map { WaitingIntro(id: $0.introId, peerAlias: $0.peerAlias) }
+        if rows != referralWaitingRows { referralWaitingRows = rows }
+    }
+
     /// Which group invite's dialog is up and which show as rows. The decision is
     /// GroupInvitePresentation.kt (commonMain), the rule Android's consentToShow /
     /// groupInviteRows call too; this only maps ids to the Swift items.
     /// A referral offer on screen outranks the invite dialog (one prompt at a
     /// time): the invite dialog is cleared unless a join is in flight.
     private func syncGroupInvites() {
+        guard appState.deferredConsentsLoaded else { return }   // see syncReferralOffers
         let pending = appState.pendingGroupInvites()
         // A card is one invitation from one contact: two contacts can each have invited to
         // the same group, so the group id alone does not name a card (Android: inviteKey too).
@@ -3273,8 +3271,7 @@ struct ContactListView: View {
         func item(_ id: String) -> GroupInviteItem? {
             pending.first(where: { $0.inviteKey == id }).map {
                 GroupInviteItem(id: $0.inviteKey, groupId: $0.groupId, inviterAlias: $0.inviterAlias, groupName: $0.groupName,
-                                adminMismatch: $0.adminMismatch, priorAdminAlias: $0.priorAdminAlias,
-                                isRelayGroup: $0.isRelayGroup, inviterContactId: $0.inviterContactId)
+                                inviterContactId: $0.inviterContactId)
             }
         }
         if pendingOffer != nil {
@@ -3319,17 +3316,11 @@ struct ContactListView: View {
                 channelLost: appState.controller.messageManager?.secureChannelLost(contactId: contact.contactId) ?? false,
                 referred: contact.vouchedByContactId != nil,
                 introducerAlias: introducerAlias,
-                maximumShield: maximumIds.contains(contact.contactId),
-                // RÚN-03: from the row flag, by the shared rule — never a live
-                // MessageManager read (false on error would mislabel a current contact).
-                olderPairing: ContactPairing.shared.isOlder(record: contact)
+                maximumShield: maximumIds.contains(contact.contactId)
             )
         }
-        // The sunset state (count + days left) and the removals not yet acknowledged.
-        let sunset = OlderPairingSunset.shared.state(vault: vault, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
-        olderPairingCount = Int(sunset.olderCount)
-        olderPairingDaysLeft = sunset.daysLeft.map { $0.intValue }
-        olderRemovedCount = Int(OlderPairingSunset.shared.removedCount(vault: vault))
+        // Older contacts 3.0 removed that the user has not been told about yet.
+        olderRemovedCount = Int(V3FirstUnlock.shared.removedContactsPending(vault: vault))
         // getAllContacts() returns full ContactRecords,
         // each carrying a live 32-byte sharedSecret (the legacy-envelope key
         // pre-image). Only the secret-free ContactItem projection above is
@@ -3351,6 +3342,8 @@ struct ContactListView: View {
         headingsState = state
         listLayout = state.layout(idsInListOrder: groups.map { $0.id } + contacts.map { $0.id })
         foldedOverrides = [:]
+        // Rún 3.0 states: read off the main thread, published into appState (the rows read them there).
+        appState.refreshContactV3States(contactIds: contacts.map { $0.id }, replaceAll: true)
     }
 
     private func deleteContact(contactId: String) {
@@ -3628,6 +3621,8 @@ private struct ContactRow: View {
     @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
     let contact: ContactListView.ContactItem
     var unreadCount: Int = 0
+    /// Rún 3.0 state of this contact (AppState.contactV3States); nil = nothing to show.
+    var v3: ContactV3State? = nil
 
     private static let avatarColors: [Color] = [
         Color(hex: 0x5C6BC0), // indigo
@@ -3691,6 +3686,16 @@ private struct ContactRow: View {
                         .foregroundColor(Color.runTextSecondary)
                         .accessibilityIdentifier("contact_referred_\(contact.id)")
                 }
+                // Rún 3.0 (ContactV3State): independent of the lines above (an introduced contact
+                // is both "referred" and "pair again"). Calm, not dismissible; the same caption
+                // font as the lines above, so plain mode and RTL follow them.
+                // Android sibling: ContactRow in ContactListScreen.kt.
+                if let v3, !contact.channelLost, v3.needsInPersonPairing {
+                    V3RowLabel(text: L10n.v3PairAgainRowNotice, id: "contact_pair_again_notice_\(contact.id)")
+                }
+                if let v3, !contact.channelLost, v3.waiting {
+                    V3RowLabel(text: L10n.v3UpgradeWaitingRow, id: "contact_upgrade_waiting_\(contact.id)")
+                }
             }
             Spacer()
             if contact.stale {
@@ -3715,11 +3720,47 @@ private struct ContactRow: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .contentShape(Rectangle())
+        #if DEBUG
+        // DEBUG-only e2e hook (e2e-tests/helpers/V3Contract.ts): the contact's 3.0 state string in a
+        // 1 pt clear-ink Text (a hidden / opacity-0 view would leave the accessibility tree). Not
+        // compiled into a release binary. Android sibling: ContactRow (BuildConfig.DEBUG).
+        .overlay(alignment: .topLeading) {
+            if let v3 {
+                Text(v3.debugString())
+                    .font(.runeCaption2)
+                    .foregroundColor(.clear)
+                    .frame(width: 1, height: 1)
+                    .clipped()
+                    .accessibilityIdentifier("debug_v3_contact_state_\(contact.id)")
+            }
+        }
+        #endif
     }
 
     private var avatarColor: Color {
         let idx = avatarColorIndex(contact.id, count: Self.avatarColors.count)
         return Self.avatarColors[idx]
+    }
+}
+
+/// A Rún 3.0 row subtitle. Drawn like the repair chip: opaque runSurface with runTextPrimary text
+/// (15.3:1) because the row sits over the stone art; wraps to as many lines as it needs (never
+/// truncated, the row grows). Android sibling: V3RowLabel in ContactListScreen.kt.
+private struct V3RowLabel: View {
+    let text: String
+    let id: String
+
+    var body: some View {
+        Text(text)
+            .font(.runeCaption2)
+            .foregroundColor(Color.runTextPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(id)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.runSurface)
+            .cornerRadius(6)
+            .padding(.top, 3)
     }
 }
 
@@ -3748,22 +3789,43 @@ private struct ReferralOfferListRow: View {
     }
 }
 
-/// Shared body of the two pending-answer rows. The enclosing Button (with the
-/// `group_invite_row_` / `referral_offer_row_` identifier) is the single a11y element.
+/// An introduction this phone approved, waiting on the other side (not tappable): same shape
+/// as the pending rows, grey, its own hint. Goes when the contact is created or the record
+/// ends. Android sibling: ReferralWaitingRow in ContactListScreen.kt.
+private struct ReferralWaitingListRow: View {
+    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
+    let waiting: WaitingIntro
+
+    var body: some View {
+        PendingAnswerRowBody(
+            title: L10n.contactListReferralWaitingRow(bidiIsolate(waiting.peerAlias)),
+            hint: L10n.contactListReferralWaitingHint,
+            accent: Color.runTextSecondary,
+            glyph: "…"
+        )
+    }
+}
+
+/// Shared body of the pending-answer rows. The enclosing Button (with the
+/// `group_invite_row_` / `referral_offer_row_` identifier) is the single a11y element;
+/// the untappable waiting row combines its children under `referral_waiting_row_`.
 /// Android sibling: PendingAnswerRow.
 private struct PendingAnswerRowBody: View {
     @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
     let title: String
+    var hint: String = L10n.contactListPendingRowHint
+    var accent: Color = Color.runeGold
+    var glyph: String = "?"
 
     var body: some View {
         HStack(spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(Color.runeGold, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .strokeBorder(accent, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                     .frame(width: 44, height: 44)
-                Text(verbatim: "?")
+                Text(verbatim: glyph)
                     .font(.runeHeadline)
-                    .foregroundColor(Color.runeGold)
+                    .foregroundColor(accent)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -3771,7 +3833,7 @@ private struct PendingAnswerRowBody: View {
                     .foregroundColor(Color.runTextPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Text(L10n.contactListPendingRowHint)
+                Text(hint)
                     .font(.runeCaption)
                     .foregroundColor(Color.runTextSecondary)
                     .lineLimit(1)
@@ -3861,38 +3923,6 @@ private struct RepairBanner: View {
                 .padding(.vertical, 8)
         }
         .accessibilityIdentifier("repair_banner")
-    }
-}
-
-// MARK: - Older-pairing banner (RÚN-03)
-
-/// Shown while at least one contact uses an older pairing; it cannot be closed and its text
-/// carries the days left before the sunset removes those contacts. Tap opens the "How to pair
-/// again" guide. Android sibling: OlderPairingBannerRow (ContactListScreen.kt).
-private struct OlderPairingBannerRow: View {
-    @ObservedObject private var plain = PlainModeStore.shared   // plain mode: a flip re-draws this row at once
-    let daysLeft: Int?
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            Text(bannerText)
-                .font(.runeFootnote)
-                .foregroundColor(Color.runTextPrimary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(Color.runSurface)
-                .cornerRadius(10)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-        }
-        .accessibilityIdentifier("older_pairing_banner")
-    }
-
-    private var bannerText: String {
-        if let days = daysLeft, days > 0 { return L10n.contactListOlderPairingBanner(days) }
-        return L10n.contactListOlderPairingBannerSoon
     }
 }
 

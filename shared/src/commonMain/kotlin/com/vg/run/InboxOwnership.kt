@@ -13,7 +13,7 @@ package com.vg.run
 // contact's route.
 //
 // Three sinks write peer-supplied inbox ids and all three call this:
-// [ReferralManager.finalizeFromPeerAccept], [PairingVault.savePairedContact]
+// [ReferralManager.finalizeFromPeerAccept], [PairingVault.savePairedContactV3]
 // and MessageManager's `applyInboxAnnounce`. In all three the call is the FIRST
 // statement INSIDE the vault transaction, so the check and the writes it guards
 // commit (or roll back) together — a pre-transaction check could be raced by a
@@ -87,12 +87,11 @@ internal fun firstUnavailableInboxClaim(
 
 /**
  * Thrown by the ownership gate when a pairing/referral would overwrite an
- * `inbox_ids` row that belongs to someone else. Public + styled on
- * [ExistingVaultException] because it crosses the Swift bridge out of
- * [PairingVault.savePairedContact] (`@Throws`), where the caller's `do/catch`
- * turns it into a user-visible "already in use" message. NOTHING is written and
- * nothing is destroyed on this path — the throw happens before the first insert,
- * inside the transaction.
+ * `inbox_ids` row that belongs to someone else. Each of the three sinks catches it
+ * inside its own call and answers with its own result ([PairingVault.savePairedContactV3]
+ * returns `V3SaveResult.InboxInUse`, which the screens turn into a user-visible
+ * "already in use" message). NOTHING is written and nothing is destroyed on this path —
+ * the throw happens before the first insert, inside the transaction.
  */
 class InboxInUseException : RuntimeException(
     "an inbox id in this pairing is already owned by another contact — refusing to overwrite it"

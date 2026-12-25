@@ -157,8 +157,8 @@ class ControlPeekFirstTest {
         // Arm the convergence window the fast cadence uses (a join→roster→resolve
         // chain in flight). The ONLY writers are a control SEND and a
         // QUALIFYING received control message (GroupManager.ingest →
-        // noteControlActivity) — never controlPollDelayMs, see below.
-        mgr.noteControlActivity(progress = true)
+        // armControlConvergence) — never controlPollDelayMs, see below.
+        mgr.armControlConvergence(progress = true)
         assertTrue(mgr.isControlConverging())
 
         gm.pollAllControls()
@@ -213,14 +213,14 @@ class ControlPeekFirstTest {
         var clock = 1_000_000L
         mgr.controlConvergenceClockMs = { clock }
 
-        mgr.noteControlActivity(progress = false)
+        mgr.armControlConvergence(progress = false)
         assertTrue(mgr.isControlConverging())
 
         // Re-arm every 50 s (inside the 60 s window) for well past the episode cap.
         var armed = 0
         while (armed < 30) {
             clock += 50_000L
-            mgr.noteControlActivity(progress = false)
+            mgr.armControlConvergence(progress = false)
             armed++
         }
         assertFalse(
@@ -237,12 +237,12 @@ class ControlPeekFirstTest {
         var clock = 1_000_000L
         mgr.controlConvergenceClockMs = { clock }
 
-        mgr.noteControlActivity(progress = false)
+        mgr.armControlConvergence(progress = false)
         clock += MessageManager.CONTROL_FAST_EPISODE_MAX_MS - 1_000L
         // One arrival that actually moved group state (or one of our own sends).
-        mgr.noteControlActivity(progress = true)
+        mgr.armControlConvergence(progress = true)
         clock += MessageManager.CONTROL_FAST_EPISODE_MAX_MS - 1_000L
-        mgr.noteControlActivity(progress = false)
+        mgr.armControlConvergence(progress = false)
         assertTrue(
             mgr.isControlConverging(),
             "progress re-anchors the episode — a genuine join→roster→resolve chain is never cut short",
@@ -258,13 +258,13 @@ class ControlPeekFirstTest {
         var clock = 1_000_000L
         mgr.controlConvergenceClockMs = { clock }
 
-        mgr.noteControlActivity(progress = false)
+        mgr.armControlConvergence(progress = false)
         var armed = 0
-        while (armed < 30) { clock += 50_000L; mgr.noteControlActivity(progress = false); armed++ }
+        while (armed < 30) { clock += 50_000L; mgr.armControlConvergence(progress = false); armed++ }
         assertFalse(mgr.isControlConverging())
 
         clock += MessageManager.CONTROL_CONVERGENCE_WINDOW_MS + 1
-        mgr.noteControlActivity(progress = false)
+        mgr.armControlConvergence(progress = false)
         assertTrue(mgr.isControlConverging(), "a quiet gap must reset the episode")
     }
 

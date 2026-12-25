@@ -575,6 +575,7 @@ internal class FakeGroupRelay : RelayHttp {
 // The test world: phones, a pairwise control bus, one clock.
 // ---------------------------------------------------------------------------
 
+/** Phones create and accept Rún 3.0 format-8 groups (the only kind). */
 internal class GroupV2World(seed: Int = 1) {
     val relay = FakeGroupRelay()
     var now = 1_700_000_000_000L
@@ -693,6 +694,19 @@ internal class FlakyVault : InMemoryVault() {
         if (failKeyScan) throw IllegalStateException("vault not readable")
         return super.metaKeys().filterNot(hideFromScan)
     }
+    /** Deletes of a key for which this answers true throw (the store cannot be written just now). */
+    var failDelete: (String) -> Boolean = { false }
+    override fun deleteMeta(key: String) {
+        if (failDelete(key)) throw IllegalStateException("vault locked")
+        super.deleteMeta(key)
+    }
+    /** When true, a throw inside [withTransaction] puts `_meta` back as it was (as both real stores do). */
+    var transactional = false
+    override fun withTransaction(block: () -> Unit) {
+        if (!transactional) return super.withTransaction(block)
+        val before = meta.toMap()
+        try { block() } catch (e: Throwable) { meta.clear(); meta.putAll(before); throw e }
+    }
 }
 
 internal class GroupV2Phone(val world: GroupV2World, val name: String) {
@@ -731,6 +745,23 @@ internal class GroupV2Phone(val world: GroupV2World, val name: String) {
 
     /** This phone's contact id for [other]; pairs the two on first use (see [GroupV2World.pair]). */
     fun contactOf(other: GroupV2Phone): String { world.pair(this, other); return world.contactId(name, other.name) }
+
+    /**
+     * A format-8 hand-off to [toSlot] carried through: `transferAdmin` freezes and sends the values
+     * (PENDING), the pairwise bus brings them to the successor and its acknowledgement back, which
+     * seals and commits the hand-off roster (OK; a later call finishes it if that did not). Delivers whatever else is queued too.
+     */
+    fun handOff(gid: String, toSlot: Int, rounds: Int = 4): GroupV2OpResult {
+        var r = mgr.transferAdmin(gid, toSlot)
+        var i = 0
+        while (r == GroupV2OpResult.PENDING && i++ < rounds) {
+            world.deliver()
+            // The acknowledgement usually carries the hand-off through at once (sealed and PUT).
+            if (mgr.memberNames(gid).firstOrNull { it.isSelf }?.isAdmin == false) return GroupV2OpResult.OK
+            r = mgr.transferAdmin(gid, toSlot)
+        }
+        return r
+    }
 
     /**
      * The member names as this phone shows them (contract 6.2), the own entry as this phone's name

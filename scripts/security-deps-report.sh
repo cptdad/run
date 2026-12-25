@@ -30,6 +30,37 @@ gate() {
   fi
 }
 
+# The version of a vendored component from the FIRST "Tag:" line of its README-VENDOR.md
+# (stdin). The WHOLE tag token must be a plain release tag vX.Y.Z: a prerelease or any other
+# suffix (v2.1.0-rc1, v2.1.0+x, v2.1) prints nothing, which the gate below reports as "version
+# not found" and fails. No prerelease ordering on purpose: only releases are vendored.
+release_tag_version() {
+  local tag
+  tag="$(awk '/^Tag:/ { print $2; exit }')"
+  if printf '%s' "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+    printf '%s\n' "${tag#v}"
+  else
+    echo "  ✗ vendored tag '$tag' is not a plain release tag vX.Y.Z" >&2
+  fi
+}
+
+# Self-test of the tag parser (run by scripts/test-source-gates.sh); reads no repo file.
+if [ "${1:-}" = "--self-test-tag-parser" ]; then
+  st=0
+  expect() { # expect <README Tag: line> <wanted output ("" = rejected)>
+    local got; got="$(printf '%s\n' "$1" | release_tag_version 2>/dev/null)"
+    if [ "$got" = "$2" ]; then echo "  ok   '$1' -> '$got'"; else echo "  FAIL '$1' -> '$got' (want '$2')" >&2; st=1; fi
+  }
+  expect "Tag:      v2.1.0 (released 2026-11-26)" "2.1.0"
+  expect "Tag: v10.20.30" "10.20.30"
+  expect "Tag:      v2.1.0-rc1" ""
+  expect "Tag:      v2.1.0+build" ""
+  expect "Tag:      v2.1" ""
+  expect "Tag:      2.1.0" ""
+  expect "Tag:" ""
+  exit $st
+fi
+
 echo "Security-critical dependency freshness gate:"
 tor="$(grep -oE 'tor-android:[0-9.]+'       shared/build.gradle.kts | head -1 | cut -d: -f2)"
 sqlc="$(grep -oE 'sqlcipher-android:[0-9.]+' shared/build.gradle.kts | head -1 | cut -d: -f2)"
@@ -91,7 +122,7 @@ gate "OkHttp (com.squareup.okhttp3)"     "$okhttp" "5.5.1"  "" \
 gate "Tink (com.google.crypto.tink)"     "$tink"   "1.24.0" "" \
      "AEAD + Android Keystore master key; COUPLED to the UnifiedPush connector pin"
 gate "BouncyCastle (org.bouncycastle)"   "$bc"     "1.87"   "" \
-     "Argon2id vault KDF (v3)"
+     "Argon2id vault KDF (v3); ML-KEM-768 on Android (dormant until 3.0 wires it)"
 gate "CameraX (androidx.camera)"         "$camerax" "1.3.4" "" \
      "QR pairing scanner; pulls transitive appcompat/fragment (pinned up)"
 gate "UnifiedPush connector"             "$upconn" "3.3.6"  "" \
@@ -108,6 +139,13 @@ gate "iOS Tor (tor.xcframework TOR_VERSION)" "$ios_tor"  "0.4.9.18" "" \
      "built from source; may be a release ahead of the Android tor-android package"
 gate "iOS SQLCipher (swift-sqlcipher SPM)"   "$ios_sqlc" "1.13.0"   "" \
      "SQLCipher core for the iOS vault; wrapper version — 1.13.0 wraps core 4.19.0"
+# iOS ML-KEM-768 = vendored mlkem-native (portable C), its tag recorded in
+# iosApp/MlKem/README-VENDOR.md and its bytes pinned by scripts/verify-mlkem-src.sh.
+# Android's ML-KEM is BouncyCastle (the bcprov floor above). Like the other floors this
+# only stops a downgrade: look upstream for new tags at every release.
+ios_mlkem="$(release_tag_version < iosApp/MlKem/README-VENDOR.md)"
+gate "iOS mlkem-native (vendored, iosApp/MlKem)" "$ios_mlkem" "2.1.0" "" \
+     "ML-KEM-768 on iOS (dormant until 3.0 wires it); same NIST + interop vectors as Android"
 
 # The About-box Tor version SHOWN TO USERS must match the bundled
 # pin. It silently drifted (0.4.9.8 displayed while the bundle was 0.4.9.11) because

@@ -101,21 +101,4 @@ internal object V3PairingFixture {
         val bob = DoubleRatchet.initV3AsBob(k("root"), bobSeed, bobPub, k("pre-chain"))
         return Mutated(alice, bob, k("pairing-secret"), listOf(halfA, halfB), qr)
     }
-
-    /** Padded `{"m": text}` — the shape [LegacyBootstrapAttacker.envelopeText] reads. */
-    fun envelope(text: String): ByteArray = padMessage("{\"m\":\"$text\"}".encodeToByteArray())
-
-    fun text(plain: ByteArray): String = LegacyBootstrapAttacker.envelopeText(plain) ?: error("not an envelope")
-
-    /** What a hostile relay records for one ratchet message. */
-    fun body(m: RatchetMessage): ByteArray = LegacyBootstrapAttacker.RATCHET_MAGIC + m.encodeWire()
 }
-
-/** A relay that records every ratchet body it carries. */
-internal class RecordingWire {
-    val bodies = mutableListOf<ByteArray>()
-    fun send(from: DoubleRatchet, text: String): RatchetMessage =
-        from.encrypt(V3PairingFixture.envelope(text)).also { bodies += V3PairingFixture.body(it) }
-}
-
-internal fun DoubleRatchet.receive(m: RatchetMessage): String = V3PairingFixture.text(decrypt(m.header, m.ciphertext))

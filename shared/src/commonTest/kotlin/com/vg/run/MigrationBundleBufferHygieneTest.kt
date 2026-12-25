@@ -73,7 +73,7 @@ class MigrationBundleBufferHygieneTest {
     fun aRefusedBundle_releasesTheSinkToo() {
         val retired = ArrayList<ByteArray>()
         assertFailsWith<MigrationBundleCodec.FormatException> {
-            MigrationBundleCodec.encodeInto(richBundle().copy(version = 2), WipingByteSink(initialCapacity = 16, onRetired = { retired += it }))
+            MigrationBundleCodec.encodeInto(richBundle().copy(version = 3), WipingByteSink(initialCapacity = 16, onRetired = { retired += it }))
         }
         assertEquals(1, retired.size)
         assertTrue(retired.single().all { it == 0.toByte() })

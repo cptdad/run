@@ -43,12 +43,11 @@ class AddContactSessionMintTest {
     private fun pair(tag: String) = MintedInboxPair(
         main = MintedInbox("$tag-main", "r", "w", 0L),
         ctl = MintedInbox("$tag-ctl", "r", "w", 0L),
-        grp = MintedInbox("$tag-grp", "r", "w", 0L),
     )
 
     /** The screen's mapping, with the session's half. */
     private fun toState(half: ByteArray): (MintedInboxPair?) -> MintState = { r ->
-        if (r != null) MintState.Ready(r.main, r.ctl, r.grp, half) else MintState.Failed("relay")
+        if (r != null) MintState.Ready(r.main, r.ctl, half) else MintState.Failed("relay")
     }
 
     @Test

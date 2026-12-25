@@ -477,12 +477,13 @@ internal object MoveRotation {
 }
 
 /**
- * The inboxes OUR pending introduction minted, read from a `ref_p` record (main,
- * control and, when present, group). Only the ids are read — never the record's
- * private key. Ids that are not well formed are skipped.
+ * The inboxes OUR pending introduction minted, read from a `ref_p` record (main and
+ * control). A group-inbox mint an earlier build stored (`gi`) is not read: 3.0 never
+ * writes a row for it, so there is nothing to rotate. Only the ids are read — never the
+ * record's private key. Ids that are not well formed are skipped.
  */
 internal fun referralMintedInboxIds(raw: String): List<String> =
-    listOf("mi", "ci", "gi").mapNotNull { field ->
+    listOf("mi", "ci").mapNotNull { field ->
         firstStringFieldAnywhere(raw, field)?.takeIf { isValidInboxId(it) }
     }.distinct()
 

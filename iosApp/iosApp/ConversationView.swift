@@ -62,9 +62,6 @@ struct ConversationView: View {
     @ObservedObject private var plain = PlainModeStore.shared   // plain mode: re-draw on a flip
     @Environment(\.dismiss) private var dismiss
     let contactId: String
-    /// NO-PARK (2026-10-06): a GROUP_ECHO bubble's "Open group" — navigates to the
-    /// group the way the contact list does (ContentView replaces this screen).
-    var onOpenGroup: (String) -> Void = { _ in }
 
     @State private var messages:  [ChatMessage] = []
     @StateObject private var timePeek = BubbleTimePeek()
@@ -84,11 +81,6 @@ struct ConversationView: View {
     // receive but not send. Re-checked after every poll (the announce is
     // applied by pollMessages), so the send button unlocks on its own.
     @State private var hasOutbound: Bool = true
-    // Older pairing: this contact's pairing kind and the days left before the sunset removes it
-    // (nil = unknown just now), read off the main thread when the conversation opens.
-    // Android sibling: ConversationScreen.kt (olderPairing / olderDaysLeft).
-    @State private var olderPairing: Bool = false
-    @State private var olderDaysLeft: Int? = nil
     // Maximum shield (MaximumShield.kt): this contact reported Maximum and THIS device is at MAXIMUM.
     @State private var maximumShield: Bool = false
     // Mirrors appState.isRelayReachable, but snaps off instantly when the
@@ -113,8 +105,7 @@ struct ConversationView: View {
     // CONVERSATION-SCOPED "I took a screenshot" sender (RÚN-07). Distinct from
     // ScreenshotProtection's app-wide banner (kept, unchanged), which never sends.
     // This screen registers a SCOPE with AppState (onAppear / onDisappear): the
-    // conversations whose text is in its list — this 1:1 plus the group of every echo
-    // row. AppState's single observer notifies the union of all registered scopes.
+    // conversation whose text is in its list — this 1:1. AppState's single observer notifies the union of all registered scopes.
     @State private var screenshotScopeToken: UUID? = nil
 
     struct ChatMessage: Identifiable {
@@ -137,12 +128,6 @@ struct ConversationView: View {
         // this row is dropped on the next poll tick without a vault read.
         // Non-notice rows never expire.
         var expiresAt: Int64 = Int64.max
-        // NO-PARK (2026-10-06): non-nil = a GROUP_ECHO row — a text of this group
-        // that this screen's poll fetched. Shown marked, never a 1:1 message.
-        var echoGroupId: String? = nil
-        var echoGroupName: String = ""
-        // False for an echo of a group we are only INVITED to: nothing to open yet.
-        var echoGroupJoined: Bool = true
     }
 
     // MARK: - Body
@@ -180,28 +165,23 @@ struct ConversationView: View {
         ZStack {
             VStack(spacing: 0) {
                 plainRelayLine
-                // Forward-secrecy-stalled notice — a SIGNAL,
-                // never a send gate (MessageManager.forwardSecrecyStalled's KDoc).
                 // Non-modal, at the top of the message list; same muted-row visual
-                // family as conversationPendingBanner below, not a new banner style.
-                // 1:1 conversations only — this view is never used for groups.
-                //
-                // P1-1 step B: ratchetRefused takes PRECEDENCE when both would show
-                // — it is the strictly worse (send-blocking) escalation of the
-                // advisory above, so showing both would be redundant.
+                // family as conversationPendingBanner below. 1:1 conversations only.
                 if appState.secureChannelLost[contactId] == true {
-                    // A lost one-time-key channel outranks both: sends fail until the
-                    // contact is removed and paired again, and the user is told why.
+                    // A lost secure channel: sends fail until the contact is removed
+                    // and paired again, and the user is told why.
                     secureChannelLostNotice
-                } else if appState.ratchetRefused[contactId] == true {
-                    ratchetRefusedNotice
-                } else if appState.forwardSecrecyStalled[contactId] == true {
-                    forwardSecrecyStalledNotice
                 }
-                // An older pairing is removed after the sunset unless paired again: one small,
-                // non-interactive line, beside whichever notice above applies.
-                if olderPairing {
-                    olderPairingNotice
+                // Rún 3.0 (ContactV3State): not dismissable; present while the state says so.
+                // Android sibling: ConversationScreen.kt (conversation_*_notice).
+                // Precedence: lost > waiting > settingUp > in-person notice; at most two small lines.
+                // Android sibling: v3ConversationBanners in V3ContactUi.kt.
+                if appState.secureChannelLost[contactId] != true, let v3 = appState.contactV3States[contactId] {
+                    if v3.waiting { v3Notice(L10n.v3UpgradeWaitingBanner, id: "conversation_upgrade_waiting_notice") }
+                    else if v3.settingUp { v3Notice(L10n.v3SettingUpBanner, id: "conversation_setting_up_notice") }
+                    if v3.needsInPersonPairing && !(v3.settingUp && !v3.waiting) {
+                        v3Notice(L10n.v3PairAgainBanner, id: "conversation_pair_again_notice")
+                    }
                 }
                 messageList
                 Divider().background(Color.runDivider)
@@ -234,7 +214,11 @@ struct ConversationView: View {
                         .tracking(3.5)
                         .foregroundColor(Color(red: 0.86, green: 0.71, blue: 0.46).opacity(0.72))
                         .shadow(color: Color(red: 0.75, green: 0.22, blue: 0.15).opacity(0.3), radius: 10)
-                        .transition(.opacity)
+                        // One caption at a time: the old one is gone before the new one fades in (a plain
+                        // opacity transition showed both at once). Android sibling: AnimatedContent.
+                        .transition(.asymmetric(
+                            insertion: .opacity.animation(.easeIn(duration: 0.65).delay(0.65)),
+                            removal: .opacity.animation(.easeOut(duration: 0.65))))
                         .accessibilityIdentifier("rune_whisper")
                         .id(whisper)
                     Spacer()
@@ -261,19 +245,10 @@ struct ConversationView: View {
         }
         .onAppear  {
             refreshMaximumShield()
-            refreshOlderPairing()
             LogBuffer.shared.append(level: "D", tag: "Chat", message: "conversation opened torConnected=\(appState.isTorConnected) relayReachable=\(appState.isRelayReachable)")
             refreshHasOutbound()
-            // Evaluate forwardSecrecyStalled on open. The
-            // other evaluation point is after every completed send (see
-            // sendMessage below); there is no polling loop for this flag.
-            appState.refreshForwardSecrecyStalled(contactId: contactId)
-            // P1-1 step B: evaluate ratchetRefused on open too — also re-read on
-            // every poll tick inside startPolling (unlike forwardSecrecyStalled,
-            // this signal is cleared by an INBOUND ratchet blob, not only by this
-            // device's own send landing).
-            appState.refreshRatchetRefused(contactId: contactId)
             appState.refreshSecureChannelLost(contactId: contactId)
+            appState.refreshContactV3State(contactId: contactId)
             startPolling()
             // First-conversation-ever burn-on-read notice (shared helper below,
             // reused by GroupConversationView — same vault-meta latch).
@@ -455,39 +430,10 @@ struct ConversationView: View {
         }
     }
 
-    // MARK: - Forward-secrecy-stalled notice
+    // MARK: - Secure-channel-lost notice
 
     /// Same muted-row visual family as conversationPendingBanner (full-width
-    /// runSurface background, centered small text) rather than a new banner
-    /// style: a compact, non-modal advisory that a healthy conversation clears
-    /// on its own once the peer's first ratchet reply lands (MessageManager
-    /// clears the underlying counter on that first landed ratchet send — no
-    /// reset here).
-    private var forwardSecrecyStalledNotice: some View {
-        VStack(spacing: 2) {
-            Text(L10n.conversationFsStalledTitle)
-                .font(.runeCaption.weight(.semibold))
-                .foregroundColor(Color.runTextPrimary)
-                .multilineTextAlignment(.center)
-            Text(L10n.conversationFsStalledBody)
-                .font(.runeCaption2)
-                .foregroundColor(Color.runTextSecondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color.runSurface)
-        .accessibilityIdentifier("fs_stalled_notice")
-    }
-
-    // MARK: - Ratchet-refused notice
-
-    /// Same muted-row visual family as forwardSecrecyStalledNotice above,
-    /// title-less: this state is the send-blocking escalation of the advisory
-    /// above, so it takes precedence rather than stacking with it. Clears on its
-    /// own once an inbound ratchet blob decrypts (MessageManager clears the
-    /// underlying latch) — no reset here.
+    /// runSurface background, centered small text).
     private var secureChannelLostNotice: some View {
         Text(L10n.conversationSecureChannelLostBody)
             .font(.runeCaption2)
@@ -500,8 +446,9 @@ struct ConversationView: View {
             .accessibilityIdentifier("secure_channel_lost_notice")
     }
 
-    private var olderPairingNotice: some View {
-        Text(olderPairingNoticeText)
+    /// One 3.0 banner line: the same muted-row look as the notices above.
+    private func v3Notice(_ text: String, id: String) -> some View {
+        Text(text)
             .font(.runeCaption2)
             .foregroundColor(Color.runTextSecondary)
             .multilineTextAlignment(.center)
@@ -509,45 +456,7 @@ struct ConversationView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(Color.runSurface)
-            .accessibilityIdentifier("conversation_older_pairing_notice")
-    }
-
-    private var olderPairingNoticeText: String {
-        if let days = olderDaysLeft, days > 0 { return L10n.conversationOlderPairingNotice(days) }
-        return L10n.conversationOlderPairingNoticeSoon
-    }
-
-    /// Reads the contact's pairing kind (the row flag, by the shared rule) and the days left,
-    /// off the main thread. The source record's secret is wiped at once.
-    private func refreshOlderPairing() {
-        guard let vault = appState.vault else { return }
-        let id = contactId
-        Task.detached(priority: .userInitiated) {
-            let record = vault.getContact(contactId: id)
-            let older = record.map { ContactPairing.shared.isOlder(record: $0) } ?? false
-            record?.sharedSecret.secureWipe()
-            var days: Int? = nil
-            if older {
-                let state = OlderPairingSunset.shared.state(vault: vault, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
-                days = state.daysLeft.map { $0.intValue }
-            }
-            await MainActor.run {
-                olderPairing = older
-                olderDaysLeft = days
-            }
-        }
-    }
-
-    private var ratchetRefusedNotice: some View {
-        Text(L10n.conversationRatchetRefusedBody)
-            .font(.runeCaption2)
-            .foregroundColor(Color.runTextSecondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(Color.runSurface)
-            .accessibilityIdentifier("ratchet_refused_notice")
+            .accessibilityIdentifier(id)
     }
 
     // MARK: - Message list
@@ -557,27 +466,12 @@ struct ConversationView: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     ForEach(shownMessages) { msg in
-                        if let echoGroupId = msg.echoGroupId {
-                            GroupEchoBubbleView(
-                                groupName: msg.echoGroupName,
-                                senderAlias: nil,
-                                text: msg.text,
-                                timestamp: msg.timestamp,
-                                onOpenGroup: msg.echoGroupJoined ? { onOpenGroup(echoGroupId) } : nil,
-                                bubbleId: "conversation_group_echo_bubble",
-                                labelId: "conversation_group_echo_label",
-                                openId: "conversation_group_echo_open"
-                            )
+                        MessageBubble(message: msg)
                             .id(msg.id)
-                            .holdToPeek(timePeek, millis: msg.timestamp)
-                        } else {
-                            MessageBubble(message: msg)
-                                .id(msg.id)
-                                .holdToPeek(timePeek, millis: msg.timestamp, perform: {
-                                    // Only a FAILED sent bubble offers Retry / Delete.
-                                    if msg.isSent && msg.failed { failedActionId = msg.id }
-                                })
-                        }
+                            .holdToPeek(timePeek, millis: msg.timestamp, perform: {
+                                // Only a FAILED sent bubble offers Retry / Delete.
+                                if msg.isSent && msg.failed { failedActionId = msg.id }
+                            })
                     }
                 }
                 .padding(.horizontal, 12)
@@ -628,7 +522,7 @@ struct ConversationView: View {
     private var transportReady: Bool { appState.isTorConnected && appState.isRelayReachable }
 
     private var canSend: Bool {
-        hasDraft && !isSending && transportReady && hasOutbound
+        hasDraft && !isSending && transportReady && hasOutbound && appState.contactV3ComposerOpen(contactId)
     }
 
     private func refreshHasOutbound() {
@@ -659,19 +553,9 @@ struct ConversationView: View {
         if claimed != maximumShield { maximumShield = claimed }
     }
 
-    /// RÚN-07: the conversations whose text is in this screen's list right now — this
-    /// 1:1, plus the group of every GROUP_ECHO row (its sender is always this contact:
-    /// a 1:1 screen drains only this contact's inboxes). "In the list", not "scrolled
-    /// into view": the row-level on-screen state is not reliable, and this errs toward
-    /// telling a conversation, never toward missing one. Deduplicated by the shared layer.
+    /// RÚN-07: the conversation whose text is in this screen's list right now — this 1:1.
     private func screenshotOrigins() -> [ScreenshotOrigin] {
-        var origins = [ScreenshotOrigin(conversationId: contactId, isGroup: false, senderContactId: contactId)]
-        for msg in messages {
-            if let gid = msg.echoGroupId {
-                origins.append(ScreenshotOrigin(conversationId: gid, isGroup: true, senderContactId: contactId))
-            }
-        }
-        return origins
+        [ScreenshotOrigin(conversationId: contactId, isGroup: false)]
     }
 
     private func contactAlias() -> String {
@@ -790,7 +674,9 @@ struct ConversationView: View {
 
     private func sendMessage() {
         let text = inputText.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty, appState.isTorConnected else { return }
+        // Rún 3.0: waiting / not ready contacts get no send and no bubble (the keyboard's return
+        // key reaches here without the button's disabled state).
+        guard !text.isEmpty, appState.isTorConnected, appState.contactV3ComposerOpen(contactId) else { return }
         inputText = ""
         isSending = true
 
@@ -807,7 +693,7 @@ struct ConversationView: View {
     /// text is sent again through the same path a fresh send uses. No second bubble, no `hold`.
     /// Android twin: the Retry action of the undelivered-bubble popup in ConversationScreen.kt.
     private func retryFailedSend(_ id: String) {
-        guard appState.isTorConnected,
+        guard appState.isTorConnected, appState.contactV3ComposerOpen(contactId),
               let idx = messages.firstIndex(where: { $0.id == id }),
               messages[idx].isSent, messages[idx].failed else { return }
         let text = messages[idx].text
@@ -852,14 +738,10 @@ struct ConversationView: View {
                 LogBuffer.shared.append(level: "E", tag: "Chat",
                     message: "message failed after \(AppState.directSendMaxAttempts) attempts")
             }
-            // Re-check the forward-secrecy-stalled signal once the whole
-            // retry sequence has concluded — success or exhausted — never per
-            // attempt. Already on the MainActor here (this Task's context).
-            appState.refreshForwardSecrecyStalled(contactId: contactId)
-            // P1-1 step B: re-check the refusal signal too — cleared by an inbound
-            // ratchet blob, independent of anything this send did.
-            appState.refreshRatchetRefused(contactId: contactId)
+            // Re-check the channel signals once the whole retry sequence has
+            // concluded — success or exhausted — never per attempt.
             appState.refreshSecureChannelLost(contactId: contactId)
+            appState.refreshContactV3State(contactId: contactId)
             // Update delivery status in memory.
             if let idx = messages.firstIndex(where: { $0.id == msgId }) {
                 let landed = success || messages[idx].delivered
@@ -946,24 +828,19 @@ struct ConversationView: View {
                 }
                 let drain = drainOpt
                 let items = (drain?.messages ?? []) as [DirectItem]
-                appState.noteShownDirectEchoes(items)
                 let receivedCount = items.count
                 if receivedCount > 0 {
                     LogBuffer.shared.append(level: "D", tag: "Chat", message: "displaying \(receivedCount) received message(s)")
                 }
                 // Stable id from the sender's monotonic counter: a real
                 // dedupe key, and skips a blob the relay re-serves. T1: dedupeId is
-                // channel-namespaced (rx-/dr-). A GROUP_ECHO row is namespaced by its
-                // group so it can never collide with a 1:1 id.
+                // channel-namespaced (rx-/dr-).
                 let rows: [ChatMessage] =
                     items.map { item in
                         ChatMessage(
-                            id: item.isGroupEcho ? "ge-\(item.groupId)-\(item.dedupeId)" : item.dedupeId,
+                            id: item.dedupeId,
                             text: item.text, isSent: false, delivered: true, failed: false,
-                            timestamp: item.timestamp,
-                            echoGroupId: item.isGroupEcho ? item.groupId : nil,
-                            echoGroupName: item.groupName,
-                            echoGroupJoined: item.groupJoined
+                            timestamp: item.timestamp
                         )
                     }
                 for msg in rows {
@@ -1005,12 +882,8 @@ struct ConversationView: View {
                 // is what protects the message across a lock.
                 if let drain, !drain.isEmpty { await appState.commitDrain(drain) }
                 guard appState.isConversationPollCurrent(session) else { break }
-                // P1-1 step B: re-read ratchetRefused on every poll tick, not just
-                // on open/after-send — an inbound ratchet blob (possibly one that
-                // carries no visible text, e.g. a control-channel announce) is what
-                // clears the refusal, and this is where those land.
-                appState.refreshRatchetRefused(contactId: contactId)
                 appState.refreshSecureChannelLost(contactId: contactId)
+                appState.refreshContactV3State(contactId: contactId)
                 // The poll may have applied an in-band inbox announce —
                 // unlock the send button without re-entering the screen.
                 if !hasOutbound { refreshHasOutbound() }
@@ -1153,83 +1026,6 @@ private struct MessageBubble: View {
         fmt.timeStyle = .short
         fmt.dateStyle = .none
         return fmt.string(from: date)
-    }
-}
-
-// MARK: - NO-PARK marked bubbles (2026-10-06)
-//
-// Every message a conversation poll fetches is shown in THAT screen — the relay
-// burned it at fetch, and parking it in RAM for "its" conversation lost it on every
-// lock/relaunch. A group text fetched by a 1:1 poll (or another group's poll) is a
-// GROUP_ECHO; a 1:1 text fetched by a group poll is a PRIVATE item (GroupViews.swift).
-// Module-level (not a new file) so it needs no Xcode project-membership edit. The
-// Android siblings live in MarkedBubbles.kt — keep the colour families in step.
-
-extension Color {
-    static let runPrivateBubble     = Color(hex: 0x2A2238)
-    static let runPrivateBubbleSent = Color(hex: 0x3A2E50)
-    static let runPrivateAccent     = Color(hex: 0xC4B2EA)
-    static let runEchoBubble        = Color(hex: 0x1B2C30)
-    static let runEchoAccent        = Color(hex: 0x8FC9D3)
-}
-
-/// A GROUP_ECHO bubble: received side, distinct colour, group glyph, "Group message
-/// in <group>", and an "Open group" action. [senderAlias] is shown in a GROUP screen
-/// (several senders); a 1:1 screen passes nil (the sender is that chat's contact).
-/// Not replyable. `onOpenGroup` is nil for a group we are only INVITED to
-/// (`groupJoined` false): there is no conversation to open until the invitation is
-/// answered, so the action is left out.
-struct GroupEchoBubbleView: View {
-    let groupName: String
-    let senderAlias: String?
-    let text: String
-    let timestamp: Int64
-    let onOpenGroup: (() -> Void)?
-    let bubbleId: String
-    let labelId: String
-    let openId: String
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Image(systemName: "person.2.fill")
-                        .font(.system(size: 10))
-                        .foregroundColor(Color.runEchoAccent)
-                    Text(L10n.conversationGroupEchoLabel(groupName))
-                        .font(.runeCaption2)
-                        .foregroundColor(Color.runEchoAccent)
-                        .accessibilityIdentifier(labelId)
-                }
-                if let senderAlias {
-                    Text(senderAlias)
-                        .font(.runeCaption2)
-                        .foregroundColor(Color.runTextSecondary)
-                }
-                Text(text)
-                    .font(.runeBody)
-                    .foregroundColor(.white)
-                HStack(spacing: 8) {
-                    if let onOpenGroup {
-                        Button(action: onOpenGroup) {
-                            Text(L10n.conversationGroupEchoOpen)
-                                .font(.runeCaption)
-                                .foregroundColor(Color.runEchoAccent)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier(openId)
-                    }
-                    // No time drawn (2026-12-01): hold the bubble to see it (holdToPeek at the call site).
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color.runEchoBubble)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(bubbleId)
-            Spacer(minLength: 60)
-        }
     }
 }
 

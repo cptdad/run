@@ -1,0 +1,4 @@
+• Alla måste uppdatera: kontakter med en äldre version kan inte nås förrän de har gjort det. Gamla grupper tas bort; skapa dem på nytt.
+• Meddelandena skyddas med postkvantkryptering (ML-KEM-768 tillsammans med X25519), med nya nycklar för varje meddelande.
+• Kontakterna behålls; att parkoppla på nytt personligen ger högsta säkerhet. Kontakter märkta ”Äldre parkoppling” tas bort.
+• Tydligare status för introduktioner och inbjudningar.

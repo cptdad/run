@@ -20,13 +20,14 @@
     <!-- Appended after the member count with a " · " separator added in code -->
     <string name="group_info_not_reachable_suffix">لم يُتَح الوصول بعد إلى %1$d منهم</string>
     <string name="group_info_admin_suffix">أنت المشرف</string>
+    <string name="group_header_members_invited">%1$s، المدعوون: %2$d</string>
 
     <!-- Group conversation -->
-    <string name="group_member_list_differs">⚠ قائمة الأعضاء مختلفة</string>
     <string name="group_delivery_not_delivered">لم تُسلَّم إلى %1$d</string>
+    <string name="group_delivery_nobody">لم تُسلَّم: لا يوجد أحد غيرك في المجموعة.</string>
     <string name="group_notice_not_delivered">لم تصل رسالتك إلى %1$d من الأعضاء: لا يمكن الوصول إليهم بعد من هذا الهاتف، أو رفض المُرحّل نسختهم. لا يحتفظ Rún بأي نسخة لإرسالها لاحقًا.</string>
     <string name="group_invite_introduction_note">بانضمامك يجري تقديمك، عن طريق %1$s، إلى الأعضاء الذين ليسوا ضمن جهات اتصالك بعد.</string>
-    <string name="group_status_joining">بانتظار أن يضيفك المشرف.</string>
+    <string name="group_status_joining">لقد انضممت. يمكنك الكتابة بمجرد أن يفتح المشرف Rún. لا يلزمك فعل أي شيء آخر.</string>
     <string name="group_status_waiting_admin">بانتظار هاتف المشرف. لا يمكن إرسال الرسائل الآن.</string>
     <string name="group_status_removed">لم تعد في هذه المجموعة.</string>
     <string name="group_status_needs_invite">لم يعد هذا الهاتف مرتبطًا بالمجموعة. اطلب من المشرف دعوة جديدة.</string>
@@ -100,10 +101,5 @@
     <string name="create_group_creating">جارٍ الإنشاء…</string>
     <string name="create_group_select_members">اختر الأعضاء</string>
     <string name="create_group_button_label">إنشاء المجموعة (%1$d)</string>
-    <string name="group_private_from">خاصة من %1$s · أنت وحدك ترى هذا</string>
-    <string name="group_private_to">خاصة إلى %1$s</string>
-    <string name="group_private_reply">الرد بشكل خاص</string>
-    <string name="group_private_reply_chip">رد خاص على %1$s</string>
-    <string name="group_private_reply_chip_close">إنهاء الرد الخاص</string>
 
 </resources>

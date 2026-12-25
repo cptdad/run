@@ -20,7 +20,9 @@ class GroupHeaderUnknownCountSourceTest {
     @Test
     fun androidShowsNoCountForAnUnknownRoster() {
         assertTrue(androidConversation.contains(
-            "if (memberCount <= 0) \"\" else pluralStringResource(R.plurals.group_info_members, memberCount, memberCount)"))
+            "if (memberCount <= 0) \"\" else {"))
+        assertTrue(androidConversation.contains(
+            "val members = pluralStringResource(R.plurals.group_info_members, memberCount, memberCount)"))
         assertTrue(androidInfo.contains(
             "if (shownMembers.isEmpty()) \"\" else pluralStringResource(R.plurals.group_info_members, shownMembers.size, shownMembers.size)"))
         // No other, unguarded use of the count text.
@@ -30,13 +32,14 @@ class GroupHeaderUnknownCountSourceTest {
 
     @Test
     fun iosShowsNoCountForAnUnknownRoster() {
-        assertTrue(ios.contains("subtitle = n <= 0 ? \"\" : L10n.groupInfoMembers(n)"))
+        assertTrue(ios.contains("subtitle = n <= 0 ? \"\" : counted"))
         // The older (non-relay) group: the empty roster is handled before either count line.
         val emptyFirst = ios.indexOf("if members.isEmpty {")
         val firstCount = ios.indexOf("L10n.groupInfoMembers(members.count)")
         assertTrue(emptyFirst in 0 until firstCount)
         // One chain: the count lines can never run after the empty branch.
         assertTrue(Regex("""if members\.isEmpty \{\s+subtitle = ""\s+\} else if resolved < members\.count \{""").containsMatchIn(ios))
-        assertEquals(3, count(ios, "L10n.groupInfoMembers("))
+        // relay: the plain count and the one with the invited count; the older group: two lines.
+        assertEquals(4, count(ios, "L10n.groupInfoMembers("))
     }
 }

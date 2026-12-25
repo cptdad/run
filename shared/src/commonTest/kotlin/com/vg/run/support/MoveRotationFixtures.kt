@@ -12,11 +12,11 @@ internal fun rotId(tag: Char, n: Int): String = (tag.toString() + n.toString().p
 internal fun rotCap(seed: String): String = ("k$seed").take(43).padEnd(43, 'A')
 
 /** The owned inbox ids [seedMoveContacts] creates for contact [n], in insertion order. */
-internal fun ownedIdsFor(n: Int): List<String> = listOf(rotId('T', n), rotId('C', n), rotId('G', n))
+internal fun ownedIdsFor(n: Int): List<String> = listOf(rotId('T', n), rotId('C', n))
 
 /**
- * [n] contacts, each with the three OWNED inbound rows (text, control, group) and
- * one outbound row. Returns every owned id in insertion order.
+ * [n] contacts, each with the two OWNED inbound rows (text, control) and one
+ * outbound row (3.0 has no group inbox row; the first unlock and the import drop one). Returns every owned id in insertion order.
  */
 internal fun seedMoveContacts(vault: VaultDatabase, n: Int, startAt: Int = 0): List<String> {
     val owned = mutableListOf<String>()
@@ -31,7 +31,6 @@ internal fun seedMoveContacts(vault: VaultDatabase, n: Int, startAt: Int = 0): L
         val dirs = listOf(
             'T' to "inbound",
             'C' to MessageManager.DIR_INBOUND_CTL,
-            'G' to MessageManager.DIR_INBOUND_GRP,
         )
         for ((tag, dir) in dirs) {
             val id = rotId(tag, i)
@@ -202,6 +201,8 @@ internal fun sealForRotationTest(snapshot: VaultSnapshot): Pair<MoveHandle, List
     val bundleId = MoveHandleCodec.newBundleId()
     val plaintext = MigrationBundleCodec.encode(
         MigrationBundle(
+            // A 3.0 bundle: the move mechanics, not the 2.0 filter (Rat2UpgradeTest covers that).
+            version = MigrationBundleCodec.CURRENT_VERSION,
             schema = MigrationBundleCodec.exportSchemaFor(snapshot),
             from = MigrationBundle.FROM_IOS,
             createdMs = 1_700_000_000_000L,
@@ -222,8 +223,8 @@ internal fun rotationTestManager(vault: VaultDatabase?, transport: MoveTransport
         1_700_000_000_000L
     }
 
-/** A realistic pending-introduction (`ref_p`) record whose three minted inboxes have NO row yet. */
-internal fun pendingReferralRecord(mi: String, ci: String, gi: String): String =
+/** A realistic pending-introduction (`ref_p`) record whose two minted inboxes have NO row yet. */
+internal fun pendingReferralRecord(mi: String, ci: String): String =
     encodeStoredAccept(
         StoredAccept(
             introducerContactId = "contact-0",
@@ -233,7 +234,6 @@ internal fun pendingReferralRecord(mi: String, ci: String, gi: String): String =
             minted = MintedInboxPair(
                 MintedInbox(mi, rotCap(mi), rotCap("w$mi"), 0L),
                 MintedInbox(ci, rotCap(ci), rotCap("w$ci"), 0L),
-                MintedInbox(gi, rotCap(gi), rotCap("w$gi"), 0L),
             ),
             sent = true,
             attempts = 1,

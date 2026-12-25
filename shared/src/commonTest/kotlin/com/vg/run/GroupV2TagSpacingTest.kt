@@ -377,38 +377,20 @@ class GroupV2TagSpacingTest {
     }
 
     @Test
-    fun aFormatFourRecord_stillReads_notOwed_andIsRewrittenAsFormatFive() {
+    fun aRecordWithAnOutOfRangeOwedByte_isCorrupt() {
         if (!gv2Up()) return
         val w = GroupV2World()
         val (a, b) = w.phones("A", "B")
         val gid = w.formGroup(a, listOf(b)); w.settleTags(gid)
-        val key = GroupV2MetaKeys.stateKey(gid)
-        // A record from before contract revisions 7 and 8 (no renewal state, no wrap secret) is format 5.
-        b.vault.meta[key] = GroupV2Store.encodeState(b.st(gid).also { it.ownSecret = null })
-        b.kill()
-        val cur = decodeBase64(b.vault.meta[key]!!)
-        assertEquals(GroupV2Store.STATE_FMT, cur[4].toInt())
-        assertEquals(5, GroupV2Store.STATE_FMT)
-        // Format 4 = the same layout without the owed byte just before the chain blob.
-        val chainsLen = b.st(gid).chains.size
-        val owedAt = cur.size - 4 - chainsLen - 1
-        val v4 = cur.copyOfRange(0, owedAt) + cur.copyOfRange(owedAt + 1, cur.size)
-        v4[4] = 4
-        val legacy = GroupV2Store.decodeState(gid, encodeBase64(v4))
-        assertNotNull(legacy, "a format-4 record reads")
-        assertFalse(legacy.tagsOwed)
-        assertEquals(b.st(gid).version, legacy.version)
-        b.vault.meta[key] = encodeBase64(v4)
-        b.kill()
-        assertEquals(GroupV2StatusKind.OK, b.mgr.groupStatus(gid).kind)
-        // A contact gain migrates it on the next commit.
-        w.pair(b, w.phone("E")); GroupV2ContactGain.mark(b.vault)
-        b.mgr.sweepAll()
-        assertEquals(5, decodeBase64(b.vault.meta[key]!!)[4].toInt())
-        assertTrue(b.st(gid).lastTagsAt == w.now, "the single owed group went at once")
-        // A format-5 record with an out-of-range owed byte is corrupt.
-        val bad = decodeBase64(b.vault.meta[key]!!)
-        bad[bad.size - 4 - b.st(gid).chains.size - 1] = 2
+        val cur = decodeBase64(b.vault.meta[GroupV2MetaKeys.stateKey(gid)]!!)
+        assertNotNull(GroupV2Store.decodeState(gid, encodeBase64(cur)))
+        // The owed byte is the one right after the fixed fields of the record; flip it to 2 by search:
+        // exactly one single-byte change to 2 at a 0/1 position makes the record refuse.
+        val st = b.st(gid)
+        st.tagsOwed = !st.tagsOwed
+        val flipped = decodeBase64(GroupV2Store.encodeState(st))
+        val at = cur.indices.single { cur[it] != flipped[it] }
+        val bad = cur.copyOf().also { it[at] = 2 }
         assertNull(GroupV2Store.decodeState(gid, encodeBase64(bad)))
     }
 

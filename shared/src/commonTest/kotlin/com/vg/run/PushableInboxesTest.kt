@@ -110,6 +110,7 @@ private class PbCtlFixture {
     fun peer(id: String): PbCtlFixture {
         val base = id.hashCode().toUInt().toString(16).padStart(8, '0')
         vault.insertContact(ContactRecord(id, generateSecureRandom(32), 0, "A-$id", 0L))
+        Rat2Births.makeReady(vault, id)
         vault.insertInboxId(InboxIdRecord(("in$base".padEnd(32, 'A')).take(32), id, 1L, Long.MAX_VALUE, "inbound", PB_CAP_R))
         vault.insertInboxId(InboxIdRecord(("ou$base".padEnd(32, 'B')).take(32), id, 1L, Long.MAX_VALUE, "outbound", PB_CAP_W))
         vault.insertInboxId(InboxIdRecord(("oc$base".padEnd(32, 'C')).take(32), id, 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, PB_CAP_W))
@@ -131,7 +132,7 @@ class ControlKindNoPushMatrixTest {
         if (!aeadUp()) return
         val f = PbCtlFixture().peer("bb").peer("cc")
         f.ok(2)
-        val rm = preSunsetReferralManager(f.vault) { f.mgr }
+        val rm = ReferralManager(f.vault) { f.mgr }
         val introId = assertNotNull(rm.startReferral("bb", "cc"))
         assertEquals(listOf(null, null), f.allNoPush(), "a referral offer raises a consent prompt — it must wake")
 
@@ -141,16 +142,6 @@ class ControlKindNoPushMatrixTest {
             """{"ii":${jsonEscapeString(introId)},"pk":"AAAA","ib":"x","wc":"y","cib":"z","cwc":"w"}""",
         )
         assertNull(f.lastNoPush(), "a relayed accept completes an introduction the user is waiting on — it must wake")
-    }
-
-    @Test
-    fun groupInvite_wakesTheDevice() {
-        if (!aeadUp()) return
-        val f = PbCtlFixture().peer("bb")
-        f.ok(1)
-        val gm = GroupManager(f.vault) { f.mgr }
-        assertNotNull(gm.createGroup("crew", listOf("bb")))
-        assertEquals(listOf(null), f.allNoPush(), "an invite either prompts or makes a group appear — it must wake")
     }
 
     // -- must NOT wake ---------------------------------------------------------
@@ -177,78 +168,4 @@ class ControlKindNoPushMatrixTest {
         assertEquals("1", f.lastNoPush())
     }
 
-    @Test
-    fun groupScreenshotNotice_isSuppressed() {
-        if (!aeadUp()) return
-        val f = PbCtlFixture().peer("bb")
-        f.ok(1)
-        val gm = GroupManager(f.vault) { f.mgr }
-        val gid = assertNotNull(gm.createGroup("crew", listOf("bb")))
-        f.ok(1)
-        gm.sendGroupScreenshotNotice(gid)
-        assertEquals("1", f.lastNoPush())
-    }
-
-    @Test
-    fun groupActivityNotice_isSuppressed_becauseTheTextCopyAlreadyWoke() {
-        if (!aeadUp()) return
-        val f = PbCtlFixture().peer("bb")
-        f.ok(1)
-        val gm = GroupManager(f.vault) { f.mgr }
-        val gid = assertNotNull(gm.createGroup("crew", listOf("bb")))
-        f.ok(2)          // the text copy, then the activity notice
-        gm.sendGroupMessage(gid, "hello")
-        val tail = f.allNoPush().takeLast(2)
-        assertEquals(null, tail[0], "the group TEXT keeps waking — it is a user-visible message")
-        assertEquals("1", tail[1], "the activity notice must not double-banner the same message")
-    }
-
-    @Test
-    fun groupLeave_isSuppressed() {
-        if (!aeadUp()) return
-        val f = PbCtlFixture().peer("bb")
-        f.ok(1)
-        val gm = GroupManager(f.vault) { f.mgr }
-        val gid = assertNotNull(gm.createGroup("crew", listOf("bb")))
-        f.ok(1)
-        gm.leaveGroup(gid)
-        assertEquals("1", f.lastNoPush(), "a departure is roster bookkeeping")
-    }
-
-    @Test
-    fun groupJoin_isSuppressed() {
-        if (!aeadUp()) return
-        val f = PbCtlFixture().peer("admin")
-        val gm = GroupManager(f.vault) { f.mgr }
-        val gid = GroupManager.newGroupId()
-        val adm = bytesToHex(ByteArray(8) { 10 })
-        val me = bytesToHex(ByteArray(8) { 20 })
-        gm.handleControl(
-            "admin", gid, GroupManager.KIND_INVITE,
-            """{"n":"crew","ep":1,"adm":${jsonEscapeString(adm)},"you":${jsonEscapeString(me)},""" +
-                """"mem":[${jsonEscapeString(adm)},${jsonEscapeString(me)}]}""",
-        )
-        f.ok(1)
-        assertTrue(gm.acceptInvite(gid))
-        assertEquals("1", f.lastNoPush(), "our join is protocol bookkeeping for the admin's roster")
-    }
-
-    @Test
-    fun groupRoster_isSuppressed() {
-        if (!aeadUp()) return
-        val f = PbCtlFixture().peer("bb").peer("cc")
-        f.ok(1)
-        val gm = GroupManager(f.vault) { f.mgr }
-        val gid = assertNotNull(gm.createGroup("crew", listOf("bb")))
-        val invitesSoFar = f.posts().size
-        // addMember = one INVITE to the newcomer, then a roster to everyone.
-        f.ok(4)
-        assertTrue(gm.addMember(gid, "cc"))
-        val after = f.allNoPush().drop(invitesSoFar)
-        assertEquals(null, after.first(), "the newcomer's invite still wakes")
-        assertTrue(
-            after.drop(1).all { it == "1" } && after.size > 1,
-            "every roster copy must be silent — it fans to EVERY member on every epoch change, saw $after",
-        )
-    }
 }

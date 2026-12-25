@@ -1208,7 +1208,9 @@ class IosAppController {
             if (crypto.isWiped()) crypto.reloadKey()
             when (val result = vaultSelector.recoverWithCode(recoveryCode, credential)) {
                 is VaultSelector.UnlockResult.Opened -> {
-                    adoptOpenedVault(result.vault)
+                    // A lock or wipe during the 3.0 first unlock: no session (the recovery
+                    // already committed the plain blob, so the passphrase opens it next time).
+                    if (!adoptOpenedVault(result.vault)) return UNLOCK_ERROR
                     // Arm the push-consent latch (see provenNotificationLevel).
                     provenNotificationLevel()
                     platformLog("App", "vault recovered + opened via recovery code")
@@ -1236,26 +1238,72 @@ class IosAppController {
      * published, so a throw there must not turn a successful open into
      * [UNLOCK_ERROR] (on recovery, after the recovery blob is already gone).
      */
-    private fun adoptOpenedVault(opened: VaultDatabase) {
+    private var v3RemovedGroups = 0
+    private var v3FirstUnlockProven = false
+
+    /** True when the 3.0 first unlock removed old groups the user has not been told about (AppState.v3RemovedOldAlertPending). */
+    fun v3RemovedOldPending(): Boolean = v3RemovedGroups > 0
+
+    /** True when this session's 3.0 first unlock finished and was proven (AppState.v3FirstUnlockDone). */
+    fun v3FirstUnlockDone(): Boolean = v3FirstUnlockProven
+
+    /**
+     * Build spec 11.2: called with true right before the 3.0 first-unlock sequence runs (ONLY when
+     * its marker is not done, so never on an ordinary unlock) and with false when it has returned,
+     * on the unlock's background thread. AppState sets it and hops to main
+     * (AppState.v3FirstUnlockRunning → the unlock screen's `v3_first_unlock_progress` line).
+     * Android sibling: RunViewModel.v3FirstUnlockRunning.
+     */
+    var onV3FirstUnlockRunning: ((Boolean) -> Unit)? = null
+
+    /** The user answered the removed-groups dialog: the count leaves the vault. Off the main thread. */
+    fun acknowledgeV3RemovedOld() {
+        v3RemovedGroups = 0
+        val v = vault ?: return
+        sessionWorkScope.launch(ioDispatcher) { V3FirstUnlock.acknowledgeRemovedGroups(v) }
+    }
+
+    /**
+     * False when a lock or wipe ended the session while the 3.0 first unlock ran: then no
+     * manager is built and the caller reports a retryable error, never OPENED.
+     */
+    private fun adoptOpenedVault(opened: VaultDatabase): Boolean {
         // A new session epoch FIRST: a send still in flight from the previous
         // session carries the old epoch and does nothing (SendSession).
         SendSession.shared.beginSession()
+        val epoch = SendSession.shared.sessionEpoch
         vault = opened
         // A send mark left by the previous session becomes the one-bit notice HERE, before any
         // send of this session can start (never throws). Android sibling: RunViewModel.onVaultOpened.
         InterruptedSend.settleAtUnlock(opened)
         skippedKeySweepPending = true
+        // 3.0 first unlock (V3FirstUnlock, build spec 5.1 / 11.2), BEFORE the session's
+        // managers exist: no drain, no send and no list before it has run. Off the main
+        // thread here (unlock / recoverWithCode are called from a background queue); on
+        // every later unlock it is one meta read. Android sibling: RunViewModel.onVaultOpened.
+        val firstUnlockWork = !V3FirstUnlock.isDone(opened)
+        if (firstUnlockWork) onV3FirstUnlockRunning?.invoke(true)
+        val firstUnlock = try {
+            V3FirstUnlock.run(opened)
+        } finally {
+            if (firstUnlockWork) onV3FirstUnlockRunning?.invoke(false)
+        }
+        // The Android barrier's epoch check (RunViewModel.onVaultOpened): a lock or wipe
+        // during the sequence bumped the epoch or dropped the vault; nothing more is built.
+        if (SendSession.shared.sessionEpoch != epoch || vault !== opened) {
+            platformLogWarn("App", "session ended during the first unlock — not opened")
+            return false
+        }
+        v3RemovedGroups = firstUnlock.removedGroups
+        v3FirstUnlockProven = firstUnlock.proven
         // Build + cross-wire both session managers in one shared
         // place so the referral-control bridge can't be forgotten.
         val managers = createSessionManagers(
             opened,
-            // Eager group-inbox establishment, OFF the critical path: a membership
-            // event converges the pair's group inbox ahead of the first group text
-            // (so its dot is the durable, peek-derivable presence bump). Launched on
-            // the per-session work scope (cancelled by lock / emergencyWipe), blocking
-            // PoW + network so [ioDispatcher]. Fail-soft — a drop just leaves the lazy
-            // control-sweep backfill.
-            groupBackfillLauncher = { work -> sessionWorkScope.launch(ioDispatcher) { work() } },
+            // Session work OFF the critical path (relay-group work, the group offer pass,
+            // the Maximum shield), on the per-session work scope (cancelled by lock /
+            // emergencyWipe); blocking PoW + network, so [ioDispatcher].
+            backgroundLauncher = { work -> sessionWorkScope.launch(ioDispatcher) { work() } },
             // The shield's "am I at MAXIMUM" read — authenticated-only (VaultSelector.maximumShieldLevel).
             maximumLevelProbe = { vaultSelector.maximumShieldLevel() },
         ) { messageManager }
@@ -1272,6 +1320,7 @@ class IosAppController {
         } catch (e: Exception) {
             platformLogWarn("Move", "frozen-state refresh failed after open: ${e::class.simpleName}")
         }
+        return true
     }
 
     // -----------------------------------------------------------------------
@@ -1309,7 +1358,8 @@ class IosAppController {
             }
             when (val result = vaultSelector.unlock(credential)) {
                 is VaultSelector.UnlockResult.Opened -> {
-                    adoptOpenedVault(result.vault)
+                    // A lock or wipe during the 3.0 first unlock: no session, a retryable error.
+                    if (!adoptOpenedVault(result.vault)) return UNLOCK_ERROR
                     // Arm the push-consent latch on EVERY unlock, not
                     // only when something is about to register — an install that
                     // never enabled push would otherwise keep an empty proof slot
@@ -1796,20 +1846,6 @@ class IosAppController {
     fun peekControlPending(contactId: String): Int? = messageManager?.peekControlPending(contactId)
 
     /**
-     * Bridge for [MessageManager.peekGroupInboxPending], which is `internal`
-     * (module-scoped) and therefore invisible to the generated Swift header —
-     * mirrors [peekControlPending] exactly, for the same reason: the iOS
-     * background wake must peek the third inbox. A group-only
-     * push wake (a group text on a contact whose text/control inboxes are both
-     * empty) would otherwise produce NO banner. Peek-only: NEVER drains, `null`
-     * means UNKNOWN — same non-destructive contract as [peekControlPending] and
-     * [MessageManager.peekInbox]. Returns `null` instantly (no network call) for
-     * a contact with no `inbound-grp` row, so calling this for every contact on
-     * a wake is cheap for the 1:1-only majority.
-     */
-    fun peekGroupInboxPending(contactId: String): Int? = messageManager?.peekGroupInboxPending(contactId)
-
-    /**
      * Relay groups (v2): the push-wake peek of every relay-group delivery inbox (a
      * relay-group text wakes the phone through its delivery inbox, which belongs to
      * no contact, so the per-contact peeks above never see it). Queued blobs that
@@ -1823,27 +1859,6 @@ class IosAppController {
     } catch (e: Throwable) {
         null
     }
-
-    /**
-     * True once [MessageManager.forwardSecrecyStalled] reports
-     * this contact's consecutive legacy-envelope fallback count has crossed
-     * RATCHET_FALLBACK_STALL_THRESHOLD — the responder's ratchet still has no sending
-     * chain. Backs the 1:1 conversation notice row (`AppState.refreshForwardSecrecyStalled`);
-     * a SIGNAL, never a send gate. `false` whenever there is no [messageManager] yet,
-     * mirroring [peekControlPending]'s null-safe shape.
-     */
-    fun forwardSecrecyStalled(contactId: String): Boolean =
-        messageManager?.forwardSecrecyStalled(contactId) ?: false
-
-    /**
-     * True once [MessageManager.ratchetRefused] reports the secure
-     * channel with this contact has provably failed to establish and sends are being
-     * refused. Backs the `ratchet_refused_notice` conversation row, which takes
-     * precedence over the `fs_stalled_notice` row above when both would show. `false`
-     * whenever there is no [messageManager] yet, mirroring [forwardSecrecyStalled].
-     */
-    fun ratchetRefused(contactId: String): Boolean =
-        messageManager?.ratchetRefused(contactId) ?: false
 
     /**
      * Inbox ids whose READ capability was just rotated. The rotation evicts

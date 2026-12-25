@@ -87,6 +87,13 @@ interface VaultDatabase {
     /** Returns all contacts ordered by alias ascending. */
     fun getAllContacts(): List<ContactRecord>
 
+    /**
+     * [getAllContacts], or null when the read cannot be shown to be complete. The default
+     * covers a store that throws on a failed read (Android); the iOS store answers a short or
+     * empty list instead, so it checks the rows against a count of the table.
+     */
+    fun getAllContactsOrNull(): List<ContactRecord>? = try { getAllContacts() } catch (_: Exception) { null }
+
     /** Inserts or replaces an inbox ID record. @Throws for the same reason as
      *  [insertContact] — a silently-lost inbox/capability row breaks send/poll. */
     @Throws(Throwable::class)
@@ -151,6 +158,20 @@ interface VaultDatabase {
      */
     fun touchInboxExpiry(inboxId: String, expiresAt: Long)
 
+    /**
+     * Deletes exactly ONE inbox row: the row [inboxId] of [contactId] in [direction] (all
+     * three must match; nothing else is touched). Added for the 3.0 first unlock, which
+     * removes the 2.0 group-inbox rows of a contact it keeps, row by row, only rows it read
+     * ([V3FirstUnlock]); nothing else calls it. Throws on failure (both actuals), so a
+     * caller's transaction rolls back.
+     *
+     * Default throws, like [getAllInboxIds]: every production actual overrides it. The
+     * one caller treats a throw as "not removed this time" (best effort), never as data.
+     */
+    @Throws(Throwable::class)
+    fun deleteInboxRow(contactId: String, direction: String, inboxId: String): Unit =
+        throw NotImplementedError("deleteInboxRow() must be overridden by every VaultDatabase implementation")
+
     // Messages are intentionally never persisted — they are kept in memory
     // only (sent on send, fetched on poll, gone on app exit), so this
     // interface exposes no message read/write methods and MUST NOT grow one.
@@ -178,6 +199,9 @@ interface VaultDatabase {
 
     /** Returns all groups ordered by name ascending. */
     fun getAllGroups(): List<GroupRecord>
+
+    /** [getAllGroups], or null when the read cannot be shown to be complete (see [getAllContactsOrNull]). */
+    fun getAllGroupsOrNull(): List<GroupRecord>? = try { getAllGroups() } catch (_: Exception) { null }
 
     /** Deletes a group and all its member rows. */
     fun deleteGroup(groupId: String)
@@ -288,7 +312,7 @@ interface VaultDatabase {
     //                        control ([GroupMetaKeys]: `grp_inv_rl:`, `grp_roster_rl:`,
     //                        `grp_ctl_pend:`) — [isGroupMetaResidueForGroup] / …ForContact.
     //   `grp_pinv:`          invites parked awaiting consent, one row per invite,
-    //                        bounded and 7-day self-expiring (GroupInviteStore) —
+    //                        written by old groups only (V3FirstUnlock removes them) —
     //                        [isGroupInviteResidueForGroup] / …ForContact. A
     //                        SEPARATE classifier from the `grp_*` throttles above:
     //                        its key carries BOTH a groupId and a contactId, so a
@@ -333,15 +357,11 @@ interface VaultDatabase {
     //   `mig_*`                   device-move singletons (`mig_frozen`, `mig_handle`,
     //                             `mig_imported`, `mig_rotate_pending`, `mig_rot_v`), wiped only by
     //                             `wipeAllTables` (see MoveManager).
-    //   `older_pairing_banner_v1` "1" once the contact-list older-pairing banner
-    //                             was dismissed (OlderPairingBanner, RÚN-03) —
-    //                             denied by MoveMetaPolicy.
-    //   `older_pairing_sunset_v1` the older-pairing sunset deadline, decimal epoch-ms
-    //                             (OlderPairingSunset, owner order 2026-12-09) — one
-    //                             deadline for the whole vault; not carried by a move
-    //                             (no allowed prefix matches it).
-    //   `older_pairing_removed_v1` how many older contacts the sunset deleted that the
-    //                             user has not been told about yet (OlderPairingSunset);
+    //   `older_pairing_banner_v1`, `older_pairing_sunset_v1` 2.0 leftovers (the older-pairing
+    //                             notice's dismissal and deadline): deleted by the 3.0 first
+    //                             unlock (V3FirstUnlock.LEFTOVER_KEYS), denied by MoveMetaPolicy.
+    //   `older_pairing_removed_v1` how many older contacts 3.0 removed that the user has not
+    //                             been told about yet (V3FirstUnlock.REMOVED_CONTACTS_KEY);
     //                             not carried by a move.
     //   `update_nudge_v1`        update-nudge throttle, `"<version>|<epochDay>"`
     //                             (UpdateNudge). Holds relay-advertised state,
@@ -376,6 +396,38 @@ interface VaultDatabase {
 
     /** Returns the value for [key] in the `_meta` table, or null if absent. */
     fun getMeta(key: String): String?
+
+    /**
+     * [getMeta] for a caller that must tell "absent" from "the read failed": null ONLY when
+     * the row is absent from a readable database; a failed read THROWS. Android's [getMeta]
+     * already throws on a failed read, so the default is [getMeta]. iOS overrides it: its
+     * [getMeta] answers null for a closed database or a failed statement (the bridge
+     * returns no rows), which would look like "absent".
+     */
+    @Throws(Throwable::class)
+    fun getMetaOrThrow(key: String): String? = getMeta(key)
+
+    /**
+     * Compare-and-swap on one `_meta` row: writes [key]=[value] only if [expect] accepts the
+     * value read in the SAME atomic step (null = absent, or an iOS read that failed), and
+     * answers whether it wrote. No other write to the vault can land between the read and the
+     * write. The default runs both in one [withTransaction] (Android's SQLiteDatabase allows
+     * that inside an outer transaction and holds its one connection for the thread meanwhile);
+     * iOS overrides it under its connection lock, without a nested BEGIN. A failed write
+     * throws, like [putMeta]. [expect] must not touch the vault. Never call it inside an outer
+     * transaction that can still roll back: the answer "written" would then be untrue.
+     */
+    @Throws(Throwable::class)
+    fun putMetaIf(key: String, value: String, expect: (String?) -> Boolean): Boolean {
+        var wrote = false
+        withTransaction {
+            if (expect(getMeta(key))) {
+                putMeta(key, value)
+                wrote = true
+            }
+        }
+        return wrote
+    }
 
     /** Inserts or replaces [key]=[value] in `_meta`. @Throws so a lost ratchet
      *  state persist is catchable (fail-closed) rather than silently dropped. */

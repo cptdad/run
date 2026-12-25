@@ -50,6 +50,11 @@
     <string name="referral_no_candidates">Ei muita kontakteja esiteltäväksi.</string>
     <string name="referral_introduce_error">Yhteyttä ei ole vielä — yritä hetken kuluttua uudelleen.</string>
     <string name="contact_list_referral_offer_row">Esittely: ”%1$s”</string>
+    <string name="referral_sending">Esittelyä lähetetään… Pidä Rún auki, kunnes se on lähetetty.</string>
+    <string name="referral_sent">Esittely lähetetty. Molempien on hyväksyttävä, ennen kuin heistä tulee kontakteja.</string>
+    <string name="referral_sent_partly">Esittely aloitettu. Rún lähettää loput, kun seuraavan kerran avaat sovelluksen.</string>
+    <string name="contact_list_referral_waiting_row">Esittely: ”%1$s”</string>
+    <string name="contact_list_referral_waiting_hint">Odotetaan hyväksyntää</string>
     <string name="referral_offer_title">Yhteyspyyntö</string>
     <string name="referral_offer_message">%1$s haluaa esitellä sinut henkilölle ”%2$s”. Hyväksy, niin hänet lisätään kontaktiksi.</string>
     <string name="referral_offer_message_group">%1$s lisäsi henkilön ”%2$s” ryhmään ”%3$s” ja haluaa esitellä teidät toisillenne. Hyväksy, niin hänet lisätään kontaktiksi.</string>
@@ -67,8 +72,8 @@
     <string name="contact_list_pending_row_hint">Vastaa napauttamalla</string>
     <string name="contact_list_group_invite_joining">Liitytään…</string>
     <string name="contact_list_group_invite_message">%1$s kutsui sinut ryhmään ”%2$s”.</string>
-    <string name="contact_list_group_invite_mismatch">⚠️ %1$s kutsui sinut ryhmään ”%2$s”, mutta sinulla oli tämä ryhmä aiemmin ERI ylläpitäjän alaisuudessa. Liity vain, jos luotat siihen, että %1$s hallitsee tämän ryhmän jäsenyyksiä.</string>
-    <string name="contact_list_group_invite_mismatch_with_prior">⚠️ %1$s kutsui sinut ryhmään ”%2$s”, mutta sinulla oli tämä ryhmä aiemmin ERI ylläpitäjän alaisuudessa (alun perin ylläpitäjänä ”%3$s”). Liity vain, jos luotat siihen, että %1$s hallitsee tämän ryhmän jäsenyyksiä.</string>
+    <string name="contact_list_group_invite_read_first">Lue ensin ryhmässä vielä odottavat viestit ja liity sitten uudelleen.</string>
+    <string name="contact_list_group_invite_failed">Liittyminen ei onnistunut juuri nyt. Yritä hetken kuluttua uudelleen.</string>
 
     <!-- Delete-contact confirmation (Android wording) -->
     <string name="contact_list_delete_confirm_title">Poistetaanko %1$s?</string>
@@ -124,17 +129,6 @@
     <string name="contact_list_reset_relay_in_progress">Nollataan välityspalvelimen käyttöoikeutta…</string>
     <string name="contact_list_reset_relay_button">Nollaa välityspalvelimen käyttöoikeus</string>
     <string name="contact_list_delete_contact_button">Poista kontakti</string>
-    <string name="contact_list_pairing_label">Paritus</string>
-    <string name="contact_list_pairing_older">Vanhempi paritus</string>
-    <plurals name="contact_list_pairing_older_note_days">
-        <item quantity="one">Tehty Rún-sovelluksen vanhemmalla versiolla. Tämä kontakti poistetaan %1$d päivän kuluttua, ellet tee paritusta uudelleen.</item>
-        <item quantity="other">Tehty Rún-sovelluksen vanhemmalla versiolla. Tämä kontakti poistetaan %1$d päivän kuluttua, ellet tee paritusta uudelleen.</item>
-    </plurals>
-    <string name="contact_list_pairing_older_note_soon">Tehty Rún-sovelluksen vanhemmalla versiolla. Tämä kontakti poistetaan pian, ellet tee paritusta uudelleen.</string>
-    <string name="contact_list_pair_again_button">Näin teet parituksen uudelleen</string>
-    <string name="contact_list_pair_again_why">Vanhemman parituksen kontaktit poistetaan 30 päivää sen jälkeen, kun tämä Rún-versio avattiin ensimmäisen kerran, ellet tee paritusta uudelleen.\n\nPaina kontaktia pitkään nähdäksesi, mitä paritusta se käyttää.\n\nVanhemmassa parituksessa joku, joka on tallentanut viestisi matkalla ja saa myöhemmin tämän parituksen avaimen — jommastakummasta puhelimestanne tai, jos teitte parituksen kasvokkain, kummankin koodin valokuvasta — voisi lukea ensimmäiset viestinne toisillenne (kunnes olitte molemmat kirjoittaneet) sekä joitakin ryhmä- ja esittelyviestejä. Pelkät tallennetut viestit eivät riitä. Myöhemmät viestit on suojattu samalla tavalla kuin nykyisessä parituksessa.\n\nUusi paritus suojaa vain sen jälkeen lähetetyt viestit.</string>
-    <string name="contact_list_pair_again_steps">1. Molemmat päivitätte Rún-sovelluksen.\n2. Tavatkaa. Kumpikin painaa pitkään toisen kontaktia ja valitsee Tee paritus uudelleen.\n3. Skannatkaa toistenne koodit, kuten ensimmäisessä parituksessa.\n4. Kontakti säilyttää nimensä ja muistilappunsa ja saa uudet avaimet. Tarkistakaa, että se ei enää näytä valikossaan ”Vanhempi paritus” ja että viestit kulkevat molempiin suuntiin.</string>
-    <string name="contact_list_pair_again_groups">Ryhmät, joissa olette yhdessä, pysyvät ennallaan. Siellä henkilö voi näkyä jonkin aikaa ilman nimeä; siihen voi mennä yli tunti.</string>
     <string name="contact_list_pair_again_action">Tee paritus uudelleen</string>
     <string name="contact_list_pair_again_confirm_title">Tehdäänkö paritus uudelleen: %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Teidän täytyy olla samassa paikassa, ja kumpikin valitsee toisen kontaktista Tee paritus uudelleen. Skannatkaa toistenne koodit, kuten ensimmäisessä parituksessa.\n\nKontakti säilyttää nimensä ja muistilappunsa ja saa uudet avaimet. Ryhmät, joissa olette yhdessä, pysyvät ennallaan; siellä henkilö voi näkyä jonkin aikaa ilman nimeä, ja siihen voi mennä yli tunti. Tämän kontaktin viestit, joita et ole vielä avannut, menetetään. Tätä ei voi perua.</string>
@@ -170,11 +164,6 @@
         <item quantity="one">%1$d kontakti vaatii uuden parituksen. Lisää hänet uudelleen napauttamalla.</item>
         <item quantity="other">%1$d kontaktia vaatii uuden parituksen. Lisää heidät uudelleen napauttamalla.</item>
     </plurals>
-    <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">Vanhemman parituksen kontaktit poistetaan %1$d päivän kuluttua, ellet tee paritusta uudelleen.</item>
-        <item quantity="other">Vanhemman parituksen kontaktit poistetaan %1$d päivän kuluttua, ellet tee paritusta uudelleen.</item>
-    </plurals>
-    <string name="contact_list_older_pairing_banner_soon">Vanhemman parituksen kontaktit poistetaan pian. Tee paritus uudelleen säilyttääksesi ne.</string>
     <string name="contact_list_older_removed_title">Kontaktit poistettu</string>
     <plurals name="contact_list_older_removed_body">
         <item quantity="one">%1$d vanhemman parituksen kontakti poistettiin. Tee paritus uudelleen tämän henkilön kanssa, jotta voit keskustella hänen kanssaan.</item>

@@ -908,6 +908,8 @@ private fun sealSnapshot(
     val bundleId = MoveHandleCodec.newBundleId()
     val plaintext = MigrationBundleCodec.encode(
         MigrationBundle(
+            // A 3.0 bundle: the move mechanics, not the 2.0 filter (Rat2UpgradeTest covers that).
+            version = MigrationBundleCodec.CURRENT_VERSION,
             schema = schema,
             from = MigrationBundle.FROM_IOS,     // cross-platform by construction
             createdMs = 1_700_000_000_000L,

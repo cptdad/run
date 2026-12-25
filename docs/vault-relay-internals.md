@@ -382,18 +382,18 @@ Custom **capability-based** HTTP API on the relay (not REST-conventional):
 
 - Inboxes are PoW-minted (`mintInboxPair`, bounded grind budget). Each holds an opaque `inboxId` plus a read and a write **capability** (bearer tokens), not a guessable id+secret.
 - `POST /inbox/{id}` — send (requires `X-Write-Capability`). `GET /inbox/{id}?lease=1` — poll (requires `X-Read-Capability`); since 2026-11-03 it LEASES and deletes nothing — `POST /ack` deletes (see "Retrieve-ack" below). The bare `GET /inbox/{id}` still deletes at fetch on the relay (every released client) and is never used by the app any more. `PUT /inbox/{id}/read-capability` / `.../write-capability` — rotation (both require the **read** cap). Caps are validated for control chars + length before they enter any header (CRLF/header-injection guard).
-- Wire format (legacy/fallback path): AES-256-GCM with `key = sha256(sharedSecret)` and AEAD context `sha256(key + "message-aead")` as AAD. Layout `IV(12) ‖ ct ‖ tag(16)`. NOTE: this static-key path has NO forward secrecy (compromise of `sharedSecret` decrypts all past + future static-key blobs); the "epoch" (`messageEpoch`) is an anti-replay tag, not a rekey. **BUT the Double Ratchet IS wired for the text channel** (`RatchetManager`, `MessageManager` send/receive) — once engaged (self-describing wire + first-inbound-gated enablement) the text channel has forward secrecy; the static envelope above is the legacy/pre-ratchet fallback, not the whole story. Precisely, for a **legacy contact** (every contact made before the one-time bootstrap, every pairing with an older build, every introduction where either side lacks `bv` — none is made any more, and the existing ones are deleted 30 days on unless paired again: "Older pairings: sunset"): its texts ride the static envelope **until the first inbound text from the peer** — unbounded for a peer that never sends (a one-directional conversation stays on the static envelope for as long as it stays one-directional); the shared secret stays at rest for every pairing regardless, so this adds no forensic exposure beyond what the pairing already carries. **A v3 contact (`ContactRecord.ratchetBootstrapV3`) never uses the static envelope for text (1:1 or group), the inbox announce or the sealed control kinds** — its ratchet exists from birth on both sides and `dr-on` is written by the pairing transaction; only the chatty control kinds (`act`, `screenshot`, `plvl`, `chlost`) stay static, keyed by `sha256` of the row's stored secret (`ss'` / `ss_ref`). See "The one-time ratchet bootstrap ("v3") for NEW pairings" below.
-- Anti-replay: a per-contact **monotonic counter + epoch** are sealed inside the AEAD; receive enforces strict-monotonic after an in-drain sort, top-level JSON is parsed depth-1 to block poisoning, and legacy no-counter envelopes are hard-dropped.
-- **Two more AEAD-bound fields beyond counter+epoch** (both enforced on receive, not merely parsed — `AntiSpliceReplayTest` covers each end-to-end):
-  - `"ch"` — **channel tag** (`"m"` main / `"c"` control / `"g"` group text — see the third-inbox-pair section below). Each of the pairing's inboxes keeps an INDEPENDENT counter space, so without this a relay could move an authentic blob between them and it would pass the replay check. Once a peer has been seen tagging, an untagged blob from it is dropped as a downgrade; a genuinely legacy peer never sets that marker and stays accepted.
-  - `"di"` — **destination-inbox id**. Distinguishes DIRECTION within a channel, which `ch` cannot: it defeats a relay reflecting your own outbound blob onto your inbound inbox (both are `"m"`, and the two directions have separate counter baselines). Same capable-peer downgrade rule as `ch`.
+- Wire format (3.0): every message is sealed by the contact's **RAT2 Double Ratchet** (X25519 + ML-KEM-768; wire magic `RAT2`), born with the pairing on both sides (QR pairing, introduction, or the in-place upgrade of a 2.0 v3 contact's state at the first 3.0 unlock; older contacts are removed). The one exception is the channel-lost notice (`chlost`), which a side whose state is gone cannot seal by ratchet: it rides the **static envelope** — AES-256-GCM with `key = sha256(<row secret>)` and AEAD context `sha256(key + "message-aead")` as AAD, layout `IV(12) ‖ ct ‖ tag(16)`, no forward secrecy (the "epoch" (`messageEpoch`) is an anti-replay tag, not a rekey). RAT1 (2.0 ratchet) wires and every other static blob are acked and dropped. See "3.0: every message rides the RAT2 ratchet" below and "The one-time ratchet bootstrap ("v3")".
+- Anti-replay (static envelope, i.e. `chlost`): a per-contact **monotonic counter + epoch** are sealed inside the AEAD; receive enforces strict-monotonic after an in-drain sort plus a forward ceiling, top-level JSON is parsed depth-1 to block poisoning, and legacy no-counter envelopes are hard-dropped. RAT2 messages are replay-protected by their one-shot message keys.
+- **Two more AEAD-bound fields beyond counter+epoch** on the static envelope, both REQUIRED on receive (`StaticEnvelopeRulesTest` covers each end-to-end):
+  - `"ch"` — **channel tag** (`"c"` control for `chlost`). Each of the pairing's inboxes keeps an INDEPENDENT counter space, so without this a relay could move an authentic blob between them and it would pass the replay check.
+  - `"di"` — **destination-inbox id**. Distinguishes DIRECTION within a channel, which `ch` cannot: it defeats a relay reflecting your own outbound blob onto your inbound inbox.
 - Padding: power-of-two buckets 256 B → 131 KB + random fill, hides plaintext length from the relay and any observer.
 - Envelope: richer than `{"t","m"}` — carries epoch/counter/routing fields. Legacy no-counter / plaintext-only envelopes are **hard-dropped** on receive (`parseEnvelope` returns null → the caller `?: continue`s) — consistent with the anti-replay rule above, NOT "still accepted".
-- Groups come in two kinds. Old-style groups ride the pairwise inboxes described in this section. **Relay groups** use
-  a group object on the relay (`/group…` endpoints, `RELAY_SPEC.md` 3.16 to 3.26) and one delivery inbox per member and
-  group; their client side is `GroupV2*.kt`, described in "Relay groups ("groups v2")" below. Statements in this file
-  about groups mean old-style groups unless they say otherwise.
-- Self-healing: the relay collapses NOT_FOUND/UNAUTHORIZED/LOCKED into a single `404`. A **persistent 404 streak** (relay up, inbox gone — e.g. cap rotated out) flags the contact for re-pair on the control and message channels (the GROUP channel is deliberately excluded — it self-heals in band by re-mint + re-announce; see the third-inbox-pair section below). Relay-loss state is `SyncLock`-guarded since the channels poll on different coroutines. A 404 on a SEND is separate evidence about the PEER's inbox: it never badges anything, it only ends automatic re-drives once proven (see "A 404 on a send ends the automatic re-drive of that item" below). `429` backs off silently. Inbound and outbound use **separate inboxes** (plus a separate control-inbox pair and, since v10, a group-text pair) to avoid echo loops.
+- Groups: 3.0 has only **relay groups** — a group object on the relay (`/group…` endpoints, `RELAY_SPEC.md` 3.16 to 3.26) and
+  one delivery inbox per member and group; their client side is `GroupV2*.kt`, described in "Relay groups ("groups v2")"
+  below. A 2.0 fan-out group item arriving on a pairwise inbox is dropped. Older sections of this file that describe the
+  fan-out groups are history.
+- Self-healing: the relay collapses NOT_FOUND/UNAUTHORIZED/LOCKED into a single `404`. A **persistent 404 streak** (relay up, inbox gone — e.g. cap rotated out) flags the contact for re-pair on the control and message channels (3.0 has exactly these two pairwise channels; the 2.0 group channel is gone, see the third-inbox-pair section below). Relay-loss state is `SyncLock`-guarded since the channels poll on different coroutines. A 404 on a SEND is separate evidence about the PEER's inbox: it never badges anything, it only ends automatic re-drives once proven (see "A 404 on a send ends the automatic re-drive of that item" below). `429` backs off silently. Inbound and outbound use **separate inboxes** (plus a separate control-inbox pair; 3.0 mints no third, group, pair) to avoid echo loops.
 
 ### Retrieve-ack: the relay deletes on ACK, not on fetch; the screens persist + ack only once a message is on screen (2026-11-03)
 
@@ -401,7 +401,7 @@ Relay side: the relay's `retrieveCore`, `authenticatedAck` and `post("/ack")` ha
 torn down with a GET in flight — which is why the conversation screens used to require "leave with the back arrow".
 
 - **Wire.** Every client drain is `GET /inbox/{id}?lease=1` (`MessageManager.RETRIEVE_LEASE_QUERY`, set in `prepareDrain`
-  — the ONE drain funnel for text, control and group inboxes, so the group fan-out leases too). Answer
+  — the ONE drain funnel for the pairwise text and control inboxes; 3.0 has no pairwise group inbox). Answer
   `{"blobs":[b64…],"ids":[…],"token":"…"}`: nothing is deleted; the returned blobs are LEASED (60 s on dev,
   relay-configurable) — invisible to every other retrieve AND peek — until `POST /ack`
   `{"v":1,"items":[{"id","rc","token","delete":[ids]}]}` deletes the listed ids and RELEASES every other blob of that token
@@ -419,32 +419,34 @@ torn down with a GET in flight — which is why the conversation screens used to
   control parked in `dr/<id>/ctl-deferred` — the vault copy is the one retried) → all ACKED; `NOT_PROCESSED` → never
   acked: the ratchet cutoff tail after `MAX_CONSECUTIVE_FAILURES_PER_BATCH`, a blob refused only by a spent per-drain
   `RatchetWorkBudget` (`refusals()` counter), everything past `MAX_BLOBS_PER_POLL` (2048 — the tail used to be silently
-  LOST), a blob held behind an uncommitted screen advance (below), and the legacy batch whose baseline could not be persisted
-  (its earlier deliberate drop is now a re-delivery instead of a loss). The default is NOT_PROCESSED, so a path that forgot to
+  LOST), a blob held behind an uncommitted screen advance (below), the static batch (`chlost`) whose baseline could not be
+  persisted (its earlier deliberate drop is now a re-delivery instead of a loss), and a `chlost` whose apply failed (a
+  thrown contact read or latch write) together with every higher-counter `chlost` of that drain, the baseline left where
+  it was, so the next drain applies them in order. The default is NOT_PROCESSED, so a path that forgot to
   decide costs a duplicate, never an ack for something unseen. Acking REJECTED blobs is load-bearing: duplicates count as
   ratchet failures, so ≥ 8 unacked duplicates would otherwise sit in front of new messages until their TTL. A stored
   deferral (or forced wire) that a batch did not process is RE-STORED with its original stamp (`keepStored`) — rewriting the
   store without it would lose it.
 - **Ack timing, background drains** (control sweep, connect-time pre-drain, group fan-out, every plain `poll*`): state is
-  persisted exactly as before (ratchet inside `decryptBatch`, legacy baseline in `persistLegacyBaseline`), THEN the ack.
+  persisted exactly as before (ratchet inside `decryptBatch`, the static (`chlost`) baseline in `persistLegacyBaseline`), THEN the ack.
   `GroupManager.drainControlInboxes`, `pollGroupIntoBuffer` and `drainBothTextInboxes` collect into one
   `MessageManager.AckBatch` and flush in a `finally` AFTER `ingest` applied what came back; a bare `pollMessages` /
   `pollControlMessages` acks at the end of its own drain. Fire-and-forget: `sendAcks` LAUNCHES (`ackLauncher`, an IO
   coroutine; a test seam) and never blocks a poll result or a commit; a failed ack is a re-delivery. Freeze-gated
   (`moveFrozen("retrieve ack")`). Log lines are counts only — no inbox id, blob id, token or cap.
-- **Ack timing, the conversation screens** — `MessageManager.pollMessagesPending` / `pollGroupInboxPending`
-  (`pollChannelPending`, internal, `Chan.MAIN|GRP` only), `GroupManager.pollDirectPending` / `pollGroupPending` return a
+- **Ack timing, the conversation screens** — `MessageManager.pollMessagesPending`
+  (`pollChannelPending`, internal, `Chan.MAIN` only; `Chan` has only `MAIN` and `CTL` since 3.0), `GroupManager.pollDirectPending` / `pollGroupPending` return a
   `PendingDrain<T>` (`messages` + `commit()` + `abandon()`). Decrypt WITHOUT persisting: the ratchet advance stays in RAM
-  (`RatchetManager.PendingTicket`, from `decryptBatch(persist = false, drainGroup = …)`), the legacy baseline is not
-  written (`PendingPart.legacyBaseline`), the text lock's grace is consumed at commit. The screen shows the messages, THEN calls
-  `commit()` off-main: persist (ratchet ticket, legacy baseline under `pendingLock`), then one fire-and-forget ack. No commit
+  (`RatchetManager.PendingTicket`, from `decryptBatch(persist = false, drainGroup = …)`). A screen drain reads a text
+  inbox, where a static blob is never accepted, so it has no static baseline to hold. The screen shows the messages, THEN calls
+  `commit()` off-main: persist (the ratchet ticket), then one fire-and-forget ack. No commit
   (home, swipe, app switcher, lock, process death) ⇒ nothing persisted, nothing acked ⇒ the relay re-delivers after its lease
   and the blobs decrypt again. `abandon()` (screen gone mid-poll) discards the advance and RELEASES the lease at once, so
   the next poll shows them. Both are idempotent, thread-safe, never throw; the first to run wins. Items an older path
   parked in the screen buffer (system notices) are returned first and leave the buffer only on commit.
 - **THE RULE for a second drain over an uncommitted advance** (`RatchetManager` header, rules 1–6; one ratchet chain per
-  contact, `dr/<id>/text`, shared by the text, group and control inboxes):
-  1. same drain group (one screen poll — a contact's text inbox then its group inbox) ⇒ BUILDS ON the
+  contact, `dr/<id>/text`, shared by the text and control inboxes):
+  1. same drain group (one screen poll; 2.0 also drained a contact's group inbox in the same group) ⇒ BUILDS ON the
      uncommitted head (linear history; committing the head commits its base);
   2. a newer screen poll (another drain group) ⇒ DISCARDS the stale lineage (its lease released via
      `PendingTicket.onDiscarded`) and decrypts from the store; the stale blobs come back on the next poll and open from the
@@ -452,23 +454,36 @@ torn down with a GET in flight — which is why the conversation screens used to
   3. a persisting drain (the control sweep) ⇒ NEVER builds on or overwrites it: every ratchet wire is NOT_PROCESSED and
      comes back on the next sweep; `drainRatchetHalf` pre-checks `hasUncommittedAdvance` so the stored deferrals are not
      even loaded; decryptBatch enforces it atomically under its lock;
-  4. a send (`tryEncrypt`) / single `decrypt` ⇒ DISCARDS it first (persisting on top of an unshown advance would commit
+  4. a send (`tryEncryptRat2`) ⇒ DISCARDS it first (persisting on top of an unshown advance would commit
      it); the stale drain's blobs are released and re-delivered — worst case shown twice, never lost;
   5. an advance older than `PENDING_ADVANCE_MAX_AGE_MS` (15 s, ≪ the 60 s lease) is discarded at the next touch — an
      abandoned poll nobody released, rolled back before its re-delivery arrives;
-  6. read-only probes (`hasRatchetedPastBootstrap`, `hasSentAtLeast`, `isBootstrapped`) read the STORE, so a lock arms /
-     a send-chain probe flips one drain later (the conservative direction).
-  **Compare-and-swap commit.** `commitPending` persists only if the store still holds the exact state the lineage was
-  built on (SHA-256 `storeFingerprint`); otherwise it discards (false ⇒ not acked ⇒ re-delivered). This closes the one
-  cross-instance hole: a Tor restart rebuilds `MessageManager` (a NEW `RatchetManager`) WITHOUT a scrub, and an old
-  screen's late commit would otherwise roll back an advance the new instance persisted (a DH fork if a send used it).
-  **The legacy half** (`legacyPendingBlocks`, process-wide `PendingLegacyRegistry` for the same reason): the
-  strict-monotonic counter cannot take a lower counter once a higher one is persisted, so while a screen's legacy advance
-  on (contact, channel) is uncommitted, a persisting drain leaves its legacy blobs NOT_PROCESSED, and a newer screen poll
-  discards the stale one, releases it and ALSO holds its own legacy blobs for one round — so the stale and new counters
-  meet in ONE sorted drain. Teardown: `MessageManager.scrubInMemory` sets `acksClosed` FIRST (no ack launched or sent,
-  no commit writes — `pendingLock` fences a commit inside its persist), and `RatchetManager.scrubInMemory` zeroes every
-  uncommitted snapshot without firing release hooks (a lock / wipe causes no network I/O).
+  6. read-only probes (`rat2Status`, `storedStateKind`) read the STORE, so a send-chain probe flips one drain later (the
+     conservative direction).
+  **Every ratchet write is a compare-and-swap (2026-12-23).** A Tor restart rebuilds `MessageManager` (a NEW
+  `RatchetManager` with its OWN lock) WITHOUT a scrub, and the old instance's drain, send or screen commit can still
+  finish. So the `RatchetManager` lock alone does not serialize writes to one contact's state. Every write the
+  manager makes (send, persisting drain, screen commit, the expired-key write-back at load, the hello drop, the
+  unlock sweep) goes through `RatchetStore.saveIfUnchanged`: it writes only if the store still holds the exact state
+  the operation LOADED (SHA-256 of the stored bytes, taken from that load, never from a later read), checked and
+  written in ONE atomic step (`VaultDatabase.putMetaIf`: one transaction on Android; under the connection lock, no
+  nested BEGIN, on iOS; an iOS read that fails answers null and never matches). The loser writes nothing: a send
+  returns `Failed` and its sealed wire is never posted (the send fails visibly; a retry seals afresh), a persisting
+  drain throws `RatchetStateMovedException` (a `RatchetStateUnavailableException`, so every wire is NOT_PROCESSED
+  and comes back after the lease, to open against the newer state), a screen commit is discarded (false ⇒ not acked
+  ⇒ re-delivered). Without it an old drain could write its state over a new send's advance, and the next send
+  reused that message index and key for another text: AES-GCM with a fresh random 96-bit IV each time, so nothing
+  was exposed, but the peer dropped one of the two as a duplicate while the sender saw both accepted (and after a DH
+  step the earlier one could never open). Correctness does not depend on the old instance being stopped.
+  `RatchetTwoManagersTest` forces each interleaving. The two plain writers left, the RAT2 birth
+  (`PairingVault.writeV3RatchetStateInTxn`: a new random contact id, nothing to race) and the first-unlock upgrade
+  (`RatchetManager.upgradeStoredState`, inside a vault transaction), are atomic against these writes because the
+  compare-and-swap runs in the same vault serialization.
+  **Static blobs (`chlost`)** are accepted only on the CONTROL inbox, which only persisting (background) drains read, so
+  no uncommitted static advance exists: the strict-monotonic rule applies after the in-drain sort, against the persisted
+  baseline. Teardown: `MessageManager.scrubInMemory` sets `acksClosed` FIRST (no ack launched or sent; a commit that
+  starts after it returns before persisting), and `RatchetManager.scrubInMemory` zeroes every uncommitted snapshot under
+  the ratchet lock that `commitPending` also takes, without firing release hooks (a lock / wipe causes no network I/O).
   **UI contract:** commit after render and BEFORE the next poll of the same conversation starts; a commit that loses
   that race costs a duplicate on screen, never a lost message.
 - **Re-delivery label.** A duplicate within 10 min of an ack this channel sent and never got a 200 for is logged
@@ -478,14 +493,12 @@ torn down with a GET in flight — which is why the conversation screens used to
   instead of being rejected — acked, bounded by the store caps / 10 min short age, refused (and advancing nothing) once
   tried. Pinned in `RatchetPendingAdvanceTest`.
 - **Known limitations (stated plainly).** (a) A retained copy during the ack window (≤ the lease, ≤ 24 h TTL if every ack is lost)
-  is decryptable only where the envelope is static-key: the responder's first text before its first ratchet receive / the
-  legacy fallback (legacy contacts only — a v3 contact has neither), and the CONTROL inbox as the normal case — `act`
-  activity notices and screenshot notices are never ratcheted, for any contact. Low-sensitivity, accepted. (A
+  is decryptable only where the envelope is static-key: in 3.0 that is the channel-lost notice (`chlost`, body `{}`)
+  alone. Accepted. (A
   re-delivered RATCHET blob whose advance an earlier session persisted fails to decrypt and is acked as REJECTED; see
   the v3 section, "Retrieve-ack interaction", for the log line it produces.) (b) Burn on read: a message that reached the screen a moment before the home press
-  counts as read (committed) — same as before. (c) A pending drain applies what it cannot defer at decrypt time: a legacy
-  peer's control on its text inbox, a 1:1 screenshot notice on a pre-v7 text inbox, ratchet UI ids (RAM-only), the `ch` / `di` / `cr`
-  latches; a teardown before commit re-applies them on the re-delivery (idempotent upserts; a screenshot notice may show
+  counts as read (committed) — same as before. (c) A pending drain applies what it cannot defer at decrypt time: ratchet UI
+  ids (RAM-only); a teardown before commit re-applies them on the re-delivery (idempotent upserts; a screenshot notice may show
   twice). (d) A hostile relay can re-serve a blob inside a screen's render window and have it shown twice at most once
   (accepted). (e) A deferral-store write failure after the ack loses that sealed control wire (as before).
   (f) Acks reveal nothing new: the relay already sees retrieve timing, and the ack uses the same capability.
@@ -607,7 +620,7 @@ Two consequences to know:
   | **Admin record** `group_admin:<G>` → contactId \| `self` \| `gone` | **Kept** (in neither residue classifier) | **Kept, rewritten**: a value naming the deleted contact becomes `gone` inside the delete transaction (`groupAdminTombstoneNamesContact`, both actuals + `InMemoryVault`) | **None** (owner decision: no TTL — a patient attacker would wait it out). Overwritten only by `transferAdmin` / a roster while the group is live | **Carried** (`group_admin:` allow prefix) | Erased |
   | **Screenshot notices** `ssn:<conv>:<sender>:<recvMs>` → `taken\|isGroup\|seen` | **Purged** (`isScreenshotNoticeResidueForGroup`) | **Purged**, both id positions | App expiry 24 h after the LOCAL receive time. Physical delete: that conversation's `record`/`list`/`markSeen`, **every session start** (`GroupManager` init, no transport), and the control sweep | **Not carried** (`ssn:` denied at all four filter sites, older bundles included) | Erased |
   | **Group unread markers** `grp-unread/<C>` → `v1;<G>=ms…;*=ms` | Row kept, this group's units **detached** (`*`) by `leaveGroup` / the removal; the next session's restore detaches what a failed write left | **Purged** (`ratchetMetaKeysForContact`) | App expiry 24 h; physical delete at `record` for that contact and at every session start (`restore`) | **Not carried** (denied) | Erased |
-  | **Leave obligations** `grp_ctl_pend:<G>:<C>` (kind `leave`) | **Created** by the leave AFTER the local delete (one per member the leave did not reach), naming the left group and that member | **Purged** (`isGroupMetaResidueForContact`) | Removed on an accepted send, on a send-404 GONE verdict, on re-accepting that group, or at the 7-day ceiling — all through the control sweep, so only in a session with a live transport | **Carried** (`grp_`) | Erased |
+  | **Leave obligations** `grp_ctl_pend:<G>:<C>` (kind `leave`) | **Created** by the leave AFTER the local delete (one per member the leave did not reach), naming the left group and that member | **Purged** (`isGroupMetaResidueForContact`) | Removed on an accepted send, on a send-404 GONE verdict, on re-accepting that group, or at the 7-day ceiling — all through the control sweep, so only in a session with a live transport (2.0). **3.0** neither writes nor reads one: the first unlock deletes every one, whatever group it names (`V3FirstUnlock.removeFanOutObligations`, best effort, outside the proof; one a failed delete left goes with its contact) | **2.0 bundle: not imported** (`V3FirstUnlock.filterSnapshot`); a 3.0 bundle can only carry one its first unlock left, and the import re-arms that run | Erased |
   | **Decline tokens** `grp_declined` (singleton, ≤ 128) | Kept | Kept | None; oldest evicted past 128 | **Carried** (`grp_`) | Erased |
 
   The table is about old-style groups. A relay group writes no admin record, unread marker, leave obligation or
@@ -651,213 +664,56 @@ Two consequences to know:
   (`eraseLegacyManifestKeySurface` + `LEGACY_KEYSET_PREFS_NAME` in `WipeRoutine.PREFS_FILES`) for an
   install that is wiped before it is ever relaunched.
 
-### The inbox ANNOUNCE rides the text ratchet once it is live; a static-key announce is dropped after dr-rxlock (2026-09-08)
+### 3.0: every message rides the RAT2 ratchet; the static envelope carries only `chlost`
 
-- **The gap.** A control-channel `inbox` announce rewrites the PEER's outbound routing (`applyInboxAnnounce`), and the
-  control channel is keyed by the static `sha256(sharedSecret)` with no post-compromise security. One vault open
-  (compelled PIN, offline CASUAL grind, imaged vault) yields `contacts.shared_secret`, the peer's `outbound-ctl` row
-  (= the peer's inbound-ctl inbox id **and our write cap for it**) and the persisted `outboundCtlCounter` — everything a
-  valid announce needs. `resetRelayAccess` rotates only OUR read caps and never touched this direction; the ownership
-  rule "an unknown inbox id is available" is load-bearing for rotation/404 re-announce (`InboxOwnershipTest`) and
-  cannot be the guard. `ForgedAnnounceRedirectTest` reproduces the redirect end-to-end against the pre-fix code.
-- **The rule.** From `dr-on` onward, `sendInboxAnnounce` is sealed by the **text ratchet** (`announce = true` →
-  `sendOverTextRatchet(postTo = <control row>)`) but still POSTed to the control inbox, so the peer's background control
-  sweep applies it promptly and no phantom unread dot lands on the text inbox. The receiver's control poll now routes
-  ratchet-magic blobs through `receiveOverTextRatchet(controlChannel = true)`, which applies ONLY `inbox` announces (any
-  other ratchet blob on the control inbox is a relay splice and is dropped — the message key is consumed, same outcome
-  as a relay drop). Once `dr-rxlock` is armed, a **legacy** announce is dropped without advancing the counter (mirrors
-  the text receive lock). `maybeArmRecvLock` now runs on both polls, since an announce decrypted on control advances the same
-  ratchet.
-- **What it does NOT change.** The chatty control kinds (group activity notices, screenshot notices) stay on the static
-  envelope — a chatty kind over the text ratchet would burn `MAX_SKIP` across two inboxes drained at different
-  cadences; announces are rare. **The referral handshake and group membership control used to be listed here too;
-  since the next section's change they ride the ratchet as well, advert-gated.** For a LEGACY contact the bootstrap window is unchanged: the very first announce (pairing
-  completion) and a responder's announce before its first ratchet receive are still legacy and still accepted while the
-  peer is un-armed — the known `dr-rxlock` arming limitations apply verbatim. The residual under a vault
-  image is therefore the same as for text: usable until the next DH round-trip, not forever. **A v3 contact has no such
-  window:** `dr-on` and the lock are set at birth, so its very first announce is ratchet-sealed (the pending side of a
-  secret-only scan decrypts it through the receive-side id relaxation, v3 section below) and a legacy announce from
-  that peer is dropped from the first drain.
-- **Version skew.** A pre-fix peer receiving a ratchet-sealed announce on its control inbox fails AEAD and drops it.
-  The only production announce callers are the pairing-time `announceInbox` on both platforms. For a legacy contact
-  `dr-on` is never set yet at that point, so it stays legacy; for a v3 contact it is set by the pairing transaction, so
-  it is ratchet-sealed — and the peer showed a code with `ek`, i.e. runs a build with v3 (if OUR code's `ek` was
-  stripped on the way, that peer saved legacy and cannot read it — the stripped-code case in the v3 section).
-  Rotation re-announces to a stale peer are the one path that needs both sides updated.
-
-### The integrity-critical control kinds ride the ratchet too — advert-gated both ways (2026-10-21)
-
-- **The gap.** Every control kind except the announce rode the static
-  `sha256(sharedSecret)` envelope and was never receive-locked. With one vault image (sharedSecret, inbox rows +
-  write caps, counters, epoch) plus a hostile relay an attacker could forge a `ref-offer` from introducer I to V (V
-  sees a consent prompt), READ V's `ref-accept` (static key), forge I's relayed `ref-accept` carrying the attacker's
-  X25519 key so V commits contact Z at `TRUST_REFERRED_CONFIRMED`, and — if I administers a group V is in — forge a
-  `roster` (authenticated by channel only, epoch jump ≤ `MAX_GROUP_EPOCH_ADVANCE`) binding a slot to Z, so V fans group
-  plaintext to Z. A forged huge control counter additionally dropped every genuine control blob forever.
-- **The kinds (`MessageManager.isRatchetSealedControlKind` — the ONE predicate both the sender and the receiver
-  use).** Direct: `ref-offer`, `ref-accept` (which is also the introducer-relayed accept). Group-scoped (`"g"`
-  present): `invite`, `join`, `roster` (which also carries admin transfer — there is no separate kind), `leave`. These
-  are every kind that changes WHO receives our messages or who is in our contact list. **Stay legacy, by design:**
-  `act` (one per group text a member sends — the chatty one), group and 1:1 `screenshot` notices (frequent,
-  integrity-irrelevant). The `inbox` announce keeps its own, older, unconditional rule (previous section).
-- **Wire (no new message, no version number).** Every envelope this build sends — legacy and ratchet, text and
-  control — carries `"cr":"1"` ("my control inbox accepts sealed integrity kinds"). Every RATCHET envelope sent to a
-  peer whose `cr` we hold also carries `"crw":"<n>"`: our outbound CONTROL counter at that send, a commitment that no
-  legacy copy of a sealed kind above `n` will ever come from us (we hold `dr-on` and a sending chain — that is what
-  produced the blob — and both persist). JSON strings, appended after `di`/before the group fields (legacy) or after
-  `t` (ratchet); older parsers read fields by name and ignore them. The size probe includes `cr`; the ratchet envelope
-  (which may add the ≤ 27-byte `crw`) drops `e`/`c`/`ch`/`di`, so the legacy probe stays a strict upper bound.
-- **Send gate.** `sendGroupControl` / `sendDirectControl` pass `sealedControl = isRatchetSealedControlKind(kind, …)`;
-  `sendEnvelopeSerialized` takes the ratchet branch for them iff `dr-on` AND the peer's `cr` is latched
-  (`dr-rxseen-ctlcap/<id>`), posting to the control row exactly like the announce. Without the advert the send is the
-  plain legacy send, byte-for-byte apart from `cr` — an old peer drops every non-announce ratchet blob on its
-  control inbox, so this is what keeps a mixed-version population working. A ratchet `null` (no sending chain) falls through to
-  legacy and is deliberately NOT counted in `dr-legacyfb` (that counter arms the TEXT refusal). A landed sealed send
-  now arms `armControlConvergence(progress = true)` like the legacy path always did (the ratchet-sealed announce did not —
-  it does now too), or a sealed roster/invite would drop the loop to the 60–90 s idle cadence mid-handshake.
-- **Receive.** `receiveOverTextRatchet(chan = CTL)` now surfaces sealed kinds (with no UI id); anything else ratchet-sealed
-  on the control inbox is still a splice and dropped. (Ratchet UI ids no longer come from a persisted counter at all:
-  the per-contact `dr-rxc` lifetime receive count was retired 2026-11-06 — it was exact message volume in an opened vault
-  image. `RatchetReceiveIds` is process-wide RAM, so ids never repeat across a rebuilt `MessageManager`; `dr-rxc` is
-  never written, a legacy value is deleted on the contact's next ratchet text drain, and the key stays in
-  `ratchetMetaKeysForContact` for vaults that never drain again.) The
-  legacy loop gains two drops, both WITHOUT advancing the counter (the same shape as the text and announce receive locks):
-  1. **The lock**: a legacy sealed kind with `counter > W` is dropped iff `dr-rxlock` is armed AND
-     `W = dr-rxlock-ctlwm/<id>` is present. `W` is recorded only from `crw` inside a RATCHET blob decrypted while
-     `dr-rxlock` was ALREADY armed at drain start (a bootstrap-window ratchet blob is forgeable from sharedSecret alone,
-     and a forged `W` would make us drop a genuinely old peer); the LOWEST value ever proven is kept. A `crw` in a
-     legacy envelope is ignored. A genuine pre-commit legacy copy still queued on the relay has `counter ≤ W` and lands.
-  2. **The forward-jump cap**: on the CONTROL inbox a counter above `drainStartBaseline + CTL_COUNTER_MAX_FORWARD_JUMP`
-     (1 000 000 = 100 × `MoveConstants.COUNTER_JUMP`, saturating) is dropped. Measured from the baseline the drain
-     STARTED at, so a stack of blobs in one drain cannot walk it up either. Sized so an honest peer cannot reach it:
-     a hundred back-to-back device moves, or ~2 700 control appends to us per day for the 365 idle days after which the
-     relay reaps our inbox anyway. A device move's +10 000 passes; text inboxes are not capped (the text receive lock locks them once the
-     ratchet matures, and a 1:1 backlog has no comparable bound to size a cap from).
-- **Arming, i.e. the compatibility argument.** Both gates need POSITIVE evidence and every ambiguity fails open (a
-  missing/unreadable/malformed marker is "no lock" / "send legacy"): a peer that never advertised is never sent a
-  sealed blob and never has a legacy blob dropped; a peer that advertised but whose `crw` we have not seen post-maturity
-  is sent sealed blobs (it accepts them) but its legacy ones still land. The two levels exist because a peer only
-  seals to us once it has seen OUR `cr`; arming our lock on its `cr` alone would drop its legacy `ref-accept` sent before
-  it saw ours. Trace on a fresh new↔new pairing (ids as in `SealedControlRatchetTest`): a0 legacy → Bob latches `cr`;
-  b0 ratchet with `crw` (Alice not mature, ignored); Alice's lock arms after b1 (2nd receiving DH step); b2's `crw` is
-  honoured. Both latch keys (and the three further keys of this change listed below — five in all) are in
-  `ratchetMetaKeysForContact` and travel with a move through the existing `dr-rxseen`/`dr-rxlock`/`dr/`
-  `MoveMetaPolicy` prefixes (deliberately named under them; `MoveMetaPolicyPinTest` pins it):
-  a new phone that lost `dr-rxseen-ctlcap` would send legacy above a watermark the peer holds, and be dropped.
-  `onCorruptReinit` clears `dr-rxlock`, which disarms this lock with it.
-- **MAX_SKIP / skipped-key impact, verified against `DoubleRatchet` — and what closes each case.** Sealed kinds share
-  the ONE `dr/<id>/text` chain but land on the control inbox, which the BACKGROUND sweep drains (60–90 s idle) whatever
-  the text inboxes hold, while an open conversation drains text every 1–2 s. Three hazards, none of them acceptable
-  as-is (this is NOT the same exposure as the text-then-group drain interleave: that one only arises inside a user-opened conversation poll):
-  1. **Control decrypted AHEAD of an undrained text backlog** (the sweep runs in the background): skipping k > 128
-     (`MAX_SKIPPED_STORE`) evicts the oldest text keys — those texts are lost; k > 256 (`MAX_SKIP`) refuses the sealed
-     blob itself, and its redrives too; and control-only round trips (invite→join→roster, a referral) can drive TWO
-     receiving DH steps, whose old-chain flush deletes the skipped keys of undrained 1:1 texts. **Closed by DEFERRAL:**
-     `RatchetManager.decryptBatch(deferDamaging = true)` asks the read-only `DoubleRatchet.wouldDamageSkippedKeys(header)`
-     before each control-inbox wire and DEFERS it if decrypting would exceed `MAX_SKIP`, push the skipped cache past
-     `MAX_SKIPPED_STORE`, or DH-step while skipped keys from a chain older than the current remote one exist. The raw
-     wire goes to `dr/<id>/ctl-deferred` (`<stampMs>:<base64>` entries — ratchet ciphertext only; the state that opens it
-     is in the same vault; ≤ 32 stored, the newest 16 retried under the guard, older ones and any older than 24 h —
-     `CTL_DEFER_MAX_AGE_MS` = the skipped-key / text retention, by which time the texts it protected have expired off
-     the relay — processed unconditionally). **Dead keys never park control:** before storing, the text and group
-     inboxes are PEEKED (never drained); both positively empty ⇒ the cached keys belong to messages that will never
-     arrive (a Tor-dropped send, an expired text) ⇒ decrypt now. The 24 h force age is kept only for a BACKLOG skip
-     with unread texts positively waiting; an old-chain flush or an unknown peek is held at most
-     `CTL_DEFER_SHORT_AGE_MS` (10 min). **Only sealed-control-sized wires are deferred:** ≤
-     `MAX_DEFERRABLE_CTL_WIRE_BYTES` (the 32 KiB padding bucket + overhead — every referral leg, invite, leave, the
-     roster of a fully paired 64-member group and the join of a user with several hundred contacts), ≤ 64 KiB stored per contact; anything larger takes the ordinary decrypt-or-reject path,
-     so a relay cannot bloat the store or a move bundle with junk (an outsized genuine roster/join ahead of a
-     backlog therefore still evicts — known limitation). The control sweep drains a contact whose control inbox peeked
-     empty ONLY when a deferral is DUE — a hold expired, or a text drain asked for a retry (it read texts the
-     deferral protected) — never merely because one is held, and the "texts waiting" peek answer is cached in RAM
-     for 3 min (dropped by any text drain of that contact, scrubbed with the session), so a held deferral adds no
-     steady per-sweep request pattern. Known limitation: inside that 3 min a cached "0" can force a decrypt that skips
-     past a text which arrived after the peek. **Deliberate trade:** an OLD_CHAIN deferral is held only 10 min even
-     when the peek shows unread texts — forcing it then can flush those texts' skipped keys; a day-long delay of a
-     passive member's invite/roster/referral was judged worse. Every control drain retries first; a text drain that decrypted
-     anything for a contact with deferrals schedules a prompt retry (below). In `ratchetMetaKeysForContact` and, via
-     the `dr/` prefix, in a move bundle. A wire that would never decrypt (out-of-range `n` on a new key) is not parked.
-  2. **Text decrypted AHEAD of a queued sealed blob**: the blob's key becomes a skipped key and two further reply
-     round trips flush it — an ordinary lively chat inside one idle sweep interval. **Closed by the catch-up WAKE:**
-     `decryptBatch` reports the skipped-cache size before/after; a TEXT drain that left MORE skipped keys than it
-     found, for a peer whose `cr` we hold, marks the contact (RAM, bounded 256, scrubbed with the session); one that
-     emptied the cache unmarks it (so the text-then-group drain interleave, consumed within the same conversation poll, wakes
-     nothing). A pending mark makes `controlPollIdleWaitShouldEnd` end the platform loop's IDLE wait at the next 1 s
-     slice, ONCE per new mark (same IDLE-only rule as the other arms; a FAST wait is never cut), and the ordinary
-     background sweep drains the control inbox from the skipped key. Nothing runs in the UI-awaited conversation poll
-     and nothing holds the sweep admission; iOS needs no change (its loop already asks the same method each slice).
-     Known limitation: if that sweep is itself skipped (another sweep or the connect-time pre-drain in flight), the next
-     regular sweep (≤ 90 s) is the fallback.
-  3. A forged wire with a "damaging" header can sit in the deferral store until its bound — junk the cap bounds.
-  `SealedControlRatchetTest` holds an oracle proving hazard 2 is real on the bare transport, and pins every closure.
-- **Fail closed on an unreadable capability marker.** `peerCtlRatchetCapability` is tri-state; a read that THROWS
-  fails a sealed send (`false`, before any counter bump) instead of sending legacy above a watermark the peer may
-  already hold (where it would be dropped). Every sealed kind has a retry path (roster/leave obligations, the `ref_*`
-  offer/accept/relay redrives). Chatty kinds read it as "no" — they are legacy for every peer anyway.
-- **A control-armed text lock keeps the text lock's grace.** `maybeArmRecvLock` runs on the control poll too (since the ratchet-sealed announce), and since
-  sealed control drives the ratchet, the lock now often arms THERE — which robbed the text channels of the text lock's one-drain
-  grace (that grace exists only because a TEXT drain reads the lock at its start). An arm from a control drain now
-  first writes `dr-rxlock-grace/<id>` = `m,g` (no grace recorded ⇒ no arm from there); each text channel's next drain
-  accepts legacy once and removes its tag. In `ratchetMetaKeysForContact`, cleared by `onCorruptReinit`. Known limitation,
-  stated precisely: the grace is ONE DRAIN per text channel, not one blob. In the drain that consumes it the receive
-  lock is off for the WHOLE drain, so every legacy blob a sharedSecret + write-cap holder has stacked on that inbox by
-  then is accepted (up to `MAX_BLOBS_PER_POLL`), as long as each passes the ordinary epoch / strict-monotonic counter /
-  `ch` / `di` checks. On the TEXT (MAIN) inbox that includes legacy CONTROL kinds — referral, roster, invite, leave — which
-  is where a pairing without a control inbox legitimately carries them, and the sealed-control watermark (`dr-rxlock-ctlwm`)
-  never applies there (it gates the CONTROL inbox only). On the GROUP inbox only group text is accepted. Exactly the same
-  window the text lock's own arming drain has always had. Deliberately NOT tightened: a per-drain count cap, or dropping
-  legacy control kinds on MAIN when we hold an inbound-ctl row, can both drop genuine mail — a pre-flip legacy backlog is
-  exactly what this grace exists to deliver, and our own ctl row does not prove the peer ever learned it. Needs the lock to
-  arm AFTER the vault image was taken (new pairing, or `onCorruptReinit`) and a hostile relay or write-cap holder ready at
-  that one drain.
-- **A vault moved onto an OLDER build (store skew).** The bundle carries both latches, but an older build neither
-  seals nor accepts sealed control. Mitigation (no bundle-schema bump, which would block moves during skew): a
-  cap-less RATCHET envelope withdraws both latches (`recordPeerCtlAdverts(withdraw = true)`) — but ONLY when it is
-  PROVABLY NEWER than the last advert-bearing one: decrypted on the in-order path (never from a cached skipped key —
-  a relay can withhold a genuine pre-upgrade blob and serve it alone, and stale pre-upgrade texts legitimately sit
-  on the relay for up to 24 h / announces 7 d) AND on a receiving DH step strictly AFTER the newest step at which an
-  advert-bearing envelope was decrypted in order. `decryptBatch` reports each decrypted wire's origin
-  (`WireOrigin(fromSkippedKey, receivingStep)`, the step being `DoubleRatchet`'s serialized `dhRecvSteps` ordinal);
-  the newest advert step is persisted in `dr-rxseen-ctlstep/<id>`. With no recorded step (the advert was only seen in
-  legacy envelopes) nothing is provable and nothing is withdrawn; a local `onCorruptReinit` resets the ordinal, which
-  clears the step key so detection restarts with the fresh ratchet. The genuine peer's next envelope re-latches.
-  Known limitation: if that peer then UPDATES again, its vault still holds the watermark it imported, so until we re-latch its
-  `cr` from its next envelope our legacy rosters/referrals above that watermark are dropped there — a short window
-  that needs the rare downgrade first. Known limitation: control the older build sent
-  before its first new-chain ratchet envelope reached us is dropped if above our watermark — recovered by the roster
-  redrive once the pairing reverts, or by updating the app.
-- **Five new `_meta` keys, all in `ratchetMetaKeysForContact` and all carried by a move through existing
-  `MoveMetaPolicy` prefixes:** `dr-rxseen-ctlcap/<id>` (send gate), `dr-rxlock-ctlwm/<id>` (receive commitment),
-  `dr-rxseen-ctlstep/<id>` (downgrade proof), `dr-rxlock-grace/<id>` (text-lock grace after a control-armed lock),
-  `dr/<id>/ctl-deferred` (deferred sealed-control wires). Stored deferred wires have the same vault-image exposure as
-  cached skipped keys — the ratchet state in the same vault opens them — bounded by their force age (≤ 24 h, ≤ 10 min
-  for the short case), 32 entries and 64 KiB per contact.
-- **v3 contacts bypass this whole advert machinery** (v3 section below): the sender takes the ratchet branch for a sealed
-  kind without consulting `dr-on` or the peer's `cr` (a v3 peer seals control by construction; `dr-rxseen-ctlcap` is
-  written "1" at birth anyway), and the receiver uses a watermark of −1 on the control inbox, so EVERY legacy copy of a
-  sealed kind from a v3 peer is dropped without advancing. The arming trace and the limitations below are about legacy
-  contacts.
-- **Known limitations (also in `docs/SECURITY_OVERVIEW.md` §8).** Before `dr-rxlock` arms, or against a peer that never advertised,
-  legacy sealed kinds are accepted exactly as before (the `dr-rxlock` bootstrap-window limitation applies verbatim; legacy contacts only). A relay that
-  withheld k genuine pre-commit legacy control blobs can substitute ≤ k forgeries in `(baseline, W]`. A vault image also
-  holds the current ratchet state, so — as for text — a forger is good until the next DH round trip, not forever. A
-  forged legacy CHATTY kind still lands: a fake `act` lights a dot, a fake `screenshot` notice shows, and a forged
-  matching `membershipHash` can clear an admin's ack obligation (end-to-end delivery section below) for that member (bounded by the re-roster on the
-  member's own next traffic). The forward-jump cap bounds a single forged control blob to ≤ 1 000 000 counters of
-  genuine traffic, not to zero, and a control baseline ALREADY pushed near `Long.MAX_VALUE` by a forgery from before this change stays
-  stuck until a re-pair (resetting a baseline downward would re-open replay of everything still on the relay).
-  A static-key forger who plants `cr` for a peer that has NOT upgraded makes us seal integrity control that peer
-  drops — a LOSS/DoS until it upgrades, never an exposure (everything sent that way is ratchet-sealed).
-- **Tests.** `SealedControlRatchetTest` (commonTest, 30): capability/commitment exchange by ordinary traffic; honest
-  roster / referral accept are ratchet wire and land; `act` stays legacy; every sealed kind forged from a vault image is
-  dropped post-commit without burning the counter; a queued genuine pre-commit roster lands; an un-upgraded peer is
-  never dropped and never sent sealed control; a legacy-envelope `crw` and a bootstrap-window `crw` never arm; the
-  counter cap (incl. `Long.MAX_VALUE`) and the +10 000 move; the catch-up oracle, the one-shot wake and "no mark
-  without a skipped key"; a throwing capability read fails the send; deferral ahead of a >128-text backlog; control-
-  only round trips never flush undrained text keys; a control-armed lock keeps the text lock's grace; a pairing with no control
-  inbox carries sealed control on the text inbox; dead skipped keys (empty inbox peeks) never defer; an oversize
-  wire is never deferred; stale and relay-withheld cap-less blobs never withdraw, a cap-less envelope on a NEW chain
-  does; the sweep retries a deferral with an empty control inbox; purge + move coupling.
+- **Send.** Text, the inbox announce (`Rat2MessageClass.ANNOUNCE`), the referral handshake, the relay-group kinds
+  and the two status notices (`screenshot`, `plvl`; `MessageManager.isRat2StatusNoticeKind`) are sealed by the
+  contact's RAT2 state (`sendOverRat2`) and posted to the inbox of their channel (text to MAIN, everything else to
+  CTL). A contact must be a v3 contact with a RAT2 state that is not waiting for its first round
+  (`MessageManager` send gate: a non-RAT2 state refuses "not upgraded yet", an unreadable one refuses, a corrupt one
+  is proven by the ratchet load, which latches `dr-lost`). A failed ratchet send FAILS; nothing falls back to the
+  static envelope. The status notices are skipped quietly before readiness. The only static send is the
+  channel-lost notice (`chlost`, below), from `redriveChannelLostNotices`; it is refused (nothing sealed, no
+  counter moved, still owed) when the contact has no outbound control row, because the receiver opens a static
+  blob only on its control inbox.
+- **Receive (`finishDrainCoreHoldingSecret`).** A RAT1 (2.0 ratchet) wire is acked and dropped without touching
+  the state, also when the state cannot be read. A RAT2 wire goes to the ratchet when the stored state is RAT2; an
+  unreadable state leaves it on the relay (not acked, retried next drain); any other state acks and drops it. A
+  static blob is opened only on the CONTROL inbox of a v3 contact (`openLegacyBlobs`), and only a group-less
+  `chlost` whose `ch` (`"c"`) and `di` (our inbound-ctl id) are present and correct, inside the epoch, at a counter
+  strictly above the baseline and at most `CTL_COUNTER_MAX_FORWARD_JUMP` above the baseline the drain started at, is
+  applied (`applyChannelLostNotice`); an apply that threw leaves it and every higher `chlost` of the drain un-acked
+  with the baseline unmoved, for the next drain. Every other static blob (text included) is acked and dropped with
+  no state change and no latch. Nothing latches "lost" from an unauthenticated or old-form message.
+- **On the CTL inbox, by ratchet** only the announce, the referral kinds, the relay-group kinds and the status
+  notices are taken; a bare text, an old fan-out group kind or an unknown kind is a splice and is dropped.
+- **Control and text share one chain, on two inboxes drained at different cadences.** Two guards survive from 2.0,
+  now for RAT2: (1) the background control sweep DEFERS a control wire whose decrypt would evict or flush the skipped
+  keys of an undrained text backlog (`RatchetManager.decryptBatch(deferDamaging = true)` →
+  `DoubleRatchet.wouldDamageSkippedKeysRat2`; raw wire parked in `dr/<id>/ctl-deferred`, ≤ 32 entries / 64 KiB, forced
+  after 24 h or 10 min for the short case; in `ratchetMetaKeysForContact` and the `dr/` move prefix); (2) a TEXT drain
+  that left more skipped keys than it found marks the contact, and the mark ends the control loop's IDLE wait once
+  (`controlPollIdleWaitShouldEnd`), so the sweep takes the stranded control message (often the KEY message a drain
+  owes after a new chain) before two DH steps flush its key. `SealedControlRatchetTest` pins both.
+- **Retired per-contact keys.** `retiredRatchetMetaKeysForContact` (next to the purge list in
+  `ContactMetaPurge.kt`, a subset of it) names the 2.0 keys 3.0 neither writes nor reads (`dr-refused`,
+  `dr-legacyfb`, `dr-rat-unacked`, …). The first unlock deletes them for every v3 contact after the upgrades
+  (best effort, outside the proof, never retried: the purge list removes a leftover with the contact), and a
+  device-move import drops them from the bundle.
+- **The 3.0 row secret is derived exactly once.** The first unlock replaces each v3 row's stored secret with
+  `HKDF(ss, "run-row-3.0")` and writes the row mark `dr-ss3/<id>` in the same transaction as the upgrade; a QR birth
+  and an introduction's commit write a 3.0 secret with its mark. So every RAT2 state was written together with its mark
+  (2.0 never wrote one), and a state that is ALREADY RAT2 (lost or not) whose mark is missing (only a move bundle that
+  lost it, e.g. an export from a build before the export check above) gets the mark only, never a second derivation,
+  which would silently break the channel-lost notice and the relay-group contact tags with the peer
+  (`V3FirstUnlock.upgradeContact`; `Rat2UpgradeTest`). A move import whose upgrade of one contact answers RETRY (its
+  state read or key generation failed) imports that contact unchanged; the first unlock the import re-arms upgrades it
+  at the next session start, and until then it waits like any contact not upgraded yet.
+- **The static envelope's per-channel counters** (`inbound*Counter` / `outbound*Counter` of the contact row) are
+  used only by `chlost` now; a RAT2 send does not bump them. The RAT2 `cr` / `crw` bytes are still written for
+  wire stability and are not read.
+- **Tests.** `StaticEnvelopeRulesTest` (one test per rule above), `Rat2UpgradeTest`, `RatchetV3MessageRulesTest`,
+  `InboxAnnounceTest`, `ControlInboxBareTextTest`, `SealedControlRatchetTest`.
 
 ### The Maximum shield: a mandatory, self-reported "I use Maximum" control kind (2026-11-12)
 
@@ -866,20 +722,11 @@ Two consequences to know:
   which contacts reported it and shows a shield after their name (contact list row + 1:1 conversation title). A device that is
   NOT at Maximum never sends (except the one "off" on leaving), never stores, never shows. The claim is SELF-REPORTED and
   unverified — a shield means "this contact says so", not "this contact is at Maximum".
-- **Wire.** `MessageManager.CONTROL_KIND_PLEVEL = "plvl"` (<= `MAX_CONTROL_KIND_CHARS`), a direct (group-less) control message on the
-  per-contact control channel, modelled on the screenshot notice: static control envelope (NOT in `isRatchetSealedControlKind` — a
-  static-key forger who holds a vault image can plant a fake shield, the same exposure a forged `screenshot` notice has), `X-No-Push`,
-  uniform control TTL, after the strict-monotonic counter check, counter advances, blob acked. Body is EXACTLY `{"max":"1"}` or
-  `{"max":"0"}` (`MaximumShieldPolicy.parseBody` — equality, not parsing: any other string, extra field, whitespace or null is dropped).
-  Listed in `isKnownDirectControlKind` (both receive paths consult it) and dispatched ahead of the generic unknown-kind drop at both
-  sites (`applySortedLegacy`, `receiveOverTextRatchet`). On the ratchet CONTROL inbox it is dropped like any unsealable chatty kind.
-- **Older builds.** A build that predates the kind classes it as an unknown direct control: `legacyDropReason` returns
-  "drop: unknown direct control" (warn log, no throw), the blob is ACKED (a drop is acked), the counter is not adopted, nothing is
-  surfaced, nothing is written and no re-pair/404/retry state is touched; the next control blob (any counter above the baseline) is
-  accepted normally, and `sequenceGap` — set on the next surfaced control — has no UI consumer. Pinned by
-  `DrainCharacterisationTest` ("unknown direct control": acked, counter unmoved), `ScreenshotNoticeTest.unknownDirectKind_isDroppedSilently_atTheTransport`
-  and `MaximumShieldTransportTest.anOlderBuild_dropsTheUnknownKindSilently` (same-shaped envelope of a kind this build does not know).
-  The ratchet path is irrelevant to old peers: the kind is never ratchet-sealed.
+- **Wire.** `MessageManager.CONTROL_KIND_PLEVEL = "plvl"`, a direct (group-less) status notice sealed by the contact's RAT2
+  ratchet (3.0; `isRat2StatusNoticeKind`) and posted to the per-contact control inbox, `X-No-Push`, uniform control TTL; skipped
+  quietly before the pairing is ready. Replay protection is the ratchet's one-shot message keys. Body is EXACTLY `{"max":"1"}` or
+  `{"max":"0"}` (`MaximumShieldPolicy.parseBody` — equality, not parsing: any other string, extra field, whitespace or null is
+  dropped). A static-envelope `plvl` is acked and dropped (only `chlost` is taken static).
 - **Receiver state.** `plvl-peer/<contactId>` = "1" while the contact's claim is stored; a 0 deletes it. Written ONLY while this device
   is at MAXIMUM (`MaximumShield.onAnnouncement` — silent no-op otherwise, "without a trace"); the transport additionally requires the
   contact to exist, so a delete during a poll cannot resurrect the row. Both keys are in `ratchetMetaKeysForContact` (single purge
@@ -888,7 +735,7 @@ Two consequences to know:
   successful 0 DELETES it rather than storing "0" — no permanent per-contact "once Maximum" residue). `MaximumShield.reconcile`: at
   MAXIMUM and marker != "1" -> send 1, then set the marker; not at MAXIMUM and marker == "1" -> send 0, then delete the marker.
   Steady state sends and writes NOTHING. It runs from `GroupManager.onControlSweep` (SessionManagers) but is handed to the platform
-  background launcher (`groupBackfillLauncher`) so the sweep's drain is never delayed and unlock/connect never waits on it. So the
+  background launcher (`backgroundLauncher`) so the sweep's drain is never delayed and unlock/connect never waits on it. So the
   cadence is "first sweep after unlock + every 60-90 s" — a tier change or a new pairing is announced on the next sweep, not instantly.
   Bounded: <= 5 attempts per pass, a random 0.8-3 s delay between sends, one pass at a time, a throwing block-list provider skips the
   pass, blocked contacts are skipped, a pass stops if the level changes mid-burst, and a contact deleted mid-send never gets its
@@ -909,199 +756,6 @@ Two consequences to know:
 - **Tests.** `MaximumShieldTest` (commonTest): wire strictness, level read, receiver, sender, convergence, purge/move coupling, the
   real control-envelope round trip, older-build tolerance.
 
-### Group membership control is durable: 7-day TTL + redrive of refused rosters/leaves (2026-09-08)
-
-- **The gap.** A roster (member removed/added/admin transferred) and a leave were fire-and-forget: `fanOutControl`
-  discarded per-target results, the blob carried no `?ttl=` (relay default **24 h**, ceiling 7 d — `docs/RELAY_SPEC.md`),
-  it was `noPush` (deliberately — it fans to every member on every epoch change), and nothing ever re-sent it. Because
-  the app tears its session down on every background, "did not open the app for a day" is ordinary; and a hostile
-  relay could veto a removal deterministically by returning a real 4xx/5xx for ONE append (`postWithTransientRetry`
-  treats any real HTTP response as terminal). Either way the un-converged member kept the removed member in its own
-  fan-out and kept sending them group plaintext, indefinitely. `removeMember` reported success throughout.
-- **The rule.** `KIND_ROSTER` / `KIND_LEAVE` / `KIND_INVITE` now carry `ttlSeconds = 604_800` (`sendGroupControl`
-  grew the same `ttlSeconds` affordance `sendDirectControl` already had for referrals). `fanOutControl` returns the
-  targets that did NOT get the message — **all of them when there is no transport** — and `broadcastRoster` /
-  `leaveGroup` persist one obligation per (group, contact) under `grp_ctl_pend:<groupId>:<contactId>` =
-  `<kind>|<epoch>|<hash>|<attempts>|<firstSeenMs>`. `redriveUndeliveredMembershipControl()` rides the control sweep
-  (`SessionManagers.onControlSweep`, next to the referral redrives): a roster is re-derived from CURRENT vault state
-  (full state, so the latest roster subsumes the missed one; a delivered roster also clears an older miss for that
-  target); a leave re-sends the stored hash because the group is already gone locally (its obligation is written AFTER
-  `deleteGroup`, so the group-residue purge does not sweep it). Bounds: 12 attempts, 7-day absolute ceiling, 256
-  records (oldest evicted); an obligation whose contact is gone, or whose group/admin role is gone (rosters), is
-  dropped. The prefix is in both residue classifiers (`isGroupMetaResidueForGroup` / `ForContact`), so contact and
-  group deletes purge it on both platforms. `GroupMembershipRedriveTest` covers refused-one-member, Tor-down,
-  leave-after-local-delete, the two bounds, and residue classification.
-- **What it does NOT change.** `removeMember` still returns true once the LOCAL removal commits (the obligation is
-  durable, so the UI is not lying); nothing revokes what a removed member already received; the removed member's own
-  device still only stops polling once its final roster lands — which is exactly the copy the redrive now guarantees.
-  A 7-day blob on an archiving relay is the same static-envelope exposure the referral path already accepts.
-
-### Delivery is confirmed END TO END, not by the HTTP status; and the `?ttl` is uniform (2026-09-16)
-
-- **The gap.** The section above redrives an append the relay REFUSED. An append the relay ACCEPTS with `201`
-  and then discards was recorded as delivered: `fanOutControl` derives one boolean from `HttpResult.isSuccess`
-  (`code in 200..299`), the obligation recorder (today `MembershipControlRedrive.record`) DELETED any obligation for those targets, and
-  `redriveUndeliveredMembershipControl` therefore had nothing to iterate. A hostile relay could veto one removal —
-  permanently, silently, and more cheaply than the 4xx/5xx path the previous section closed — while `removeMember` reported success and
-  every un-converged member kept sending the removed member group plaintext. It was also SURGICAL, because `?ttl=604800`
-  + `X-No-Push: 1` identified a ROSTER or LEAVE on the wire with no decryption.
-- **The rule — two INDEPENDENT mechanisms, either of which converges on its own.** The protocol already carries the
-  acknowledgement: every group text and every group control ships the sender's `membershipHash`.
-  1. **Ack-gated obligations (ROSTERS).** For a roster, `grp_ctl_pend:<groupId>:<contactId>` is now written on SUCCESS
-     too, in state `a` (AWAITING-ACK), and is cleared ONLY by positive evidence — `GroupManager.noteMembershipView`
-     seeing a message from that member whose `membershipHash` equals ours. The redrive re-sends an awaiting-ack record
-     on a SLOW cadence (`MembershipControlRedrive.CTL_ACK_RESEND_INTERVAL_MS`, 30 min) bounded by
-     `MembershipControlRedrive.MAX_CTL_ACK_RESENDS` (4). **A LEAVE is not ack-gated:** `leaveGroup` records ONLY the
-     targets the relay refused (or that had no transport), and a redriven leave the relay accepts is closed at once —
-     an acknowledgement is impossible once the group is gone locally, so an AWAITING-ACK leave record could only sit in
-     `_meta` holding the left group's roster residue. Consequence, accepted: a relay that `2xx`-and-discards a LEAVE is
-     not countered (recorded in the maintainer's residuals list). An UNDELIVERED record keeps the previous section's
-     every-sweep cadence and its 12-attempt bound. Both keep the 7-day absolute ceiling, measured from the FIRST miss
-     (a delivered target inherits the prior record's `firstSeenMs`, so membership churn cannot re-arm the ceiling).
-  2. **Hash-mismatch re-roster.** A message whose `membershipHash` is NOT ours is positive evidence that member has not
-     converged, whatever the relay claimed about our appends. `GroupManager.rerosterUnconvergedMembers()` (wired into
-     the control sweep beside the redrive) re-sends the CURRENT roster to that member ALONE — never a fan-out — at most
-     once per `REROSTER_MIN_INTERVAL_MS` (10 min) per member and at most `UnconvergedMembers.MAX_REROSTERS_PER_SWEEP` (4) per sweep. This
-     is the half that survives a relay which 2xx-and-discards EVERY copy, because it is driven by the member's own
-     inbound traffic. Admin-only: receivers honour a roster only from the admin's channel.
-- **Record format + migration.** `<kind>|<epoch>|<hash>|<attempts>|<firstSeenMs>|<state u|a>|<lastSentMs>|<leaverMemberId>`.
-  The original five-field record is still READ (state `u`, `lastSentMs = firstSeenMs`, no leaver id) and is migrated on the
-  next write; anything else fails toward "no obligation", never toward a send loop. `attempts` counts attempts IN THE
-  CURRENT STATE, so `u → a` resets it. `leaverMemberId` exists because a LEAVE obligation outlives the local group row,
-  so a redrive cannot re-derive the `"you"` field it needs.
-- **Anti-replay is untouched.** Every re-send is an ORDINARY append — a fresh envelope with a new outbound control
-  counter — so nothing is ever "held then released" and the strict-monotonic rule is unchanged.
-- **One `?ttl` for every control append.** `MessageManager.CONTROL_APPEND_TTL_SECONDS` (7 d) is now passed by
-  `GroupManager.membershipControlTtl` (all kinds), `sendInboxAnnounce`, `sendScreenshotNotice` and the referral path
-  alike, and it is threaded through the ratchet branch too (the ratchet-sealed announce takes it). The ttl therefore no longer
-  classifies the kind. TEXT appends still carry NO ttl, so they are byte-identical to before. Two consequences of the
-  longer retention are handled where they land: an activity notice older than `GroupManager.MAX_ACTIVITY_NOTICE_AGE_MS`
-  (48 h) is IGNORED, because a group TEXT still expires on the relay's 24 h default and a week-old `act` would light a
-  group dot with nothing behind it; a screenshot notice expires on the RECEIVER's clock, so retention cannot resurrect
-  one that already aged out.
-- **Known limitations, stated plainly.**
-  - **A member that never speaks never acks.** Mechanism 1 gives it 4 slow copies and then stops; after that only its
-    own traffic (mechanism 2) or the next membership change converges it. There is deliberately no ack control KIND: it
-    would be a new relay-visible per-member response to every roster, and a hostile relay could drop it just as easily.
-  - **The REMOVED member can never ack** — it is no longer a member, so its `membershipHash` is not compared, and a
-    device that correctly applied the final roster goes silent, which is unobservable. Its final copy gets the bounded
-    ack-resends plus the 7-day relay retention, and nothing more.
-  - **`X-No-Push` remains a cleartext per-kind bit.** It cannot be removed without losing the wake feature. The uniform ttl only
-    removes the `?ttl` half of the classifier; the relay still sees which appends are meant to wake a device.
-  - **`membershipHash` is sender-controlled.** A malicious member can forge a matching hash to suppress its own
-    obligation — it is an honest-drift signal, exactly as the `GroupManager` header already says, and a member that
-    wants to stop receiving rosters can simply ignore them.
-
-### A membership fan-out is durable BEFORE its first send (2026-11-21)
-
-- **The gap (seen on the dev relay).** An admin drained a JOIN and fanned the roster to 2 of 4 members before the
-  app was closed (whole-session teardown on background). `broadcastRoster` wrote its obligations only AFTER
-  `fanOutControl` returned, so the death left none. At the next session the un-ACKed JOIN was re-delivered and hit
-  `handleJoin`'s unchanged-tags dedup (the tags were persisted before the fan-out): no roster. And neither heal path
-  could see it: a JOIN moves no epoch and no member id, so `membershipHash` is identical before and after the
-  joiner's tags — the two members that missed them echoed our hash, which looks converged (no hash-mismatch
-  re-roster) and would even have acknowledged an obligation had one existed. They stayed without the joiner's tags
-  until an unrelated membership event. The INVITE fan-outs (`createGroup`, `addMember`) and the leaver's own LEAVE
-  (`leaveGroup`) had the same shape: obligations written only after the loop, so a death mid-loop left the unreached
-  invitees uninvited and the unreached members holding the leaver (`GroupSiblingFanOutDeathTest` reproduced all three).
-- **The rule.** Every membership fan-out goes through `GroupManager.fanOutMembership`, which calls
-  `MembershipControlRedrive.recordBeforeFanOut` before its first send: each target gets an UNDELIVERED
-  `grp_ctl_pend:<groupId>:<contactId>` record of that kind (same key, same 8-field format, invite precedence and
-  attempt carry-over exactly as `record`). Each target's record is then settled right after ITS OWN send is accepted
-  (`markDelivered`, before the next target's send): a roster becomes AWAITING-ACK as before; an invite / leave — not
-  ack-gated, a delivered copy records nothing — is removed (same kind only). The targets that failed keep their record
-  (the closing `record(failed)` is also the fallback if the pre-write did not take). The leave records are written after
-  the local `deleteGroup` (which would purge them), with `leaverMemberId`. A death mid-loop therefore leaves an
-  undelivered record only for the targets that were NOT reached, plus the one whose send was on the wire, and the next
-  session's redrive re-sends to exactly those: the CURRENT roster, an invite re-derived from current state
-  (`buildInviteForMember`), or the stored leave. The one in-flight target may receive a duplicate, which is harmless on
-  the receiver: `handleRoster` re-applies full state; `handleInvite` returns for a group already joined, an
-  already-parked invite, or an exactly-declined offer (the re-derived offer is identical while membership is
-  unchanged); `handleLeave` returns when the group or the sender's slot is already gone, or the memberId is stale.
-  Per-JOIN fan-out is unchanged. (2026-11-22: settling was per fan-out, after the loop, in the first version — a death
-  then re-sent to EVERY target, i.e. a second invite and wake-up for invitees who had already answered.)
-- **In flight (2026-11-22).** A pre-written record is indistinguishable from "undelivered", and the admin's own
-  fan-outs (create / add / remove / transfer / leave) run from the UI, outside the control sweep — so a sweep landing
-  mid-fan-out redrove the whole fan-out next to it (two invites and two wake-ups per invitee, two rosters per member)
-  and wrote its stale snapshot over the fan-out's bookkeeping. `MembershipControlRedrive.duringFanOut` marks the
-  fan-out's records in RAM for its whole duration (pre-write → sends → closing record); `redrive` skips a marked record,
-  both when it reads it and again before it writes its own bookkeeping. RAM only by design: a process death clears it,
-  and the records are then the next session's to redrive at once. It is the class's only RAM state.
-- **A join's tags and its roster debt are one transaction (2026-11-22).** `handleJoin` stored the joiner's tags — the
-  dedup key — and only later, inside `broadcastRoster`, wrote the roster records; a teardown between the two (the vault
-  closes under a running sweep) reproduced the original gap. Tags, `clearInvite`, the throttle stamp and the roster
-  pre-write now sit in one `withTransaction`, under the in-flight mark; `broadcastRoster(preRecorded = true)` then only
-  sends. A THROTTLED join (`rosterBroadcastAllowed` false) still stores its tags and records nothing, on purpose: a
-  record would make the redrive the fan-out the throttle refuses. Its tags propagate with the next roster.
-- **The admin handoff roster (2026-11-22).** `transferAdmin` persists this device out of the admin role and then fans
-  the roster that moves the authority; members that have not applied it accept rosters from the EX-admin's channel
-  only. `redrive` used to drop every roster record of a non-admin, so a handoff copy that failed or was cut off by a
-  death was never re-sent — a permanent split. It now redrives a non-admin's roster record while `ob.epoch` equals the
-  group's current epoch: a non-admin can hold such a record only from its own handoff, and with the epoch unchanged
-  the re-derived body is that same roster. Once the successor has moved the epoch the record is dropped as before.
-- **Acknowledgement.** `acknowledge` no longer deletes an UNDELIVERED **roster** record — a matching hash proves nothing
-  about a roster that never left (a JOIN's roster changes neither epoch nor ids) — so it is kept until a send to that
-  member is accepted (then AWAITING-ACK, which the hash clears). An undelivered INVITE is still cleared by a matching
-  hash: that contact can only hold the group's member set via the invite (a roster for an un-invited group is dropped),
-  so the hash does prove the invite arrived. A LEAVE record is never reached (`noteMembershipView` needs the group,
-  which is gone; a re-join purges the group's records). An unreadable record is still deleted. Known cost: for a roster
-  that DID change the epoch or the member set, a matching hash is real proof, but the record cannot tell the two cases
-  apart (no field for it), so a copy whose POST reported failure yet landed costs one more roster before it is cleared.
-- **Safety.** No new key (the prefix is already in both residue classifiers), no wire change, no new log identifier.
-  `recordBeforeFanOut` / `markDelivered` never throw: a failed write costs this guarantee, never the fan-out. Bounds
-  are the existing 12 attempts / 7 days / 256 records (invites keep their growing spacing). A duplicate JOIN with
-  unchanged tags still sends nothing when nothing is owed. `_meta` cost per fan-out to N targets: N reads + N writes
-  and one key scan before the sends, then one read + one write (or delete) per accepted target; the closing record
-  touches only the failed targets.
-- **Not covered.** A death in the instant between `leaveGroup`'s local `deleteGroup` and its pre-send record (no send
-  has happened yet; covering it needs a record that survives the group purge, i.e. a new key outside
-  `isGroupMetaResidueForGroup`, deliberately not added). A death in `addMember` on the invite also skips the roster
-  that follows it: the existing members then learn of the newcomer from the roster the newcomer's JOIN triggers after
-  the re-sent invite, or from the hash-mismatch re-roster (the epoch moved, so their traffic now mismatches). A handoff
-  roster once the successor has moved the epoch, or once the ex-admin has LEFT (handoff-then-leave: `deleteGroup` purges
-  the group's records, so a handoff copy that had not landed by then is gone). The post-handoff self-join
-  (`sendSelfJoinToNewAdmin`) and `acceptInvite`'s JOIN remain fire-and-forget (as before). A throttled join's tags
-  (above). An AWAITING-ACK roster after a JOIN keeps the hash blind spot against a relay that 2xx-and-discards it.
-- **Tests.** `GroupRosterFanOutDeathTest`, `GroupSiblingFanOutDeathTest` and `GroupFanOutReviewFollowUpTest` (commonTest,
-  in `GroupConvergenceTest.kt`).
-
-### A group invite that did not leave is re-sent (2026-11-18)
-
-- **The gap.** `createGroup` and `addMember` ignored the targets `fanOutControl` reported as not reached. A member
-  whose invite was dropped (a Tor drop at that moment, a relay refusal, no transport at all) never got it, never
-  joined, and nothing showed it. In `addMember` the roster that follows the invite did record an obligation for the
-  newcomer, but a roster for a group the newcomer was never invited to is dropped on arrival, so the redrive could
-  not help.
-- **The rule.** An undelivered invite becomes a `grp_ctl_pend:<groupId>:<contactId>` obligation of kind `invite`
-  in the existing redrive (`MembershipControlRedrive`), state UNDELIVERED only — a delivered invite records nothing,
-  exactly like a leave. The redrive re-derives the body from CURRENT state (`GroupManager.buildInviteForMember`: the
-  group's current epoch and member set, the member's own memberId, the same field layout as the original invite) and
-  sends it with push on, as the original did. It is dropped when the member is gone, has joined (an admin stores a
-  member's tags from its join), the group is gone, or we are no longer the admin; it is closed when the relay takes
-  it. Bounds: 12 attempts, the 7-day ceiling (the hard bound), the 256-record cap — but unlike a roster the attempts
-  are SPACED (`inviteRetryIntervalMs`, measured from the entry's stored `lastSentMs`, no format change): the first
-  re-send at the next sweep, then at least 1, 2, 4 … minutes after the previous attempt, capped at 6 h, so the 12
-  attempts span about 20 h. The redrive rides the control sweep, which runs every ~2.5 s in the fast cadence, so a
-  flat once-per-sweep count spent the whole budget in ~30 s of transport outage — the very drop at invitation time
-  this redrive is for. Rosters and leaves keep their every-sweep cadence: a roster also has the ack-gated resends and
-  the hash-mismatch re-roster behind it and its fast redrive is part of convergence speed, and changing the leave's
-  pinned bound was not needed for this fix (the same burn exists there and is a candidate for the same spacing). An
-  invite obligation outranks a roster for the same member (`record` does not replace it); `handleJoin` clears it
-  before the join's roster records its own, `removeMember` deletes it at once (a remove followed by a re-add whose
-  invite IS delivered must not leave the old entry re-sending an invitation for the new slot), and an `addMember`
-  whose invite was delivered clears any older one (`clearInvite`). Same key, so both residue classifiers already
-  purge it on a contact or group delete.
-- **Combined with the send-404 evidence (next section).** A transport failure retries within those bounds; an invite to
-  an inbox the relay keeps answering 404 for ends on the GONE verdict without spending them.
-- **Compatibility.** An older build decodes an `invite` record as "no obligation" and deletes it — a downgrade loses a
-  pending re-send, nothing else.
-- **Known limitations.** Not ack-gated: a relay that answers 2xx and discards the invite is not countered (the same
-  accepted residual as a leave). A re-send after later membership changes is a different offer from the original
-  (newer epoch/members), so if the original did land and the invitee declined it, the re-send can prompt once more;
-  this needs a POST that landed while the client saw a transport failure. The member's JOIN (`acceptInvite`) and the
-  post-handoff self-join are still fire-and-forget — a lost join leaves that member unresolved until the next roster.
-- **Tests.** `GroupInviteRedriveTest` (commonTest).
-
 ### A 404 on a send ends the automatic re-drive of that item (2026-11-18)
 
 - **The gap.** A relay 404 on an append was reported to one caller (the group-text fallback) and was otherwise a
@@ -1111,7 +765,7 @@ Two consequences to know:
   `MAX_OFFER_SEND_ATTEMPTS` budget); the budget resets per session and each attempt refreshed the session's idle TTL,
   so the offer was retried for up to the 28-day ceiling and the `ref_s` record never ended.
 - **The evidence (`PeerInboxGone.kt`).** Fed by the two POST sites (`sendEnvelopeSerialized`,
-  `sendOverTextRatchet`), stored per contact in `_meta` as `snd-nf/<contactId>` =
+  `postRat2Wire`), stored per contact in `_meta` as `snd-nf/<contactId>` =
   `v1;<inboxTag>,<count>,<lastCountedMs>[;…]` (≤ 3 entries, one per destination inbox; the tag is a short
   domain-separated hash of the inbox id). Rules:
   1. A 404 counts only if the relay PROVED it holds our state within the last 15 min: an authenticated 2xx on one
@@ -1139,15 +793,12 @@ Two consequences to know:
   | introducer's undelivered offer (`ref_s`) | the introduction ENDS: `ref_s` and its `ref_r` records dropped — the same terminal state as an expired introduction (no screen shows an introducer-side "introducing" state) | skipped |
   | introducer's queued relayed accept (`ref_r`) | the introduction ends (as above) | skipped |
   | introducee's unsent accept (`ref_p` st=0) | not re-sent; the record (its keypair and minted inboxes) is KEPT and not refreshed, so the idle TTL reclaims it | skipped |
-  | membership obligations (`grp_ctl_pend`: roster, leave, invite) | obligation dropped | skipped, attempts untouched |
   | v3 channel-lost notice (`chlost`) | not sent; stays owed | not sent |
   | Maximum level notice (`plvl`) | contact skipped without spending a pass attempt; marker left unset | same |
 
-- **Already bounded, unchanged.** 1:1 text (the attempts inside one send call only; see the next bullet); group text
-  (one send + the one text-inbox fallback, then the user-visible undelivered mark); `act` and screenshot notices
-  (one POST, no retry); the pairing-time inbox announce (3 attempts) and the group-inbox backfill announce
-  (`grp-ann/`, 4 attempts ≥ 24 h apart); the hash-mismatch re-roster (driven by the member's own traffic, 10 min per
-  member).
+- **Already bounded, unchanged.** 1:1 text (the attempts inside one send call only; see the next bullet); relay-group
+  text (one post, then the user-visible undelivered mark); screenshot notices (one POST, no retry); the pairing-time
+  inbox announce (3 attempts). (2.0's group-inbox backfill announce and its `grp-ann/` throttle are gone.)
 - **Known limitations.** A peer that deleted us costs up to three hourly 404s per destination inbox before the verdict,
   plus one re-probe a week for the skip-type items (`chlost`, `plvl`, `ref_p`) while their records live. A user who
   starts a new introduction to such a contact sends its two offers once; the next sweep ends it. A relay that keeps
@@ -1163,9 +814,7 @@ Two consequences to know:
   re-review of 2.0.15; before it only the platform callers checked). A `MessageManager` is bound to the session it
   was BUILT in (both platforms build it after `beginSession()`), so `postWithTransientRetry` starts no attempt, the
   first included, once `sessionEnded()`, also when the vault has been opened again since. The managers of
-  `createSessionManagers` get no transport from the gated provider once their session has ended, the older-group
-  fan-out (`GroupManager.sendGroupMessage`) sends no further copy or activity notice, and
-  `GroupV2Manager.retrying(ep)` starts no relay-group post after `scrubInMemory()` moved the fence. The attempt
+  `createSessionManagers` get no transport from the gated provider once their session has ended, `GroupV2Manager.retrying(ep)` starts no relay-group post after `scrubInMemory()` moved the fence. The attempt
   already on the wire cannot be recalled. On Android every job a tap starts (`RunViewModel.launchInSession`) is
   bound the same way: not started, and nothing reported to the screen, once its session has ended; the iOS
   control sweep reads only its own session's manager (`AppState.sessionGroupManager`). A DRAIN whose session ended
@@ -1205,7 +854,7 @@ Two consequences to know:
   cancels one; a lock or a wipe ends the session instead, and `endSendMark` stays behind the session check). Tests: `InterruptedSendTest`,
   `InterruptedSendWiringSourceTest`.
 - **Tests.** `PeerInboxGoneTest.kt` (commonTest: policy, referral re-drives, brick-safety — an emptied relay, a
-  transport failure, a recovered inbox — and the sibling loops), `GroupInviteRedriveTest`.
+  transport failure, a recovered inbox — and the sibling loops).
 
 ### The control-poll fast cadence is armed only by traffic that can converge something (2026-09-16)
 
@@ -1357,129 +1006,59 @@ depths in a single request. It supersedes an earlier proposal to make only the p
   blobs. `BatchPeekPrimeTest` pins the request count, the request BODY (the exact item set), the fallbacks, the
   unknown≠empty rule, the drain-before-emit ordering and the 64-item chunking.
 
-### A THIRD inbox pair carries GROUP texts; the contact dot is correct BY CONSTRUCTION (2026-09-24)
+### The third pairwise inbox pair (2.0) and the contact dot (rewritten for 3.0)
 
-(Old-style groups. A relay group's texts never use this pair: they arrive on that group's own delivery inbox.)
+2.0's fan-out groups sent their texts over a THIRD pairwise inbox pair per contact
+(`MessageManager.DIR_OUTBOUND_GRP = "outbound-grp"` / `DIR_INBOUND_GRP = "inbound-grp"`, channel tag `"g"`), so a
+group text could never light the contact row. Those groups are gone in 3.0 (`V3FirstUnlock` removes them); a relay
+group's texts arrive on that group's own delivery inbox (relay-groups section). **3.0 has no group inbox at all**
+(stage 4, slice 4):
 
-**The product invariant, restated as the acceptance criterion: a group message must NEVER put the unread bubble on the
-contact name.** Before this change that was enforced by subtraction (§ above, "CONTROL-BEFORE-TEXT") — a race across
-two independent Tor round-trips. The structural fix gives every pairing a THIRD inbox pair, minted and announced
-exactly the way the v7 control pair was, so GROUP texts and 1:1 texts land on DIFFERENT relay inboxes and the contact
-dot never has to know anything about groups at all. This section is the load-bearing subset for anyone reviewing
-vault/relay code.
-
-- **Wire.** `MessageManager.DIR_OUTBOUND_GRP = "outbound-grp"` / `DIR_INBOUND_GRP = "inbound-grp"`, channel tag
-  `CHANNEL_TAG_GRP = "g"`. The internal `Chan` enum (`MAIN`/`CTL`/`GRP`, each carrying its own outbound direction,
-  inbound direction and `ch` tag) is the single value every one of `sendEnvelopeSerialized`'s four coupled decisions
-  (outbound row, counter field, `ch` tag, receive-side `expectedChannel`) now reads — replacing the old two-valued
-  `control: Boolean` axis, which was exactly the shape that could desync a `ch`/counter pair. **No version number rides
-  the wire**: the capability signal is the PRESENCE of the `outbound-grp` row (`sendGroupTextRouted`) — a peer that
-  never announced a group inbox is, by construction, sent group texts on the TEXT inbox, which is today's pre-change
-  behaviour, unchanged. `"di"` (destination-inbox id) is unchanged and still binds the append to the specific inbox it
-  landed on.
-- **The announce is the existing `CONTROL_KIND_INBOX` announce path, extended — not a new kind.** `sendInboxAnnounce`'s body
-  gains an OPTIONAL `{"gib":…,"gwc":…}` pair (`gib` = our inbound-grp id, `gwc` = the write cap the peer uses on it),
-  appended after `cib`/`cwc` and before `rv`. Reusing `inbox` inherits the ratchet-sealed announce's post-compromise property for free: the
-  receiver's `receiveOverTextRatchet(controlChannel = true)` still applies ONLY `inbox` announces, so a new kind would have
-  required widening the exact allowlist that closes the forged-announce redirect. **`applyInboxAnnounce` relaxes `ib`/
-  `wc` to OPTIONAL, requiring only "at least one complete pair"** — mandatory, not cosmetic, because our own inbound
-  WRITE cap is never persisted (see the read-capability section), so a later group-only announce (the backfill, or a group-inbox 404 re-mint)
-  physically cannot re-state `wc` for the text inbox; it CAN state `gwc`, straight out of the mint it just performed.
-  The `InboxClaim` batch gains `InboxClaim(gib, contactId, DIR_OUTBOUND_GRP)`, so `gib == ib` / `gib == cib` / a
-  third-party `gib` is rejected as ONE batch with nothing written, exactly like `cib` today.
-- **QR/paste carries it too, with its OWN field names.** `PairingPayload` gains `"gib"`/`"gwcap"` (note: `wcap`-suffixed
-  here, matching `wcap`/`cwcap`, vs. the announce body's `gwc` — the same split the control pair already has between
-  its QR and announce field names). Both-or-neither, `gib != inbox && gib != cib`. `ReferralManager.acceptBody` gains
-  `gib`/`gwc` from the mint, OPTIONAL on the finalize side, with the pairwise-distinctness check extended to all three
-  ids. An old build ignores the unknown keys; a new build reading an old code gets `grpInboxId = null` ⇒ the fallback
-  above.
-- **Minting: eager pair at every pairing + a throttled backfill for existing pairings.** `mintInboxPair` mints a THIRD
-  inbox sequentially (same mint-abort deadline check, same all-or-nothing abandonment if it fails). Every pairing that
-  predates this change has no group row, so `maybeBackfillGroupInbox(contactId)` runs on the CONTROL SWEEP — never at
-  connect time — gated on: not move-frozen (`mintInbox` is deliberately NOT freeze-gated elsewhere, so this check is
-  this feature's own), sharing ≥1 group with the contact (or holding a parked invite from them), and
-  `hasCompletedRelayRoundTrip()`. Throttled by `grp-ann/<contactId>` (`"<attempts>|<lastMs>"`, ≥24 h apart, 4 attempts
-  then permanently parked until a new membership event re-arms it — the unresolved-member fast window's shape, for the same reason: a permanently
-  inert contact must never produce a periodic Tor beacon). **During the backfill window the pairing behaves exactly
-  like a legacy pairing** — group texts ride the text inbox and the retained legacy subtraction (below) applies; this
-  is the one bounded window where the invariant is not structural.
-- **Storage.** DB schema 9 → 10 (`DatabaseManager.DATABASE_VERSION`, `IosVaultDatabase`'s idempotent-ALTER list,
-  `MigrationBundle.CURRENT_SCHEMA`), purely additive: `Contacts.outbound_grp_counter` / `inbound_grp_counter`, both
-  `DEFAULT 0` — a v9 row reads 0 after the ALTER and establishes on the first group blob, same as the v4/v7 counters.
-  A v9 `MigrationBundle` still imports (counters absent ⇒ 0); a v10 bundle into a v9 importer answers `SCHEMA_TOO_NEW`,
-  non-destructively. `VaultSnapshotIo.import` applies `COUNTER_JUMP` to `outboundGrpCounter` too — omitting that would
-  be silent post-move group-message loss (the new phone reusing counters a peer's strict-monotonic check would then
-  reject as replays). **`OWNED_READ_DIRECTIONS` becomes `listOf("inbound", DIR_INBOUND_CTL, DIR_INBOUND_GRP)`** — one
-  edit that gives cap-pending purge, the relay `DELETE` on contact delete, `resetRelayAccess`'s read-cap rotation and
-  the move's post-import read-cap rotation, all four at once; leaving the group inbox out of ANY of them would make it the
-  one drain/delete/rotate capability an imaged vault yields forever. `grp-ann/<contactId>` is the one genuinely new
-  `_meta` key (`ratchetMetaKeysForContact`'s trailing `OWNED_READ_DIRECTIONS` map already covers the cap-pending
-  marker for free) and it is in `MoveMetaPolicy.allowedPrefixes` alongside it. `dr/<contactId>/text` is unchanged —
-  see the shared-chain drain rule below, there is still only ONE ratchet chain.
-- **Relay: zero code changes, one ops change.** Raise `ServerConfig.maxInboxes` (a global cap, `+50%` on the whole
-  table at 3 mints/pairing instead of 2) before any client ships. Everything else already generalizes: `inbox_ids`'
-  `direction` column is untyped `TEXT` so a new direction value is data, not schema; the bootstrap→idle TTL promotion
-  and `touchInbox` renewal are per-inbox, not per-pairing; `POST /peek` batching and the steady-state sweep's per-inbox
-  read bucket are per-inbox too. The steady-state sweep filters the group peek to contacts sharing ≥1 group, so the
-  1:1-only majority pays no extra round trip.
-- **404 self-heal has ONE deliberate asymmetry.** Inbound-grp is OUR inbox, so a persistent 404 re-mints + re-announces
-  in-band (routed through the same throttled backfill) rather than raising the re-pair badge — the one inbox in the
-  vault that can legitimately be replaced without user action. Outbound-grp 404 on a send retries that same send once
-  on `Chan.MAIN` and mutates no state. A contact with no group row at all never records a group-channel 404 —
-  `pollChannel` returns empty before any HTTP when the row is absent, exactly as for a pre-v7 control row.
-- **Push.** `allPushableInboxes` becomes `arrayOf("inbound", DIR_INBOUND_CTL, DIR_INBOUND_GRP)`; registration and
-  de-registration surfaces stay the same enumeration (`MoveWiringTest` pins that). `sendGroupText` keeps `noPush =
-  false` (the text copy is still the one wake per event); `KIND_ACTIVITY` keeps `noPush = true`. iOS background wake
-  must peek the group inbox alongside text+control or a group-only wake produces no banner.
-- **The publish rules (`GroupTextNeverOnContactTest` / `GroupTextNeverOnContactSourceGuardTest`
-  pin this).** `contactUnreadCounts` is `peek(inbound[c]) − legacyGroupPending(c) + unseenScreenshotNotices(c)`
-  — **`groupInboxPendingByContact` is not an input to it at any point**, enforced by a source-guard test that fails if
-  the symbol appears in the contact path. `legacyGroupPending` (the old `groupPendingByContact` subtraction) SURVIVES
-  but is now written ONLY for a `KIND_ACTIVITY` notice WITHOUT the new optional `"gi":"1"` field — i.e. only for a text
-  that really did ride the legacy text-inbox path (an un-upgraded peer, or a pairing still in its backfill window). For
-  a converged new↔new pairing it is provably dead weight, kept for exactly the two rollout cells that still need it
-  (plus any copy a sender's group-inbox 404 fallback put back on the text inbox: that notice carries no `gi` either).
-  **Legacy heal on an answered 0 (2026-11-18).** The compensator used to be clamped to the depth only for a contact
-  with a NON-ZERO depth, so a unit whose text had already left the relay — a group screen drained the legacy text
-  before its notice was applied (the sender posts the text first, the notice one jitter gap later), or a notice
-  younger than the 48 h age gate described a text the relay had already expired at 24 h — stood for the whole session
-  and hid that contact's next real 1:1 text (no dot, or a count one short) until the 1:1 was opened or the session
-  ended. A text-inbox peek that ANSWERED 0 now clears the contact's compensator, and an unknown peek never does.
-  Guard: every counted legacy notice steps a RAM generation counter and stamps its contact; the sweep reads the
-  counter BEFORE its first peek, and neither the zero heal nor the existing non-zero clamp's write-back touches a
-  contact stamped after that read (its text may have landed after the peek). **Lease guard:** a blob OUR drain has
-  leased is invisible to `/peek` (retrieve-ack above) and can come back without being deleted — an ack lost over Tor,
-  a partially committed screen drain, an abandoned screen poll — so a 0 seen during one of our leases proves nothing.
-  `TextLeaseLedger` (process-wide like `PendingLegacyRegistry`, RAM only) takes an IN-FLIGHT mark for a contact's
-  TEXT inbox BEFORE the leasing GET (the relay starts the lease when it serves the request, before the client has
-  parsed anything) and resolves it with the answer: a clean "nothing leased" (a non-2xx HTTP status, an empty inbox,
-  a relay that deleted at fetch) clears it; blobs under a lease token become that lease, settled when any `POST /ack`
-  for the token answers 200; an answer the client never saw or could not read (transport failure, unparseable body,
-  a token it refused) stays a possible lease. Every unsettled entry is forgotten after `LEASE_GUARD_MS` (120 s, past
-  the relay's 60 s lease), and only `MAX_UNSEEN_STREAK` (3) CONSECUTIVE unseen outcomes per contact are recorded.
-  Neither heal runs for a contact with an unsettled entry or with a lease taken or settled since the sweep began.
-  Without it the heal could remove a unit whose group text was merely leased (or served in a response lost over Tor)
-  and light the CONTACT row when it came back. **Session end:** the ledger and the uncommitted-legacy registry are
-  cleared by `MessageManager.scrubInMemory` AND, unconditionally, by `MessageManager.endProcessReceiveSession()` at
-  lock and at wipe on both platforms (Android `lockSession` / `performEmergencyWipe`, twice each — after the manager
-  drop and after the Tor stop; iOS `IosAppController.endSessionRam`), because Android drops the manager without a
-  scrub on Tor Failed/Idle; the registry parts are marked settled + discarded exactly as the manager scrub does, so a
-  late commit from a stale screen writes and acks nothing. A RECEIVE-SESSION epoch (`TextLeaseLedger.sessionEpoch`,
-  bumped by every session end) is captured by each `MessageManager` at CONSTRUCTION — both platforms build a new
-  manager per transport inside an unlocked session (Android `RunViewModel.wireRelayTransport`, iOS
-  `IosAppController.connectTor` / `connectDirect`) and none survives a lock. Every write a manager makes to EITHER
-  registry is refused once its epoch is not the current one: the ledger's in-flight mark (`beginFetch`) and its
-  resolution, and the uncommitted-legacy insert (whose part is then settled + discarded, so a late commit writes and
-  acks nothing). So a drain in flight across a lock — or a fetch STARTED after it by a manager nobody scrubbed —
-  cannot write either back, and a closed manager takes no mark. A same-session reconnect (Tor Failed → Connected)
-  builds its manager under the SAME epoch, so the old manager's pending drains and lease records stay valid. Residuals: a 1:1 text that lands between such a drain and the sweep that heals (the same cycle normally; up
-  to the 120 s guard after a lost ack or a lost GET response; a drain loop that keeps failing blocks the heal for at
-  most ~120 s after its third consecutive unseen outcome, then stops blocking even if it keeps failing — a lease
-  served in a FOURTH consecutive lost response is not guarded) is still hidden until the next answered sweep after it
-  is read, or the 1:1 is opened; a relay lease configured longer than 120 s outlives the guard; the old Android
-  manager's own RAM (its `RatchetManager`'s uncommitted snapshots) is still not zeroed when it was dropped without a
-  scrub — the registry clear drops the references, not the bytes. Tests: `LegacyPendingHealTest`,
-  `LegacyHealLeaseTest`, `TextLeaseLedgerTest`, `ReceiveSessionEpochTest`, `ProcessReceiveSessionWiringSourceTest`.
+- **Nothing creates or uses one.** `mintInboxPair` mints two inboxes (`MintedInboxPair(main, ctl)`); the QR / paste
+  code (`PairingPayload.buildFull` / `buildFullV3`), the introduction accept (`ReferralManager.acceptBody`), the stored
+  accept (`ref_p`) and the in-band announce (`sendInboxAnnounce`, body `{ib,wc[,cib,cwc],rv}`) carry no
+  `gib`/`gwc`/`gwcap`; `PairingVault` and the referral finalize write no group row and claim no group id; `Chan` has
+  only `MAIN` and `CTL`. A code, accept, announce or stored accept from an earlier build that still carries those
+  fields is ACCEPTED with them ignored (not validated, nothing stored): none of them is bound into a hash or
+  transcript (the v3 transcript binds only the two X25519 keys, `h` is the ML-KEM key hash), so builds on either side
+  of this change still pair. `OWNED_READ_DIRECTIONS = listOf("inbound", DIR_INBOUND_CTL)`: no push registration
+  (`allPushableInboxes` / `allInboundInboxes`), no `resetRelayAccess` rotation, no move rotation obligation, no peek,
+  prime or poll names a group inbox.
+- **What 2.0 left is removed from upgraded contacts by the first unlock** (`V3FirstUnlock.removeGroupInboxRows`, after
+  the upgrades, best effort, OUTSIDE `proveByReadBack`): per v3 contact, ONE transaction decided on the rows read inside
+  it: each own `inbound-grp` row with a well-formed id and capability is WRITTEN AHEAD into the relay purge queue
+  (`relay-purge/<inbox>` = `<expiry>|<read cap>`, 7 days, run a few per control sweep) and deleted row by row
+  (`VaultDatabase.deleteInboxRow`, both actuals: id, contact and direction must match), so an own row never goes without
+  its queued relay delete; a malformed own row is left alone; each `outbound-grp` row read is deleted (the peer's
+  inbox is the peer's to delete); a row the read did not return is not touched; a throw rolls the contact back. The
+  relay keeps a push registration inside the inbox object, so the queued DELETE also clears an old registration. The
+  marker reaches "done" in the same run, so this step is not retried: a row it left is inert (no reader, not rotated,
+  not push-registered) and goes with the contact. Known residual: an own group inbox whose read capability was
+  mid-rotation under 2.0 (`cap-pend/<id>/inbound-grp`) may fail its queued delete until the entry expires, and then
+  lives until the relay's own expiry. `cap-pend/<id>/inbound-grp`, `grp-ann/<id>` and the six 2.0 birth
+  markers (`dr-on`, `dr-intent`, `dr-rxlock`, `dr-roleord`, `dr-rolerv2`, `dr-rxseen-ctlcap`, which 3.0 neither
+  writes nor reads) are on `retiredRatchetMetaKeysForContact` and go with `removeRetiredKeys`. Best effort because a
+  row with no reader is inert residue, while a failure inside the proof would keep the marker from reaching "done";
+  a failed write or delete is a count in the log, never a failed unlock. Decisions come only from rows that were read.
+- **A move import drops them too** (`V3FirstUnlock.withoutGroupInboxRows`, applied to every bundle, also through
+  `filterSnapshot`): no group row is imported, and our own one is queued for the relay delete inside the import
+  transaction.
+- **The contact delete still removes them** where the clean-up never ran: both actuals delete every row of the
+  contact whatever its direction, `ratchetMetaKeysForContact` keeps `cap-pend/<id>/inbound-grp` and `grp-ann/<id>`,
+  and `deleteContactAndPurgeRelay` iterates `CONTACT_DELETE_READ_DIRECTIONS` (= the owned directions plus
+  `inbound-grp`) for the relay `DELETE` (or the written-ahead purge without a transport).
+- **Still in the code on purpose:** the two direction constants (clean-up and contact delete only) and the schema-10
+  counters `Contacts.outbound_grp_counter` / `inbound_grp_counter` (row encoding unchanged; no schema version; the
+  import's `COUNTER_JUMP` on the outbound one is inert).
+- **Removed earlier with the fan-out groups:** the group-inbox backfill (its `grp-ann/<contactId>` throttle is now a
+  retired key); the legacy
+  group-pending subtraction, its heal and `TextLeaseLedger`; the NO-PARK PRIVATE / GROUP_ECHO items (a 1:1 text shown
+  in a group screen and the reverse) and the private-reply chip; the group unread tally with its notice grace, the
+  presence bump and the persisted `gi` attribution (`grp-unread/<contactId>`); the shared-chain drain rule. Leftover
+  keys of an upgraded vault: the first unlock deletes `grp-unread/` rows (`V3FirstUnlock.OLD_GROUP_ONLY_PREFIXES`),
+  and both per-contact keys stay in `ratchetMetaKeysForContact` (`V3OldData.groupInboxBackfillKey` /
+  `unreadMarkerKey`) so a contact delete purges them; `grp-unread/` stays in `MoveMetaPolicy.deniedPrefixes`.
+- **The contact dot.** `UnreadCounts.contactCounts`: the text-inbox depth plus unseen screenshot notices; no group input.
   **The CONTACT-dot publish merges, it does not replace (2026-11-18).** Both platforms publish
   `GroupManager.contactUnreadSweep(…).applyTo(shown)` (`ContactUnreadSweep`), merged against the map shown at
   publish time (Android inside the session-epoch check, iOS inside `MainActor.run`). An ANSWERED peek, 0 included,
@@ -1511,141 +1090,6 @@ vault/relay code.
   still leased-hidden (0) — no dot — so nothing stale; a drain that fails still stamps, which can hold back one
   sweep's dot for that contact while its conversation is open. Tests: `UnreadSweepCarryTest` (read-stamp cases, prime guard),
   `UnreadReadStampWiringSourceTest`.
-  `groupUnreadCounts` is `max(groupUnread[g], ownUntaken(g)) + unseenScreenshotNotices(g) + presenceBump(g)`
-  — `max` not `+` because a buffered text and its own notice describe the SAME message. `ownUntaken(g)` counts only
-  the OWN items left in group g's screen buffer (an orphaned poll); PRIVATE / GROUP_ECHO items never count.
-  **NO-PARK (2026-10-06):** nothing a screen poll FETCHES is held for another conversation — a 1:1
-  text found by a group poll is shown in that group screen as a PRIVATE item (reply goes over the normal 1:1 send),
-  a group text found by a 1:1 poll (or another group's poll) is shown there as a GROUP_ECHO item, and showing an echo
-  gives its group's `groupUnread` unit back. The old `pendingGroup`/`pendingDirect` cross-conversation buffers lost
-  every parked message on lock/relaunch, the relay having burned it at fetch. (Owner decision 2026-11-23, RÚN-07:
-  these inline foreign rows STAY, with their full text, on both platforms, and accessibility services can read them;
-  the screenshot notice covers them instead — see "A screenshot notice goes to every conversation on the captured
-  screen".) What IS still held — texts whose sender is not confirmed yet, and their hand-over — and when it burns:
-  "What a conversation buffer holds and when it burns" below.
-  **A group we are only INVITED to (2026-11-16)** follows the same rule: a text for a group whose invite is still
-  parked, sent by its INVITER, is shown as a GROUP_ECHO (named after the invite, `groupJoined = false`, so the UI offers
-  no "Open group") in whichever screen fetched it — the inviter's 1:1, or another group shared with the inviter. (A
-  text on the inviter's GROUP inbox is fetched only by a screen that drains that inbox: another shared group's screen,
-  or the 1:1 once the two share a group. With no shared group it waits on the relay and is in the group after the join.) Before
-  this it was dropped ("text for unknown group") although the drain had already acked it, so an invitee who answered
-  "Later" and then opened either screen lost the group's first messages, and the sender saw no "not delivered" mark.
-  Only the inviter qualifies (no other member can address us before our join discloses our tags). A group text for a
-  group with NO parked invite is held in RAM (`ConversationBuffers.bufferTextAwaitingInvite`, the unresolved-sender
-  buffer's caps and 10 min TTL) with the screen that fetched it, and handed to that screen if an invite for exactly that
-  group arrives from that sender (`deliverTextsHeldForInvite`) — the case where the text inbox is drained before the
-  control sweep brings the invite. A left or declined group never parks an invite again, so its texts expire unseen.
-  `presenceBump(g)` is the
-  no-notice fallback: `+1` (never `n`, because the true per-group split off an unattributed group-inbox peek is not
-  knowable and a bigger number would be a lie) on every group a sender-with-unattributed-group-pending is a resolved
-  member of — exact when the sender shares exactly one group (the common case), a bounded over-light across several
-  shared groups otherwise, self-correcting the moment that inbox is drained. **It is never, under any circumstance, a
-  contact row** — a contact with unattributed group-pending and no shared group lights nothing (the blob simply
-  expires off the relay in 24 h; group-inbox peeks never drain, exactly like text-inbox peeks never drain).
-- **The presence bump WAITS for the notice it is a fallback for — the NOTICE GRACE (2026-11-13).** Device evidence
-  (cross:multi3 step 16, iPhone SE receiver, first session, no relaunch): two shared groups, one text into one of
-  them, and within ~9 s BOTH were lit. The sender posts the text, then the `gi` notice one inter-send jitter gap
-  (250–2000 ms) later; both platforms' control loop runs `pollAllControls` → `contactUnreadCounts` →
-  `groupUnreadCounts` in that order, so a cycle whose control drain ran before the notice landed and whose peek then
-  saw the text read `unattributed > 0` and lit every shared group until the next cycle (2.5–5 s fast, 60–90 s idle)
-  drained the notice. `GroupUnreadTally.unattributedContacts` now returns only contacts whose fallback is DUE:
-  `unattributed(c) && (checkedAfterGrace(c) || now − since(c) ≥ FALLBACK_CEILING_MS)`. `since(c)` is the
-  MONOTONIC time c's depth was first seen exceeding its notices (a growing depth does not restart it);
-  `checkedAfterGrace(c)` is set by `GroupManager.drainControlInboxes` when a control sweep that STARTED at least
-  `NOTICE_LANDING_GRACE_MS` (15 s = the 2 s jitter gap + a ~13 s notice POST on a slow circuit) after `since(c)`
-  positively covered c — a peek ANSWERED 0, or a drain came back non-empty (recorded after its ingest, so a notice in
-  that batch attributes first). A failed peek/fetch is never credited (`pollChannel` returns an empty list on a failed
-  GET, so an empty drain is not evidence), and the connect-time batch prime's pre-peeked zeros are not credited (that
-  peek predates the sweep stamp). `FALLBACK_CEILING_MS` (180 s) is only the backstop for a contact whose control drain
-  keeps failing. Resets: attribution catching up (`noteActivity`/`restore`), a depth back at or below what is
-  attributed, a group-inbox drain, `scrub`. RAM only, no vault, clock read under the tally lock (pure; injectable via
-  `GroupManager.noticeGraceClockMs`). **Effective delay for a genuinely notice-less text**: the qualifying check and the
-  re-publish are the SAME control cycle on both platforms (no new trigger), so one control cycle after first sight —
-  idle ≤ 90 s + one sweep (~16 s on a 16-contact phone), fast ≈ 15 s + one cycle ≈ 20–35 s; with a broken control
-  drain, the first `groupUnreadCounts` after 180 s (≤ ~290 s at idle cadence). **Attributed texts never wait**: a live
-  `gi` notice or a restored `grp-unread/` unit puts the depth at or below `noticed`, so the prime still lights the
-  named group the frame the list is revealed. A NEW session whose notice was genuinely lost (no marker) shows nothing
-  at reveal — the prime's pre-drain runs before its peek and cannot qualify — and the fallback on every shared group
-  after the first control cycle that starts ≥ 15 s later (normally the loop's second cycle, i.e. ~60–100 s at idle).
-  Known residual: a `gi` notice PARKED behind an unresolved roster (`bufferActivityNotice`) does not count as
-  attribution, so that sender's text still falls back after the grace until the roster resolves and the replay
-  attributes. Tests: `GroupPresenceBumpGraceTest` / `GroupUnreadTallyGraceTest` (commonTest, in
-  `GroupUnreadMarkerTest.kt`); the new state is in the source guard's FORBIDDEN list for the contact path.
-- **The `gi` attribution is PERSISTED in the vault and survives the session teardown (2026-11-12, owner decision
-  "store in vault"; supersedes 964df5b5's "no new persisted field").** The tally maps were RAM-only, and the `gi`
-  notice is consumed off the relay when the control inbox drains, so after every background (Android) / lock (iOS)
-  the next session saw only the group-inbox depth, `unattributed = depth − noticed > 0`, and the presence bump lit
-  EVERY group shared with that sender (prod: one new group message, a dot on all groups). `GroupUnreadMarkerStore`
-  now mirrors it: key `grp-unread/<contactId>`, value `v1;<groupId>=<ms>,<ms>;…;*=<ms>` — one minute-rounded stamp
-  per still-pending `gi` unit, grouped by the groupId it named; `*` = DETACHED (still accounts for one blob on that
-  contact's group inbox, so it still suppresses the bump, but lights no group). ≤ 99 units per contact (the tally's
-  per-member ceiling). Contact/group ids, counts and minute stamps only — never content. Rules, all commonMain, both
-  platforms through `GroupManager` (the tally itself still touches no vault and its lock is never held across
-  SQLCipher):
-  - **Write** only for a `gi` notice the tally COUNTED (`noteActivity` returns false when the ceiling ignored it),
-    live or replayed from the parked-notice buffer (both go through `applyActivityNotice`). Legacy (no-`gi`) notices
-    stay RAM-only. The stamp is the sender's claimed envelope time when positive and not in our future, else our
-    clock (`stampFor`).
-  - **Restore** once per session in `GroupManager`'s `init` (before anything can publish a count or apply a notice —
-    a notice applied first would be counted twice) into `groupUnread[g]` + `grpNoticedByContact[c]`
-    (`GroupUnreadTally.restore`, ceiling respected). Per row: undecodable or for a contact that no longer exists ⇒
-    deleted; units past the TTL or > 5 min in the future ⇒ dropped; a unit whose group is gone or whose sender is no
-    longer a resolved member ⇒ detached. Restored units behave like live ones afterwards.
-  - **Clear / shrink in lockstep**: group-inbox drain (`afterGroupInboxDrain`) clears the contact's row; a consumed
-    group-inbox text or a GROUP_ECHO removes one unit; opening a group (the background `pollGroupIntoBuffer` /
-    `pollGroupPending`, ahead of the transport check — the public `markGroupRead` stays RAM-only because both
-    platforms call it on the main thread) DETACHES that group's units, mirroring RAM where `markGroupRead` clears the
-    dot but keeps `grpNoticed`; leaving / being removed from a group detaches it for every contact; a removed or
-    leaving member's units for that group are detached. Detach rather than delete: the text for a left group is still
-    on that sender's group inbox and must keep suppressing the bump on groups we still share. Deleting the contact
-    purges the row through `ratchetMetaKeysForContact` (it is per contact, hence NOT a `GroupMetaKeys` key).
-  - **TTL + heal (no dot that never clears).** TTL = 24 h (a group text's relay lifetime) from the unit's stamp,
-    applied at every write and at restore. A DEFINITE group-inbox depth `d` (any of the three publishers — the
-    steady sweep, the per-inbox prime, the batch prime; all through `publishGroupInboxDepths`) heals: the vault row
-    keeps only its NEWEST `d` units (`d = 0` deletes it), and RAM retracts the oldest surplus of the RESTORED units
-    only (`retractRestored` — live in-session units keep today's drain-is-the-authority semantics; comparing restored
-    units against the whole depth can only under-heal). An unanswered peek is absent from the depth map and changes
-    nothing (unknown ≠ empty).
-  - **Fail soft.** Every store call swallows its own error (class name logged) and degrades to the presence bump —
-    the pre-fix behaviour; nothing throws into the control drain; a missing/corrupt row is ignored and deleted; an
-    unreadable row at restore is left untouched. A RAM index (contact → grouped groupIds, scrubbed with the session)
-    keeps the hot paths (a drain per member per group poll, a detach per group open) at zero vault I/O when no row
-    exists; it is UNKNOWN (every call goes to the vault) until the restore's enumeration succeeds.
-  - **Device move: NOT exported** — `grp-unread/` is in `MoveMetaPolicy.deniedPrefixes`, the one purge-list key
-    `MoveMetaPolicyPinTest` exempts by name. A ≤ 24 h display hint; the new phone re-derives the depth on its first
-    peek and falls back to the bump until the first open/drain.
-  - **Known residuals.** (a) An opened vault image now yields, per contact, "N group texts in group G, minute T" for the
-    last ≤ 24 h — metadata, no content; the same class the `ssn:` rows already hold (which, since RÚN-06,
-    do not travel with a move either). (b) Physical removal: both actuals
-    run `PRAGMA secure_delete = ON` (Android `DatabaseManager` init; iOS `IosVaultDatabase` init), so a cleared or
-    rewritten row's cell is zeroed inside the page at free/overwrite time and does not linger in SQLite free pages;
-    the rollback journal (Android DELETE, iOS TRUNCATE since RUN-02) holds the encrypted page pre-image only during
-    the writing transaction. What remains is RUN-02 residual (b): freed filesystem / NAND blocks below SQLite may
-    still hold earlier (encrypted) journal or page bytes for a chip-level read. (c) A pending (uncommitted) screen
-    drain clears the row at decrypt time; if that screen never commits, the relay re-delivers but the next session
-    falls back to the bump for those texts (as before). A drain whose GET failed also clears (the RAM tally always
-    did). (d) A contact blocked AFTER its unit was written (iOS Block) is not peeked, so no heal reaches it; its unit
-    can relight a group for ≤ 24 h (TTL). (e) Races between a concurrent notice record and a drain/heal can lose or
-    keep one unit; each degrades to the bump or to a dot the next definite peek/TTL heals. Tests:
-    `GroupUnreadMarkerTest` / `GroupUnreadMarkerStoreTest` (commonTest).
-- **The shared-chain drain rule: a conversation poll drains BOTH of that contact's text-bearing inboxes, to keep the ONE ratchet chain
-  safe.** Splitting texts across two inboxes makes out-of-order ratchet delivery normal rather than exceptional, so
-  `pollGroup(groupId)` additionally drains each resolved member's group inbox, and `pollDirect(contactId)` additionally
-  drains the group inbox IFF the two devices share ≥1 group (so a 1:1-only conversation pays no extra round trip).
-  There is still only ONE ratchet chain per contact (`dr/<contactId>/text`) — group texts ride it exactly as an
-  in-band announce already rides it to the control inbox (the ratchet-sealed announce's precedent) — so `dr-on` / `dr-rxlock` / `dr-legacyfb` /
-  `dr-refused` are untouched and `MoveMetaPolicy` keeps its existing `dr/` entries verbatim. Receive-side on the GROUP
-  inbox (`Chan.GRP`) drops a blob with no `"g"` and a blob carrying a control kind `"k"` (group control stays on the
-  control inbox) — mirroring the control-inbox guard (below). Receive-side on the TEXT inbox is UNCHANGED: a group-tagged
-  blob arriving there (a legacy peer, or a message sent during the sender's own backfill window) is still accepted and
-  routed to `ingest` — dropping it would lose messages, not just misattribute them.
-- **What the relay newly learns, stated honestly (trade-off).** An append to a `-grp` inbox is, by
-  definition, a group text — a per-message group-vs-1:1 classifier, plus "this pairing exchanges group texts at all"
-  and how often. This sharpens an existing inference (the relay could already infer "probably a group text" from a
-  text append immediately followed by an `X-No-Push` control append to the same pairing) from probabilistic to
-  definitional; it does not reveal which group, group size beyond the already-visible fan-out, membership or content.
-  It is not mitigable within this design — anything the receiver can determine from routing before a decrypt, the
-  relay can determine too, and that is the price of making the contact dot correct before a decrypt.
 
 ### What a conversation buffer holds and when it burns (RÚN-05, 2026-11-23)
 
@@ -1767,112 +1211,6 @@ observer); it only receives. No wire change: only the two existing notice kinds 
   screenshot is neither retried nor attached to the next one; the old single-group entry point). The Swift
   coalescing has no unit test (no Swift host).
 
-### The two narrowings that turned the slower idle cadence into a convergence stall (2026-09-17)
-
-The slower idle cadence is correct and stays. What it exposed is that **two separate predicates both answer "not converging" in
-exactly the state where convergence is pending**, so a group chain that fell out of the fast window then paid the new
-60–90 s idle at every remaining hop. Found on a physical `cross:multi3` whose Android seat, after a 3-minute Tor
-brownout and the harness's relaunch, ran ≈24 control sweeps in 4.5 min (fast) and then dropped to a single 95 s gap at
-exactly `member.addedAt + 10 min`. Both fixes are `commonMain`, so both platforms move; the cadence constants are
-untouched.
-
-- **`GroupManager.noteControlConvergence` gated on `isKnownGroupMember(contactId)` alone**, which tests
-  `member.contactId == contactId` — **false for the very peer whose member slot is UNRESOLVED** (that slot's
-  `contactId` IS `null`), and false for a first group INVITE (parked for consent, so no member row exists yet). A
-  device whose whole group was unresolved therefore armed the persistent window on NOTHING. It now also arms on
-  `hasUnresolvedMembers()` or a parked invite from that contact. Neither re-opens the remote fast-cadence pin: the first is
-  window-bounded and the second is bounded by the user's consent plus the invite caps, so a stranger with no
-  group, no unresolved co-member and no parked invite still arms nothing.
-- **The unresolved-member fast window was measured from `member.addedAt` alone**, which `handleRoster` deliberately preserves
-  (`existing?.addedAt ?: now`) and which is persisted, so it means "how long ago this SLOT was created", not "how long
-  this chain has been converging". `hasUnresolvedMembers()` now measures from `max(addedAt, last membership EVENT for
-  that group)` via a **RAM-only, session-scoped** `groupId -> clock` map (`noteUnresolvedFastAnchor`, bounded at 64,
-  oldest evicted, cleared by `scrubInMemory`), re-anchored when a roster/leave/invite/join is APPLIED and when
-  `acceptInvite` commits. The window's bound is untouched and that is why the anchor is per-EVENT and never persisted: a
-  never-IRL-paired member produces no membership events, so it never re-anchors, and there is deliberately **no
-  session-start anchor** — that would hand every foreground return a fresh 10-minute fast window on a permanently
-  inert member, which is the fixed Tor beacon that bound exists to prevent. A fresh session costs at most ONE idle interval
-  before the first membership control re-anchors it. **2026-10-17 — the anchor is bounded against a PEER, two
-  ways.** `ingest` used to re-anchor on the mere ARRIVAL of a membership kind for a held group, whatever the handler
-  did with it, so any paired co-member could hold the device on the 2.5–5 s cadence (and keep an admin's
-  `joinPending` (next section) open, vetoing `transferAdmin`) by pinging a no-op roster/invite/join/leave every few minutes — the
-  `CONTROL_FAST_EPISODE_MAX_MS` ceiling bounds only the persistent window, not `convergingNow`. Now (1) `ingest`
-  re-anchors ONLY when the applied control CHANGED the `convergenceFingerprint` (epoch / admin / member count /
-  resolved count — the same before/after probe `noteControlConvergence` already paid for), so a dropped, stale,
-  malformed or unchanged re-applied control buys nothing while every applied hop of a real join→roster→resolve chain
-  still re-anchors; and (2) anchor-driven fast time is capped per group per episode at
-  `GroupManager.UNRESOLVED_FAST_EPISODE_MAX_MS` (= `CONTROL_FAST_EPISODE_MAX_MS`, 10 min) from the episode's FIRST
-  anchor — an anchor inside a live episode never extends it, and a new episode needs a genuinely quiet gap of a whole
-  `UNRESOLVED_MEMBER_FAST_WINDOW_MS` with no anchor — so an admin flapping the epoch (applied rosters, fingerprint moving
-  every time) gets at most 10 min fast per 20 min. Past the cap `GroupFastAnchor.anchor` answers 0 and both predicates
-  fall back to the persisted `addedAt` alone (the pre-anchor behaviour); `transferAdmin` reads the same bounded anchor.
-  `acceptInvite`'s local anchor is untouched. `GroupFastAnchorPeerBoundTest` pins all of it, including a live oracle
-  that pulls the anchor directly to show it is the lever the pings used to reach.
-
-### An admin must not hand the role on while a JOIN is still in flight (2026-09-17)
-
-The 18:24 `cross:multi3` red was root-caused on the dev-relay journal, and it is not a lost drain. Timeline (UTC;
-every blob below was appended AND drained with `blobsReturned>0`, so the UNKNOWN-DRAINS path is ruled out here):
-`16:49:50` the admin appends the INVITE to the re-added member, `16:49:51/52` its companion rosters; `16:50:52` its
-~7 s control drains stop dead — **exactly 60 s after its last control SEND**, i.e. `CONTROL_CONVERGENCE_WINDOW_MS`
-expiring — and it drops to the 60–90 s idle cadence; `16:51:12` the member's `KIND_JOIN` lands; `16:51:31/34` the
-admin broadcasts the HANDOFF roster *without it*; `16:51:57` it leaves; `16:52:10` it finally drains the join, 38 s
-too late, and `handleJoin` dies at `vault.getGroup(groupId) ?: return`. The promoted member was left `members=2/2,
-unresolved=1`, permanently.
-
-Two `commonMain` fixes, both bounded by the existing unresolved-member fast window so no new traffic shape is introduced:
-
-- **`GroupManager.joinPending`, folded into `hasUnresolvedMembers`.** A member row that is **resolved but carries no
-  tags** on a device that is the group's **ADMIN** is a member we added by contact whose join has not been ingested.
-  The old predicate tested `contactId == null` alone, and `addMember` inserts the row WITH a `contactId` — so the
-  admin awaiting the join it had just solicited was invisible to its own convergence predicate. It is **admin-gated**
-  (a non-admin device stores no tags at all — `GroupMemberRecord.tags` kdoc — so an unguarded "empty tags" test would
-  pin every plain member to FAST), never our own row, and expires `UNRESOLVED_MEMBER_FAST_WINDOW_MS` after
-  `max(addedAt, last membership event)`. It reads only local state THIS device created, so unlike the remote-traffic arming
-  path no peer can reach it.
-- **`transferAdmin` REFUSES while any other member's join is pending.** It is the only roster caller whose
-  incompleteness is irreversible. `buildRosterBody` redistributes a member's bound tag only when ANOTHER member
-  carries the same sym, so one tagless row makes EVERY other entry tagless; every other caller (`addMember`,
-  `removeMember`, `handleJoin`, `rerosterUnconvergedMembers`) keeps the admin role here, so the join that lands a
-  second later re-rosters with the full set — a HANDOFF moves the only device that can ever redistribute them, and
-  `handleRoster`, the single resolution site, never runs on an admin. Returning `false` is safe for both callers: the
-  plain "make admin" path is a retryable no-op, and handoff-then-leave is already fail-closed on this boolean
-  and does not leave. **Time-bounded on purpose** — an inherited admin's row for its own inviter is also tagless
-  (`handleRoster` skips an already-resolved slot), so an unbounded guard would make `transferAdmin` permanently
-  impossible for that group; after the window the transfer proceeds with its known incompleteness rather than
-  dead-ending the UI. `handleJoin`'s resolved-sender check is **untouched**.
-
-`GroupJoinPendingHandoffTest` pins all of it, including a live oracle that still builds the tagless roster a pre-fix
-handoff would have shipped.
-
-`handleJoin`'s resolved-sender check is load-bearing — it is what stops an unresolved/non-member slot from
-injecting tags; never loosen it.
-
-### Two smaller group rules that are easy to re-break (2026-09-16)
-
-- **The control-inbox guard drops a bare text whether or not it is GROUP-TAGGED.** It used to require
-  `controlKind == null && groupId == null`, so `{"g":…}` with no `"k"` sailed through — and that was the delivery
-  vector for a buffer flood: a removed member posting group-tagged, kind-less blobs onto the victim's CONTROL inbox
-  reached `GroupManager.acceptGroupText` on the BACKGROUND sweep, with no conversation open, and parked them. Nothing
-  legitimate produces one (`sendGroupText` sends with `control = false` and every control sender writes `"k"`), so the
-  rule is now simply: **a control-inbox blob with no control kind is dropped.**
-- **The unresolved-sender buffer (`ConversationBuffers`) evicts, it does not reject.** It now routes through the same
-  `evictForCapacityLocked` every sibling content buffer uses, with a per-(group, sender) sub-cap of 16 inside the global
-  64, dropping the OLDEST entry of whichever key holds the most. The old global-only cap REJECTED the incoming message,
-  so one flooding sender could hold all 64 slots and every group text from a genuinely not-yet-resolved member was
-  dropped off a relay drain and lost for good — the exact loss that buffer exists to prevent. A flooder can now
-  only ever destroy its own parked blobs.
-- **A LEAVE carries its epoch and the leaver's memberId, and both are OPTIONAL on receive.** A KIND_LEAVE obligation
-  can be redriven for up to 7 days, so one recorded before the sender RE-JOINED the same groupId would evict them
-  again. Three guards: `acceptInvite` purges every `grp_ctl_pend:<groupId>:*` for the group it just joined; the redrive
-  refuses a LEAVE while that group exists locally; and `handleLeave` drops a leave naming a `"you"` memberId the slot no
-  longer holds (memberIds are minted per membership instance, so a re-join gets a new one). The `"ep"` field is carried
-  and is applied ONLY when `"you"` is absent — **deliberately not on its own.** The epoch advances only at the ADMIN, so
-  two members leaving inside one jittered fan-out window make the second leave arrive epoch-stale at an admin that
-  already processed the first, and dropping it would strand that member in the roster (and in every later roster)
-  forever. The memberId test catches every stale-redrive case the epoch test would, with none of that cost. A peer that
-  predates both fields sends `{}` and is accepted exactly as before.
-
 ### Relay groups ("groups v2"): the relay holds the group, the phone holds one vault value per group (2026-11-28)
 
 **Scope.** There are now two kinds of group. Every other group section in this file describes **old-style (v1)
@@ -1923,13 +1261,13 @@ of those posts once (below, "Send and receive persistence order").
 
   | Key | Holds |
   |---|---|
-  | `grp_v2s:<groupId>` | The whole coupled state of one group (`GroupV2State`): own slot, member key pair, member capability, delivery inbox id + read capability; roster version, members (slot, public key), admin slot and pinned admin key, name, hand-off records; admin capability, its pending replacement and the kept handed value (5.3); the admin's invite records; the write-ahead records (pending roster blob, the admin self-heal; no message bytes: the old "pending posts" slot is written empty, see below); members lost by the relay; contact links; the serialized chain state (bounded at 24 MiB, a theoretical ceiling). **Format 2** (2026-11-28) adds per invite the time its `g2inv` last left, and per group the time of the last `g2join` announce, the admin's **removal intents** (≤ 63 member public keys, S-M3) and the **undelivered count** (≤ 255, S-M4). **Format 3** (2026-11-29) adds the **departed names**: public key + display name of members a roster dropped (since format 4, revision 5, the name the phone shows for them, never a nickname), kept while a held (current or kept superseded) version still lists the key, so their queued messages and leaving notices show that name and member id after the advance (≤ 64; pruned on install and at unlock). Formats 1 and 2 still read (the new fields take their defaults: last send = invite creation, announce 0, no intents, count 0, no departed names) and are rewritten as format 3 on the next commit |
+  | `grp_v2s:<groupId>` | The whole coupled state of one group (`GroupV2State`): own slot, member key pair, member capability, delivery inbox id + read capability; roster version, members (slot, public key), admin slot and pinned admin key, name, hand-off records; admin capability, its pending replacement and the kept handed value (5.3); the admin's invite records; the write-ahead records (pending roster blob, the admin self-heal; no message bytes: the old "pending posts" slot is written empty, see below); members lost by the relay; contact links; the serialized chain state (bounded at 24 MiB, a theoretical ceiling). It also holds per invite the time its `g2inv` last left, the time of the last `g2join` announce, the admin's **removal intents** (≤ 63 member public keys, S-M3), the **undelivered count** (≤ 255, S-M4) and the **departed names** (public key + the name the phone shows, kept while a held version still lists the key; ≤ 64; pruned on install and at unlock), the key-renewal fields and the format-8 part (`GroupV3Record`: member chains, admin table, hand-off values, absence deadlines). **Only format 8 is written or read since 3.0**; 2.0's formats 4 to 7 do not decode (`Corrupt`, left untouched), and `V3FirstUnlock` tells them by the format byte alone (`V3OldData.stateFormatOf`) and removes the group, after queuing the relay delete of this phone's own delivery inboxes of it (below) |
   | `grp_v2i:<groupId>:<contactId>` | A received invite parked for consent, or the tombstone of one the user declined (same key, same 7-day lapse) |
   | `grp_v2c:<opId>` | A create in flight (≤ 8): caps, member key pair and minted inbox chosen before the first request |
   | `grp_v2a:<opId>` | Abandon marker of a create that must not be finished later (`createOrAbandon`) |
-  | `grp_v2l:<groupId>` | The relay half of a leave whose local delete is done (finding D02, 2026-12-01; contract 7.2): `GroupV2LeaveObligation` = `kind|n|args…|m|inboxId|readCap|…`: kind `L` (args: own slot, -1 = no relay leave owed, and member capability) or `D` (args: the current admin capability, then a pending rotation value, then the kept handed value, each tried in that order), then the inboxes to delete. Unlock deletes a record still marked `LEAVING`/`DISSOLVING` locally (no transport needed); an accept of the same group first finishes an owed obligation (else `RETRY_LATER`); its inboxes stay on the push surface (`groupV2InboundInboxes`) until it is done. Written before the group's rows and record are deleted, deleted once the relay answered the leave / dissolve. NOT matched by `isGroupV2ResidueForGroup` on purpose (it must survive the group's purge) |
+  | `grp_v2l:<groupId>` | The relay half of a leave whose local delete is done (finding D02, 2026-12-01; contract 7.2): `GroupV2LeaveObligation` = `kind|n|args…|m|inboxId|readCap|…`: kind `L` (args: own slot, -1 = no relay leave owed, and member capability) or `D` (args: the current admin capability, then a pending rotation value, then the kept handed value, each tried in that order), then the inboxes to delete. Unlock deletes a record still marked `LEAVING`/`DISSOLVING` locally (no transport needed); an accept of the same group first finishes an owed obligation (else `RETRY_LATER`); its inboxes stay on the push surface (`groupV2InboundInboxes`) until it is done. Written before the group's rows and record are deleted, deleted once the relay answered the leave / dissolve. **Lifetime (build spec 11.6, 2026-12-23; last attempt + queued inbox delete 2026-12-23): retried for 7 days from the moment this build first saw it, then ONE last attempt, then deleted** (`GroupV2LeaveLifetime`): the stamp is a trailing `|e<expiry ms>` part of the same value (no second key, so no coupled list changed), written by the encoder; a value without it (2.0.17, or a 3.0 build before the ceiling; the part count `3+n+2m` versus one more keeps the two layouts apart) is stamped at first sight by the executor (`finishLeaveObligation`), not expired at once; a failed stamp write is tried again at the next sight and the relay half runs either way. Past the stamp (`EXPIRED`) the obligation is NOT deleted at unlock: the next `finishLeaveObligation` (resume / sweep, which run only with a transport, or an accept of the same group) makes one last attempt with the same leave / dissolve call and deletes the obligation whatever the answer. Every own inbox whose delete did not get through (all of them when the leave / dissolve itself got no answer; then no inbox delete is sent at once) goes into the relay purge queue (`relay-purge/<inbox>` = `<expiry>|<read cap>`, the queue's own 7 days) in the SAME vault transaction that deletes the obligation (`dropLeaveObligation`); a failed write keeps the obligation unchanged and the next call repeats (no other retry). The same rule holds for a live obligation the relay answered whose inbox delete did not get through. Why the queue: once the obligation is gone nothing else names that inbox, and at the relay a deleted delivery inbox frees its slot (an ACTIVE slot marks the group stale) and drops its push registration, both living in the inbox object (the relay's `InboxStore.dropInbox` -> `GroupStore.noteInboxGone` / `settleGoneInboxes`). For a dissolve that never got through this is only partial: deleting the admin's own inbox frees the admin's slot but does NOT end the group (the relay dissolves a group only when no slot is left, or after `groupIdleTtlSeconds` = 365 days without a renewing post / read / commit), so the remaining members keep a group nobody can commit a roster for until they leave or it idles out. An obligation no call with a transport ever reached is deleted at unlock once it is 14 days past its stamp (`OVERDUE`, `GroupV2Manager.dropOverdueLeaves`, no relay call), its own inboxes queued in the same transaction; that keeps the vault bound. Clock = the wall clock, as `RelayPurgeQueue` (`now >= expiry`): a forward jump can make it expire early, and it still gets its last attempt unless the jump reaches 14 days past the stamp before a connected sweep (then only the queued inbox delete is left); a backward jump never ends it early, and an expiry more than 7 days ahead of now is lowered to now + 7 days, so a backward jump adds at most the time already run (the queue would add the whole jump). A value that does not decode can never be run by this build, names no inbox it could queue, and is deleted at first sight (also one with an extra trailing part a later layout might add). Until it is deleted, whatever its verdict, an obligation counts: `groupV2InboundInboxes` (push surface, opt-out, wipe- and move-time deregistration) lists its inboxes and `hasLeaveObligation` holds a re-join back (`RETRY_LATER`). After the deletion a queued inbox is on no push list (as a queued contact purge); its push entry goes with the relay delete. A device move carries the value verbatim, so a moved obligation keeps its stamp (a new phone whose clock is behind lowers it as above); a 2.0 one is stamped at first sight on the new phone; the queue is never moved. Tests: `GroupV2LeaveLifetimeTest` (pinned against values the released 2.0.17 encoder wrote). NOT matched by `isGroupV2ResidueForGroup` on purpose (it must survive the group's purge) |
   | `grp_v2nick` | No longer written (revision 5 has no nicknames); a value left by a pre-release build is ignored |
-  | `grp_v2tg` | "A contact was gained" (contract 6.3), a fresh random value per gain: the sweep turns it into a per-group owed tag re-send (`tagsOwed`, record format 5; format 4 still reads as not owed) and deletes it only when every group took it (a record that cannot be read just now has not) and only if it still holds the value it read (a gain written meanwhile stays) |
+  | `grp_v2tg` | "A contact was gained" (contract 6.3), a fresh random value per gain: the sweep turns it into a per-group owed tag re-send (`tagsOwed`) and deletes it only when every group took it (a record that cannot be read just now has not) and only if it still holds the value it read (a gain written meanwhile stays) |
   | `grp_v2lf:<groupId>:<inboxId>` | Until when a lease this phone took on that delivery inbox of a group it is OUT of may still hide blobs at the relay (decimal ms, review 7baa237): a re-accept does not delete the inbox before. Written when the lease is taken, put back / dropped when it is settled, dropped at unlock once passed, purged with the group |
   | `grp_v2ul:<groupId>:<inboxId>` | Until when a lease that an unread look (`absorbSilent`) took on that delivery inbox of a group this phone is IN may still hide blobs from a peek (decimal ms, 2026-12-01). Written BEFORE the leased retrieve (its answer and the release often come after a lock has closed the vault and dropped the transport). One note per inbox, not per look (review of 36a882e, 2026-12-02): a look that begins while an earlier look's note still runs remembers that deadline. Deleted when the relay answered the settlement of a look that left queued a message it opened as one that is shown (the peek, and its loud count, then show it by themselves); any other settled look (it took only tags / asks, was served nothing, or left only blobs it could not open yet, such as a quiet blob behind a newer roster, review of 7cb6f088) puts the earlier deadline back while it runs and deletes the note otherwise; so does a settlement after a failed commit, a failed chain copy or a fetch without blob ids. A look whose lease answer served only blobs it took (tags / asks / next keys / drops, nothing left queued) settles the note in that same way BEFORE its acknowledgement goes out (2026-12-09): that lease hides nothing that is ever shown, whether or not the relay gets the acknowledgement. Kept when an attempt's answer was lost before a later attempt answered, and when blobs came without a usable token. Deleted when a screen drain of the group runs, at unlock once passed, purged with the group. Decides a dot only: while it runs, a peek of 0 on that inbox, and a look that left nothing showable, keep the group's dot |
   | `grp_v2tw` | End of the random 10–60 min gap between two spaced tag posts (contact-gain re-sends and answers to asks, decimal ms), written before the post; deleted once spent with nothing owed. Names no group or contact |
@@ -1946,6 +1284,56 @@ of those posts once (below, "Send and receive persistence order").
   first (the vault's `deleteGroup` purges the record in the same transaction), record last. Rows without a record would
   look like an old-style group to the v1 code. The record holds key material exactly as `dr/` does: inside the vault,
   nowhere else, and no log line carries an identifier, capability, key or nickname.
+- **Old-format relay groups at the first unlock of 3.0 (stage 4, slice 5).** `V3FirstUnlock.removeOldGroups` removes
+  every relay group whose record is below format 8 (and every fan-out group). Before any group is deleted it queues the
+  relay delete of every delivery inbox THIS phone owns for those groups into the relay purge list (`relay-purge/<inbox>`
+  = `<expiry>|<read cap>`, 7 days, a few per control sweep once a transport is up, settled on 2xx or 404:
+  `MessageManager.runQueuedRelayPurges`). At the relay a deleted delivery inbox frees its group slot and drops its push
+  registration (both live in the inbox object), so the phone no longer stays linked to the group until the relay's own
+  expiry. Rules (`V3FirstUnlock.oldGroupPurges`):
+  - **What:** the member inbox and the heal inbox of each record, read and DECODED with 2.0.17's layout
+    (`V3OldData.oldStateOwnInboxes`: formats 4 to 7 only, every count and length bounded as 2.0 bounded it, no trailing
+    byte; a format-8 record is never read this way). Its bounds and sizes are its own private constants frozen at
+    2.0.17's values, so a change to 3.0's store constants can never make old records read as nothing; every field it
+    does not return (capabilities, join tokens, names, contact ids, keys) is skipped and wiped without becoming a
+    String. Pinned against bytes written by the released 2.0.17 encoder (`V3OldRecordFixtures20Test`: formats 5, 6
+    and 7, the ones 2.0.17 writes; format 4 it only reads, so it has only a hand-built record). A record that does not decode, and an id or capability that fails
+    `isValidInboxId` / `isValidCapability`, queue nothing; the group is removed all the same. Groups decided by the
+    format byte only, so a format-8 group is never touched or queued.
+  - **When:** in the SAME transaction as the write-ahead removal list (`v3-removing-groups`), i.e. strictly before the
+    first `deleteGroup` (that is its own transaction on both platforms and cannot be nested in another; the iOS store
+    refuses a nested `BEGIN`). A crash after it leaves queued deletes only for groups the removal list makes the resumed
+    run remove. If that commit fails, the removal list is written again without the queue (the 2.0 behaviour: the
+    relay keeps the inboxes until it expires them): a purge write never keeps an old group, never fails or blocks the
+    unlock, and is not part of `proveByReadBack`.
+  - **Admin:** an old group this phone administers gets only its own delivery inbox queued; no dissolve is attempted
+    (2.0 phones are cut off at the relay on release day, the group withers there).
+  - **Pending creates:** a `grp_v2c:` op names no group and 3.0 finishes it as a NEW format-8 group, so its inbox is
+    never queued for its own sake. Only an op whose minted inbox IS the member inbox of a removed old record (2.0 was
+    killed between the record write and the op's removal, the case `abandonLocked` tidies) is deleted, in the same
+    transaction: left in place it would be finished again on the very inbox the queue deletes.
+  - **Leave obligations** (`grp_v2l:`) are neither read nor changed; `resumeLeaves` runs them (stamped at first sight, one last attempt after 7 days, then deleted with any unsettled own inbox queued here; see the `grp_v2l:` row). An inbox both name is
+    deleted once: whichever DELETE comes second is answered 404, which settles a queue entry and which
+    `finishLeaveObligation` ignores; a relay leave after the queued delete freed the slot is answered 404 (`Rejected`),
+    which the obligation also takes as done.
+  - **Move import of a 2.0 bundle:** `V3FirstUnlock.filterSnapshot` adds the same inboxes of the dropped old relay
+    groups to `Filtered.groupInboxPurges` (queued inside the import transaction with the group-inbox purges) and drops a
+    create op that already became one of them.
+  - **A read-capability rotation 2.0 left pending after a move** (`mig_g2rot` entry `<groupId>|<inbox>`, marker
+    `mig_g2rc:<inbox>` = `<old cap>|<new cap>|<put ms>`, below) for a removed group is removed in the SAME commit
+    (`V3FirstUnlock.oldRotations`): the group's entries leave the list (the list key goes when it is empty), their
+    markers are deleted, and the inbox's queued delete carries every capability the relay may hold: the new one alone
+    when the record already holds it (the write-back committed, only the clean-up was lost), else the record's own
+    capability, then the marker's old and new one, without duplicates (`relay-purge/<inbox>` = `<expiry>|<cap>|<cap>…`,
+    at most three; `runQueuedRelayPurges` tries the next one only after a 404, since the relay answers a wrong
+    capability with 404 too, and keeps the entry when a try gets no answer). A marker that does not parse leaves the
+    record's capability. Best effort, never stopping or failing the unlock: a list or marker read that fails (null on
+    iOS, a throw on Android) leaves that entry and marker as they are; the rotation pass (`GroupV2MoveRotation`) settles
+    an entry with a marker whose group record is positively gone (the counted key list answers without it) by queuing
+    the delete with the marker's two capabilities and dropping entry and marker in one transaction, instead of probing
+    the inbox. If the queue commit fails, the entries and markers are still removed, best effort. Entries of format-8
+    groups are never touched by the first unlock.
+  - Logs carry counts only. Tests: `V3OldGroupRelayPurgeTest`, `V3OldRecordFixtures20Test`.
 - **Every multi-step relay flow is written ahead and resumable** (`resumePending`, idempotent): create (caps, member key
   and minted inbox before `POST /group`), invite (join token before the reservation), accept (member key, member
   capability and minted inbox before the join, then the `g2join`), roster commit, hand-off, leave (status `LEAVING`, then since 2.0.2 the `grp_v2l:` obligation and the local delete
@@ -2203,12 +1591,24 @@ of those posts once (below, "Send and receive persistence order").
   `GroupV2UnreadDotSessionTest`); a blob that would be shown is released at once and counted, never
   acknowledged. Every lease this phone holds on a delivery inbox — an absorb's, or a screen drain's while it is open and
   after an abandon whose release went unanswered — is tracked per inbox and token until the relay confirms it settled
-  (or the lease lapses): a re-accept that peeks the old inbox answers `DRAIN_FIRST` instead of deleting blobs it never
-  saw, and no kept version is evicted for them (reviews 2026-11-30 and b6d61a4). For that destructive re-accept, an
-  unconfirmed lease counts for the relay's LONGEST lease plus a minute (`LEASE_UNKNOWN_MS`, 61 min: RELAY_SPEC 3.3
-  allows up to 3 600 s and the answer does not say which), and a lease on an inbox of a group this phone is out of is
-  also written to the vault (`grp_v2lf:<groupId>:<inboxId>`, the end time), so a lock or app exit before the
-  settlement does not forget it (review 7baa237). "Settled" means the matching item of
+  (or the lease lapses): a re-accept answers `RETRY_LATER` instead of deleting blobs it never saw, and no kept version
+  is evicted for them (reviews 2026-11-30 and b6d61a4). `RETRY_LATER`, not `DRAIN_FIRST` (2026-12-24): no read can
+  show what the relay hides under such a lease, so sending the user to the conversation would not let the join go
+  ahead (device run 2026-12-23: one lost lease answer of a removed member's look made Join do nothing for an hour).
+  `DRAIN_FIRST` is left for a peek of the old inbox that counts blobs the old identity can still open; the screens
+  then open that conversation with one line saying why (`GroupManager.acceptRelayGroupInviteOutcome`, `READ_FIRST`),
+  and every other refusal closes the invitation dialog with a short notice, the invitation kept as a row. For that
+  destructive re-accept, an unconfirmed lease (a lost lease answer, an unsettled absorb or screen lease, or the
+  vault fence below) holds for `LEASE_EVICT_GUARD_MS` = 70 s from when it was noted (2026-12-24; before: the relay's
+  longest lease plus a minute, `LEASE_UNKNOWN_MS`, 61 min). The 70 s assume the relay's default 60 s lease, which both
+  relays run (neither sets `RETRIEVE_LEASE_SECONDS`), the same assumption the key-eviction guard makes; the RAM marks
+  ended the 61 minutes at any lock or restart anyway (on Android every background). After the hold the accept's own
+  look at the old inbox still runs before any delete: what the expired lease hid is visible again, and an unread blob
+  answers `DRAIN_FIRST` (read first). **Residual:** a relay configured with a lease above 60 s (RELAY_SPEC 3.3 allows
+  up to 3 600 s and the answer does not say which) could still hide unread blobs of the old inbox past the hold; they
+  would be deleted with the old inbox at the re-accept, unread. A lease on an inbox of a group this phone is out of is
+  also written to the vault (`grp_v2lf:<groupId>:<inboxId>`, the end time = noted + `LEASE_UNKNOWN_MS`; the re-accept
+  reads it with the 70 s window), so a lock or app exit before the settlement does not forget it (review 7baa237). "Settled" means the matching item of
   the `POST /ack` answer says so (RELAY_SPEC 3.4 answers 200 even when an item failed); out of the group, an absorb that found only never-openable blobs says
   so (`unreadableLeft`), so such a re-accept needs no screen drain. Both count what may still be SHOWN (`GroupV2Left.showable`):
   a phone that is out of the group (removed, needs a new invite) cannot fetch a newer roster, so a blob that needs one
@@ -2242,7 +1642,7 @@ of those posts once (below, "Send and receive persistence order").
   would have re-bootstrapped the pairing). v1/v2 blobs deserialize with `loadedAt` as the stamp; migrate-on-write.
   Every evicted/expired/consumed key is `secureWipe`d. A load that dropped entries is persisted immediately by
   `RatchetManager` so dead keys leave the VAULT, not just RAM. **…and a quiet conversation is swept at unlock
-  (2026-11-15, plan G1).** That persist only ran on a `loadOrInit` — the read-only probes prune in RAM only — so a
+  (2026-11-15, plan G1).** That persist only ran on a send or receive load — the read-only probes prune in RAM only — so a
   pairing that went silent kept its expired keys at rest until its next message. `RatchetManager.sweepExpiredSkippedKeys`
   (via `MessageManager.sweepExpiredSkippedKeys`, every contact's `dr/<id>/text`) now runs once per unlock, off Main,
   started by the session's FIRST `MessageManager` (Android `RunViewModel.startSkippedKeySweep` from `wireRelayTransport`,
@@ -2250,30 +1650,20 @@ of those posts once (below, "Send and receive persistence order").
   `adoptOpenedVault`) — not on a transport restart, and not before a manager exists, because it must share that
   manager's ratchet lock with the drains and sends. Per contact, under the lock: a live uncommitted advance ⇒ skipped
   (a write would move the store fingerprint and `commitPending`'s compare-and-swap would discard the screen's ticket;
-  stale tickets are not expired here); absent blob ⇒ skipped (NEVER `loadOrInit`, which would fresh-init from the pairing
-  secret); undecodable blob ⇒ skipped (no write, NEVER `onCorruptReinit`, which clears `dr-rxlock`/`dr-on`); otherwise a
+  stale tickets are not expired here); absent blob ⇒ skipped (nothing is ever created); undecodable blob ⇒ skipped (no write); otherwise a
   direct `store.load → deserialize → persist`, written ONLY if the load dropped keys, or if a pre-v3 blob still holds
   unstamped skipped keys (stamped "now" on every load, they would otherwise never age out — migrate-on-write). The write
-  is a compare-and-swap against the loaded bytes and re-checks the session first; the transient ratchet and blob are
+  is a compare-and-swap against the loaded bytes (atomic in the vault, like every ratchet write; see "Every ratchet
+  write is a compare-and-swap" in the retrieve-ack section) and re-checks the session first; the transient ratchet and blob are
   wiped in a `finally`; one contact's failure never stops the others; the log line is counts only. Refused on the old
   phone of a move (freeze gate). Teardown: Android cancels the session slot before the vault closes; iOS `lock()` cancels
   the scope first and `emergencyWipe()` cancels the sweep right after the key deletion, before the table wipe and unlink.
   No periodic re-run: a session ends at every background/lock (Android tears the whole session down on `onStop`; both
   platforms auto-lock), so a key that expires mid-session leaves at the next unlock or the next use of that ratchet.
   Known residual: a session that stays unlocked and in the foreground for more than a day keeps a quiet pairing's
-  expired keys until it locks. **Downgrade skew:** an older build reading a v3 blob
-  hits `onCorruptReinit` and re-bootstraps over legacy — self-healing, same shape as the v1→v2 bump. ("v3 blob" here
-  is `DoubleRatchet.SER_VERSION` 3, the serialization format — unrelated to the one-time "v3" bootstrap below, whose
-  states serialize in that same format unchanged. For a v3-BOOTSTRAP contact the sweep's "absent/undecodable ⇒
-  skipped, never `loadOrInit`, never `onCorruptReinit`" is exactly the no-fresh-init rule.)
-- **The legacy fallback is counted (legacy contacts only).** A v3 contact never falls through: a send that cannot use
-  the ratchet fails, and `dr-legacyfb` is never written for it. For a legacy contact: a responder with no sending chain falls through to the static envelope silently and without bound, so a
-  relay dropping every ratchet blob to it could pin one direction on no-forward-secrecy (cost: a total, permanent
-  blackout of the initiator's messages — conspicuous). The fallthrough is now COUNTED:
-  `dr-legacyfb/<contactId>` (in `ratchetMetaKeysForContact`) increments per consecutive legacy fallback, clears on the
-  first landed ratchet send, and `forwardSecrecyStalled(contactId)` (threshold 8) drives the conversation-screen
-  notice on both platforms. A non-constant wire tag was NOT adopted (a per-pairing constant prefix
-  is learned from the first repeat and risks a wire-format skew for thin gain).
+  expired keys until it locks.
+- **No legacy fallback (3.0).** A send that cannot seal on the RAT2 ratchet fails; `dr-legacyfb` is no longer written
+  (kept in `ratchetMetaKeysForContact` for leftovers).
 
 ### Superseded vault state must not survive in the SQLite journal: rollback journal on BOTH platforms (RUN-02, 2026-11-12)
 
@@ -2349,96 +1739,13 @@ of those posts once (below, "Send and receive persistence order").
   current state). The on-device iOS proof (journal mode of a converted vault, no `-wal` after unlock, the prefix
   rebuild against a copied container) still needs a physical-device run.
 
-### The ratchet ROLE is derived from the pairing SECRETS once both sides prove they run the rule (2026-09-18)
+### The ratchet role (3.0)
 
-- **The gap.** The role-collision latch (next section) detects and refuses a role collision; it does nothing about the peer CHOOSING the
-  victim's role, and nothing about the two honest-path hazards in the same mechanism: the role inputs are MUTABLE
-  after pairing (an `inbox` announce rewrites the outbound row at any time) and `RatchetManager.loadOrInit`
-  recomputes the role whenever no state is persisted — which is exactly what `onCorruptReinit` produces. An
-  announce plus an asymmetric re-init could therefore flip one side's role on a perfectly honest pairing.
-- **The rule.** When BOTH sides are known to run it, `selfIsBob = parity(HKDF(sharedSecret, info =
-  "run-dr-role-v1", 1 byte)) XOR mineSortsFirst` (`DoubleRatchet.ratchetSelfIsBobFromRoleOrder`), where
-  `mineSortsFirst` is fixed at pairing and can never move. `MessageManager.ratchetSelfIsBobOverride` resolves it and
-  passes it to `loadOrInit` as `selfIsBobOverride`; `null` means the legacy `ratchetSelfIsBob(myInbound,
-  myOutbound)` id comparison, **unchanged**. `loadOrInit` still consults the rule ONLY when no state is persisted,
-  so no existing pairing is re-roled, there is no blob-format change and nothing migrates.
-- **Two per-contact `_meta` rows, no schema change (both `VaultDatabase` actuals untouched).**
-  `dr-roleord/<contactId>` = `"1"`/`"0"`, the ordering bit; `dr-rolerv2/<contactId>` = `"1"`/`"0"`, what the peer's
-  build was observed to be AT PAIRING. **Both must be present and the second must be `"1"`** or the id rule
-  applies. Both are in `ratchetMetaKeysForContact` AND `MoveMetaPolicy.allowedPrefixes` — a re-pair mints new
-  pairing secrets, so an inherited order bit would be computed against the wrong pair; and a move that dropped them
-  would leave the new phone on the id rule and able to pick the OPPOSITE role at its first re-init.
-- **The two secret HALVES are deliberately NOT persisted.** The only fact the rule reads from them is one bit of
-  ordering, and that bit is computable at `PairingVault.savePairedContact` time on BOTH devices (the QR exchange is
-  mutual — each side must scan the other to derive `sharedSecret = sha256(sort(a,b))` at all). Storing the bit adds
-  **no key material at rest**, is exactly as immutable, and lets the value travel in a move bundle without carrying
-  pairing secrets off the device. `ratchetRoleOrderBit` orders by the SHA-256 of each input — the same canonical
-  ordering `deriveSharedSecret` uses — and returns **null** for identical inputs, whereupon the caller persists
-  NOTHING: answering `false` on both devices would hand them the same role, i.e. manufacture the collision.
-- **The referral path** has no symmetric halves (X25519 ECDH), so the order bit comes from the two ephemeral
-  **public** keys, written inside the same `withTransaction` that commits the referred contact.
-- **`rv` rides three carriers, all OPTIONAL, all appended LAST, all JSON STRINGS** (`"rv":"2"` — every parser here
-  reads only string values, so a numeric `2` would read as absent): the QR/paste payload
-  (`PairingPayload.buildSecretOnly`/`buildFull` → `PairingScan.roleRuleV2`; an unknown, absent or malformed value
-  is never a rejection), the `inbox` announce body (`sendInboxAnnounce` → `applyInboxAnnounce`), and the referral
-  **accept** body (`ReferralManager.acceptBody`). The referral OFFER deliberately does NOT carry it: an offer is
-  composed by the INTRODUCER, whose build says nothing about which rule the two introducees will apply.
-- **A `"0"` is a LATCH and it is load-bearing.** The order bit is only ever written by a build that has this change,
-  and such a build always learns the peer's version in the same step, so "order bit present, peer was v1" is a
-  COMPLETE observation. If a later announce could upgrade it, a mixed-version pairing whose OLD side merely
-  UPDATES THE APP would move the new side to v2 while the old side — whose vault has no order bit and never will —
-  stayed on the id rule: a collision produced by nothing but an app update. `notePeerRoleRuleV2` therefore fills an
-  ABSENT observation only; it never overwrites `"0"`.
-- **Every ambiguity fails toward the id rule**, never toward a refusal or a wipe: no marker, a marker that is not
-  exactly `"1"`/`"0"`, a throwing `_meta` read. That is both the brick-safe direction and the only CORRECT one — a
-  role rule needs AGREEMENT, and a peer we cannot prove otherwise about is using the id rule.
-- **What it does NOT do.** A modified client can still regenerate its own secret half (or its ephemeral keypair)
-  and grind the parity in ~2 tries, and can still simply act as the wrong role — by design, the role is a
-  private choice on each device and the wire carries no role byte. The role-collision latch (next section) is what catches that. And the benefit
-  accrues to NEW pairings only: every pairing made before this, and every pairing with an older build, keeps the
-  id-order rule for life, deliberately (re-roling an established pairing IS the collision).
-  `RatchetRoleBindingTest` (12 hermetic tests) pins all of it, including a control half that proves the id-order
-  rule really does flip across an announce + re-init, so the stability assertion is not vacuous.
-- **v3 contacts.** The v3 bootstrap applies this same rule at birth, but over the secret the ROW stores (`ss'` for a
-  QR pairing, `ss_ref` for an introduction) with the order bit from the two halves / the two referral public keys, and
-  builds the initial state for that role itself (`RatchetBootstrapV3.derive`). The birth transaction writes
-  `dr-roleord` and `dr-rolerv2` = "1", so `ratchetSelfIsBobOverride` agrees with the stored state; it is never used to
-  INIT a v3 contact (no fresh init exists for one).
-
-### The ratchet ROLE COLLISION is detected on both sides and the downgrade is refused (2026-09-18)
-
-- **The gap.** The Alice/Bob role is `ratchetSelfIsBob(myInbound, myOutbound) = myInbound < myOutbound`, and
-  `myOutbound` is the id the PEER declared (QR payload or in-band `inbox` announce), so a peer running modified code
-  puts both devices in the same role: **both-Bob** (no side ever holds a sending chain ⇒ every send falls through to
-  the static envelope, permanently) or **both-Alice** (both hold sending chains ⇒ every blob fails the peer's AEAD, a
-  silent permanent blackout). The legacy-fallback counter sees only the first — `tryEncrypt` never returns null in the second.
-- **The rule.** Two consecutive-evidence counters, both per-contact `_meta`, both in `ratchetMetaKeysForContact` AND
-  `MoveMetaPolicy`: `dr-legacyfb/<id>` (the legacy-fallback counter, both-Bob) and the new `dr-rat-unacked/<id>` (both-Alice — consecutive
-  inbound TEXT drains that carried blobs and produced NO decryptable ratchet blob, counted only once ≥ 4 of our own
-  ratchet blobs are unanswered, read off the ratchet's own send counter via `RatchetManager.hasSentAtLeast`). Either
-  at 8 latches `dr-refused/<id>`, and from then on a 1:1/group TEXT send FAILS (`false`, the existing shape — a
-  thrown type would SIGABRT the Swift bridge) instead of shipping on the static envelope. `ratchetRefused(contactId)`
-  is the UI reader beside `forwardSecrecyStalled`.
-- **Four rules that are load-bearing.** The latch is read ONCE *before* the ratchet attempt and applied *after* it, so
-  a successful ratchet send is never blocked and the send that crosses a threshold still goes out (it is the evidence,
-  not the verdict). CONTROL traffic is never gated by this latch — for a LEGACY contact its static envelope is the designed fallback
-  (the ratchet-sealed integrity kinds included), so there is no downgrade to refuse, and gating it would break group convergence, the referral handshake and the inbox announce a
-  recovery needs. (A v3 contact is different on both counts: its announce and sealed kinds never take the static
-  envelope, and they ARE gated — by `dr-lost`, not by this latch, which a v3 contact never arms; v3 section below.) A refusal NEVER touches `dr/<id>/text`: it blocks sends, it does not wipe or re-init a ratchet.
-  Absence fails toward NOT refused everywhere (fresh/legacy/unreadable vault, empty drain, no ratchet sends
-  outstanding) — the same brick-safety direction as every other marker here.
-- **Recovery.** One inbound ratchet blob that DECRYPTS — on either channel, since a ratchet-sealed announce on the control inbox
-  advances the same text ratchet — clears both counters and the latch immediately; a re-pair clears them with the
-  contact; `onCorruptReinit` clears them too, because that path returns the pairing to the legacy bootstrap the latch
-  would otherwise refuse forever (the verdict is re-earned in ≤ 8 sends if the roles really did collide).
-  `onCorruptReinit` never runs for a v3 contact, and neither counter is fed for one (`afterRatchetHalf(v3 = true)` skips
-  the both-Alice count; the both-Bob count needs a fallthrough v3 never takes): a v3 role mismatch is a key mismatch,
-  which key confirmation (`dr-kc`) reports instead.
-- **What it does NOT do.** The ≤ 8 sends before the refusal arms still ship at the pairing's bootstrap security
-  level. A hostile relay can force a refusal by serving junk blobs — accepted, strictly weaker than blackholing the
-  inbox, and inert while the device still holds a working sending chain. (The secret-derived role rule, above, is what stopped the peer
-  from choosing the victim's role on an honest pairing; a modified client acting as the wrong role is still this
-  latch's case, by construction.)
+The role of each side is decided once, when the RAT2 state is born (`ratchetSelfIsBobFromRoleOrder` over the
+stored secret and the immutable order bit, `RatchetBootstrapV3`), and is stored with the state; nothing moves it
+afterwards. The 2.0 role rules (the inbox-id rule, rule v2 `rv:2`, the collision detectors `dr-rat-unacked`,
+`dr-legacyfb` and the refusal latch `dr-refused`) are gone with RAT1; their keys stay in
+`ratchetMetaKeysForContact` for leftovers.
 
 ### The one-time ratchet bootstrap ("v3") for NEW pairings (2026-11-16)
 
@@ -2449,14 +1756,14 @@ Code: `RatchetBootstrapV3.kt`, `DoubleRatchet.initV3AsAlice` / `initV3AsBob`, `P
 `VaultSnapshotIo`. **Naming trap:** "v3" here is the bootstrap. It is NOT `DoubleRatchet.SER_VERSION` 3 (the state
 serialization, unchanged — it already serializes both v3 initial states) and NOT `KDF_VERSION_3`.
 
-- **The gap (still true of every LEGACY contact).** The legacy bootstrap (`DoubleRatchet.initAsAlice` / `initAsBob`)
+- **The gap (of the 2.0 LEGACY contacts; 3.0 removes them, "Older pairings: removed in 3.0").** The legacy bootstrap (`DoubleRatchet.initAsAlice` / `initAsBob`)
   derives `rk0` and Bob's first ratchet private key from the stored `contact.sharedSecret`; the static envelope key is
   `sha256(sharedSecret)`; and `sharedSecret = sha256(sort(halfA, halfB))` with both halves shown in clear in the two QR
   codes. So from an opened vault of either phone, a move bundle, or a camera that saw both codes, plus recorded relay
   traffic, an attacker opens: every text sent before `dr-on`; the responder's static texts before its first ratchet
   receive; and the initiator's first ratchet chain until it decrypts the responder's first ratchet blob (the
-  responder's first chain too, from its own vault, until its next receiving DH step). `RatchetBootstrapRecoverabilityTest`
-  + `support/LegacyBootstrapAttacker` keep this as a must-SUCCEED control, so the v3 tests below are not vacuous.
+  responder's first chain too, from its own vault, until its next receiving DH step). `support/LegacyBootstrapAttacker`
+  (the attacker's program, used by the v3 derivation oracle `support/V3BootstrapOracle`) spells this out.
 - **What a v3 contact is and where the flag lives.** `ContactRecord.ratchetBootstrapV3`, a contact-ROW column since DB
   v11, read in the same decode as `sharedSecret`. Android: `DATABASE_VERSION` 11, column `ratchetV3`, one additive
   `ALTER TABLE … DEFAULT 0` in `onUpgrade`, strict `getColumnIndexOrThrow` read. iOS: column `ratchet_v3`, the same
@@ -2465,17 +1772,10 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   Deliberately NOT a `_meta` marker: iOS `getMeta` answers null on a read error, which would fail toward legacy, i.e.
   toward the static envelope. Every row written before v11 reads false: **an existing contact keeps the legacy rules
   for as long as it exists** — nothing migrates, no existing ratchet blob changes, re-pairing is the only way to move a
-  contact to v3; and since the older-pairing sunset (section "Older pairings: sunset", below) an older contact that is
-  not paired again is deleted 30 days after this phone first saw it under a build with the sunset.
-- **What the UI shows (RÚN-03, owner decision 2026-11-23; replaces the earlier "no screen shows the flag", D3).**
-  Both contact menus show "Current" / "Older pairing" with one line of explanation, and "How to pair again" (a generic
-  guide) for an older one; the contact list shows ONE dismissible banner while at least one listed contact is older;
-  no per-row marker. The label is a projection of the record the list already loaded, through the shared rule
-  `ContactPairing.kindOf` (`ContactPairingKind.kt`) into `ContactListItem.pairingKind` (Android) / `ContactItem
-  .olderPairing` (iOS) — NOT `MessageManager.isRatchetBootstrapV3`, which needs a live transport on Android and
-  answers false on a read error (a current contact would read "older"). The banner's dismissal is the vault
-  singleton `older_pairing_banner_v1` (`OlderPairingBanner`): no contact/group id, so no purge classifier matches it;
-  explicitly denied by `MoveMetaPolicy` (a new phone shows the banner again); erased by the wipe. Re-pairing is
+  contact to v3; and 3.0 deletes every older contact (section "Older pairings: removed in 3.0", below).
+- **What the UI shows (3.0).** Nothing per contact: the 2.0 label ("Current" / "Older pairing"), the "How to pair
+  again" guide, the banner and the conversation notice went with the older contacts themselves. Left: the one-time
+  "contacts removed" dialog (below). Re-pairing is
   **"Pair again"** (owner order 2026-12-05; no crypto, schema or wire change): press and hold a contact → "Pair again" →
   a confirmation naming it → the normal Add-contact screen in a "replacing <contactId>" mode (Android route
   `add_contact/replace/{contactId}` + `AddContactScreen(replacingContactId)`, iOS `AddContactView(replacingContactId:)`).
@@ -2544,9 +1844,9 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   In old-style groups the re-paired person stays unresolved (join tags were bound to the old secret and nothing re-sends
   a join) until the admin removes and re-adds them; if they were the admin, a re-invite to the same group id meets the
   `group_admin:` tombstone (rewritten to "gone" by the delete) and shows the different-admin warning. Pinned by
-  `ContactPairingKindTest`, `PairAgainTest`, `PairAgainFlowTest` (replace flow, cancelled / completed / older peer / lost state / member-side
+  `PairAgainTest`, `PairAgainFlowTest` (replace flow, cancelled / completed / older peer / lost state / member-side
   group drop-out), `PairAgainGuardTest` (the guard in each invite state, retire keeping the old contact),
-  `IosContactV3FlagTest`, the instrumented `ContactPairingKindUpgradeTest` and the move pins
+  `IosContactV3FlagTest`, the instrumented `ContactPairingKindUpgradeTest` (the row flag across a schema upgrade) and the move pins
   (`MoveMetaPolicyPinTest`, `MigrationBundleTest`). The group consequence is not device-tested.
 - **The derivation** (one private function, `RatchetBootstrapV3.derive`, used by both entry points):
 
@@ -2589,8 +1889,8 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   (`StoredAccept.bootstrapV3`, written only when set); every send of its accept — the first, a Retry, a sweep redrive —
   is built from that stored record (`acceptBodyOf`), so the bytes never change across restarts or app updates. **v3
   iff our stored `bv` AND the peer's accept carries `"bv":"3"`**; anything else (an older peer, or a `ref_p` an older
-  build staged without `bv`) is REFUSED at finalize since the older-pairing sunset — no legacy contact (section "Older
-  pairings: sunset"). An older introducee ignores the extra field (by-name parser); an introducer of any version relays the body
+  build staged without `bv`) is REFUSED at finalize, as is one without both ML-KEM keys — no legacy or 2.0-form contact
+  (section "Older pairings: removed in 3.0"). An older introducee ignores the extra field (by-name parser); an introducer of any version relays the body
   verbatim. At finalize: `ecdh = x25519EcdhChecked(our ephemeral priv, peer pk)`, `ss_ref = HKDF(ecdh,
   "run-referral-v1|" + introId)` (unchanged, stored on the row), `S_ref = HKDF(ecdh, "run-referral-drboot-v3|" +
   introId)` (never stored), then `derive(ikm = S_ref, salt = ss_ref, T over the two accept pks)`; no `ss'` — the row
@@ -2600,56 +1900,64 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   one-time private key IS stored, in `ref_p`, until that side finalizes (bounded by `REFERRAL_RECORD_MAX_LIFETIME_MS`,
   28 days). An image of a side's vault taken before it committed opens Bob's pre-chain and Alice's first sending chain
   and stops helping at Bob's first receiving DH step; after both commits nothing stored on either phone or on the
-  introducer opens anything (oracle controls in `ReferralBootstrapV3Test` / `ReferralBootstrapV3CoverageTest`).
+  introducer opens anything (`Rat2IntroductionTest`).
+- **Introductions: the offer goes before the accept it is followed by.** The introducer forwards one introducee's accept
+  to the other only after that other side's OFFER has provably left (`IntroSession.offered`; the relay accepted the
+  post on a ready channel). Until then the accept is the persisted `ref_r` redrive obligation, counted as not
+  forwarded (the introducer's screen says "approved" with the queued text, never "complete"), and
+  `redriveUnrelayedAccepts` skips it without spending an attempt or refreshing it; `runMaintenance` redrives offers
+  before accepts, so the sweep that delivers the offer posts the accept right after it, onto the same control inbox,
+  in order. Why: the receiver drops an accept for an introduction it has not heard of (it cannot tell it from a stray,
+  and nothing on the receive side sorts a drain), and the introducer relays a leg once, so an accept that overtook
+  its offer was lost for good while the sender of it finalized: a contact on one phone whose peer never finalizes,
+  shown as "setting up" for ever, with "Introduction complete" on the introducer. 3.0 made the overtaking routine: a
+  fresh pairing's first send is a key message, so an offer sent seconds after the pairing is refused and queued while
+  the other side's accept arrives once the channel is ready (seen on phones, three-phone group suite; reproduced by
+  `ReferralOfferBeforeAcceptTest`). 2.0 had the same order bug, reachable only when the offer's send failed in
+  transport. No receive-side hold: with an honest relay one control inbox is first in, first out, and a relay that
+  reorders could as well drop the blob. What still leaves one side without the contact: the introducer never
+  forwards the second accept (offline for good, the contact deleted, the inbox gone, the TTL or a session's redrive
+  budget), the relay loses a stored blob, or the second side's finalize is refused.
 - **Birth markers (`PairingVault.writeV3RatchetStateInTxn`, shared by the QR save and the introduction commit).** In
   the SAME transaction as the row: `dr/<id>/text` (the initial state), `dr-roleord`, `dr-rolerv2` = "1", `dr-intent`,
   `dr-on`, `dr-rxlock`, `dr-rxseen-ctlcap` = "1". FAIL-CLOSED: every `putMeta` throws on failure and rolls the whole
   birth back (unlike `markRatchetCapable`, which swallows). `savePairedContactV3` returns `V3SaveResult` (`Saved`,
   `Refused`, `IdenticalSecretHalves`, `InboxInUse`, `WriteFailed`) and never throws.
-- **Send rules** (`sendEnvelopeSerialized`; keyed off the ROW flag and the REQUESTED channel):
-
-  | | legacy contact | v3 contact |
-  |---|---|---|
-  | text, 1:1 and group | static until `dr-on` (first inbound + both inboxes); then ratchet; a responder with no sending chain falls through to static, counted (`dr-legacyfb`), refused at 8 (`dr-refused`) | ratchet only, from birth, both roles; any failure returns `false`; never static, never counted |
-  | inbox announce | static before `dr-on`, ratchet after | ratchet only |
-  | sealed control (`ref-offer`, `ref-accept`; group `invite`/`join`/`roster`/`leave`) | ratchet iff `dr-on` + peer `cr` + a sending chain, else static | ratchet only, no advert consulted |
-  | chatty control (`act`, `screenshot`, `plvl`, `chlost`) | static | static, key = `sha256(ss')` / `sha256(ss_ref)` |
-  | `dr-lost` set | — | text, announce and sealed control refused (`false`); chatty kinds still go |
-
+- **Send and receive rules (3.0).** Every contact is a v3 contact; see "3.0: every message rides the RAT2 ratchet"
+  above. Text, the announce, the referral and relay-group kinds and the status notices ride the ratchet only; any
+  failure returns `false`. With `dr-lost` set they are refused; only `chlost` goes, on the static envelope.
   `channelLostBlocksSend` fails closed on Android (a throwing read refuses the send); on iOS a failed `_meta` read
   answers null, so the send proceeds — if the channel really is lost that is one ratchet message the peer cannot read
-  (lost, not exposed); a tri-state read would be needed to close it.
-- **Receive rules.** `lockArmed = v3 || dr-rxlock == "1"` — from the row, so a `_meta` read error can never let legacy
-  text through: legacy blobs on the text and group inboxes are dropped from the first drain, with NO grace
-  (`textGrace` requires `!v3`); a legacy announce is dropped; on the control inbox the sealed-control watermark is −1,
-  so every legacy copy of a sealed kind is dropped without advancing; chatty legacy kinds (including `chlost`) are
-  accepted as for any contact. `maybeArmRecvLock` and the both-Alice counter are skipped. **Receive-side id
-  relaxation:** for v3 only, `receiveOverTextRatchet` proceeds with empty role ids when the text inbox pair is
-  incomplete (the pending side of a secret-only scan has no outbound row yet), so it can open the ratchet-sealed first
-  announce — safe only because the decrypt runs with `noFreshInit`, which refuses when no stored state exists. The
-  send side has the same relaxation (a missing outbound row is `false`, not the legacy "not ready" `null`).
-- **No fresh init, ever** (`MessageManager` passes `noFreshInit = v3` to `tryEncrypt` and `decryptBatch`; the
-  parameter also exists on `decrypt` and `isBootstrapped` → `RatchetManager.loadExistingOrThrow`). A re-init from the stored secret would put text back on keys an opened vault
-  derives, and `onCorruptReinit` would delete `dr-rxlock` / `dr-on`; neither ever runs for a v3 contact.
+  (lost, not exposed); a tri-state read would be needed to close it. That tri-state read exists since 2026-12-23
+  (`VaultDatabase.getMetaOrThrow`: null only for a row absent from a readable vault; on iOS a `count(*)` aggregate
+  that always yields one row from a working database, no row = a failed read = a throw), used so far only by the
+  provisional announce (`applyRat2Announce`: a failed read of `dr-annc` counts as confirmed and drops the announce
+  on both platforms); `channelLostBlocksSend` still uses the plain read. Receive: a static blob is opened only on the
+  control inbox and only a correct `chlost` is applied; a RAT1 wire or any other static blob is acked and dropped.
+  The pending side of a secret-only scan (no outbound text row yet) still opens the ratchet-sealed first announce;
+  safe because nothing is ever created from the stored secret: an absent state refuses.
+- **No fresh init, ever** (`RatchetManager.loadExistingOrThrow`). A re-init from the stored secret would put text
+  back on keys an opened vault derives; it does not exist.
   - Absent, or the read threw (an iOS read error looks like absent) ⇒ `RatchetStateUnavailableException`: nothing
     written, the send fails, a drain marks every wire `NOT_PROCESSED` (never acked — the relay keeps them; log
     "ratchet drain: state unavailable — N blob(s) left for the next drain"), the next operation retries. Never latched.
-  - Present but undecodable (not base64 ⇒ `RatchetStoreUndecodableException`, or `deserialize` fails) ⇒ re-read; only
-    `CORRUPT_PROOF_READS` = 3 byte-identical reads failing the same way in ONE operation prove it corrupt ⇒ the
-    `onStateLost` hook latches `dr-lost` (notice owed) and `RatchetStateLostException` is thrown. A read that differs,
-    fails or comes back absent in between ⇒ unavailable, not proof. Nothing is reset, re-initialised or deleted.
-  - `isBootstrapped(noFreshInit = true)` (a probe; no production caller at the time of writing) answers false
-    instead of throwing.
+  - Present but undecodable (not base64 ⇒ `RatchetStoreUndecodableException`, or a RAT2-headed blob whose
+    `deserialize` fails) ⇒ re-read; only `CORRUPT_PROOF_READS` = 3 byte-identical reads failing the same way in ONE
+    operation prove it corrupt ⇒ the `onStateLost` hook latches `dr-lost` (notice owed) and `RatchetStateLostException`
+    is thrown. A read that differs, fails or comes back absent in between ⇒ unavailable, not proof. Nothing is reset,
+    re-initialised or deleted. A send may only refuse; the load of the next drain proves it.
+  - A decodable state that is not RAT2 (`RatchetManager.storedStateKind` = OTHER; only a 2.0 state the first 3.0 unlock
+    has not upgraded) ⇒ sends refuse ("not upgraded yet"), RAT2 wires are acked and dropped. Nothing is latched.
 - **`dr-lost/<id>` — "secure channel lost, pair again".** Values: `1` our state proven corrupt, notice owed; `2` same,
-  notice sent; `p` the peer told us. First cause wins (never overwritten); never written for a legacy contact;
-  never written for a deleted one (`latchChannelLost` re-checks); cleared ONLY by deleting the contact. Not
-  `dr-refused` (text-only, self-clearing, "role collision"). The notice is `CONTROL_KIND_CHANNEL_LOST` = `"chlost"`,
+  notice sent; `p` the peer told us. First cause wins (never overwritten); never written for a deleted one
+  (`latchChannelLost` re-checks); cleared ONLY by deleting the contact. The notice is `CONTROL_KIND_CHANNEL_LOST` = `"chlost"`,
   body `{}`, a static chatty kind by necessity (the state that would seal it is what is gone), sent by
   `redriveChannelLostNotices` from the control sweep (`SessionManagers`) and retried every sweep until an append
-  lands. A receiver applies it only to a v3 contact (a legacy contact logs and drops it; an older build drops it as an
-  unknown direct kind). Forgery bound: whoever holds the stored secret (an opened vault image); the effect is "pair
-  again" on that one contact. Group effect: a lost pair's group fan-out is refused too (existing per-group
-  undelivered state). UI: `secureChannelLost(contactId)` — a display hint, false on a read failure; Android reads it
+  lands. It is taken only off the control inbox, group-less, with correct `ch`/`di`, epoch and a fresh counter under
+  the control ceiling (`StaticEnvelopeRulesTest`). A side that sent it and still receives RAT2 from the contact owes it
+  again, once per contact and session (`reoweChannelLostNoticeOnRat2`; the contact may have been on 2.0 and unable to
+  open it). Forgery bound: whoever holds the stored secret (an opened vault image); the effect is "pair again" on that
+  one contact. UI: `secureChannelLost(contactId)` — a display hint, false on a read failure; Android reads it
   through the live `MessageManager`, so it is not shown while the transport is down.
 - **Key confirmation, `dr-kc/<id>`.** `"ok"` (sticky) once any ratchet wire from the peer decrypts; otherwise the first
   ratchet wire that was refused (not deferred, not left unprocessed) stamps the time. `contactPairingFailed` /
@@ -2667,17 +1975,13 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   contact). Since the older-pairing sunset the "legacy side" here can only be a phone on a build before it (this
   build refuses the stripped code at its save), so on a phone with this build the split ends with the stripped side
   holding nothing. Introductions have no screen that reads `dr-kc`.
-- **A relay 404 on a v3 send.** `sendOverTextRatchet` encrypts and PERSISTS the chain advance before the POST, so a
-  404 leaves the chain advanced (the peer will see one skipped key); it sets `SendStatus.inboxGone` and returns
-  `false`, and the v3 branch returns `false` (the send fails visibly) and logs that the ratchet send did not land (relay refused it
-  or transport failed); the "no ratchet send for a v3 contact" line is kept for a missing sending chain only
-  (`v3RatchetSendFailureLine`). A group
-  text that 404s on the peer's group inbox gets the existing one retry on the text inbox (`sendGroupTextRouted`),
-  still over the ratchet. A 404 on a send does NOT: fall back to the static envelope, latch `dr-lost`, re-init, touch
+- **A relay 404 on a send.** `sendOverRat2` encrypts and PERSISTS the chain advance before the POST
+  (`postRat2Wire`), so a 404 leaves the chain advanced (the peer will see one skipped key); the send returns `false`
+  (it fails visibly). A 404 on a send does NOT fall back to the static envelope, latch `dr-lost`, re-init, touch
   `dr-kc`, or feed the relay-lost 404 streak (`noteRelay404` is called only from the drain path). It DOES feed the
-  send-404 evidence (the section "A 404 on a send ends the automatic re-drive of that item", above), exactly like a static-path
-  404, so an introduction offer to a contact who deleted you is no longer retried without end. A retry is a fresh
-  encrypt.
+  send-404 evidence (the section "A 404 on a send ends the automatic re-drive of that item", above), so an
+  introduction offer to a contact who deleted you is no longer retried without end; an accepted append renews the
+  inbox's lease stamp (`noteInboxProvenLive`). A retry is a fresh encrypt.
 - **Retrieve-ack interaction: "ratchet drop … failed to decrypt" is not necessarily a key-exchange failure.** A
   session that persisted a ratchet advance (a background drain, or a screen's `commit()`) and ended before its
   `POST /ack` landed (teardown sets `acksClosed`; the ack is fire-and-forget) leaves the blob leased, not deleted; the
@@ -2709,102 +2013,72 @@ serialization, unchanged — it already serializes both v3 initial states) and N
   | Introduction | v3 iff both stored `bv` and both accepts carry it | REFUSED on the new side since the sunset (terminal handshake failure); the older side may commit | legacy |
   | Contact made before the update | legacy until paired again; deleted by the sunset after 30 days | same | legacy (older builds have no sunset) |
   | Move to an older build | `SCHEMA_TOO_NEW` once a v3 contact (or a `bv` `ref_p`) exists; else works | — | unchanged |
-  | Lost / corrupt ratchet state | `dr-lost` → pair again, peer told via `chlost` | legacy `onCorruptReinit` (unchanged) | unchanged |
-
-  Groups mix v3 and legacy pairs freely: group text rides each pair's own channel.
+  | Lost / corrupt ratchet state | `dr-lost` → pair again, peer told via `chlost` | — | unchanged |
 - **Residuals, stated plainly.** (a) An opened vault exposes a v3 contact's CURRENT ratchet state: in-flight messages
   (sent, not yet committed by the recipient), and impersonation in both directions until the next DH round trip;
   Bob's stored `rk0` + `rB_seed` (until his first receive) open only Alice's messages he has not committed, never his
   own pre-chain. (b) A one-directional v3 conversation gets hash-chain forward secrecy and no post-compromise
-  recovery. (c) Chatty control kinds stay static under the stored secret: readable from recorded traffic plus an
-  opened vault, forgeable with it — but not derivable from a photo of the codes. (d) iOS only: an OLDER build installed
+  recovery. (c) The channel-lost notice is static under the stored secret: readable from recorded traffic plus an
+  opened vault, forgeable with it (effect: "pair again" on that contact) — but not derivable from a photo of the codes. (d) iOS only: an OLDER build installed
   in place over this one (development/TestFlight, not an App Store path) rewrites contact rows with its 15-column
   `INSERT OR REPLACE`, resetting the flag to the column default; Android's open helper has no `onDowngrade` override.
   (e) The relay can tell a new↔new pairing (the first control-inbox blob is a ratchet blob) and may see the referral
-  accept's extra bytes cross a padding bucket; the introducer sees `bv`. (f) Introductions: a stripped `bv` on ONE
-  side shows nothing until the legacy side sends a text; then the v3 side, if it is introduction-born
-  (`vouchedByContactId`), checks the static text blobs its lock dropped on the message inbox
-  (`referralPeerProvablyLegacy`: authenticates under `ss_ref` and passes every legacy-drain check) and latches
-  `dr-lost` — positive evidence; the plaintext is never surfaced, stored or notified. The legacy side is never told.
-  Stripped on both sides ⇒ two legacy contacts, no warning. **Since the older-pairing sunset** the side that loses
-  `bv` refuses the finalize when it runs this build (no contact, nothing static ever sent), so (f) remains only
-  against a peer on a build before it; stripped on both sides between two phones with this build ⇒ no contact on
-  either side. (g) Not established: chip-level remanence of superseded
+  accept's extra bytes cross a padding bucket; the introducer sees `bv`. (f) Introductions: a stripped `bv` (or a missing ML-KEM seed) makes this build refuse the finalize (no
+  contact, nothing static ever sent); a pending 2.0-form `ref_p` is settled at rehydrate (records cleaned, intro id
+  blocked, nothing sent to anyone; the inboxes this side minted for it, main, control and a 2.0 record's group inbox
+  `gi`, get their relay delete queued first, `relay-purge/<inbox>`; a failed queue write keeps the record for the next
+  start). (g) Not established: chip-level remanence of superseded
   states, the iOS SQLCipher binary (manifest only), an on-device iOS residue run for a vault upgraded from WAL.
-- **Tests.** `RatchetBootstrapV3Test`, `RatchetBootstrapForwardSecrecyTest` (derivation oracle,
-  `support/V3BootstrapOracle`), `RatchetV3MessageRulesTest`, `RatchetV3NoInitTest`, `PairingPayloadV3Test`,
-  `PairingSessionTest`, `ReferralBootstrapV3Test`, `ReferralBootstrapV3CoverageTest`, `RatchetMetaCleanupTest`,
-  `MoveManagerTest`, `MigrationSchemaPinTest`, `IosContactV3FlagTest` (iosTest), and the legacy control
-  `RatchetBootstrapRecoverabilityTest`.
+- **Tests.** `RatchetBootstrapV3Test`, `Rat2ForwardSecrecyTest` (RAT2 forward-secrecy oracle), `RatchetV3MessageRulesTest`,
+  `StaticEnvelopeRulesTest`, `RatchetV3NoInitTest`, `PairingPayloadV3Test`, `PairingSessionTest`, `Rat2BirthPurgeTest`,
+  `RatchetMetaCleanupTest`, `MoveManagerTest`, `MigrationSchemaPinTest`, `IosContactV3FlagTest` (iosTest).
 
-### Older pairings: sunset (owner order 2026-12-09)
+### Older pairings: removed in 3.0 (owner orders 2026-12-09 and 2026-12-22)
 
-Owner order, verbatim: "Alla gamla parningar som är osäkra ska bli deprecated och raderas om de inte har parats om
-inom 30 dagar" — every older pairing is deprecated and is DELETED unless it has been paired again within 30 days.
-Code: `OlderPairingSunset.kt` (commonMain); the refusals in `PairingSession.save` and
-`ReferralManager.finalizeFromPeerAcceptInner`. This closes review finding **D-01** (an older contact may ship a
-first message over the static envelope, no forward secrecy): after the sunset no older contact is left, and none can
-be made.
+2.0 gave older (pre-v3) contacts a 30-day sunset with a banner, a menu label, a guide and a conversation notice. 3.0
+drops all of that ("Ta bort stöder helt för gamla grupper och gamla parkopplingar i 3.0"): every older contact is
+removed at the first unlocked session on 3.0, and none can be made. Code: `V3FirstUnlock.removeOlderContacts`
+(commonMain), called once per unlocked session after the managers exist (Android
+`RunViewModel.removeOlderContactsInBackground`, iOS `AppState.removeOlderContacts`, both off the main thread, also on
+the recovery-code unlock on iOS); the refusals in `PairingSession.save` and `ReferralManager.finalizeFromPeerAcceptInner`.
 
-- **What is older.** `ContactRecord.ratchetBootstrapV3 == false` (`ContactPairing.kindOf`) — the persisted row flag,
-  never a `_meta` marker and never `MessageManager.isRatchetBootstrapV3`.
-- **No new older pairing, anywhere.** `PairingSession.save` refuses every peer code without the one-time key
-  (`ephemeralPubB64 == null`) → `OLDER_REFUSED`, before anything is decoded, written or spent; the session stays
-  usable. This covers both scan orders: the pending side and the scan-back side each save from the OTHER phone's
-  code, and the inbox announce only completes a contact that a save already made (it never creates one). An
-  introduction that does not come out v3 on this side (the peer's accept has no `bv`, or our `ref_p` was staged by a
-  build without it) ends through the handshake's existing TERMINAL failure (`settleIntroLocked(dropVaultRecords =
-  true)`, the same exit as INBOX_IN_USE): no contact, no inbox row, no ratchet marker, `ref_p` (with the one-time
-  private key) / `ref_a` / `ref_o` deleted, the introId tombstoned so a re-delivered accept is dropped. Group
-  introductions use the same finalize. The peer is not told (an older build would ignore anything sent); an older
-  peer may hold a contact on its side that never hears back. The only remaining production insert of an older row is
-  the device-move import (`MigrationBundle` / `VaultSnapshotIo` carry the flag unchanged); `PairingVault
-  .savePairedContact` has no production caller any more (tests model older builds with it). Debug-only exception: the
-  iOS `--test-seed-contacts` launch argument (DEBUG builds) inserts fake older rows, which the sunset then deletes.
-- **The clock: ONE deadline per vault.** `older_pairing_sunset_v1` = decimal epoch-ms, established on read (by
-  `OlderPairingSunset.state` or `.sweep`) the first time an unlocked session of a build with the sunset finds at least
-  one older contact: now + 30 days. Per phone, not per contact; a contact made older later (move import) shares it,
-  and once no older contact is left the key is deleted, so a later one gets its own 30 days. `state` gives the screens
-  `(olderCount, daysLeft)` (ceil days, never below 0; null when there is no older contact or the deadline is unknown).
-- **The sweep = the manual delete.** Once `now >= deadline`, `OlderPairingSunset.sweep` deletes each older contact
-  exactly as "Delete contact" / `PairAgain.retire` do: `deleteContactAndPurgeRelay` (local delete first — the gate —
-  through the shared purge lists, then a best-effort relay DELETE of its inbound inboxes) and then
-  `forgetContactInRelayGroups`. With no transport (`messageManager == null`) only the local delete runs and the relay
-  inboxes are left to expire — as for a manual delete without Tor; with no `GroupManager` the relay-group links are not
-  touched — as on the manual path. Like the manual delete (and unlike Pair again's retire), an unfinished relay-group
-  invite with the contact does NOT block it: the user was told for 30 days; `forgetContact` withdraws that invite (a
-  person who already answered it is taken back out of the group) and a join this phone made through the contact loses
-  its inviter link. `older_pairing_removed_v1` is incremented by the number deleted (best effort, after the deletes)
-  for a one-time "removed" notice; `acknowledgeRemoved` deletes it.
-- **Brick-safety / never delete on doubt.** The sweep deletes only when (a) the deadline was READ and parses (digits
-  only, no sign, no leading zero), (b) `now >= deadline`, (c) the contact's record was re-read just before its delete
-  and says older. An unreadable or unparsable deadline, an unreadable contact list, or a failed record read ⇒ that
-  contact (or the whole sweep) is skipped and nothing is written; a skipped contact keeps the deadline for the next
-  sweep. An ABSENT deadline is never due: it is established and the sweep returns 0 — and "absent" needs positive
-  evidence, because iOS `getMeta` answers null on a read error: the key scan (`metaKeysOrNull`, a `count(*)`-checked
-  scan on iOS) must have answered and not list the key. A deadline further than 30 days + 1 day ahead (the clock was
-  set back after it was stored, or garbage) is neither acted on nor rewritten. Only contacts are ever deleted: the
-  sweep never touches the vault, its keys or the wipe path. Concurrency: one process-wide lock guards the deadline and
-  count writes and a "sweep running" flag; it is never held across a delete or a relay call. A second sweep while one
-  runs (unlock + contact-list load) returns 0, and `state` only reads then, so nothing is deleted or counted twice.
-- **Keys.** Both are vault singletons with no contact id: no purge classifier matches them (pinned), a contact delete
-  does not reset them, the vault wipe erases them with every `_meta` row. Neither travels in a device move (no
-  `MoveMetaPolicy` allowed prefix matches them; `MoveMetaPolicyPinTest`): the new phone starts its own 30 days for the
-  older contacts it imported.
-- **Accepted limits.** (1) The phone's clock is the only clock: a user who moves it FORWARD makes the sweep due early
-  (the contacts are deleted; nothing else). Moving it back delays it, and a stored deadline more than 31 days ahead is
-  ignored until the clock catches up. (2) iOS reads a failed contact-list read as an empty list, which drops the
-  deadline (no older contact seen); the next good read establishes a fresh 30 days — later, never earlier. (3) A peer
-  that never updates keeps a dead contact on its side: this phone refuses to pair with it and, after the sunset, has
-  deleted its side. (4) No restore: a deleted contact (and its unopened messages) is gone; the person must be paired
-  again in person. (5) The "removed" count is written after the deletes; a crash between them loses the notice, not a
-  contact.
-- **Tests.** `OlderPairingSunsetTest` (establish-on-read, the countdown, due / not due, every doubt case, the
-  reentrant second sweep, keys vs classifiers / move / wipe), `PairingSessionTest` + `PairAgainFlowTest` (the QR
-  refusal, nothing written or spent), `ReferralBootstrapV3Test` + `ReferralBootstrapV3CoverageTest` (introduction
-  refusal, stripped `bv`), `MoveMetaPolicyPinTest`. The general referral suites written before the sunset drive the
-  handshake with hand-built accepts without `bv`; they run through `support/preSunsetReferralManager` (the
-  `ReferralManager` test-seam constructor), which finalizes as a build before the sunset did.
+- **What is older.** `ContactRecord.ratchetBootstrapV3 == false` (`V3FirstUnlock.isOlderContact`): the persisted row
+  flag, never a `_meta` marker and never `MessageManager.isRatchetBootstrapV3` (false on a read error).
+- **No new older contact, anywhere.** `PairingSession.save` refuses every peer code without the one-time key → 
+  `OLDER_REFUSED`, before anything is decoded, written or spent. An introduction finalizes only when OUR stored
+  `ref_p` and the peer's accept both carry the one-time key exchange (`bv`) AND both ML-KEM keys are present (ours in
+  `ref_p`, the peer's `kp`); anything else ends through the handshake's TERMINAL failure (`settleIntroLocked(
+  dropVaultRecords = true)`): no contact, no inbox row, no ratchet marker, `ref_p` (with the one-time private key and
+  the ML-KEM seed) deleted, the introId tombstoned. There is no test seam that builds an older or 2.0 introduction any
+  more; tests model an older peer by stripping `kp` / `bv` from the accept as it arrives (`OlderAccept` in
+  `support/V3ReferralFixture`). The only production insert of an older row left is a 2.0 device-move bundle
+  (`VaultSnapshotIo` drops older contacts and counts them when the first-unlock work runs on the import). The dropped
+  contacts' OWN inboxes (every row of `CONTACT_DELETE_READ_DIRECTIONS` with a well-formed id and read capability, a
+  superseded one included) get their relay delete queued inside the import transaction (`relay-purge/<inbox>`,
+  `V3FirstUnlock.droppedContactPurges`), as `deleteContactAndPurgeRelay` does for an older contact in the vault; the
+  peer's inboxes are only dropped.
+- **The removal = the manual delete.** `deleteContactAndPurgeRelay` (local delete first, through the shared purge
+  lists, then a best-effort relay DELETE of its inbound inboxes; with no transport the deletes are queued) and then
+  `forgetContactInRelayGroups`. `older_pairing_removed_v1` (`V3FirstUnlock.REMOVED_CONTACTS_KEY`, the 2.0 key name,
+  so a count pending at the update is still shown) is incremented by the number deleted, for the one-time "contacts
+  removed" dialog; `acknowledgeRemovedContacts` deletes it.
+- **Brick-safety / never delete on doubt.** Only contacts are ever deleted, and only when (a) the first-unlock marker
+  (`v3-first-unlock`) was READ as present (a null or failed read is not evidence), (b) the counted contact list
+  (`getAllContactsOrNull`) answered, (c) the contact's record was re-read just before its delete and says older. A
+  failed read skips that contact (or the whole run) and writes nothing; the next unlock retries. One process-wide lock
+  guards the count and a "running" flag (never held across a delete or a relay call); a second run while one runs
+  returns 0.
+- **Keys.** `older_pairing_removed_v1` is a vault singleton with no contact id: no purge classifier matches it, it
+  never travels in a move, the wipe erases it. The 2.0 leftovers `older_pairing_sunset_v1` (the deadline) and
+  `older_pairing_banner_v1` (`V3FirstUnlock.LEFTOVER_KEYS`) are deleted by the first unlock and denied by
+  `MoveMetaPolicy`.
+- **Accepted limits.** A peer that never updates keeps a dead contact on its side. No restore: a removed contact (and
+  its unopened messages) is gone; the person must be paired again in person. The count is written after the deletes;
+  a crash between them loses the dialog, not a contact.
+- **Tests.** `V3FirstUnlockOlderContactsTest` (only older contacts, positive marker read, every doubt case, the
+  reentrant run, keys vs classifiers / move / wipe, the row flag across edits and a move), `Rat2UpgradeTest` (the
+  first unlock and the move import), `PairingSessionTest` + `PairAgainFlowTest` (the QR refusal), `Rat2IntroductionTest`
+  (an accept without `kp`, or without `kp` and `bv`, is refused and writes nothing), `MoveMetaPolicyPinTest`.
 
 ### The Android crypto-erase is verified and double-killed; the Tink keyset is classified by its bytes (2026-09-08)
 
@@ -2898,7 +2172,10 @@ Design: `docs/device-move.md`. Contract: `MoveContracts.kt`. What every future r
   usually opened raw with the ADOPTED K' — see "Android adopts SQLCipher's raw-key mode") and
   iOS keys raw with the dbKey itself, so the file is not portable even with the key. The bundle is a logical export
   (`VaultSnapshotIo.export`): contacts, every inbox row, groups, members, and `_meta` rows that
-  pass `MoveMetaPolicy.isAllowedKey`. `MoveMetaPolicyPinTest` fails if any key in
+  pass `MoveMetaPolicy.isAllowedKey`. No listed `_meta` row is dropped silently: the key list must be complete
+  (`metaKeysOrNull`), and a listed key that reads back as nothing (an iOS failed read answers null) fails the export
+  (the existing retryable move failure), as the throwing read does on Android; only a key a fresh complete list no
+  longer names (deleted meanwhile) is skipped. `MoveMetaPolicyPinTest` fails if any key in
   `ratchetMetaKeysForContact` is not carried (found the hard way: `ib-bound-seen/`). No `vlt_*`,
   KDF params, verifier, attempt counters or inactivity anchors ever travel; the new phone
   provisions a fresh vault through the untouched `provisionCredentialAndVault` and imports after
@@ -2966,7 +2243,8 @@ Design: `docs/device-move.md`. Contract: `MoveContracts.kt`. What every future r
   OBLIGATION survives. Code: `MoveRotationObligations.kt`.
   - **Committed with the import.** `moveRotationObligations(snapshot)` is a pure function of the
     bundle: every inbox row in `OWNED_READ_DIRECTIONS` (superseded rows included, classified later)
-    plus the main/control/group inboxes every pending introduction (`ref_p`) minted — those have no
+    plus the main/control inboxes every pending introduction (`ref_p`) minted (a 2.0 record's group
+    inbox, `gi`, is no longer read) — those have no
     `inbox_ids` row until the introduction finalizes, so before this they were never rotated and the
     old vault copy kept working caps for them. `VaultSnapshotIo.import` writes the list
     (`mig_rotate_pending`) and the marker `mig_rot_v` = `"2"` INSIDE the import transaction, before
@@ -3008,9 +2286,10 @@ Design: `docs/device-move.md`. Contract: `MoveContracts.kt`. What every future r
     the contact table answers empty too) — a closed iOS vault reads as "no rows" and the iOS bridge
     answers an EMPTY result on a query error. A null operational lookup falls back to the shared
     chooser over the full row set. A failed referral scan rotates nothing that pass.
-    **Superseded owned rows**, from the code: our own inbound rows are superseded only by the
-    group-inbox self-heal (`backfillMintAndAnnounce`), which replaces an inbox the relay answered 404
-    for, under our own cap, for the whole streak, and then DELETEs it best effort. The old copy holds
+    **Superseded owned rows**, from the code: 2.0 superseded our own inbound rows only through the
+    group-inbox self-heal (`backfillMintAndAnnounce`, gone in 3.0, and the group inbox is no longer an
+    owned direction), which replaced an inbox the relay answered 404 for, under our own cap, for the
+    whole streak, and then DELETEd it best effort; an imported 2.0 vault can still hold such a row. The old copy holds
     that same cap, so in the code's model it is not a usable inbox; but the relay collapses
     NOT_FOUND / UNAUTHORIZED / LOCKED into one 404, so a lockout that later lifts (or a relay restored
     from older state) is not excluded by code. Hence the UI wording claims only what is done.
@@ -3721,8 +3000,7 @@ unchanged. Code: `GroupV2Manager` (`renewMemberKeys`, `keyRenewalStatus`, `onRen
   already hold it, and a member whose roster names a key it has thrown away has lost its place.
 - **A blob's own tag is checked with the own key of the blob's VERSION** (current for new versions, a retired
   one for kept versions). That is why the retired key must outlive the promotion by the kept-version window.
-- **Store format 6 is written only while a renewal field is in use**; formats 4 and 5 read unchanged, and a
-  group that was never renewed stays format 5 (readable by a phone without this revision).
+- **The renewal fields are part of the format-8 record** (the only record format since 3.0).
 - **`g2rk` / `g2key` are ratchet-only and push-less** (in both `RATCHET_SEALED_GROUP_CONTROL_KINDS` and
   `GROUP_V2_CONTROL_KINDS`: never sent on the static envelope, a static copy is dropped). Message kind 6
   ("my next key") is silent like kinds 4 and 5: never shown, never unread.
@@ -3757,33 +3035,27 @@ unchanged. Code: `GroupV2Manager` (`renewMemberKeys`, `keyRenewalStatus`, `onRen
   than the 32 kept versions. Times found ahead of the clock (a request, a promotion) are brought back to now,
   so a clock that was once wrong cannot block a member's renewal for good.
 
-### Relay groups: wrap secrets and the admin's own key (wire contract section 9, 2026-12-04)
+### Relay groups: the admin's own key; member chains replaced the wrap secrets (2026-12-04, 3.0)
 
-Code: `GroupV2Crypto.secretWrapKey` / `sealRoster(secretOf)` / `acceptRoster(ownSecret)`, `GroupV2Manager`
-(`commitRoster`, `installOwnRoster`, `acceptStep`, `OwnKeySwap`, `ownKeyDue`, `prepareOwnKeyLocked`, `keepSecret`),
-`GroupV2Store` format 7. Tests: `GroupV2WrapSecretTest`, `GroupV2LookFloorTest`.
+Code: `GroupV2Crypto.sealRosterV3` / `acceptRosterV3`, `GroupV3MemberChain.kt`, `GroupV3Group.kt`, `GroupV2Manager`
+(`commitRoster`, `installOwnRoster`, `acceptStep`, `OwnKeySwap`, `ownKeyDue`, `prepareOwnKeyLocked`), `GroupV2Store`
+format 8. Tests: `GroupV2AdminOwnKeyTest`, `GroupV3*Test`, `GroupV2LookFloorTest`.
 
-- **The hole it closes.** A roster header names the author's public key in clear, and before this revision the
-  author's OWN wrap was sealed under the pair key of that key with itself. One private key computed from one
-  public key (a broken X25519) therefore opened the content key, the group secret, every chain and every
-  recorded message. `GroupV2WrapSecretTest.aRecordedRoster_staysClosedWhenTheCurveIsBroken…` keeps the old
-  layout as a must-OPEN control.
-- **The wrap secret.** 32 random bytes per member key, made with the key, sent to the admin in the same
-  ratchet-sealed pairwise message as the key (`"ps"` in `g2join` and `g2key`); the admin's own never leaves
-  its phone. Wrap key = `HKDF(secret ‖ Kwrap, salt = groupId, "run-grp2-wrap2")`. The roster and message
-  formats are unchanged, and a member key without a secret at the author gets the plain wrap as before.
-- **Try the secret, then the plain key, and FORGET on plain.** A phone that holds a secret tries the mixed
-  key first and the plain one second. If the plain one opened the roster, the author holds no secret for this
-  key (an app before revision 8, or an admin that took over by a hand-off), and the phone erases its own in
-  the same commit. That is what keeps the two sides agreeing without a capability flag. Do not "harden" this
-  into refuse-on-plain: the first roster of a new admin would then lock every member out.
-- **A new admin holds nobody's secret.** The outgoing admin erases the members' secrets with the hand-off
-  roster's install; the incoming one erases its own and its pending key's (both were sent to the admin before
-  it) and makes fresh ones at its first roster. Until its next key renewal every member has a plain wrap.
+- **2.0's wrap secret is gone.** Contract revision 8 sent a random secret per member key to the admin (`"ps"` in
+  `g2join` / `g2key`), wrapped under `HKDF(secret ‖ Kwrap, gid, "run-grp2-wrap2")` with AAD label `"RG2W"`, kept it in
+  store format 7, and fell back to the plain wrap. A 3.0 phone does none of this: a roster whose header format byte is
+  not `GroupV2Wire.ROSTER_FMT_V3` (8) is `MALFORMED`, and a `g2join` / `g2key` is read only as v "3". An old-format
+  invite that ARRIVES (`g2inv` v "1") is declined at once (a `g2dec` goes back, nothing is parked); one that 2.0
+  already PARKED (stored invite format 1) does not decode and is deleted when the invites are read, without a decline
+  (the first unlock removes such invites anyway).
+- **Format 8 (docs/build-spec-3.0.md 13.6).** Each member key has a one-way chain. The `g2join` / `g2key` carry its
+  value (`"pc"`, index and value; `GroupV3Chain.WIRE_FIELD`); a body that also carries `"ps"` is refused, and nothing
+  stores a `ps`: it is turned into a chain value at once and wiped. The wrap key is
+  `HKDF(s(version) ‖ Kwrap(author, member), gid, "run-grp3-wrap")`, AAD label `"RG3W"`. Sealing never steps a chain;
+  both sides commit the next value in the install commit of that version.
 - **The admin's own key** is replaced by a roster the NEW key seals, with a hand-off record to the admin's
-  own slot made by the OLD key. Released phones accept it unchanged (the trust walk follows any record from
-  the pinned key); phones with this revision also take the record as the succession itself (name and contact
-  link carried without the kind 6, no "is now the admin"). It is written ahead like every roster: the pending
+  own slot made by the OLD key. The trust walk follows any record from the pinned key, and the record is also
+  taken as the succession itself (name and contact link carried without the kind 6, no "is now the admin"). It is written ahead like every roster: the pending
   key and the sealed roster in one commit, the swap in one commit with the install
   (`GroupV2PendingRoster.PURPOSE_OWN_KEY`; whichever path installs it drops the written-ahead copy with the
   swap, and a reader drops such a roster that has no pending key instead of refusing the record). Not while an
@@ -3793,16 +3065,75 @@ Code: `GroupV2Crypto.secretWrapKey` / `sealRoster(secretOf)` / `acceptRoster(own
   pending key.
 - **The proof of a key answer is checked against the retired own keys too**: a member answers against the
   admin key it has pinned, which may be the one the admin has just replaced.
-- **What a security claim may say.** With every wrap of a roster under a secret, a recording of the relay
-  does not open that version from the curve alone. It is exactly as strong as the pairwise channels the
-  secrets travelled in: an in-person pairing derives its first ratchet key from values that never crossed
-  the network; an introduction-made pairing rests on X25519 between keys the introducer carried, so the
-  introducer with the same break could open it. ONE plain wrap opens the version (a member on an older app,
-  a member that cannot be asked, everyone after a hand-off until renewed). Authentication (message tags,
-  hand-off tags, the answer's proof) and Tor are unchanged. Never write "quantum-safe" or "post-quantum"
-  about the app: no post-quantum algorithm is in it, and nobody outside has reviewed this.
 - **Not done:** the admin capability is not rotated with the own key (a copy of the admin's phone can still
   disturb or end the group at the relay; it reads nothing of the new version).
+
+### Relay groups (format 8): the absence clock, the silent sign of life, the hand-off's limits (2026-12-23)
+
+Rules on top of build spec 13.6 / 14.3 from the second independent read of the group code. Code:
+`GroupV3Group.kt` (`GroupV3Absence.gate` / `postponed`, the record fields), `GroupV2Manager`
+(`v3AbsenceLocked`, `absorbSilentLocked`, `v3LifeDueLocked`, `v3HandoffLapseLocked`,
+`v3AgeHandedIn`, `deleteOwnInboxesOrQueue`), `GroupV2Chains.prune`. Tests:
+`GroupV3ClockAndHandoffFixesTest`, `GroupV3AbsenceClockTest`, `GroupV2ChainsTest`.
+
+- **The admin removes nobody before its app had a real chance to receive.** The format-8 block of
+  the record keeps the time of the last absence check (`absenceCheckedAt`, 0 = never). A check whose
+  clock is behind that time removes nobody and stores now. A first check, or one more than a day
+  after the last (the app did not run, or the clock jumped ahead), removes nobody and moves every
+  deadline that is due or falls due within 48 h to now + 48 h; such a deadline is marked
+  (`GroupV3Deadline.graced`, the top bit of its slot byte) and a later gap does not move it again
+  until a sign of life raises it (otherwise an admin whose sessions are more than a day apart would
+  never remove anyone). Only an ordinary check removes, and before it removes it runs one unread
+  look of the admin's own inbox, which counts what waits there. The stored time is rewritten at most
+  hourly when nothing else changes. With the e2e debug override (debug builds only: `overrideFor`
+  answers null in a release build) every check is ordinary. A message's credit is unchanged
+  (`min(now, start + 48 h) + 30 days`, start = the install of the current version, or the moment a
+  superseded one was superseded), so a post that waited in the inbox during a long absence keeps
+  its member: the admin's renewal on its return supersedes that version then. What it cannot keep:
+  a post the relay already dropped (its own lifetime), and a member silent through the whole
+  absence and the 48 h after it.
+- **A sign of life is also counted by the unread look** (the admin only, ACTIVE): every message the
+  look opens, shown ones it leaves queued and the silent ones it takes, as in a committed screen
+  drain. A shown message the look does not commit can be served again by the relay; that gains
+  nothing (its credit is bounded by its version's install). Without this an admin who does not open
+  the group would remove members whose posts wait in its inbox, and a silent post, which the look
+  takes before any screen drain sees it, would never count. Members' looks count nothing.
+- **A member that only reads posts one silent sign of life per roster version**
+  (`v3LifeDueLocked`): when it has posted nothing under the version it holds (its send chain there
+  is unused) its group owes a contact-tag post (kind 4, `X-No-Push`, never shown, no unread mark),
+  sent by the spaced tag pass (`serveOwedTags`). How often the version turns over by itself: the
+  admin's 7-day renewal (while the admin's app runs), its weekly own-key renewal, each member's
+  weekly key roster (at most one per hour and 8 per 48 h), and every membership change; with the
+  admin away nothing turns over. Never from a system-started process (only refreshes post), never
+  shut out, without a usable own chain, before the membership's first tags, or outside ACTIVE. An
+  older app takes it as any kind 4. Wire contract 6.3.
+- **A hand-off lapses 7 days after it started, acknowledged or not.** The outgoing admin drops it
+  together with its written-ahead hand-off roster (never uploaded later: the check runs before every
+  PUT of such a roster); the admin stays admin and every other member's key is marked due, as after
+  a cancel. 7 days is less than the successor's 8-day life of the handed values, so a hand-off roster
+  can no longer land after the successor erased them (which made it admin with an empty table and
+  shut out every member it had no fresh key answer from). A start time ahead of the clock is lowered
+  to now. On the successor a clock behind the receipt lowers the receipt to now instead of erasing
+  the values. A `409 slot not joined` answer to a hand-off roster (a member left while the hand-off
+  was open; the frozen member list can never be sealed again) cancels the hand-off in the same commit.
+- **Handed-in values expire after 8 days whatever the status.** The expiry runs at unlock and at
+  every resume, also for a record in status `REMOVED` / `NEEDS_INVITE` (before, only a record in
+  the group was looked at, so a removed successor kept them). The status alone erases nothing:
+  "removed" can be a relay that did not know its groups for a while, the status then comes back,
+  and a successor that had lost its values would take over with an empty table and shut out
+  every member.
+- **A future stamp in the chain state is brought back to now at prune** (a superseded version's
+  `supersededAtMs`, a skipped key's stamp), so such an entry lives at most 48 h from the first prune
+  that sees it.
+- **Leaving a group this phone is out of** (and the local delete, and the accept that replaces a
+  removed identity) deletes the own inboxes at the relay once and queues each one the relay did not
+  confirm into `relay-purge/<inbox>` in one write BEFORE the record is erased or replaced (the vault's
+  `deleteGroup` is its own transaction and cannot be nested). A failed write keeps the record
+  (leave answers `RETRY_LATER`).
+- **Record layout.** Both new fields read from a record written before them: no check-time flag
+  (flag bit 128) means 0 (the first check is then a gap check), no top bit on a deadline's slot byte
+  means not marked. A record written by this build is refused by a build before it (only a
+  downgrade or a move to an older build meets that; no 3.0 has shipped).
 
 ### The info window: one SIGNED notice from the relay, shown once (2026-12-03)
 
@@ -3873,6 +3204,40 @@ by the real tool) and the relay's `NoticeTest`.
 - **e2e.** Nothing is published on the dev relay or the mock relay in normal runs (the mock answers 204 unless
   `MOCK_RELAY_NOTICE` is set). A notice left on the dev relay would open the window on every freshly installed
   test phone and stall any suite that does not expect it: publish for a check, then withdraw.
+
+### What the contact list says about introductions and invitations (2026-12-24, 3.0)
+
+Presentation only; the send, accept, finalize and expiry paths are unchanged.
+
+- **The introducer's line.** From the Introduce tap until every `ReferralManager.startReferral` of
+  that tap has returned, the contact list shows "Sending the introduction… Keep Rún open until it is
+  sent." (`referral_sending_notice`). The two offers of one introduction are still sent one after the
+  other, and an offer that did not leave is still redriven at a later sweep or the next unlock; the
+  line exists because a person who closes the app within those seconds delivers only one offer.
+  Afterwards, for 10 s: "Introduction sent…" when both offers of every started introduction are
+  recorded as delivered (`offersDelivered(introId)`, a read of `IntroSession.offered`, taken right
+  after that introduction's own sends, because a session both people already answered is gone),
+  else "Introduction started. Rún sends the rest the next time you open the app."
+- **The approver's waiting row.** `waitingIntroductions()` lists every stored accept (`ref_p`) the
+  relay took (`sent`), not finalized, not a group introduction, whose offer is gone. The list shows
+  one untappable row per entry ("Waiting for them to approve"); it goes when the contact is created
+  or the record ends (7 days without activity, 28 days in all). An accept that never left is never
+  listed: it keeps its offer row (Retry).
+- **"Later" is remembered across unlocks.** One vault meta row, `consent_later_v1`
+  (`DeferredConsents`): a bounded list (128) of tokens, each a domain-separated SHA-256 (144 bits)
+  of a group invite key (`groupId|inviterContactId`) or of an introduction id, never the id. Written
+  on "Later", removed on Approve and when the item is no longer pending, pruned at every load against
+  the `grp_v2i:` and `ref_o:` records the vault holds. Both platforms load it right after unlock, off
+  the main thread, and open no consent dialog before the load has finished; a failed read is an empty
+  set (every pending item presents once, as before). The dialog therefore opens by itself once per
+  item; afterwards the list row opens it. Not carried by a device move (`MoveMetaPolicy`, denied);
+  no per-item keys, so no purge list names it; a wipe erases it with the vault. Accepted: a new
+  invitation from the same person to the same group that is read together with the withdrawal of
+  the deferred one has the same key and stays a row.
+- **Group conversation.** The joining line says the person has joined and can write once the admin
+  has opened Rún (what ends the state: the admin's own refresh takes the join into a roster). An own
+  bubble sent while nobody else is in the group is marked with words instead of "0/0". The admin's
+  header adds how many invited contacts have not joined (`relayGroupInvited` minus the roster).
 
 ### The runestone theme: the relay says which bundled pictures to show (2026-12-06)
 
@@ -4128,13 +3493,15 @@ the link on every screen that asks for the current passphrase, for good. Now:
   so both also ask `mustChangePassphraseNow()` directly (its own level read fails toward
   strict): the contact list's entry check (`contactListEntryRoute`: forced level change first,
   then this gate, else stay; the chooser's ambiguous answer still never bounces anyone out of
-  the list) and the chooser's exit (`afterChooserRoute`: whatever the decision says, except the
-  chooser again). No loop: every way to the gate starts with the RAM fact, and a finished
+  the list) and the chooser's exit (`afterChooserRoute`: forced level change first, then this
+  gate on its own, else whatever the decision says except the chooser again; the two answers
+  come from two store reads, and a level read as lower next to a direct question that failed
+  toward strict must not compose the contact list first). No loop: every way to the gate starts with the RAM fact, and a finished
   change clears it before the screen hands on. iPhone's chain is evaluated on every redraw and
   its gate does not depend on the level gates' answers, so it needs none of this.
-- **Log lines** of the gate say that the screen is shown or left, never why ("a change of
-  passphrase is required before the session: showing it"): a line that named the condition
-  would write a fact about the passphrase into the debug log.
+- **No log line** belongs to the gate, on either platform (not when it is chosen, shown or
+  left): the screen has one cause, so any line of its own, whatever its wording, would write
+  that fact about the passphrase into the debug log.
 - **After the change** the fact is cleared, `OwnKeyboardStore.noteAccepted(new)` sets the
   flag, and the route decision is asked again: the session goes on to where it would have
   gone, and the link is gone on every screen from then on.
@@ -4737,3 +4104,54 @@ reusable for `MaxCircuitDirtiness` (10 min), so the session's real probe rides i
   unchanged) — the app's 20 s health budget rotates STREAMS, and a stream pending on a rendezvous
   inherits its circuit's fate, so a dead intro/rendezvous path used to cost the full 90 s. Never
   below ~30 s, where genuinely slow mobile builds start being killed; keep in lockstep with iOS.
+
+## ML-KEM-768 (the primitive) (2026-12-22, build stage 1 of 3.0)
+
+**Status: in use since 3.0.** The RAT2 ratchet combines it with X25519 in every key step and
+the introductions carry its keys; this section covers only the primitive.
+
+- **What.** ML-KEM-768 as standardised in FIPS 203 (August 2024), not the round-3 Kyber
+  draft. Common layer `shared/src/commonMain/kotlin/com/vg/run/MlKem768.kt`:
+  `mlKem768KeyGen` / `mlKem768Encaps` / `mlKem768Decaps`. Every refusal is a VALUE
+  (`MlKemRefusal`: `BAD_LENGTH`, `ENCAPSULATION_KEY_CHECK_FAILED`, `PLATFORM_FAILURE`), never
+  an exception (an uncaught one aborts on iOS). A tampered ciphertext is NOT a refusal:
+  implicit rejection gives a pseudorandom K that matches nothing.
+- **Private keys are seed-only:** the 64-byte d ‖ z. The expanded 2400-byte decapsulation key
+  is rebuilt inside each platform call and never leaves it. The seed holds z (the implicit
+  rejection secret) and is as secret as the key.
+- **Randomness** (d ‖ z, m) is drawn in common code from the platform CSPRNG
+  (`generateSecureRandom`); both platform layers are deterministic (KeyGen_internal /
+  Encaps_internal / Decaps_internal), which is what lets one set of vectors pin both.
+- **The modulus check** (FIPS 203 section 7.2) runs in common code before any platform call,
+  so both platforms refuse exactly the same encapsulation keys; each implementation also runs
+  it itself (BouncyCastle in the public-key constructor, mlkem-native in `enc_derand`).
+- **Android:** BouncyCastle `bcprov-jdk18on` 1.87, lightweight API, no provider
+  (`MlKem768.android.kt`).
+- **iOS:** vendored mlkem-native v2.1.0 (commit `4d69d6b0`), portable C only, ML-KEM-768
+  only, every symbol prefixed `RUN_MLKEM768_`, built without the randomized API so it has
+  no `randombytes` (`iosApp/MlKem/`, `README-VENDOR.md`), bytes pinned by
+  `scripts/verify-mlkem-src.sh` (pre-push + CI). Reached through the eighth bridge holder,
+  `MlKemBridgeHolder`, set to `SwiftMlKem` in `AppState.registerBridges()`; unset, every
+  call is a `PLATFORM_FAILURE` refusal.
+- **What pins it.** Fixtures in `shared/src/androidUnitTest/resources/mlkem/`, read by BOTH
+  `MlKem768AcvpKatTest` (JVM) and `iosApp/RunCryptoTests/MlKem768Tests.swift` (XCTest on a
+  simulator; the folder is a resource of the test bundle, not a copy): NIST ACVP keyGen,
+  encapsulation, decapsulation (iOS: through the C with the vector's expanded key, including
+  the five implicit-rejection cases), the encapsulation-key and decapsulation-key checks; a
+  round-3 Kyber record that must NOT match; and `mlkem768-interop-bc.json`, produced by the
+  Android implementation and reproduced byte for byte on iOS (seed → ek, (ek, m) → (c, K),
+  (seed, c) → K with implicit rejection), which for a deterministic KEM is interop in both
+  directions. `MlKemBridgeRoutingTest` (iosTest) pins that the Kotlin actual goes through the
+  holder and zeroes its NSData copies; `MlKem768Tests` pins that the holder is `SwiftMlKem`.
+- **What is wiped.** iOS: the expanded key, K and ciphertext ‖ K live in raw buffers that
+  `SwiftMlKem` allocates and `memset_s`es on every path; the Kotlin actual zeroes its seed /
+  m NSData copies and the NSData the bridge returns (a fresh per-call copy, wipe category 2
+  in `Platform.ios.kt`). Android: the BouncyCastle private-key object is `destroy()`ed and
+  our own seed / m / K copies are zeroed.
+- **What cannot be wiped.** Android: BouncyCastle's internal transient arrays (d and z
+  sub-copies, G(d ‖ k), noise polynomials, m', K̄, r, the re-encryption), left to the
+  garbage collector. iOS: the library's stack temporaries are zeroed by mlkem-native itself
+  (`mlk_zeroize`), but register spills and compiler copies are not guaranteed; if a future
+  Foundation copied an NSData's bytes when bridging it to Swift `Data`, that copy of the
+  seed / m would not be wiped (`MlKem768Tests.test_immutableNSDataBridgesToDataWithoutCopying`
+  watches for it). The caller-owned results (seed, K) are the caller's to wipe.

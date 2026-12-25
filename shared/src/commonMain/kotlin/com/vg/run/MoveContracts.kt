@@ -50,6 +50,14 @@ object MoveMetaPolicy {
         "dr-lost/",
         // v3 key confirmation: a moved pending pairing must not restart its verdict.
         "dr-kc/",
+        // RAT2: the peer's inbox address is confirmed (from the code shown in person, or
+        // an announce on a content-ready chain). It travels with the inbox rows it
+        // describes; dropping it would let a first-chain announce replace them again.
+        "dr-annc/",
+        // 3.0: the row secret is the 3.0 one (build spec 13.5). It travels with the row it
+        // describes; dropped, the new phone would derive the secret a second time and the
+        // channel-lost notice and the group contact tags would no longer match the peer's.
+        V3FirstUnlock.ROW_MARK_PREFIX,
         // The role INPUTS must travel with the ratchet state, or the new
         // phone would fall back to the id-order rule the moment it has to re-init
         // (onCorruptReinit) and could land the OPPOSITE role from the peer — the
@@ -57,24 +65,15 @@ object MoveMetaPolicy {
         // key is one bit of ordering, the v2 key is a boolean.
         "dr-roleord/", "dr-rolerv2/",
         // `cap-pend/` is per (contact, DIRECTION) and the prefix covers every
-        // direction in MessageManager.OWNED_READ_DIRECTIONS — including the v10
-        // group inbox (`cap-pend/<id>/inbound-grp`). The THIRD inbox pair itself
-        // needs no entry here at all: inbox rows are table rows, not `_meta`, so
-        // they travel verbatim through `VaultSnapshotIo.export`'s `getAllInboxIds()`
-        // exactly as the v7 control pair does, and the D4 pass rotates their read
-        // caps because the obligation set is built from OWNED_READ_DIRECTIONS
-        // (`moveRotationObligations`, MoveRotationObligations.kt). The inbox pair
-        // itself therefore needs no entry.
-        //
-        // `grp-ann/` (`MessageManager.groupBackfillKey`) is the group-inbox
-        // backfill throttle and it TRAVELS — deliberately, and note the HYPHEN:
-        // `grp_` above does NOT match it, which is why it is spelled out. It is a
-        // BOUND, not a cache: it records how much of a per-contact budget of PoW
-        // mints + announces has been spent, and only two things may re-arm that
-        // budget (a re-pair, and the pairing actually converging). A move is
-        // neither, so dropping it would hand the new phone a fresh budget for every
-        // contact that never converged — a burst of grinds and announces on exactly
-        // the launch that is already paying for the D4 read-cap rotations.
+        // direction in MessageManager.OWNED_READ_DIRECTIONS (text + control). Inbox rows
+        // are table rows, not `_meta`: they travel through `VaultSnapshotIo.export`'s
+        // `getAllInboxIds()`, and the D4 pass rotates the owned ones
+        // (`moveRotationObligations`, MoveRotationObligations.kt). The 2.0 group-inbox
+        // rows (`outbound-grp` / `inbound-grp`) are not imported (`VaultSnapshotIo.import`)
+        // and a stale `cap-pend/<id>/inbound-grp` or `grp-ann/<id>` is dropped by
+        // `V3FirstUnlock.filterSnapshot` (retired keys) on a 2.0 bundle and removed by the
+        // first unlock the import re-arms. `grp-ann/` stays listed so a 3.0 bundle that
+        // still carries one keeps it with its contact until that run deletes it.
         // (`ssn:` — persisted screenshot notices — is NOT here any more; see
         // deniedPrefixes.)
         "m2-chseen", "ib-bound-seen/", "cap-pend/", "grp-ann/", "grp_", "ref_",
@@ -97,7 +96,7 @@ object MoveMetaPolicy {
         // contact is flagged as an eclipse attempt. A move that dropped it handed the
         // new phone a blank slate for every group it had ever left: the attacker who
         // was refused on the old phone is silently accepted on the new one. Its value
-        // is a contactId (or SELF_ADMIN_MARKER, or GroupAdminTombstone.DELETED_ADMIN
+        // is a contactId (or GroupAdminTombstone.SELF_ADMIN, or GroupAdminTombstone.DELETED_ADMIN
         // once that contact was deleted) and contact ids are preserved by the bundle,
         // so it is meaningful on arrival; it carries no key material.
         GroupAdminTombstone.PREFIX,
@@ -110,16 +109,12 @@ object MoveMetaPolicy {
     val deniedPrefixes: List<String> = listOf(
         "vlt_", "pin_", "inactivity_", "change_pin_", "run.crypto", "review_prompt", "update_nudge",
         "onboard_push_prompt", MoveMetaKeys.PREFIX,
-        // The persisted group unread attribution (`grp-unread/<contactId>`,
-        // GroupUnreadMarkerStore) is the ONE per-contact purge-list key that does NOT
-        // travel, and it is denied here explicitly so a future broad allow prefix cannot
-        // pick it up. It is a ≤ 24 h display hint, not state anything depends on: the
-        // new phone imports the same inbox rows, re-derives the group-inbox depth with
-        // its first peek and falls back to the presence bump (+1 on every shared group)
-        // until the first open/drain — exactly today's pre-fix behaviour, for at most
-        // one day. Carrying it would add per-contact "N group texts in group G at time T"
-        // metadata to a bundle that crosses devices, for no correctness gain.
-        GroupUnreadMarkerStore.PREFIX,
+        // The old groups' unread attribution (`grp-unread/<contactId>`) is the ONE
+        // per-contact purge-list key that does NOT travel, denied here explicitly so a
+        // future broad allow prefix cannot pick up a leftover. Nothing writes it on 3.0
+        // (V3FirstUnlock removes leftovers); it would add per-contact "N group texts in
+        // group G at time T" metadata to a bundle that crosses devices.
+        V3OldData.UNREAD_MARKER_PREFIX,
         // The persisted screenshot notices (`ssn:<conversation>:<sender>:<receivedMs>`,
         // ScreenshotNoticeStore), same rule and same reasoning as the unread markers
         // (RÚN-06, owner decision): a ≤ 24 h display hint that nothing depends on,
@@ -128,10 +123,14 @@ object MoveMetaPolicy {
         // un-allowed) so all four filter sites — export, encode, decode, import —
         // also drop the rows a bundle from an older build still carries.
         ScreenshotNoticeMetaKeys.PREFIX,
-        // RÚN-03 (owner decision): the older-pairing banner's one global dismissal
-        // flag stays on the old phone; the new phone shows the banner again. Denied
-        // (not merely un-allowed) for the same reason as the line above.
-        OlderPairingBanner.META_KEY,
+        // The 2.0 older-pairing notice's keys (its banner dismissal and its deadline):
+        // never carried. Denied (not merely un-allowed) for the same reason as the line above.
+        *V3FirstUnlock.LEFTOVER_KEYS.toTypedArray(),
+        // The remembered "Later" answers on invitations / introduction offers
+        // (`consent_later_v1`, DeferredConsents): a display hint tied to this phone's
+        // session; the new phone presents each pending item once again. Denied (not merely
+        // un-allowed) so no future broad allow prefix picks it up.
+        DeferredConsents.META_KEY,
     )
     fun isAllowedKey(key: String): Boolean =
         deniedPrefixes.none { key.startsWith(it) } && allowedPrefixes.any { key.startsWith(it) }

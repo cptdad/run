@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">Für höchste Sicherheit persönlich erneut koppeln</string>
+    <string name="v3_pair_again_banner">Für höchste Sicherheit koppelt euch mit diesem Kontakt persönlich erneut.</string>
+    <string name="v3_upgrade_waiting_row">Warten auf Update</string>
+    <string name="v3_upgrade_waiting_banner">Dieser Kontakt hat Rún noch nicht aktualisiert. Du kannst Nachrichten senden, sobald das Update erfolgt ist.</string>
+    <string name="v3_setting_up_banner">Der sichere Kanal wird eingerichtet. Du kannst gleich senden.</string>
+    <string name="v3_removed_old_title">Frühere Gruppen entfernt</string>
+    <string name="v3_removed_old_message">Diese Version von Rún verwendet neue Gruppenschlüssel. Deine bisherigen Gruppen und ihre Nachrichten wurden von diesem Telefon entfernt. Erstelle die Gruppen neu und lade die Mitglieder ein.</string>
+    <string name="v3_group_shut_out">Du kannst in dieser Gruppe nicht mehr lesen oder senden. Bitte den Admin, dich erneut einzuladen.</string>
+    <string name="v3_group_invite_again">Erneut einladen</string>
+    <string name="v3_group_invite_again_note">Kann die Gruppe nicht mehr lesen</string>
+    <string name="v3_group_handoff_pending">Admin-Rolle wird an %1$s übergeben…</string>
+    <string name="v3_group_handoff_frozen">Mitglieder können nicht hinzugefügt oder entfernt werden, bis die Übergabe abgeschlossen oder abgebrochen ist.</string>
+    <string name="v3_group_handoff_cancel">Übergabe abbrechen</string>
+    <string name="v3_group_handoff_cancel_title">Übergabe abbrechen?</string>
+    <string name="v3_group_handoff_cancel_message">Du bleibst Admin dieser Gruppe. Du kannst später erneut einen neuen Admin wählen.</string>
+    <string name="v3_group_handoff_keep">Weiter warten</string>
+    <string name="v3_group_handoff_cancel_too_late">Die Übergabe läuft bereits und kann nicht mehr abgebrochen werden.</string>
+    <string name="v3_first_unlock_progress">Deine Kontakte werden für diese Version aktualisiert. Das kann einen Moment dauern.</string>
+</resources>

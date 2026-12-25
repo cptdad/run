@@ -6,18 +6,6 @@
     <string name="conversation_pending_banner">في انتظار صندوق وارد جهة الاتصال هذه — ستتمكن من الإرسال بعد لحظات.</string>
     <string name="conversation_alias_unknown">غير معروف</string>
     <string name="conversation_contact_fallback">جهة اتصال</string>
-    <string name="conversation_fs_stalled_title">لم تبدأ السرية التامة للأمام بعد</string>
-    <string name="conversation_fs_stalled_body">لا تزال الرسائل المُرسَلة إلى جهة الاتصال هذه مشفّرة، لكنها لا تحصل بعد على الحماية الإضافية التي تُبقي الرسائل السابقة آمنة إذا انكشف أحد المفاتيح لاحقًا. يزول هذا عادةً بمجرّد أن يرد الطرف الآخر. وإذا استمر، فأعد الاقتران ثم احذف جهة الاتصال القديمة.</string>
-    <string name="conversation_ratchet_refused_body">تعذّر إنشاء قناة آمنة مع جهة الاتصال هذه. لا يتم إرسال الرسائل. أعد الاقتران، ثم احذف جهة الاتصال هذه.</string>
-    <plurals name="conversation_older_pairing_notice">
-        <item quantity="zero">اقتران أقدم: ستُحذف جهة الاتصال هذه اليوم ما لم تعد الاقتران.</item>
-        <item quantity="one">اقتران أقدم: ستُحذف جهة الاتصال هذه خلال يوم واحد ما لم تعد الاقتران.</item>
-        <item quantity="two">اقتران أقدم: ستُحذف جهة الاتصال هذه خلال يومين ما لم تعد الاقتران.</item>
-        <item quantity="few">اقتران أقدم: ستُحذف جهة الاتصال هذه خلال %1$d أيام ما لم تعد الاقتران.</item>
-        <item quantity="many">اقتران أقدم: ستُحذف جهة الاتصال هذه خلال %1$d يومًا ما لم تعد الاقتران.</item>
-        <item quantity="other">اقتران أقدم: ستُحذف جهة الاتصال هذه خلال %1$d يوم ما لم تعد الاقتران.</item>
-    </plurals>
-    <string name="conversation_older_pairing_notice_soon">اقتران أقدم: ستُحذف جهة الاتصال هذه قريبًا ما لم تعد الاقتران.</string>
     <string name="conversation_secure_channel_lost_body">فُقدت القناة الآمنة مع جهة الاتصال هذه. لا يتم إرسال الرسائل. أعد الاقتران، ثم احذف جهة الاتصال هذه.</string>
 
     <!-- iOS-only report/block sheet (Guideline 1.2) -->
@@ -29,8 +17,6 @@
 
     <!-- iOS-only manual-screenshot warning banner -->
     <string name="conversation_screenshot_warning_banner">⚠ حُفظت لقطة الشاشة في «الصور» — هذه الصورة غير مشفّرة إطلاقًا وقد تتزامن مع iCloud.</string>
-    <string name="conversation_group_echo_label">رسالة مجموعة في %1$s</string>
-    <string name="conversation_group_echo_open">فتح المجموعة</string>
     <string name="conversation_copy_warning_title">هل تريد النسخ إلى الحافظة؟</string>
     <string name="conversation_copy_warning_body">الحافظة خارج Rún. قد تتمكن تطبيقات أخرى ولوحة المفاتيح لديك من قراءة النص، وقد يبقى هناك بعد قفل Rún أو محوه.</string>
     <string name="conversation_key_new_line">سطر جديد</string>

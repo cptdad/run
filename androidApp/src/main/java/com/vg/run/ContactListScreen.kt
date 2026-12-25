@@ -158,6 +158,23 @@ fun ContactListScreen(
     val relayNotice by viewModel.relayNotice.collectAsState()
     // "Pair again" left the old contact in the list: explained once, see its block below.
     val pairAgainOldKept by viewModel.pairAgainOldKept.collectAsState()
+    // Rún 3.0: the one-time "groups removed" dialog (default false; set by the first-unlock job) and
+    // the DEBUG-only first-unlock-done hook. iOS sibling: AppState.v3RemovedOldAlertPending / v3FirstUnlockDone.
+    val v3RemovedOldPending by viewModel.v3RemovedOldAlertPending.collectAsState()
+    val v3FirstUnlockDone by viewModel.v3FirstUnlockDone.collectAsState()
+    // Build spec 11.2: the 3.0 first-unlock sequence is running (raised only when its marker is not
+    // done, so never on an ordinary unlock); the line shows once it has run for
+    // V3_FIRST_UNLOCK_PROGRESS_DELAY_MS, so a quick run never flashes it. Android leaves the
+    // unlock screen at once and the sequence finishes behind this screen's connect caption, so
+    // the line sits under that caption. iOS sibling: PinEntryView.swift (its unlock waits for it).
+    val v3FirstUnlockRunning by viewModel.v3FirstUnlockRunning.collectAsState()
+    var v3FirstUnlockLineShown by remember { mutableStateOf(false) }
+    LaunchedEffect(v3FirstUnlockRunning) {
+        v3FirstUnlockLineShown = false
+        if (!v3FirstUnlockRunning) return@LaunchedEffect
+        delay(V3_FIRST_UNLOCK_PROGRESS_DELAY_MS)
+        v3FirstUnlockLineShown = v3FirstUnlockProgressShown(viewModel.v3FirstUnlockRunning.value, V3_FIRST_UNLOCK_PROGRESS_DELAY_MS)
+    }
     // A send was cut short by leaving the app (InterruptedSend): explained once, see its block below.
     val sendInterruptedOwed by viewModel.sendInterruptedOwed.collectAsState()
     val unusedAppPauseAsk by viewModel.unusedAppPauseAsk.collectAsState()
@@ -188,10 +205,7 @@ fun ContactListScreen(
     val lostContactIds = snapshot?.lostIds ?: emptySet()
     // Contacts that reported Maximum while this device is at MAXIMUM (empty otherwise).
     val maximumContactIds = snapshot?.maximumIds ?: emptySet()
-    // The older-pairing banner (not closable: shown while an older pairing exists) with the days
-    // left before the sunset removes them, and the removals the user has not been told about yet.
-    val showOlderPairingBanner = snapshot?.showOlderPairingBanner == true
-    val olderPairingDaysLeft = snapshot?.olderPairingDaysLeft
+    // Older contacts 3.0 removed that the user has not been told about yet.
     val olderRemovedCount = snapshot?.olderRemovedCount ?: 0
     // Headings (vault-local): the list's arrangement, read together with the list. Empty = the
     // flat list as before. A fold the user just tapped shows at once (override), until its write
@@ -243,6 +257,8 @@ fun ContactListScreen(
     // invalid) outcome; success closes the picker with no confirmation (the
     // send is durably queued+redriven core-side).
     var introduceError by remember { mutableStateOf<String?>(null) }
+    // A Join tap that did not go through (GroupInviteAcceptOutcome.TRY_LATER / FAILED).
+    var groupJoinFailed by remember { mutableStateOf(false) }
     var referralOffer by remember { mutableStateOf<ReferralOffer?>(null) }
     var referralBusy by remember { mutableStateOf(false) }
     // The last accept attempt failed (e.g. the inbox mint timed out over a
@@ -273,6 +289,9 @@ fun ContactListScreen(
     val deferredInviteIds by viewModel.deferredGroupInviteIds.collectAsState()
     // Same for referral offers closed with "Later" (introIds).
     val deferredOfferIds by viewModel.deferredReferralOfferIds.collectAsState()
+    // Introductions approved here and waiting on the other side; the introducer's status line.
+    val waitingIntroductions by viewModel.waitingIntroductions.collectAsState()
+    val referralNotice by viewModel.referralNotice.collectAsState()
     LaunchedEffect(pendingConsent, deferredInviteIds, deferredOfferIds, dialog is ContactListDialog.Introduce, referralBusy, groupInviteBusy, declinedIntroId) {
         val pending = if (declinedIntroId != null) {
             val remaining = pendingConsent.offers.ifEmpty { listOfNotNull(pendingConsent.offer) }
@@ -700,6 +719,18 @@ fun ContactListScreen(
                             }
                         }
                     }
+                    if (v3FirstUnlockLineShown) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.v3_first_unlock_progress),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RunGrey,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp)
+                                .testTag("v3_first_unlock_progress"),
+                        )
+                    }
                     // Connection-log panel, OUTSIDE the !isRelayReachable block:
                     // once opened (triple-tap on the caption) it stays until the
                     // user taps it closed — it must NOT vanish when the relay is
@@ -775,6 +806,7 @@ fun ContactListScreen(
                                 // gives each composed row its own live collector,
                                 // which invalidates the row directly on change.
                                 unreadCountsFlow = viewModel.unreadCounts,
+                                v3StatesFlow = viewModel.contactV3States,
                                 reachable = rowsEnabled,
                                 onClick = {
                                     if (stale) onAddContact()
@@ -815,21 +847,16 @@ fun ContactListScreen(
                                 }
                         ),
                     ) {
+                        // The introducer's one line: the offers are on their way, then whether
+                        // both left (ReferralNotice). iOS sibling: ContactListView referralNoticeLine.
+                        referralNotice?.let { notice ->
+                            item(key = "referral_notice") { ReferralNoticeLine(notice) }
+                        }
                         if (staleContactIds.isNotEmpty()) {
                             item(key = "stale_banner") {
                                 RepairBanner(
                                     staleCount = staleContactIds.size,
                                     onTap = onAddContact,
-                                )
-                            }
-                        }
-                        // While at least one contact uses an older pairing (not closable). Tap = the
-                        // "How to pair again" guide.
-                        if (showOlderPairingBanner) {
-                            item(key = "older_pairing_banner_item") {
-                                OlderPairingBannerRow(
-                                    daysLeft = olderPairingDaysLeft,
-                                    onTap = { dialog = ContactListDialog.PairAgainGuide },
                                 )
                             }
                         }
@@ -847,6 +874,10 @@ fun ContactListScreen(
                             key = { "referral_offer_" + it.introId },
                         ) { off ->
                             ReferralOfferRow(offer = off, onClick = { referralOffer = off })
+                        }
+                        // Introductions this phone approved, waiting on the other side (not tappable).
+                        items(waitingIntroductions, key = { "referral_waiting_" + it.introId }) { w ->
+                            ReferralWaitingRow(waiting = w)
                         }
                         items(
                             groupInviteRows(pendingConsent, deferredInviteIds, groupInvite, groupInviteBusy),
@@ -1383,6 +1414,19 @@ fun ContactListScreen(
             IntroduceErrorDialog(message = msg, onDismiss = { introduceError = null })
         }
 
+        // A Join tap that did not go through (try again later / failed): said once, the
+        // invitation stays as a row. iOS sibling: ContactListView (group_invite_join_failed_dialog).
+        if (groupJoinFailed && !updateRequired) {
+            RuneDialog(
+                onDismissRequest = { groupJoinFailed = false },
+                testTag = "group_invite_join_failed_dialog",
+                message = stringResource(R.string.contact_list_group_invite_failed),
+                actions = listOf(
+                    RuneDialogAction(label = stringResource(R.string.common_ok), testTag = "group_invite_join_failed_ok", onClick = { groupJoinFailed = false }),
+                ),
+            )
+        }
+
         referralOffer?.takeIf { !updateRequired }?.let { offer ->
             // Back press / tap-outside mean "Later": close WITHOUT deciding; the offer
             // stays pending and the list shows it as a row. Ignored while an accept
@@ -1490,28 +1534,17 @@ fun ContactListScreen(
         // discloses our group tag to the members, so it
         // must be the user's decision — never automatic.
         groupInvite?.takeIf { !updateRequired }?.let { inv ->
-            // Warn loudly when a DIFFERENT contact than this
-            // group's original admin is inviting you (a re-invite eclipse).
             // Bidi-isolate the peer-supplied group name at the
             // interpolation point (see bidiIsolate's kdoc below).
             val isolatedGroupName = bidiIsolate(inv.groupName)
-            val body = if (inv.adminMismatch) {
-                val prior = inv.priorAdminAlias
-                if (prior != null) {
-                    stringResource(R.string.contact_list_group_invite_mismatch_with_prior, inv.inviterAlias, isolatedGroupName, prior)
-                } else {
-                    stringResource(R.string.contact_list_group_invite_mismatch, inv.inviterAlias, isolatedGroupName)
-                }
-            } else {
-                stringResource(R.string.contact_list_group_invite_message, inv.inviterAlias, isolatedGroupName)
-            }
+            val body = stringResource(R.string.contact_list_group_invite_message, inv.inviterAlias, isolatedGroupName)
             // Back press / tap-outside mean "Later": close WITHOUT deciding. The
             // invite stays pending; the groups area lists it as a row (ignored while
             // a join is in flight, like the Later button).
             // RuneDialog exposes testTags as resource-ids, so the buttons carry ids
             // now (e2e previously matched these by their "Join"/"Decline" text).
-            // Relay group (v2): nobody picks a name; the dialog says joining is an introduction
-            // to the members who are not contacts (contract 6).
+            // Nobody picks a name; the dialog says joining is an introduction to the
+            // members who are not contacts (contract 6).
             val deferInvite = {
                 if (!groupInviteBusy) {
                     groupInvite = null
@@ -1523,16 +1556,14 @@ fun ContactListScreen(
                 testTag = "group_invite_dialog",
                 title = stringResource(R.string.contact_list_group_invite_title),
                 message = body,
-                content = if (inv.isRelayGroup) {
-                    {
-                        Text(
-                            text = stringResource(R.string.group_invite_introduction_note, inv.inviterAlias),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = RuneAsh,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                } else null,
+                content = {
+                    Text(
+                        text = stringResource(R.string.group_invite_introduction_note, inv.inviterAlias),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RuneAsh,
+                        textAlign = TextAlign.Center,
+                    )
+                },
                 actions = listOf(
                     RuneDialogAction(
                         label = if (groupInviteBusy) stringResource(R.string.contact_list_group_invite_joining) else stringResource(R.string.contact_list_group_invite_join),
@@ -1541,19 +1572,33 @@ fun ContactListScreen(
                         onClick = {
                             val id = inv.groupId
                             val inviterId = inv.inviterContactId
-                            val isRelay = inv.isRelayGroup
+                            val key = inv.inviteKey
                             groupInvite = null
                             groupInviteBusy = true
                             // Accept on viewModelScope (survives the screen going away).
                             viewModel.runGroupOpInBackground(op = {
-                                if (isRelay) viewModel.groupManager?.acceptRelayGroupInvite(id, inviterId)
-                                else viewModel.groupManager?.acceptInvite(id)
-                            }) {
+                                viewModel.groupManager?.acceptRelayGroupInviteOutcome(id, inviterId)
+                            }) { outcome ->
                                 groupInviteBusy = false
+                                // Device run 2026-12-23: a refusal used to put the same dialog back at
+                                // once, silently, so Join seemed to do nothing. Every refusal now closes
+                                // it (the invitation stays, as a row, like "Later") and says why.
+                                when (outcome) {
+                                    GroupInviteAcceptOutcome.JOINED -> Unit
+                                    GroupInviteAcceptOutcome.READ_FIRST -> {
+                                        // Messages of the group this phone was removed from still wait:
+                                        // open that conversation (it shows them, and one line saying why).
+                                        viewModel.deferGroupInvite(key)
+                                        viewModel.noteInviteReadFirst(id)
+                                        onGroupTapped(id)
+                                    }
+                                    else -> {
+                                        viewModel.deferGroupInvite(key)
+                                        groupJoinFailed = true
+                                    }
+                                }
                                 viewModel.refreshContactList()
-                                // Joining replays the activity notices parked while this
-                                // was only an invitation (GroupManager.acceptInvite), i.e.
-                                // the new row may already have a message waiting. The
+                                // The new row may already have a message waiting; the
                                 // published counts otherwise refresh on the control loop's
                                 // next cycle (60–90 s idle).
                                 viewModel.refreshGroupUnreadCounts()
@@ -1717,7 +1762,6 @@ fun ContactListScreen(
                 c = c,
                 isRelayReachable = isRelayReachable,
                 resetRelayBusy = resetRelayBusy,
-                olderDaysLeft = olderPairingDaysLeft,
                 onDismiss = { dialog = null },
                 onEditMemory = { dialog = ContactListDialog.EditMemory(c) },
                 onRemoveMemory = {
@@ -1738,7 +1782,6 @@ fun ContactListScreen(
                 onIntroduce = { dialog = ContactListDialog.Introduce(c) },
                 onResetRelay = { dialog = ContactListDialog.ResetRelayConfirm(c) },
                 onDelete = { dialog = ContactListDialog.DeleteContact(c) },
-                onPairAgainHelp = { dialog = ContactListDialog.PairAgainGuide },
                 onPairAgain = {
                     // A relay-group invite between the two of you that is not finished would be
                     // withdrawn by the replace: say so instead of starting (PairAgain.blockedByGroupInvite).
@@ -1766,11 +1809,6 @@ fun ContactListScreen(
                     onPairAgain(id)
                 },
             )
-        }
-
-        // RÚN-03: "How to pair again" — from an older contact's menu or the banner.
-        if (dialog == ContactListDialog.PairAgainGuide) {
-            PairAgainGuideDialog(onDismiss = { dialog = null })
         }
 
         // Personal-memory (mnemonic) view/edit dialog. The memory is the
@@ -1831,11 +1869,11 @@ fun ContactListScreen(
         // The gate every after-unlock notice shares (the relay notice, then the unused-app-pause ask),
         // WITHOUT contactsReady: the relay notice adds it below, the unused-app-pause ask is a local
         // warning that must also show offline.
-        val startupDialogsClear = !updateRequired && !showPushPrompt && !pairAgainKeptVisible &&
+        val startupDialogsClear = !updateRequired && !showPushPrompt && !pairAgainKeptVisible && !v3RemovedOldPending &&
             showUpdateNudge == null && dialog == null && !requestReviewFlow &&
             !viewModel.reviewRequestedThisSession && resetRelayResult == null && !settingsMenuExpanded &&
             referralOffer == null && referralRelayEvents.isEmpty() && groupInvite == null &&
-            introduceError == null && !showReportBugThanks &&
+            introduceError == null && !groupJoinFailed && !showReportBugThanks &&
             pendingConsent.invites.ifEmpty { listOfNotNull(pendingConsent.invite) }.all { it.inviteKey in deferredInviteIds } &&
             pendingConsent.offers.ifEmpty { listOfNotNull(pendingConsent.offer) }.all { it.introId in deferredOfferIds }
         if (noticeToShow != null && contactsReady && startupDialogsClear) {
@@ -1896,7 +1934,25 @@ fun ContactListScreen(
                     RuneDialogAction(
                         label = stringResource(R.string.common_ok),
                         testTag = "older_pairing_removed_ok",
-                        onClick = { viewModel.acknowledgeOlderPairingRemovedInBackground() },
+                        onClick = { viewModel.acknowledgeOlderContactsRemovedInBackground() },
+                    ),
+                ),
+            )
+        }
+
+        // Rún 3.0: what the first unlock of 3.0 removed (old groups), told once. Only the button closes
+        // it. iOS sibling: the v3_removed_old_alert runeDialog in ContactListView.swift.
+        if (v3RemovedOldPending && !updateRequired && dialog == null) {
+            RuneDialog(
+                onDismissRequest = null,
+                testTag = "v3_removed_old_alert",
+                title = stringResource(R.string.v3_removed_old_title),
+                message = stringResource(R.string.v3_removed_old_message),
+                actions = listOf(
+                    RuneDialogAction(
+                        label = stringResource(R.string.common_ok),
+                        testTag = "v3_removed_old_ok",
+                        onClick = { viewModel.acknowledgeV3RemovedOldAlert() },
                     ),
                 ),
             )
@@ -1955,6 +2011,16 @@ fun ContactListScreen(
         // of release/beta builds — an always-rendered, always-clickable overlay
         // here blocks taps on the bottom contact row once the list fills the
         // screen, even though the action it triggers was already a no-op.
+        // DEBUG-only e2e hook (helpers/V3Contract.ts): present once the first-unlock sequence of 3.0
+        // has finished and been proven (RunViewModel.v3FirstUnlockDone). Not composed in a release build.
+        if (BuildConfig.DEBUG && v3FirstUnlockDone) {
+            // At the middle of the left edge, not the top-left corner: a node that lies wholly in the
+            // status-bar strip is reported as not displayed and a default query does not find it
+            // (tree dumps from a phone, 2026-12-23).
+            Box(modifier = Modifier.align(Alignment.CenterStart)) {
+                HiddenDeliveryStatus("done", "debug_v3_first_unlock_done")
+            }
+        }
         if (BuildConfig.DEBUG) {
             var stoneTapCount by remember { mutableIntStateOf(0) }
             var lastStoneTapMs by remember { mutableLongStateOf(0L) }
@@ -2055,8 +2121,6 @@ private sealed interface ContactListDialog {
     data object Language : ContactListDialog
     data object Notifications : ContactListDialog
     data object ExtProxy : ContactListDialog
-    /** RÚN-03: the "How to pair again" guide (holds no contact data). */
-    data object PairAgainGuide : ContactListDialog
 }
 
 /**
@@ -2310,7 +2374,7 @@ private fun LeaveGroupDialog(g: GroupRecord, mustHandOff: Boolean, relay: Boolea
 /**
  * Long-press context menu (in-tree scrim, untagged; the rows carry the menu_* ids).
  * The memory on its own full-width row (shown in full), Edit and Remove on the row below
- * it, the pairing block (older pairings only, with "How to pair again"), then Pair again,
+ * it, then Pair again,
  * New name, Introduce, Reset relay access and Delete (destructive last). The content
  * scrolls, so a long memory never pushes a row off a small screen.
  */
@@ -2319,8 +2383,6 @@ private fun ContactMenuDialog(
     c: ContactListItem,
     isRelayReachable: Boolean,
     resetRelayBusy: Boolean,
-    /** Days before the sunset removes the older pairings; null = unknown just now. */
-    olderDaysLeft: Int?,
     onDismiss: () -> Unit,
     onEditMemory: () -> Unit,
     onRemoveMemory: () -> Unit,
@@ -2329,7 +2391,6 @@ private fun ContactMenuDialog(
     onIntroduce: () -> Unit,
     onResetRelay: () -> Unit,
     onDelete: () -> Unit,
-    onPairAgainHelp: () -> Unit,
     onPairAgain: () -> Unit,
 ) {
     RuneScrimOverlay(
@@ -2396,49 +2457,6 @@ private fun ContactMenuDialog(
                     ) {
                         Text(stringResource(R.string.contact_list_remove_memory_button), color = RuneDanger)
                     }
-                }
-            }
-            // Which pairing this contact uses, from its row flag (an app update never changes
-            // it): drawn ONLY for an older pairing. iOS sibling: contactMenuPairingSection.
-            val older = c.pairingKind == ContactPairingKind.OLDER
-            if (older) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.contact_list_pairing_label),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                        color = RunGrey,
-                    )
-                    Text(
-                        text = stringResource(R.string.contact_list_pairing_older),
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
-                        color = RunWhite,
-                        modifier = Modifier.testTag("menu_pairing_kind"),
-                    )
-                    Text(
-                        text = if (olderDaysLeft != null && olderDaysLeft > 0) {
-                            pluralStringResource(R.plurals.contact_list_pairing_older_note_days, olderDaysLeft, olderDaysLeft)
-                        } else {
-                            stringResource(R.string.contact_list_pairing_older_note_soon)
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = RunGrey,
-                    )
-                }
-            }
-            if (older) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("menu_pair_again_help")
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onPairAgainHelp)
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
-                ) {
-                    Text(stringResource(R.string.contact_list_pair_again_button), color = RunWhite)
                 }
             }
             // Pair again, for EVERY contact (confirmation first). iOS sibling: contactMenuView.
@@ -2979,6 +2997,7 @@ private fun ContactRow(
     maximumShield: Boolean = false,
     introducerAlias: String? = null,
     unreadCountsFlow: StateFlow<Map<String, Int>>,
+    v3StatesFlow: StateFlow<Map<String, ContactV3State>>,
     reachable: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {}
@@ -2989,6 +3008,9 @@ private fun ContactRow(
     // live update; subscribing here recomposes the already-composed row.
     val unreadCounts by unreadCountsFlow.collectAsState()
     val unreadCount = unreadCounts[contact.contactId] ?: 0
+    // Rún 3.0 state (ContactV3State; null = nothing to show), collected inside the row like the unread count.
+    val v3States by v3StatesFlow.collectAsState()
+    val v3 = v3States[contact.contactId]
     // Captured here (not inline below) — the `.semantics { }` block's lambda
     // is not @Composable, so stringResource() cannot be called inside it.
     val unreadMessagesDescription = stringResource(R.string.contact_list_unread_messages_description)
@@ -3076,6 +3098,23 @@ private fun ContactRow(
                     modifier = Modifier.testTag("contact_referred_${contact.contactId}"),
                 )
             }
+            // Rún 3.0 (ContactV3State): independent of the lines above (an introduced contact is
+            // both "introduced" and "pair again"). Calm, not dismissible, the same caption style
+            // as those lines, so plain mode (system font) and RTL follow them.
+            // iOS sibling: ContactRow in ContactListView.swift.
+            if (v3 != null && v3RowLinesShown(channelLost) && v3.needsInPersonPairing) {
+                Spacer(Modifier.height(2.dp))
+                V3RowLabel(stringResource(R.string.v3_pair_again_row_notice), "contact_pair_again_notice_${contact.contactId}")
+            }
+            if (v3 != null && v3RowLinesShown(channelLost) && v3.waiting) {
+                Spacer(Modifier.height(2.dp))
+                V3RowLabel(stringResource(R.string.v3_upgrade_waiting_row), "contact_upgrade_waiting_${contact.contactId}")
+            }
+            // DEBUG-only e2e hook (e2e-tests/helpers/V3Contract.ts): the 3.0 state string, 1 dp
+            // transparent ink like group_delivery_status. Not composed in a release build.
+            if (BuildConfig.DEBUG && v3 != null) {
+                HiddenDeliveryStatus(v3.debugString(), "debug_v3_contact_state_${contact.contactId}")
+            }
         }
         if (stale) {
             Box(
@@ -3109,6 +3148,31 @@ private fun ContactRow(
                     .testTag("contact_unread_${contact.contactId}")
             )
         }
+    }
+}
+
+/**
+ * A Rún 3.0 row subtitle (pair again in person / waiting for update). Drawn like the repair chip:
+ * opaque [RunSurface] with [RunWhite] text (15.3:1), because the row sits over the stone art and
+ * grey text on the snow cap was about 1.8:1. May wrap to as many lines as it needs (the longest
+ * locale, fi, takes two at 320 dp): never truncated, the row grows. iOS sibling: V3RowLabel in
+ * ContactListView.swift.
+ */
+@Composable
+private fun V3RowLabel(text: String, tag: String) {
+    Box(
+        modifier = Modifier
+            .padding(top = 3.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(RunSurface)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+            color = RunWhite,
+            modifier = Modifier.testTag(tag),
+        )
     }
 }
 
@@ -3226,18 +3290,72 @@ private fun ReferralOfferRow(offer: ReferralOffer, onClick: () -> Unit) {
     )
 }
 
+// ---------------------------------------------------------------------------
+// ReferralNoticeLine — the introducer's one line on the contact list, in the style of
+// the group conversation's one-line notices. Testtags: referral_sending_notice while
+// the offers are on their way, referral_sent_notice after (both outcomes).
+// iOS sibling: ContactListView.swift referralNoticeLine.
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun ReferralNoticeLine(notice: RunViewModel.ReferralNotice) {
+    val (text, tag) = when (notice) {
+        RunViewModel.ReferralNotice.SENDING -> stringResource(R.string.referral_sending) to "referral_sending_notice"
+        RunViewModel.ReferralNotice.SENT -> stringResource(R.string.referral_sent) to "referral_sent_notice"
+        RunViewModel.ReferralNotice.SENT_PARTLY -> stringResource(R.string.referral_sent_partly) to "referral_sent_notice"
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+        color = RunGrey,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(RunSurface)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag(tag),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// ReferralWaitingRow — an introduction this phone APPROVED whose other side has not
+// approved yet (ReferralManager.waitingIntroductions, from the stored accept). Same
+// shape as the pending rows, grey (nothing to answer), NOT tappable. Goes when the
+// contact is created or the record ends. Testtag referral_waiting_row_<introId>.
+// iOS sibling: ContactListView.swift ReferralWaitingListRow.
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun ReferralWaitingRow(waiting: WaitingIntroduction) {
+    PendingAnswerRow(
+        title = stringResource(R.string.contact_list_referral_waiting_row, bidiIsolate(waiting.peerAlias)),
+        testTag = "referral_waiting_row_${waiting.introId}",
+        onClick = null,
+        hint = stringResource(R.string.contact_list_referral_waiting_hint),
+        accent = RunGrey,
+        glyph = "…",
+    )
+}
+
 /**
  * Shared body of the two pending-answer rows: gold (RuneGold, primary-action accent) "?" avatar outline, primary
  * title, secondary "Tap to answer" hint (a device test showed the old all-grey row
  * went unnoticed). Same testTag placement as before. iOS sibling: PendingAnswerRowBody.
+ * The waiting row passes no [onClick] (not clickable), its own [hint] and a grey [accent].
  */
 @Composable
-private fun PendingAnswerRow(title: String, testTag: String, onClick: () -> Unit) {
+private fun PendingAnswerRow(
+    title: String,
+    testTag: String,
+    onClick: (() -> Unit)?,
+    hint: String = stringResource(R.string.contact_list_pending_row_hint),
+    accent: Color = RuneGold,
+    glyph: String = "?",
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag)
-            .clickable(onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -3245,10 +3363,10 @@ private fun PendingAnswerRow(title: String, testTag: String, onClick: () -> Unit
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .border(1.dp, RuneGold, RoundedCornerShape(12.dp)),
+                .border(1.dp, accent, RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Text(text = "?", color = RuneGold, fontSize = 18.sp)
+            Text(text = glyph, color = accent, fontSize = 18.sp)
         }
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -3260,7 +3378,7 @@ private fun PendingAnswerRow(title: String, testTag: String, onClick: () -> Unit
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = stringResource(R.string.contact_list_pending_row_hint),
+                text = hint,
                 style = MaterialTheme.typography.bodySmall,
                 color = RunGrey,
                 maxLines = 1,
@@ -3292,77 +3410,6 @@ private fun RepairBanner(staleCount: Int, onTap: () -> Unit) {
             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 13.sp),
             color = RunWhite,
         )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// OlderPairingBannerRow — shown above the list while at least one contact uses an older
-// pairing; it cannot be closed and its text carries the days left before the sunset removes
-// those contacts. Tap opens the "How to pair again" guide. iOS sibling:
-// ContactListView.swift's OlderPairingBannerRow.
-// ---------------------------------------------------------------------------
-
-@Composable
-private fun OlderPairingBannerRow(daysLeft: Int?, onTap: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(RunSurface)
-            .clickable(onClick = onTap)
-            .testTag("older_pairing_banner")
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Text(
-            text = if (daysLeft != null && daysLeft > 0) {
-                pluralStringResource(R.plurals.contact_list_older_pairing_banner, daysLeft, daysLeft)
-            } else {
-                stringResource(R.string.contact_list_older_pairing_banner_soon)
-            },
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 13.sp),
-            color = RunWhite,
-        )
-    }
-}
-
-/**
- * RÚN-03: "How to pair again" (in-tree scrim, `pair_again_guide`). Generic: it names
- * no contact. The "Pair again" menu row does the work: the new contact is saved first and
- * the old one deleted after, so a cancelled or failed pairing never costs the existing contact.
- * Same text on iOS (ContactListView.swift, pairAgainGuideOverlay).
- */
-@Composable
-private fun PairAgainGuideDialog(onDismiss: () -> Unit) {
-    RuneScrimOverlay(
-        onDismiss = onDismiss,
-        testTag = "pair_again_guide",
-        cardModifier = Modifier.padding(28.dp),
-    ) {
-        RuneCardBody {
-            RuneDialogTitle(stringResource(R.string.contact_list_pair_again_button))
-            for (id in listOf(
-                R.string.contact_list_pair_again_why,
-                R.string.contact_list_pair_again_steps,
-                R.string.contact_list_pair_again_groups,
-            )) {
-                Text(
-                    text = stringResource(id),
-                    color = RuneParchment,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-        RuneActionRow(listOf(
-            RuneDialogAction(
-                label = stringResource(R.string.common_close),
-                testTag = "pair_again_guide_close",
-                onClick = onDismiss,
-            ),
-        ))
     }
 }
 

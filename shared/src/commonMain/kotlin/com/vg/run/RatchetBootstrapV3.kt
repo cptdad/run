@@ -4,10 +4,9 @@ package com.vg.run
 // RatchetBootstrapV3 — the one-time ratchet bootstrap for NEW pairings
 // (docs/ratchet-bootstrap-plan.md §3.2 and §3.3).
 //
-// The legacy bootstrap ([DoubleRatchet.initAsAlice] / [DoubleRatchet.initAsBob])
-// derives rk0 and Bob's first ratchet private key from the STORED pairing secret,
-// so the first epoch of every pairing can be recreated from an opened vault or a
-// photo of both QR codes. Here each side contributes a one-time X25519 keypair `e`
+// The removed 2.0 bootstrap derived rk0 and Bob's first ratchet private key from
+// the STORED pairing secret, so the first epoch of such a pairing could be recreated
+// from an opened vault or a photo of both QR codes. Here each side contributes a one-time X25519 keypair `e`
 // and the whole bootstrap is keyed by `S = X25519(e_mine, e_peer)`, which neither
 // device keeps:
 //

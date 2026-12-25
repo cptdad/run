@@ -125,7 +125,9 @@ class MoveWiringTest {
     /** A frozen session must not re-register the push rows the export deleted. */
     @Test
     fun unlockDoesNotRegisterPushWhileFrozen() {
-        val fn = viewModel.functionBody("    fun onVaultOpened(")
+        // onVaultOpened, then (after the 3.0 first unlock) the rest of the session start.
+        val fn = viewModel.functionBody("    fun onVaultOpened(") +
+            viewModel.functionBody("    private fun startSessionAfterFirstUnlock(openedVault: VaultDatabase, removedGroups: Int, proven: Boolean) {")
         // The freeze decision moved into onVaultOpened's applySessionPolicy() (R5 it3),
         // which runs before the managers and the push registration below.
         val policy = viewModel.functionBody("    private fun applySessionPolicy() {")

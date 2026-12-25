@@ -27,11 +27,33 @@ cd "$(dirname "$0")/.."
 
 ADB="${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb"
 APK="../androidApp/build/outputs/apk/google/debug/androidApp-google-debug.apk"
-LOG="${TMPDIR:-/tmp}/e2e-android-emu.log"
+LOG="${E2E_EMU_LOG_DIR:-${TMPDIR:-/tmp}}/e2e-android-emu.log"
 
 # Repair Appium's driver cache if this repo was moved/renamed (absolute paths
 # baked into node_modules/.cache/appium go stale on a move — see the script).
 ./scripts/ensure-appium-home.sh
+
+# Network + clean install (2026-12-23). A freshly booted AVD can come up in AIRPLANE MODE (no default
+# route -> the app cannot reach the mock relay at 10.0.2.2), and a leftover APK from an earlier run can
+# fill /data (INSTALL_FAILED_INSUFFICIENT_STORAGE). Both act on THIS serial only.
+ensure_emu_network_and_clean_install() {
+  local u="$1"
+  "$ADB" -s "$u" shell cmd connectivity airplane-mode disable >/dev/null 2>&1 || true
+  "$ADB" -s "$u" shell svc wifi enable >/dev/null 2>&1 || true
+  "$ADB" -s "$u" shell svc data enable >/dev/null 2>&1 || true
+  local ok=""
+  for _ in $(seq 1 30); do
+    # Android keeps the default route in a policy table, so the plain `ip route` shows only the
+    # connected 10.0.2.0/24 subnet; what the app needs is the host alias 10.0.2.2 being reachable.
+    if "$ADB" -s "$u" shell ping -c1 -W2 10.0.2.2 2>/dev/null | grep -q ' 1 received'; then ok=1; break; fi
+    sleep 1
+  done
+  if [ -z "$ok" ]; then
+    echo "$u cannot reach the host alias 10.0.2.2 (no route) 30 s after disabling airplane mode / enabling Wi-Fi + data: the app cannot reach the mock relay (10.0.2.2). Network setup failed, not the app." >&2
+    return 1
+  fi
+  "$ADB" -s "$u" uninstall com.vg.run >/dev/null 2>&1 || true
+}
 
 # Pick the emulator: explicit env, else the first running `emulator-*` device.
 UDID="${WDIO_ANDROID_UDID:-$("$ADB" devices | awk '/^emulator-/{print $1; exit}')}"
@@ -54,7 +76,10 @@ if [ "${1:-}" = "--reboot" ]; then
 fi
 
 echo "Building debug APK..."
-(cd .. && ./gradlew :androidApp:assembleGoogleDebug -q) || { echo "APK build failed" >&2; exit 1; }
+# E2E_SKIP_APK_BUILD=1: the caller already built the APK (build-lock discipline on a shared Mac).
+if [ -z "${E2E_SKIP_APK_BUILD:-}" ]; then
+  (cd .. && ./gradlew :androidApp:assembleGoogleDebug -q) || { echo "APK build failed" >&2; exit 1; }
+fi
 
 # DeviceLockPolicy (2026-07-21): a device with NO lock screen is FORCED to the
 # MAXIMUM tier, whose credential is a >=70-bit PASSPHRASE — this PIN-only suite
@@ -69,6 +94,7 @@ else
     || echo "WARNING: $UDID — could not set a lock PIN; the app will force MAXIMUM there" >&2
 fi
 
+ensure_emu_network_and_clean_install "$UDID" || exit 1
 echo "Installing fresh APK (noReset reuses the installed app)..."
 "$ADB" -s "$UDID" install -r "$APK" || { echo "APK install failed" >&2; exit 1; }
 

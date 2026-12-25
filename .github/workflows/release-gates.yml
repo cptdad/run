@@ -64,6 +64,9 @@ jobs:
       - name: Argon2 vendored-source integrity
         run: scripts/verify-argon2-src.sh
 
+      - name: mlkem-native vendored-source integrity
+        run: scripts/verify-mlkem-src.sh
+
       # gradle-wrapper.properties pins distributionSha256Sum, but the
       # jar that ENFORCES that pin — and the gradlew/gradlew.bat launchers — had
       # no integrity record, the only tracked executable code in the repo without

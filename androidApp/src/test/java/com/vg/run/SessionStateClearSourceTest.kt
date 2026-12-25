@@ -33,7 +33,9 @@ class SessionStateClearSourceTest {
         assertTrue("a load straddling a lock must not re-publish", body.contains("sessionStillCurrent(epoch)"))
         assertTrue(vm.contains("private var contactListJob: Job? by sessionJobs.slot()"))
         assertTrue(vm.contains("private var consentTickJob: Job? by sessionJobs.slot()"))
-        val opened = vm.bodyOf("    fun onVaultOpened(openedVault: VaultDatabase) {")
+        // onVaultOpened and, after the 3.0 first unlock, the rest of the session start.
+        val opened = vm.bodyOf("    fun onVaultOpened(openedVault: VaultDatabase) {") +
+            vm.bodyOf("    private fun startSessionAfterFirstUnlock(openedVault: VaultDatabase, removedGroups: Int, proven: Boolean) {")
         for (call in listOf("startContactListLoader()", "refreshPendingConsent()", "startConsentTick()")) {
             assertTrue("onVaultOpened must call $call", opened.contains(call))
         }

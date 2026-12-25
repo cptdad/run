@@ -184,18 +184,12 @@ internal sealed class MintState {
     data object WaitingForRelay : MintState()
     /** PoW + relay round-trips in flight. */
     data object Solving : MintState()
-    /** All three mints succeeded: the TEXT inbox, the CONTROL inbox (v7 —
-     *  drained by the background poller so group invites and announces reach
-     *  this device without a conversation being open) and the GROUP-text
-     *  inbox (a third pairwise inbox so group texts never light the contact
-     *  dot). [grpMinted] is non-null on every fresh mint reaching this state
-     *  — [MessageManager.mintInboxPair] never returns a non-null pair with a
-     *  null [MintedInboxPair.grp] — kept nullable only because the shared
-     *  type is (it also backs legacy referral records that predate it). */
+    /** Both mints succeeded: the TEXT inbox and the CONTROL inbox (v7 —
+     *  drained by the background poller so invites and announces reach this
+     *  device without a conversation being open). 3.0 mints no group inbox. */
     data class Ready(
         val minted: MintedInbox,
         val ctlMinted: MintedInbox,
-        val grpMinted: MintedInbox?,
         val mySecret: ByteArray,
     ) : MintState()
     /** Mint failed. UI shows a retry affordance. */
@@ -353,7 +347,7 @@ fun AddContactScreen(
     // session's (unchanged across a re-mint), so the instant code never changes.
     val toMintState: (MintedInboxPair?) -> MintState = { result ->
         if (result != null) {
-            MintState.Ready(result.main, result.ctl, result.grp, mySecret)
+            MintState.Ready(result.main, result.ctl, mySecret)
         } else {
             MintState.Failed(mintFailedRelayText)
         }
@@ -470,8 +464,6 @@ fun AddContactScreen(
             writeCap = ready.minted.writeCapability,
             ctlInboxId = ready.ctlMinted.inboxId,
             ctlWriteCap = ready.ctlMinted.writeCapability,
-            grpInboxId = ready.grpMinted?.inboxId,
-            grpWriteCap = ready.grpMinted?.writeCapability,
         )
     }
     val qrBitmap = remember(myQrPayload, doneQrBudgetPx) {
@@ -543,11 +535,9 @@ fun AddContactScreen(
             myCtlReadCap = r.ctlMinted.readCapability,
             alias = alias,
             mnemonic = pairAgainCarry?.mnemonic ?: "",
-            myGrpInboxId = r.grpMinted?.inboxId,
-            myGrpReadCap = r.grpMinted?.readCapability,
         )
         when (outcome) {
-            PairingSaveOutcome.SAVED_V3, PairingSaveOutcome.SAVED_LEGACY -> {
+            PairingSaveOutcome.SAVED_V3 -> {
                 pendingContactId = newContactId
                 pairAgainCarry?.let { mnemonicText = it.mnemonic }
                 // Pair again: the new contact exists; the old one goes once the pairing is complete.
@@ -568,7 +558,6 @@ fun AddContactScreen(
                         newContactId,
                         r.minted.inboxId, r.minted.writeCapability,
                         r.ctlMinted.inboxId, r.ctlMinted.writeCapability,
-                        r.grpMinted?.inboxId, r.grpMinted?.writeCapability,
                         onDelivered = {
                             session.pairAgainAnnouncePending = false
                             session.pairAgainSavedOutcome?.let { saved -> retireOldContact(saved) }
@@ -2099,11 +2088,9 @@ private fun CodeExchangeTab(
                         myCtlReadCap = r.ctlMinted.readCapability,
                         alias = alias,
                         mnemonic = pairAgainCarry?.mnemonic ?: "",
-                        myGrpInboxId = r.grpMinted?.inboxId,
-                        myGrpReadCap = r.grpMinted?.readCapability,
                     )
                     when (outcome) {
-                        PairingSaveOutcome.SAVED_V3, PairingSaveOutcome.SAVED_LEGACY -> {
+                        PairingSaveOutcome.SAVED_V3 -> {
                             // Pair again: the new contact exists; the old one goes once the pairing is complete.
                             onSavedOutcome(outcome)
                             // Latch AFTER the save succeeded (a refused save leaves the

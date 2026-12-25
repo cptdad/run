@@ -193,7 +193,7 @@ internal class ScreenshotNoticeStore(
     }
 
     // Reads one row, keeping the two null-shaped outcomes apart (the
-    // [readMetaForGc] rule, shared with [GroupInviteStore]):
+    // [readMetaForGc] rule):
     //  - `first == false`: the READ ITSELF failed. Ambiguous absence: the row is left
     //    strictly alone (never deleted, never shown) and read again next time, so a
     //    transient vault error cannot destroy a durable notice.

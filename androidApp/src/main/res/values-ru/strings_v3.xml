@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">Сопрячь заново лично для максимальной безопасности</string>
+    <string name="v3_pair_again_banner">Для максимальной безопасности выполните сопряжение с этим контактом заново, лично.</string>
+    <string name="v3_upgrade_waiting_row">Ожидание обновления</string>
+    <string name="v3_upgrade_waiting_banner">Этот контакт ещё не обновил Rún. Вы сможете отправлять сообщения, когда он обновит приложение.</string>
+    <string name="v3_setting_up_banner">Устанавливается защищённый канал. Скоро вы сможете отправлять сообщения.</string>
+    <string name="v3_removed_old_title">Прежние группы удалены</string>
+    <string name="v3_removed_old_message">Эта версия Rún использует новые групповые ключи. Ваши прежние группы и их сообщения удалены с этого телефона. Создайте группы заново и пригласите участников.</string>
+    <string name="v3_group_shut_out">Вы больше не можете читать и отправлять сообщения в этой группе. Попросите администратора пригласить вас снова.</string>
+    <string name="v3_group_invite_again">Пригласить снова</string>
+    <string name="v3_group_invite_again_note">Больше не может читать группу</string>
+    <string name="v3_group_handoff_pending">Права администратора передаются: %1$s…</string>
+    <string name="v3_group_handoff_frozen">Нельзя добавлять и удалять участников, пока передача не завершена или не отменена.</string>
+    <string name="v3_group_handoff_cancel">Отменить передачу</string>
+    <string name="v3_group_handoff_cancel_title">Отменить передачу?</string>
+    <string name="v3_group_handoff_cancel_message">Вы остаётесь администратором этой группы. Позже можно снова выбрать нового администратора.</string>
+    <string name="v3_group_handoff_keep">Продолжить ждать</string>
+    <string name="v3_group_handoff_cancel_too_late">Передача уже выполняется, и отменить её больше нельзя.</string>
+    <string name="v3_first_unlock_progress">Обновляем ваши контакты для этой версии. Это может занять некоторое время.</string>
+</resources>

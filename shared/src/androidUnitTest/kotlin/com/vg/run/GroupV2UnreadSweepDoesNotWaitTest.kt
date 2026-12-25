@@ -33,7 +33,7 @@ class GroupV2UnreadSweepDoesNotWaitTest {
         val gid = a.gm.createRelayGroup("Crew", listOf(a.cid(b), a.cid(c)))
         assertNotNull(gid)
         b.gm.pollAllControls(); c.gm.pollAllControls()
-        assertTrue(b.gm.acceptInvite(gid)); assertTrue(c.gm.acceptInvite(gid))
+        assertTrue(b.gm.acceptRelayGroupInvite(gid, b.cid(a))); assertTrue(c.gm.acceptRelayGroupInvite(gid, c.cid(a)))
         w.settle(gid)
         a.poll(gid); b.poll(gid); c.poll(gid)
         c.gm.contactUnreadSweep()
@@ -88,7 +88,7 @@ class GroupV2UnreadSweepDoesNotWaitTest {
         val gid = a.gm.createRelayGroup("Two", listOf(a.cid(b)))
         assertNotNull(gid)
         b.gm.pollAllControls()
-        assertTrue(b.gm.acceptInvite(gid))
+        assertTrue(b.gm.acceptRelayGroupInvite(gid, b.cid(a)))
         repeat(3) { w.settle(gid); a.poll(gid); b.poll(gid) }
         // A goes to the background (session end); B writes; A comes back.
         a.gm.scrubInMemory()

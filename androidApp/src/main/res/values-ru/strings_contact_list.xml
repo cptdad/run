@@ -41,6 +41,11 @@
     <string name="referral_no_candidates">Нет других контактов для знакомства.</string>
     <string name="referral_introduce_error">Пока нет подключения — попробуйте снова через мгновение.</string>
     <string name="contact_list_referral_offer_row">Знакомство: «%1$s»</string>
+    <string name="referral_sending">Отправка знакомства… Не закрывайте Rún, пока оно не будет отправлено.</string>
+    <string name="referral_sent">Знакомство отправлено. Контактами они станут только после подтверждения с обеих сторон.</string>
+    <string name="referral_sent_partly">Знакомство начато. Rún отправит остальное при следующем открытии приложения.</string>
+    <string name="contact_list_referral_waiting_row">Знакомство: «%1$s»</string>
+    <string name="contact_list_referral_waiting_hint">Ожидает подтверждения</string>
     <string name="referral_offer_title">Запрос на знакомство</string>
     <string name="referral_offer_message">%1$s хочет познакомить вас с «%2$s». Подтвердите, чтобы добавить этот контакт.</string>
     <string name="referral_offer_message_group">%1$s добавил(а) «%2$s» в группу «%3$s» и хочет познакомить вас друг с другом. Подтвердите, чтобы добавить этот контакт.</string>
@@ -56,8 +61,8 @@
     <string name="contact_list_pending_row_hint">Нажмите, чтобы ответить</string>
     <string name="contact_list_group_invite_joining">Присоединение…</string>
     <string name="contact_list_group_invite_message">%1$s приглашает вас в группу «%2$s».</string>
-    <string name="contact_list_group_invite_mismatch">⚠️ %1$s приглашает вас в «%2$s», но ранее эта группа была у вас с ДРУГИМ администратором. Присоединяйтесь только в том случае, если доверяете %1$s управлять составом этой группы.</string>
-    <string name="contact_list_group_invite_mismatch_with_prior">⚠️ %1$s приглашает вас в «%2$s», но ранее эта группа была у вас с ДРУГИМ администратором (изначально администратором был контакт «%3$s»). Присоединяйтесь только в том случае, если доверяете %1$s управлять составом этой группы.</string>
+    <string name="contact_list_group_invite_read_first">Сначала прочитайте сообщения, которые ещё ждут в этой группе, а затем присоединитесь снова.</string>
+    <string name="contact_list_group_invite_failed">Сейчас присоединиться не получилось. Повторите попытку через минуту.</string>
     <string name="contact_list_delete_confirm_title">Удалить %1$s?</string>
     <string name="contact_list_delete_confirm_message">Все сообщения будут безвозвратно удалены</string>
     <string name="contact_list_delete_contact_title">Удалить контакт</string>
@@ -99,19 +104,6 @@
     <string name="contact_list_reset_relay_in_progress">Сброс доступа к ретранслятору…</string>
     <string name="contact_list_reset_relay_button">Сбросить доступ к ретранслятору</string>
     <string name="contact_list_delete_contact_button">Удалить контакт</string>
-    <string name="contact_list_pairing_label">Сопряжение</string>
-    <string name="contact_list_pairing_older">Старое сопряжение</string>
-    <plurals name="contact_list_pairing_older_note_days">
-        <item quantity="one">Создано в старой версии Rún. Этот контакт будет удалён через %1$d день, если вы не выполните сопряжение заново.</item>
-        <item quantity="few">Создано в старой версии Rún. Этот контакт будет удалён через %1$d дня, если вы не выполните сопряжение заново.</item>
-        <item quantity="many">Создано в старой версии Rún. Этот контакт будет удалён через %1$d дней, если вы не выполните сопряжение заново.</item>
-        <item quantity="other">Создано в старой версии Rún. Этот контакт будет удалён через %1$d дня, если вы не выполните сопряжение заново.</item>
-    </plurals>
-    <string name="contact_list_pairing_older_note_soon">Создано в старой версии Rún. Этот контакт скоро будет удалён, если вы не выполните сопряжение заново.</string>
-    <string name="contact_list_pair_again_button">Как выполнить сопряжение заново</string>
-    <string name="contact_list_pair_again_why">Контакты со старым сопряжением удаляются через 30 дней после первого открытия этой версии Rún, если вы не выполните сопряжение заново.\n\nНажмите на контакт и удерживайте, чтобы увидеть, какое у него сопряжение.\n\nПри старом сопряжении тот, кто записал ваши сообщения по пути и позже получил ключ этого сопряжения — с одного из ваших двух телефонов или, если вы выполняли сопряжение лично, по фотографии обоих кодов, — сможет прочитать ваши первые сообщения друг другу (пока вы оба не написали) и некоторые сообщения групп и знакомств. Одних записанных сообщений для этого недостаточно. Последующие сообщения защищены так же, как при актуальном сопряжении.\n\nПовторное сопряжение защищает только сообщения, отправленные после него.</string>
-    <string name="contact_list_pair_again_steps">1. Вы оба обновляете Rún.\n2. Встретьтесь. Каждый нажимает и удерживает контакт другого и выбирает «Выполнить сопряжение заново».\n3. Отсканируйте коды друг друга, как при первом сопряжении.\n4. Контакт сохранит имя и заметку на память и получит новые ключи. Убедитесь, что в его меню больше не указано «Старое сопряжение» и что сообщения доходят в обе стороны.</string>
-    <string name="contact_list_pair_again_groups">Группы, в которых вы вместе, остаются как есть. Там человек какое-то время может отображаться без имени; это может занять больше часа.</string>
     <string name="contact_list_pair_again_action">Выполнить сопряжение заново</string>
     <string name="contact_list_pair_again_confirm_title">Выполнить сопряжение заново с %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Вам нужно быть в одном месте, и каждый из вас выбирает «Выполнить сопряжение заново» на контакте другого. Отсканируйте коды друг друга, как при первом сопряжении.\n\nКонтакт сохранит имя и заметку на память и получит новые ключи. Группы, в которых вы вместе, остаются как есть; там человек какое-то время может отображаться без имени, и это может занять больше часа. Сообщения от этого контакта, которые вы ещё не открыли, будут потеряны. Это нельзя отменить.</string>
@@ -143,13 +135,6 @@
         <item quantity="many">%1$d контактов требуют повторного сопряжения. Нажмите, чтобы добавить их снова.</item>
         <item quantity="other">%1$d контактов требуют повторного сопряжения. Нажмите, чтобы добавить их снова.</item>
     </plurals>
-    <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">Контакты со старым сопряжением будут удалены через %1$d день, если вы не выполните сопряжение заново.</item>
-        <item quantity="few">Контакты со старым сопряжением будут удалены через %1$d дня, если вы не выполните сопряжение заново.</item>
-        <item quantity="many">Контакты со старым сопряжением будут удалены через %1$d дней, если вы не выполните сопряжение заново.</item>
-        <item quantity="other">Контакты со старым сопряжением будут удалены через %1$d дня, если вы не выполните сопряжение заново.</item>
-    </plurals>
-    <string name="contact_list_older_pairing_banner_soon">Контакты со старым сопряжением скоро будут удалены. Выполните сопряжение заново, чтобы сохранить их.</string>
     <string name="contact_list_older_removed_title">Контакты удалены</string>
     <plurals name="contact_list_older_removed_body">
         <item quantity="one">%1$d контакт со старым сопряжением удалён. Выполните сопряжение заново с этим человеком, чтобы общаться с ним.</item>

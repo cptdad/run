@@ -19,7 +19,11 @@ class PlaintextBufferSourceTest {
         val mm = src("MessageManager")
         assertFalse("padMessage outside withPaddedText", mm.contains("padMessage("))
         assertFalse("unpadMessage outside openPaddedText", mm.contains("unpadMessage("))
-        assertEquals("legacy send + ratchet send", 2, mm.split("withPaddedText(").size - 1)
+        // 3.0: the static send is the channel-lost notice; the RAT2 send pads in Rat2Padding and
+        // zeroes the payload itself (pinned below).
+        assertEquals("the static send", 1, mm.split("withPaddedText(").size - 1)
+        assertTrue("the RAT2 send zeroes its padded payload",
+            functionBody(src("RatchetManager"), "fun tryEncryptRat2(").contains("payload?.secureWipe()"))
         assertFalse("the size probe holds the text too", mm.contains("sizeProbeEnvelope.encodeToByteArray()"))
     }
 
@@ -29,8 +33,6 @@ class PlaintextBufferSourceTest {
         val failure = batch.substringAfter("} catch (e: Throwable) {", "").substringBefore("} finally {")
         assertTrue(failure.contains("results.forEach { it?.secureWipe() }"))
         assertTrue("and still fails", failure.contains("throw e"))
-        val single = functionBody(src("RatchetManager"), "private fun decryptLocked(")
-        assertTrue(Regex("""persist\(contactId, channel, ratchet\) \} catch \(e: Throwable\) \{\s+plain\.secureWipe\(\)\s+throw e""").containsMatchIn(single))
     }
 
     @Test

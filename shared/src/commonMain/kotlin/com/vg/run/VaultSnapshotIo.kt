@@ -18,13 +18,27 @@ object VaultSnapshotIo {
      * all groups and their members, and every `_meta` row that passes
      * [MoveMetaPolicy.isAllowedKey]. Read-only — never calls a mutating
      * [VaultDatabase] method, so the vault is unchanged by exporting it.
+     *
+     * No `_meta` row is ever dropped silently: the key list must be a complete one
+     * ([VaultDatabase.metaKeysOrNull]), and a listed key whose value reads back as
+     * nothing (on iOS a failed read answers null instead of throwing) fails the whole
+     * export with [IncompleteSnapshotException], exactly as the throwing read does on
+     * Android. The one exception is a key a fresh complete list no longer names: it was
+     * deleted between the listing and the read, so it is not part of the vault any more.
+     * A dropped row would otherwise go unnoticed on the new phone: a lost row mark
+     * (`dr-ss3/`) makes its first unlock see an unmarked row, a lost ratchet state a dead
+     * contact.
      */
     fun export(db: VaultDatabase): VaultSnapshot {
-        val meta = db.metaKeys()
-            .asSequence()
-            .filter { MoveMetaPolicy.isAllowedKey(it) }
-            .mapNotNull { key -> db.getMeta(key)?.let { value -> key to value } }
-            .toMap()
+        val keys = db.metaKeysOrNull() ?: throw IncompleteSnapshotException()
+        val meta = LinkedHashMap<String, String>()
+        for (key in keys) {
+            if (!MoveMetaPolicy.isAllowedKey(key)) continue
+            val value = db.getMeta(key)
+            if (value != null) { meta[key] = value; continue }
+            val again = db.metaKeysOrNull()
+            if (again == null || key in again) throw IncompleteSnapshotException()
+        }
         val groups = db.getAllGroups()
         val snapshot = VaultSnapshot(
             contacts = db.getAllContacts(),
@@ -43,8 +57,8 @@ object VaultSnapshotIo {
         return snapshot
     }
 
-    /** A snapshot that would move a v3 contact without the ratchet state it consists of. */
-    class IncompleteSnapshotException : Exception("a v3 contact's ratchet state is missing from the snapshot")
+    /** A snapshot that would leave out a vault row it lists, such as a v3 contact's ratchet state. */
+    class IncompleteSnapshotException : Exception("a vault row is missing from the snapshot")
 
     /**
      * True when a contact with [ContactRecord.ratchetBootstrapV3] has no
@@ -62,16 +76,20 @@ object VaultSnapshotIo {
      * Imports [snapshot] into [db] inside ONE [VaultDatabase.withTransaction]:
      * every row lands together or (on a throw) none do.
      *
-     * - Contacts are upserted with `+[counterJump]` on ALL THREE outbound
-     *   counters — [ContactRecord.outboundCounter], [ContactRecord.outboundCtlCounter]
-     *   and [ContactRecord.outboundGrpCounter] (D3, docs/device-move.md) — cheap
-     *   insurance against anything the old phone sent between the snapshot and the
-     *   freeze. Every channel needs it: the peer enforces strict-monotonic per
-     *   channel, so a group counter the old phone already spent would be dropped
-     *   as a replay and the message silently lost. Inbound counters and
+     * - Contacts are upserted with `+[counterJump]` on the outbound counters —
+     *   [ContactRecord.outboundCounter] and [ContactRecord.outboundCtlCounter] (D3,
+     *   docs/device-move.md) — cheap insurance against anything the old phone sent
+     *   between the snapshot and the freeze: the peer enforces strict-monotonic per
+     *   channel, so a counter the old phone already spent would be dropped as a replay
+     *   and the message silently lost. The 2.0 group counter
+     *   [ContactRecord.outboundGrpCounter] gets the same jump; it is inert (3.0 has no
+     *   group inbox) and kept only because the row encoding keeps the column. Inbound counters and
      *   [ContactRecord.inboundEpoch] travel unchanged (they are baselines we
      *   learned from the peer, not values we spend).
-     * - Inboxes, groups and members are upserted verbatim
+     * - The 2.0 group-inbox rows are NOT imported (any bundle version); each of our own
+     *   group inboxes among them gets a `relay-purge/<inbox>` entry in the same
+     *   transaction, so the control sweep deletes it on the relay ([RelayPurgeQueue]).
+     * - The other inboxes, groups and members are upserted verbatim
      *   (`insertInboxId`/`insertGroup`/`insertGroupMember` are all INSERT-OR-REPLACE
      *   on both actuals, keyed by their primary key, so a contact already present
      *   — should not happen on a fresh vault, but this must be safe regardless —
@@ -95,7 +113,17 @@ object VaultSnapshotIo {
      * ONCE per bundle, so re-running an import (the documented partial-import
      * recovery path) converges instead of double-jumping counters.
      */
-    fun import(db: VaultDatabase, snapshot: VaultSnapshot, counterJump: Long, bundleId: String) {
+    fun import(db: VaultDatabase, bundled: VaultSnapshot, counterJump: Long, bundleId: String, firstUnlockWork: Boolean = false) {
+        // 3.0 (build spec 5.1), on the import of a move ([firstUnlockWork]): older contacts
+        // and every group of an old kind are dropped BEFORE anything is written; the rest
+        // is upgraded inside the transaction below.
+        val filtered = if (firstUnlockWork) V3FirstUnlock.filterSnapshot(bundled) else null
+        // 3.0 keeps no 2.0 group-inbox row (`outbound-grp` / `inbound-grp`), whatever the
+        // bundle version: they are left out here and our own group inbox gets its relay
+        // delete written ahead below ([RelayPurgeQueue]; the peer's inbox is the peer's).
+        val (snapshot, groupInboxPurges) =
+            if (filtered != null) filtered.snapshot to filtered.groupInboxPurges
+            else V3FirstUnlock.withoutGroupInboxRows(bundled)
         // Before anything is written (the decoder already refuses such a bundle; this
         // keeps every other caller of import from creating the dead contact either).
         if (v3ContactsMissingRatchetState(snapshot)) throw IncompleteSnapshotException()
@@ -115,10 +143,26 @@ object VaultSnapshotIo {
                 )
             }
             for (inbox in snapshot.inboxes) db.insertInboxId(inbox)
+            if (groupInboxPurges.isNotEmpty()) {
+                val expiresAt = currentTimeMillis() + RelayPurgeQueue.LIFETIME_MS
+                for ((inboxId, cap) in groupInboxPurges) db.putMeta(RelayPurgeQueue.key(inboxId), "$expiresAt|$cap")
+            }
             for (group in snapshot.groups) db.insertGroup(group)
             for (member in snapshot.members) db.insertGroupMember(member)
             for ((key, value) in snapshot.meta) {
                 if (MoveMetaPolicy.isAllowedKey(key)) db.putMeta(key, value)
+            }
+            // Every import arms the first-unlock sequence again, so the next unlock runs and
+            // proves it for what this phone now holds (a phone whose own first unlock already
+            // finished on an empty vault included).
+            db.putMeta(V3FirstUnlock.MARKER_KEY, V3FirstUnlock.MARKER_STARTED)
+            if (filtered != null) {
+                // Upgrade in place of every v3 contact a 2.0 bundle carries, and what the
+                // filter left out is told to the user once (5.1 step 6).
+                val importedKeys = snapshot.meta.keys.filter { MoveMetaPolicy.isAllowedKey(it) }.toHashSet()
+                V3FirstUnlock.upgradeAllInImport(db, snapshot.contacts, importedKeys)
+                if (filtered.removedGroups > 0) db.putMeta(V3FirstUnlock.REMOVED_GROUPS_KEY, filtered.removedGroups.toString())
+                if (filtered.removedContacts > 0) db.putMeta(V3FirstUnlock.REMOVED_CONTACTS_KEY, filtered.removedContacts.toString())
             }
 
             // The rotation obligations commit WITH the import (see the KDoc). `putMeta`

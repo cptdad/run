@@ -61,7 +61,18 @@
 		EA4ABC9B132AA572DF235830 /* AddContactView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 204DD99161B301FC37D527FA /* AddContactView.swift */; };
 		F8E7240377FFD4CA7B297C5B /* InactivityWipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A3AFF8E5279A0928242373 /* InactivityWipe.swift */; };
 		FB72856C7A8E07D4D33381C4 /* ScreenshotProtection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2DA63162074700B32C354CB /* ScreenshotProtection.swift */; };
+		A0B1C2D3000000000000F00B /* mlkem in Resources */ = {isa = PBXBuildFile; fileRef = A0B1C2D3000000000000F00A /* mlkem */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A0B1C2D3000000000000F012 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 242FB5348943441C388468CE /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1C63BAFB5BE3CE4664F71751;
+			remoteInfo = Run;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
 		A0B1C2D3000000000000F005 /* Embed Frameworks */ = {
@@ -131,8 +142,23 @@
 		BD6C4A9E00000000000B0007 /* Runestone */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Runestone; sourceTree = "<group>"; };
 		F543015C899423D4B01CEB2E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F88BFC4F76805A1DF1F7031A /* Run.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Run.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A0B1C2D3000000000000F00A /* mlkem */ = {isa = PBXFileReference; lastKnownFileType = folder; name = mlkem; path = ../shared/src/androidUnitTest/resources/mlkem; sourceTree = SOURCE_ROOT; };
+		A0B1C2D3000000000000F00C /* RunCryptoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunCryptoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FC2AFC437DBE20DAAB8A4094 /* SwiftTorHttp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftTorHttp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		A0B1C2D3000000000000F008 /* Exceptions for "MlKem" folder in "Run" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				LICENSE,
+				"README-VENDOR.md",
+				"mlkem-src.sha256",
+				src/zetas.inc,
+			);
+			target = 1C63BAFB5BE3CE4664F71751 /* Run */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A0B1C2D3000000000000F003 /* Tor */ = {
@@ -145,6 +171,19 @@
 			path = Argon2;
 			sourceTree = "<group>";
 		};
+		A0B1C2D3000000000000F007 /* MlKem */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A0B1C2D3000000000000F008 /* Exceptions for "MlKem" folder in "Run" target */,
+			);
+			path = MlKem;
+			sourceTree = "<group>";
+		};
+		A0B1C2D3000000000000F009 /* RunCryptoTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = RunCryptoTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -154,6 +193,13 @@
 			files = (
 				A0B1C2D3000000000000F001 /* tor.xcframework in Frameworks */,
 				B9B86302CB5DFAE55A651685 /* SQLCipher in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A0B1C2D3000000000000F00F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -225,6 +271,9 @@
 				1DB4B685CAEE8BEFEBBAEF94 /* iosApp */,
 				A0B1C2D3000000000000F003 /* Tor */,
 				A0B1C2D3000000000000F006 /* Argon2 */,
+				A0B1C2D3000000000000F007 /* MlKem */,
+				A0B1C2D3000000000000F009 /* RunCryptoTests */,
+				A0B1C2D3000000000000F00A /* mlkem */,
 				A0B1C2D3000000000000F002 /* tor.xcframework */,
 				94C98B8B3A2BFC1966447269 /* Products */,
 			);
@@ -234,6 +283,7 @@
 			isa = PBXGroup;
 			children = (
 				F88BFC4F76805A1DF1F7031A /* Run.app */,
+				A0B1C2D3000000000000F00C /* RunCryptoTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -258,6 +308,7 @@
 			fileSystemSynchronizedGroups = (
 				A0B1C2D3000000000000F003 /* Tor */,
 				A0B1C2D3000000000000F006 /* Argon2 */,
+				A0B1C2D3000000000000F007 /* MlKem */,
 			);
 			name = Run;
 			packageProductDependencies = (
@@ -266,6 +317,27 @@
 			productName = Run;
 			productReference = F88BFC4F76805A1DF1F7031A /* Run.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A0B1C2D3000000000000F00D /* RunCryptoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A0B1C2D3000000000000F013 /* Build configuration list for PBXNativeTarget "RunCryptoTests" */;
+			buildPhases = (
+				A0B1C2D3000000000000F00E /* Sources */,
+				A0B1C2D3000000000000F00F /* Frameworks */,
+				A0B1C2D3000000000000F010 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A0B1C2D3000000000000F011 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A0B1C2D3000000000000F009 /* RunCryptoTests */,
+			);
+			name = RunCryptoTests;
+			productName = RunCryptoTests;
+			productReference = A0B1C2D3000000000000F00C /* RunCryptoTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -279,6 +351,11 @@
 					1C63BAFB5BE3CE4664F71751 = {
 						DevelopmentTeam = YOUR_TEAM_ID;
 						ProvisioningStyle = Automatic;
+					};
+					A0B1C2D3000000000000F00D = {
+						DevelopmentTeam = YOUR_TEAM_ID;
+						ProvisioningStyle = Automatic;
+						TestTargetID = 1C63BAFB5BE3CE4664F71751;
 					};
 				};
 			};
@@ -312,6 +389,7 @@
 			projectRoot = "";
 			targets = (
 				1C63BAFB5BE3CE4664F71751 /* Run */,
+				A0B1C2D3000000000000F00D /* RunCryptoTests */,
 			);
 		};
 /* End PBXProject section */
@@ -328,6 +406,14 @@
 				BD6C4A9E00000000000A0005 /* PrivacyInfo.xcprivacy in Resources */,
 				BD6C4A9E00000000000A0006 /* Licences in Resources */,
 				BD6C4A9E00000000000A0007 /* Runestone in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A0B1C2D3000000000000F010 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A0B1C2D3000000000000F00B /* mlkem in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -410,7 +496,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A0B1C2D3000000000000F00E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A0B1C2D3000000000000F011 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1C63BAFB5BE3CE4664F71751 /* Run */;
+			targetProxy = A0B1C2D3000000000000F012 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		11814011E7D6EC822BFBC66D /* Release */ = {
@@ -486,6 +587,7 @@
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/Argon2",
+					"$(SRCROOT)/MlKem",
 				);
 				INFOPLIST_FILE = iosApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -589,6 +691,7 @@
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/Argon2",
+					"$(SRCROOT)/MlKem",
 				);
 				INFOPLIST_FILE = iosApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -612,6 +715,76 @@
 			};
 			name = Debug;
 		};
+		A0B1C2D3000000000000F014 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)",
+					"$(SRCROOT)/Frameworks",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Argon2",
+					"$(SRCROOT)/MlKem",
+				);
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.vg.run.RunCryptoTests;
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "RunCryptoTests/RunCryptoTests-Bridging-Header.h";
+				SYSTEM_HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Frameworks/tor.xcframework/ios-arm64/Tor.framework/Headers",
+				);
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Run.app/Run";
+			};
+			name = Debug;
+		};
+		A0B1C2D3000000000000F015 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)",
+					"$(SRCROOT)/Frameworks",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Argon2",
+					"$(SRCROOT)/MlKem",
+				);
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.vg.run.RunCryptoTests;
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "RunCryptoTests/RunCryptoTests-Bridging-Header.h";
+				SYSTEM_HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Frameworks/tor.xcframework/ios-arm64/Tor.framework/Headers",
+				);
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Run.app/Run";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -629,6 +802,15 @@
 			buildConfigurations = (
 				6C824A6EB4BAD43AE2A4BB29 /* Debug */,
 				11814011E7D6EC822BFBC66D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A0B1C2D3000000000000F013 /* Build configuration list for PBXNativeTarget "RunCryptoTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A0B1C2D3000000000000F014 /* Debug */,
+				A0B1C2D3000000000000F015 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

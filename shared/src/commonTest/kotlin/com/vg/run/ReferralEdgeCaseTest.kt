@@ -49,7 +49,7 @@ private fun ecAcceptJson(
     cib: String = EC_PEER_CIB,
 ) = """{"ii":${jsonEscapeString(introId)},"pk":${jsonEscapeString(peerPubB64)},""" +
     """"ib":${jsonEscapeString(ib)},"wc":${jsonEscapeString(EC_CAP_W)},""" +
-    """"cib":${jsonEscapeString(cib)},"cwc":${jsonEscapeString(EC_CAP_X)}}"""
+    """"cib":${jsonEscapeString(cib)},"cwc":${jsonEscapeString(EC_CAP_X)}}""".let(::threePointOhAccept)
 
 private fun ecAcceptJson(introId: String, peerPub: ByteArray, ib: String = EC_PEER_IB, cib: String = EC_PEER_CIB) =
     ecAcceptJson(introId, encodeBase64(peerPub), ib, cib)
@@ -81,7 +81,7 @@ class ReferralCapEvictionTest {
         val introducers = (0 until 20).map { "cap-intro-$it" }
         for (i in introducers) seedReferralContact(vault, i, i)
         seedReferralContact(vault, "cap-intro-new", "cap-intro-new")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
 
         val ids = (1..129).map { "off$it" }
         for ((k, id) in ids.dropLast(1).withIndex()) {
@@ -105,7 +105,7 @@ class ReferralCapEvictionTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
 
         val oldest = x25519GenerateKeypair()
         for (i in 1..129) {
@@ -140,7 +140,7 @@ class ReferralCapEvictionTest {
         val vault = InMemoryVault()
         val introducers = (0 until 10).map { "stash-intro-$it" }
         for (i in introducers) seedReferralContact(vault, i, i)
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
 
         // 65 offers, each immediately followed by the peer's relayed accept (which
         // has to be stashed — we have not consented to any of them).
@@ -164,7 +164,7 @@ class ReferralCapEvictionTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
 
         rm.handleControl("alice", EC_OFFER, referralOfferJson("age1", "Carol"))
         rm.handleControl("alice", EC_ACCEPT, ecAcceptJson("age1", x25519GenerateKeypair().publicKey))
@@ -191,12 +191,14 @@ private class EcIntroducerFixture {
 
     init {
         vault.insertContact(ContactRecord("bb", generateSecureRandom(32), 0, "Bob", 0L))
+        Rat2Births.makeReady(vault, "bb")
         vault.insertContact(ContactRecord("cc", generateSecureRandom(32), 0, "Carol", 0L))
+        Rat2Births.makeReady(vault, "cc")
         vault.insertInboxId(InboxIdRecord("bbct" + "1".repeat(28), "bb", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, EC_CAP_W))
         vault.insertInboxId(InboxIdRecord("ccct" + "2".repeat(28), "cc", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, EC_CAP_X))
     }
 
-    fun newManager() = preSunsetReferralManager(vault) { mgr }
+    fun newManager() = ReferralManager(vault) { mgr }
 }
 
 
@@ -331,7 +333,7 @@ class ReferralFinalizeRejectionTest {
     private fun staged(introId: String): Staged {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         rm.handleControl("alice", EC_OFFER, referralOfferJson(introId, "Carol"))
         rm.registerAccepted(introId, rm.pendingOffers().single(), x25519GenerateKeypair(), ecMint())
         return Staged(vault, rm, introId)
@@ -408,7 +410,7 @@ class ReferralFinalizeRejectionTest {
                 inner.withTransaction(block)
             }
         }
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         rm.handleControl("alice", EC_OFFER, referralOfferJson("mb5", "Carol"))
         rm.registerAccepted("mb5", rm.pendingOffers().single(), x25519GenerateKeypair(), ecMint())
         val body = ecAcceptJson("mb5", x25519GenerateKeypair().publicKey)
@@ -436,7 +438,7 @@ class ReferralFinalizeIdempotenceTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         rm.handleControl("alice", EC_OFFER, referralOfferJson("rep1", "Carol"))
         rm.registerAccepted("rep1", rm.pendingOffers().single(), x25519GenerateKeypair(), ecMint())
         val body = ecAcceptJson("rep1", x25519GenerateKeypair().publicKey)
@@ -461,7 +463,7 @@ class ReferralFinalizeIdempotenceTest {
         if (!x25519Up()) return@runTest
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         rm.handleControl("alice", EC_OFFER, referralOfferJson("race1", "Carol"))
         rm.registerAccepted("race1", rm.pendingOffers().single(), x25519GenerateKeypair(), ecMint())
         val body = ecAcceptJson("race1", x25519GenerateKeypair().publicKey)
@@ -603,7 +605,7 @@ class ReferralCodecEdgeCaseTest {
             decodeStoredAccept(
                 withExtra(
                     encodeStoredAccept(
-                        StoredAccept("alice", "Carol", ByteArray(32) { 1 }, ByteArray(32) { 2 }, ecMint(), true, 3, now)
+                        threePointOhStoredAccept("alice", "Carol", ByteArray(32) { 1 }, ByteArray(32) { 2 }, ecMint(), true, 3, now)
                     )
                 )
             )
@@ -629,7 +631,7 @@ class ReferralDeleteFinalizedPeerTest {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
         seedReferralContact(vault, "dave", "Dave")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
 
         // Finalize a referred contact vouched for by Alice.
         rm.handleControl("alice", EC_OFFER, referralOfferJson("fin1", "Carol"))
@@ -638,7 +640,7 @@ class ReferralDeleteFinalizedPeerTest {
         val referred = ReferralManager.referredContactIdFor("fin1")
         assertNotNull(vault.getContact(referred), "precondition: the referred contact exists")
         assertEquals(4, vault.inboxes.size, "precondition: its four inbox rows exist")
-        assertEquals("1", vault.getMeta(MessageManager.drIntentKey(referred)), "precondition: ratchet-capable")
+        assertNotNull(vault.getMeta(VaultRatchetStore.stateKey(referred, MessageManager.RATCHET_TEXT_CHANNEL)), "precondition: ratchet-capable")
 
         // Carol is now an ordinary contact and introduces US to someone: records
         // that name HER, holding an ephemeral private key and our own read caps.
@@ -649,7 +651,7 @@ class ReferralDeleteFinalizedPeerTest {
         vault.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "fin4",
             encodeStoredAccept(
-                StoredAccept(referred, "Zed", ByteArray(32) { 3 }, ByteArray(32) { 4 }, ecMint(), true, 0, currentTimeMillis())
+                threePointOhStoredAccept(referred, "Zed", ByteArray(32) { 3 }, ByteArray(32) { 4 }, ecMint(), true, 0, currentTimeMillis())
             ),
         )
         // …plus an unrelated in-flight referral from Dave, which must survive.
@@ -665,7 +667,7 @@ class ReferralDeleteFinalizedPeerTest {
 
         assertNull(vault.getContact(referred))
         assertTrue(vault.inboxes.none { it.contactId == referred }, "the contact's inbox rows go with it")
-        assertNull(vault.getMeta(MessageManager.drIntentKey(referred)), "its ratchet meta goes with it")
+        assertNull(vault.getMeta(VaultRatchetStore.stateKey(referred, MessageManager.RATCHET_TEXT_CHANNEL)), "its ratchet meta goes with it")
         assertNull(
             vault.getMeta(ReferralMetaKeys.OFFER_PREFIX + "fin3"),
             "an offer naming the deleted contact must be purged",
@@ -723,69 +725,21 @@ class ReferralPushSurfaceTest {
 }
 
 // ---------------------------------------------------------------------------
-// (12) The batch-ordering guarantee the handshake depends on. An introducer
-// sends the OFFER first and relays the peer's ACCEPT later, so within one
-// control drain the offer always carries the LOWER counter — and pollChannel
-// sorts the drain by counter before surfacing it, so the offer is ingested
-// first no matter what order the relay serves the blobs in.
+// (12) An introducer sends the OFFER first and relays the peer's ACCEPT later;
+// applied in that order inside one drain, the accept is stashed against the offer.
 // ---------------------------------------------------------------------------
 
-private const val EC_CTL_IN = "ECCTLinnnnnnnnnnnnnnnnnnnnnnnnnn"
-
-/** Seals [envelopeJson] exactly as the production sender does. */
-private fun ecSeal(sharedSecret: ByteArray, envelopeJson: String): String {
-    val key = sha256(sharedSecret)
-    val ctx = sha256(key + "message-aead".encodeToByteArray())
-    return encodeBase64(aesGcmEncrypt(padMessage(envelopeJson.encodeToByteArray()), key, ctx))
-}
-
 class ReferralBatchOrderingTest {
-
-    @Test
-    fun controlDrain_isSortedByCounter_soTheOfferIsIngestedBeforeTheRelayedAccept() {
-        if (!aeadUp()) return
-        val shared = generateSecureRandom(32)
-        val vault = InMemoryVault()
-        val http = RecordingRelayHttp()
-        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
-        vault.insertContact(ContactRecord("alice", shared, 0, "Alice", 0L))
-        vault.insertInboxId(
-            InboxIdRecord(EC_CTL_IN, "alice", 1L, Long.MAX_VALUE, MessageManager.DIR_INBOUND_CTL, EC_CAP_R)
-        )
-        val epoch = bytesToHex(sha256(shared + "msg-epoch".encodeToByteArray()).copyOfRange(0, 6))
-        fun control(counter: Long, kind: String, body: String) = ecSeal(
-            shared,
-            """{"e":"$epoch","c":$counter,"t":0,"ch":"${MessageManager.CHANNEL_TAG_CTL}",""" +
-                """"di":"$EC_CTL_IN","k":${jsonEscapeString(kind)},"b":${jsonEscapeString(body)},"m":""}""",
-        )
-        // The relay serves the batch REVERSED — the accept (counter 2) ahead of the
-        // offer (counter 1). Without the in-drain sort the offer would look like a
-        // replay and be dropped, and the accept would then hit the terminal
-        // unknown-introId branch: the whole introduction lost to blob order.
-        http.script(
-            HttpResult(
-                200,
-                """{"blobs":["${control(2, EC_ACCEPT, ecAcceptJson("batch1", ByteArray(32) { 9 }))}",""" +
-                    """"${control(1, EC_OFFER, referralOfferJson("batch1", "Carol"))}"]}""",
-                true,
-            )
-        )
-
-        val drained = mgr.pollControlMessages("alice")
-
-        assertEquals(listOf(1L, 2L), drained.map { it.counter }, "the drain must be sorted by counter")
-        assertEquals(listOf(EC_OFFER, EC_ACCEPT), drained.map { it.controlKind }, "the offer must come first")
-    }
 
     @Test
     fun offerAndPeerAcceptInOneSortedBatch_stashThenFinalize() {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         val carol = x25519GenerateKeypair()
 
-        // One drain, applied in counter order (what the sort above guarantees).
+        // One drain, applied in sending order.
         rm.handleControl("alice", EC_OFFER, referralOfferJson("batch2", "Carol"))
         rm.handleControl("alice", EC_ACCEPT, ecAcceptJson("batch2", carol.publicKey))
 

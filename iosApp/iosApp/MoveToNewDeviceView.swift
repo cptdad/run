@@ -255,6 +255,9 @@ struct MoveToNewDeviceView: View {
                         offerPhoneKeyboard: !ownKeyboardProven,
                         onUsePhoneKeyboard: { credPhrase = ""; phoneKeyboard = true }
                     )
+                    // The keys are as wide as the screen: they leave the page's side margin
+                    // (24, set in `body`), or the page would be laid out wider than the screen.
+                    .padding(.horizontal, -24)
                 }
             } else {
                 let pinLength = Int(CredentialPolicy.shared.PIN_LENGTH)

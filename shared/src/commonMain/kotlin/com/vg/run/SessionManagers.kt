@@ -26,14 +26,13 @@ fun createSessionManagers(
     vault: VaultDatabase,
     // Injectable for tests; production has the one process-wide session.
     session: SendSession = SendSession.shared,
-    // Runs the EAGER group-inbox establishment OFF the critical path (durability
-    // half of the group unread-dot fix): the platform hands a background-coroutine
-    // launcher cancelled with the session (Android `viewModelScope`, iOS
-    // `sessionWorkScope`). Wired HERE for the same "can't forget on one platform"
-    // reason as the two bridges below; the DEFAULT is a NO-OP, so the JVM unit
-    // suite (non-thread-safe InMemoryVault) never runs it on a background thread and
-    // an unwired build simply falls back to the lazy control-sweep backfill.
-    groupBackfillLauncher: (() -> Unit) -> Unit = { },
+    // Runs session work OFF the critical path (the relay-group work, the group offer
+    // pass, the Maximum shield): the platform hands a background-coroutine launcher
+    // cancelled with the session (Android `viewModelScope`, iOS `sessionWorkScope`).
+    // Wired HERE for the same "can't forget on one platform" reason as the two bridges
+    // below; the DEFAULT is a NO-OP, so the JVM unit suite (non-thread-safe
+    // InMemoryVault) never runs it on a background thread.
+    backgroundLauncher: (() -> Unit) -> Unit = { },
     // The Maximum shield's "am I at MAXIMUM" read ([VaultSelector.maximumShieldLevel]);
     // null = the feature is not wired (JVM tests that do not exercise it). Wired HERE,
     // like the bridges below, so a platform cannot ship the sender without the receiver.
@@ -74,21 +73,19 @@ fun createSessionManagers(
         if (session.sessionEpoch != ownEpoch || isMoveFrozen(vault)) null else messageManagerProvider()
     }
     val groupManager = GroupManager(vault, gatedProvider)
-    groupManager.groupBackfillLauncher = groupBackfillLauncher
     // Relay groups (v2): ONE GroupV2Manager per session, behind the same gated
     // provider (its host mints / sends through it and its relay transport resolves
     // the CURRENT MessageManager per request, so a Tor rebuild and the move freeze
-    // apply to it exactly as to every v1 path). GroupManager stays the one entry
-    // point and routes each group id to v1 or v2. Its background work (resume, admin
-    // duties, post-move rotation) runs on the platform launcher, never inside the v1
-    // control sweep; at unlock the prune + row sync + invite refresh go there too,
+    // apply to it exactly as to every other relay path). GroupManager stays the one
+    // entry point. Its background work (resume, admin duties, post-move rotation) runs
+    // on the platform launcher, never inside the control sweep; at unlock the prune + row sync + invite refresh go there too,
     // off the caller's thread.
     val relayHttp = SessionGroupRelayHttp(vault, gatedProvider)
     val relayApi = RelayGroupApi(relayHttp) { relayHttp.baseUrl() }
     val relayGroups = GroupV2Manager(vault, relayApi, MessageManagerGroupV2Host(vault, gatedProvider))
     groupManager.attachRelayGroups(relayGroups, relayApi, relayHttp) { relayHttp.baseUrl() }
-    groupManager.relayGroupWorkLauncher = groupBackfillLauncher
-    groupBackfillLauncher { groupManager.relayGroupsAtUnlock() }
+    groupManager.relayGroupWorkLauncher = backgroundLauncher
+    backgroundLauncher { groupManager.relayGroupsAtUnlock() }
     val maximumShield = maximumLevelProbe?.let { MaximumShield(vault, it) }
     val referralManager = ReferralManager(vault, gatedProvider)
     groupManager.onReferralControl = { sender, kind, body ->
@@ -122,29 +119,16 @@ fun createSessionManagers(
         // Contract 6.4: held group introduction offers are dropped or accepted without asking. An
         // accept mints an inbox pair with proof of work (minutes on a slow circuit), so the pass runs
         // on the background launcher, never inside this sweep (single-flight inside the manager).
-        groupBackfillLauncher { referralManager.runGroupOfferPass() }
+        backgroundLauncher { referralManager.runGroupOfferPass() }
         groupManager.pruneExpiredScreenshotNotices()
         // Invite rate-window rows whose stamps have all aged out (the referral
         // offer twin is pruned inside runMaintenance above).
         groupManager.pruneStaleInviteRateWindows()
-        // Membership rosters/leaves the relay refused (or
-        // that could not be sent while Tor was down) are redriven here, bounded by
-        // attempts + a 7-day ceiling — the same shape as the referral redrives.
-        // The same redrive now also carries the ACK-GATED
-        // obligations — a roster the RELAY accepted but whose recipient has never
-        // since echoed our membership hash.
-        groupManager.redriveUndeliveredMembershipControl()
-        // The second and independent mechanism: members whose own traffic
-        // carries a membership hash that is not ours have positively NOT converged,
-        // whatever the relay answered to our appends. Re-send them the current
-        // roster, bounded per member and per sweep. Wired here (never inside a poll)
-        // so it rides the same live-transport cadence as the redrives beside it.
-        groupManager.rerosterUnconvergedMembers()
         // "Move to new device": the NEW phone's post-import read-cap rotations
         // (obligations committed with the import, MoveRotationObligations.kt) — at
         // most MoveRotation.SWEEP_BUDGET rotations per sweep, unconfirmed ones to the
         // back of the list — plus the one-time re-rotation seed for a phone that
-        // imported on an older build. Same rationale as the redrives above — the
+        // imported on an older build. Same rationale as the referral redrives above — the
         // work needs a cadence with a live transport and must not have a timer of
         // its own. Cheap-gated on one `_meta` read, so a vault that never moved pays
         // a single lookup; never throws (the sweep catches too).
@@ -155,14 +139,17 @@ fun createSessionManagers(
         // reads the contact rows (no `_meta` at all without a v3 contact) and sends
         // nothing; a notice that did not land is retried next sweep. Never throws.
         gatedProvider()?.redriveChannelLostNotices()
+        // 3.0: the relay deletes owed for contacts removed while no transport was up (the
+        // older-pairing sweep at session start), written ahead and run here, a few per sweep.
+        gatedProvider()?.runQueuedRelayPurges()
         // Maximum shield: announce a tier change / a new pairing / the session's first
         // pass, and retry what a previous pass could not send. A steady-state pass
         // reads one level + one marker per contact and sends NOTHING. The sends are
         // spread with random delays, so the pass is handed to the platform's background
         // launcher instead of delaying this sweep's drain (and never touches unlock or
-        // connect). The default launcher is a no-op (JVM suite), like the backfill's.
+        // connect). The default launcher is a no-op (JVM suite).
         maximumShield?.let { shield ->
-            groupBackfillLauncher {
+            backgroundLauncher {
                 val mgr = gatedProvider()
                 if (mgr != null) {
                     val blocked = try { groupManager.blockedContacts() } catch (_: Exception) { null }

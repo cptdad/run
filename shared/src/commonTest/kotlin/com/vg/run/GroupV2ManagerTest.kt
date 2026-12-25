@@ -186,11 +186,11 @@ class GroupV2ManagerTest {
             val gid = w.formGroup(a, listOf(b, c))
             val bSlot = b.mgr.memberNames(gid).first { it.isSelf }.slot
             if (point.startsWith("roster")) {
-                assertTrue(a.runKilledAt(point) { a.mgr.transferAdmin(gid, bSlot) }, point)
+                assertTrue(a.runKilledAt(point) { a.handOff(gid, bSlot) }, point)
                 a.mgr.resumePending()
                 b.mgr.refresh(gid)
             } else {
-                assertEquals(GroupV2OpResult.OK, a.mgr.transferAdmin(gid, bSlot))
+                assertEquals(GroupV2OpResult.OK, a.handOff(gid, bSlot))
                 assertTrue(b.runKilledAt(point) { b.mgr.refresh(gid) }, point)
                 b.mgr.resumePending()
             }
@@ -211,7 +211,7 @@ class GroupV2ManagerTest {
         val w = GroupV2World()
         val (a, b, c) = w.phones("A", "B", "C")
         val gid = w.formGroup(a, listOf(b, c))
-        assertTrue(a.runKilledAt("roster.put") { a.mgr.transferAdmin(gid, b.mgr.memberNames(gid).first { it.isSelf }.slot) })
+        assertTrue(a.runKilledAt("roster.put") { a.handOff(gid, b.mgr.memberNames(gid).first { it.isSelf }.slot) })
         // The successor accepts the hand-off roster and rotates the capability before A comes back.
         b.mgr.refresh(gid)
         assertTrue(b.mgr.memberNames(gid).first { it.isSelf }.isAdmin)
@@ -497,8 +497,8 @@ class GroupV2ManagerTest {
         val slot = w.relay.state(gid)!!.slots.indexOfFirst { it.state == "RESERVED" }
         val evilPk = encodeBase64Url(x25519GenerateKeypair().publicKey)
         // M (a contact of A, not the invitee) forges C's join.
-        a.mgr.onControl(a.contactOf(m), gid, "g2join", "{\"v\":\"2\",\"slot\":\"$slot\",\"pk\":\"$evilPk\"}")
-        // Contract 6.1: a join in the old nickname format (v "1") is not read, even from C.
+        a.mgr.onControl(a.contactOf(m), gid, "g2join", "{\"v\":\"3\",\"slot\":\"$slot\",\"pk\":\"$evilPk\",\"${GroupV3Chain.WIRE_FIELD}\":\"${"A".repeat(GroupV3Chain.WIRE_CHARS)}\"}")
+        // A join in an older format (v "1" with a nickname, 2.0's v "2") is not read, even from C.
         a.mgr.onControl(a.contactOf(c), gid, "g2join", "{\"v\":\"1\",\"slot\":\"$slot\",\"pk\":\"$evilPk\",\"nick\":\"C\"}")
         a.mgr.refresh(gid)
         assertEquals(2, a.mgr.memberNames(gid).size)
@@ -506,7 +506,7 @@ class GroupV2ManagerTest {
         assertEquals(setOf("A", "B", "C"), a.names(gid))
         assertAllTalk(w, gid, listOf(a, b, c), "f")
         // A late forged join for an already-active slot changes nothing.
-        a.mgr.onControl(a.contactOf(m), gid, "g2join", "{\"v\":\"2\",\"slot\":\"$slot\",\"pk\":\"$evilPk\"}")
+        a.mgr.onControl(a.contactOf(m), gid, "g2join", "{\"v\":\"3\",\"slot\":\"$slot\",\"pk\":\"$evilPk\",\"${GroupV3Chain.WIRE_FIELD}\":\"${"A".repeat(GroupV3Chain.WIRE_CHARS)}\"}")
         assertEquals(3, a.mgr.memberNames(gid).size)
     }
 
@@ -539,7 +539,7 @@ class GroupV2ManagerTest {
         val bSlot = b.mgr.memberNames(gid).first { it.isSelf }.slot
         // S-M6: the hand-off withdraws the unanswered invite instead of being refused.
         assertEquals(listOf(a.contactOf(c)), a.mgr.openInvites(gid))
-        assertEquals(GroupV2OpResult.OK, a.mgr.transferAdmin(gid, bSlot))
+        assertEquals(GroupV2OpResult.OK, a.handOff(gid, bSlot))
         assertTrue(a.mgr.openInvites(gid).isEmpty())
         assertEquals(0, w.relay.state(gid)!!.slots.count { it.state == "RESERVED" })
         assertEquals(GroupV2OpResult.MUST_HAND_OFF, run { b.mgr.refresh(gid); b.mgr.leave(gid) })
@@ -652,7 +652,7 @@ class GroupV2ManagerTest {
             2, true, chains,
             heard = mutableListOf(ByteArray(32) { 6 }), firstMembers = mutableListOf(ByteArray(32) { 8 }),
             tagsDueAt = 12L, askDue = true, lastTagsAt = 13L, lastAskAt = 14L, introsDue = mutableListOf(ByteArray(32) { 10 }),
-            everJoined = true,
+            everJoined = true, v3 = GroupV3Record(),
         )
         val enc = GroupV2Store.encodeState(st)
         val back = GroupV2Store.decodeState(gid, enc)
@@ -780,7 +780,7 @@ class GroupV2ManagerTest {
             gid, GroupV2Status.ACTIVE, 0, ByteArray(32), ByteArray(32) { 1 }, cap, "C".repeat(32), cap, 0, ByteArray(32) { 1 },
             cap, null, cap, if (heavy) "n".repeat(256) else "Group name", 132, ms, emptyList(), null, 1L, 1L, null, GroupV2State.JOIN_ANNOUNCED,
             ArrayList(), if (heavy) GroupV2PendingRoster(133, (0 until 64).toList(), ByteArray(49_152) { 1 }, 0) else null,
-            ArrayList(), ArrayList(), null, 0, false, chains,
+            ArrayList(), ArrayList(), null, 0, false, chains, v3 = GroupV3Record(),
         )
     }
 

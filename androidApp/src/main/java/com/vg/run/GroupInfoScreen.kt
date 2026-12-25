@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -123,9 +124,23 @@ fun GroupInfoScreen(
     // G-01: relay group, admin only: members whose removal is still under way (no roster without
     // them installed yet). Shown dimmed under the members, with no actions.
     var relayRemoving by remember { mutableStateOf<List<MemberDisplay>>(emptyList()) }
+    // Rún 3.0 (spec 4 rule 6), relay group, admin only: members left out of the roster's wraps (or
+    // lost by the relay) that are linked to a contact: each row offers "Invite again".
+    // iOS sibling: GroupViews.swift inviteAgain.
+    var relayInviteAgain by remember { mutableStateOf<List<MemberDisplay>>(emptyList()) }
+    // Rún 3.0 (spec 13.6), the outgoing admin: the successor of the open hand-off, null without one.
+    // While set the membership is frozen. iOS sibling: GroupViews.swift handoffPending.
+    var handoffPending by remember { mutableStateOf<GroupV2MemberInfo?>(null) }
+    // A hand-off is open at all (also when its successor is no longer listed): the cancel stays reachable.
+    var handoffOpen by remember { mutableStateOf(false) }
+    var showCancelHandoff by remember { mutableStateOf(false) }
+    var handoffTooLate by remember { mutableStateOf(false) }
     // The relay group's member list has been read at least once (it is read off the main thread
     // and waits for the group's lock, which a relay call may hold for seconds).
     var relayLoaded by remember { mutableStateOf(false) }
+    // DEBUG only (hook `debug_v3_group_state`): the e2e state string of a 3.0 group, null for any other.
+    // Always null in a release build (the shared reader refuses there too). iOS sibling: GroupViews.swift.
+    var debugV3State by remember { mutableStateOf<String?>(null) }
     // Relay group, admin only: per-member key renewal status (null for a non-admin) and the
     // renew button's state. Screen state only: gone with the screen, never logged.
     var keyStatus by remember { mutableStateOf<GroupV2KeyRenewalStatus?>(null) }
@@ -187,10 +202,38 @@ fun GroupInfoScreen(
                 )
             }
         }
+        // Spec 4 rule 6 / 13.6: plain view reads, no group lock, no relay call; off main anyway.
+        val (again, ho, hoOpen) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val memberContacts = m.mapNotNull { it.contactId }.toSet()
+            val againRows = gm.relayGroupInviteAgain(groupId).mapNotNull { info ->
+                val cid = info.contactId ?: return@mapNotNull null
+                if (cid in memberContacts || inv.any { it.contactId == cid }) return@mapNotNull null
+                MemberDisplay(
+                    memberId = info.memberId,
+                    contactId = cid,
+                    alias = info.name,
+                    mnemonic = "",
+                    isSelf = false,
+                    isAdmin = false,
+                    resolved = true,
+                    youTag = false,
+                )
+            }
+            Triple(againRows, gm.relayGroupHandoffPending(groupId), gm.relayGroupHandoffOpen(groupId))
+        }
         relayMembers = m
         relayEligible = e
         relayInvited = inv
+        relayInviteAgain = again
+        if (ho == null && !hoOpen) handoffTooLate = false
+        handoffPending = ho
+        handoffOpen = hoOpen
         relayLoaded = true
+        if (BuildConfig.DEBUG) {
+            debugV3State = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try { debugV3GroupStateString(gm, groupId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+            }
+        }
     }
     val members = remember(refreshKey) {
         if (relay) return@remember emptyList()
@@ -244,7 +287,9 @@ fun GroupInfoScreen(
         allRecords.forEach { it.sharedSecret.secureWipe() }
         projected
     }
-    val addCandidates = if (relay) relayEligible else eligibleToAdd
+    // Rún 3.0: a WAITING contact (peer not updated yet) is not offered. iOS sibling: GroupViews.swift.
+    val v3States by viewModel.contactV3States.collectAsState()
+    val addCandidates = (if (relay) relayEligible else eligibleToAdd).filter { !contactV3Waiting(v3States, it.contactId) }
 
     // If we left / were removed, the group row is gone — exit the screen.
     // Run the navigation side-effect in a LaunchedEffect, NOT
@@ -280,6 +325,8 @@ fun GroupInfoScreen(
     // leaving anyway, which would strand the group with a dead adminMemberId.
     var transferFailed by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
+    // Spec 13.6: an open hand-off freezes the membership; what the shared layer would refuse is off.
+    val membershipFrozen = relay && groupMembershipFrozen(group.isAdmin, handoffOpen || handoffPending != null)
 
     // A roster applied by the background control sweep while this screen is open (admin
     // handed over, member added / removed / resolved) must show without closing and
@@ -375,19 +422,73 @@ fun GroupInfoScreen(
             }
         }
 
+        // DEBUG-only e2e hook (helpers/V3Contract.ts): 1 dp transparent ink. Not composed in release.
+        val debugV3Text = debugV3State
+        if (BuildConfig.DEBUG && debugV3Text != null) {
+            HiddenDeliveryStatus(debugV3Text, "debug_v3_group_state")
+        }
+
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .testTag("group_info_member_list")
         ) {
+            val pendingTo = handoffPending
+            // The successor named while it is listed; else the neutral "admin change not finished".
+            val handoffLine = if (relay) groupHandoffStatusLine(group.isAdmin, handoffOpen, pendingTo != null) else GroupHandoffStatusLine.HIDDEN
+            if (handoffLine != GroupHandoffStatusLine.HIDDEN) {
+                item(key = "handoff_pending") {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                        Text(
+                            text = if (pendingTo != null && handoffLine == GroupHandoffStatusLine.NAMED) stringResource(
+                                R.string.v3_group_handoff_pending,
+                                String(Character.toChars(0x2068)) + pendingTo.name + String(Character.toChars(0x2069)),
+                            ) else stringResource(R.string.group_info_transfer_pending_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = RunWhite,
+                            modifier = Modifier.testTag("group_handoff_pending"),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.v3_group_handoff_frozen),
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                            color = RunGrey,
+                            modifier = Modifier.testTag("group_handoff_frozen_reason"),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(RunSurface)
+                                .alpha(if (working) 0.4f else 1f)
+                                .clickable(enabled = !working) { showCancelHandoff = true }
+                                .padding(vertical = 14.dp)
+                                .testTag("group_handoff_cancel"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(stringResource(R.string.v3_group_handoff_cancel), color = RunWhite, style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (handoffTooLate) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(R.string.v3_group_handoff_cancel_too_late),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = RunGrey,
+                                modifier = Modifier.testTag("group_handoff_cancel_result"),
+                            )
+                        }
+                    }
+                }
+            }
             if (group.isAdmin) {
                 item(key = "add_member") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .alpha(if (working) 0.4f else 1f)
-                            .clickable(enabled = !working) { showAddPicker = true }
+                            .alpha(if (working || membershipFrozen) 0.4f else 1f)
+                            .clickable(enabled = !working && !membershipFrozen) { showAddPicker = true }
                             .padding(horizontal = 20.dp, vertical = 14.dp)
                             .testTag("add_group_member_button"),
                         verticalAlignment = Alignment.CenterVertically
@@ -481,7 +582,7 @@ fun GroupInfoScreen(
                         .clickable(
                             // Only the admin gets member actions, and never on
                             // their own row (leave is the affordance for that).
-                            enabled = group.isAdmin && !member.isSelf && !working
+                            enabled = group.isAdmin && !member.isSelf && !working && !membershipFrozen
                         ) { memberAction = member }
                         .padding(horizontal = 20.dp, vertical = 12.dp)
                         .testTag("group_member_info_row_${member.memberId}"),
@@ -676,6 +777,70 @@ fun GroupInfoScreen(
                     }
                 }
             }
+            // Rún 3.0 (spec 4 rule 6), relay group, admin only: a member left out of the roster's
+            // wraps (no usable chain) or lost by the relay, linked to a contact. "Invite again" is an
+            // ordinary invite over the 1:1 channel (addMember); it replaces the row with an invited
+            // one. Off while a hand-off is open (frozen). iOS sibling: GroupViews.swift inviteAgainRow.
+            if (relay && group.isAdmin) {
+                items(relayInviteAgain, key = { "again_" + (it.contactId ?: it.memberId) }) { lost ->
+                    val cid = lost.contactId ?: return@items
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                            .testTag("group_lost_member_row_$cid"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(RunSurfaceAlt),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = (lost.alias.firstOrNull()?.uppercaseChar() ?: '?').toString(),
+                                color = RunGrey,
+                                fontSize = 16.sp
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = lost.alias,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = RunGrey,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(R.string.v3_group_invite_again_note),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = RunGrey,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        val canInvite = !working && !membershipFrozen
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(RunSurface)
+                                .alpha(if (canInvite) 1f else 0.4f)
+                                .clickable(enabled = canInvite) {
+                                    runMembershipOp { viewModel.groupManager?.addMember(groupId, cid) }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("group_invite_again_$cid"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.v3_group_invite_again),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RunWhite,
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Leave button.
@@ -685,7 +850,9 @@ fun GroupInfoScreen(
                 .padding(16.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(RunSurface)
-                .clickable(enabled = !working) {
+                // Spec 13.6: while a hand-off is open a leave is refused (it needs that hand-off).
+                .alpha(if (membershipFrozen) 0.4f else 1f)
+                .clickable(enabled = !working && !membershipFrozen) {
                     // An admin must hand the role to a chosen member before
                     // leaving (else nobody can ever change the member list). Force
                     // the choice when a successor is reachable; otherwise fall
@@ -840,13 +1007,15 @@ fun GroupInfoScreen(
                         val id = target.memberId
                         makeAdminTarget = null
                         if (relay) {
-                            // Relay group: a false result means the hand-off has not gone through
-                            // yet (it resumes on the next try) — say so instead of "nothing changed".
+                            // Relay group: PENDING = the hand-over is open and being driven (the
+                            // status line and its cancel action show after the refresh): no
+                            // dialog. Anything but done/pending failed — say so instead of
+                            // "nothing changed".
                             if (!working) {
                                 working = true
-                                viewModel.runGroupOpInBackground(op = { viewModel.groupManager?.transferAdmin(groupId, id) == true }) { ok ->
+                                viewModel.runGroupOpInBackground(op = { viewModel.groupManager?.transferAdminOutcome(groupId, id) }) { r ->
                                     working = false
-                                    if (ok != true) transferFailed = true
+                                    if (r != GroupAdminTransferOutcome.DONE && r != GroupAdminTransferOutcome.PENDING) transferFailed = true
                                     refreshKey++
                                 }
                             }
@@ -1053,6 +1222,41 @@ fun GroupInfoScreen(
                 }
             }
             }
+        }
+    }
+
+    // ----- Rún 3.0 (spec 13.6): cancel the open hand-off (the outgoing admin). Confirmed first;
+    // OK brings the admin controls back, RETRY_LATER = its roster already goes through.
+    // iOS sibling: GroupViews.swift showCancelHandoff. -----
+    if (showCancelHandoff) {
+        RuneScrimOverlay(
+            onDismiss = { showCancelHandoff = false },
+            testTag = "group_handoff_cancel_alert",
+        ) {
+            RuneCardBody {
+                RuneDialogTitle(stringResource(R.string.v3_group_handoff_cancel_title))
+                RuneDialogMessage(stringResource(R.string.v3_group_handoff_cancel_message))
+            }
+            RuneActionRow(listOf(
+                runeSecondary(stringResource(R.string.v3_group_handoff_keep), testTag = "group_handoff_cancel_dismiss") {
+                    showCancelHandoff = false
+                },
+                RuneDialogAction(
+                    label = stringResource(R.string.v3_group_handoff_cancel),
+                    testTag = "group_handoff_cancel_confirm",
+                    onClick = {
+                        showCancelHandoff = false
+                        if (!working) {
+                            working = true
+                            viewModel.runGroupOpInBackground(op = { viewModel.groupManager?.cancelRelayGroupAdminHandoff(groupId) }) { r ->
+                                working = false
+                                handoffTooLate = r == GroupV2OpResult.RETRY_LATER
+                                refreshKey++
+                            }
+                        }
+                    },
+                ),
+            ))
         }
     }
 

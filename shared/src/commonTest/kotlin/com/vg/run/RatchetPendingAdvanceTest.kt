@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 // screen's drain keeps in RAM until it has shown the messages, and the six rules
 // for everything else that touches the same ratchet meanwhile (RatchetManager
 // header, docs/vault-relay-internals.md "Retrieve-ack"). Two devices over a
-// byte-passing "relay", each RatchetManager on its own in-memory store.
+// byte-passing "relay", each RatchetManager on its own in-memory store (a RAT2 pairing).
 // ---------------------------------------------------------------------------
 class RatchetPendingAdvanceTest {
 
@@ -24,18 +24,28 @@ class RatchetPendingAdvanceTest {
         fun blob(): ByteArray? = m["$CID/$CH"]?.copyOf()
     }
 
-    private val secret = generateSecureRandom(32)
-    private val aIn = "bbb"; private val aOut = "aaa"   // A = Alice (initiator)
-    private val bIn = "aaa"; private val bOut = "bbb"   // B = Bob (responder)
-
+    // A RAT2 QR pairing already content-ready both ways; A and B hold its two sides.
+    private val storeA = MapStore()
     private val storeB = MapStore()
+    init {
+        if (mlKemUp()) {
+            val p = Rat2Fixture.qr()
+            val net = Rat2Net(p.alice, p.bob)
+            net.pass(p.alice, Rat2MessageClass.ANNOUNCE)
+            net.settle()
+            check(net.contentReadyBothWays())
+            storeA.save(CID, CH, p.alice.serialize()); storeB.save(CID, CH, p.bob.serialize())
+        }
+    }
     private var now = 1_000_000L
-    private val a = RatchetManager(MapStore())
+    private val a = RatchetManager(storeA)
     private val b = RatchetManager(storeB).also { it.clockMs = { now } }
 
-    private fun aEnc(s: String) = a.tryEncrypt(CID, CH, secret, aIn, aOut, s.encodeToByteArray())!!
-    private fun aDec(w: ByteArray) = a.decrypt(CID, CH, secret, aIn, aOut, w)
-    private fun bEnc(s: String) = b.tryEncrypt(CID, CH, secret, bIn, bOut, s.encodeToByteArray())!!
+    private fun enc(m: RatchetManager, s: String): ByteArray =
+        (m.tryEncryptRat2(CID, CH, Rat2MessageClass.CONTENT, s) as Rat2SendOutcome.Sealed).wire
+    private fun aEnc(s: String) = enc(a, s)
+    private fun aDec(w: ByteArray): ByteArray = unpadMessage(a.decryptBatch(CID, CH, listOf(w)).single()!!)
+    private fun bEnc(s: String) = enc(b, s)
 
     /** One Bob drain. */
     private fun bDrain(
@@ -45,18 +55,19 @@ class RatchetPendingAdvanceTest {
         mgr: RatchetManager = b,
         deferDamaging: Boolean = false,
     ): List<String?> = mgr.decryptBatch(
-        CID, CH, secret, bIn, bOut, wires,
+        CID, CH, wires,
         deferDamaging = deferDamaging, report = report,
         persist = group == null, drainGroup = group,
-    ).map { it?.decodeToString() }
+    ).map { it?.let { b -> unpadMessage(b).decodeToString() } }
 
-    /** Bob has received once (persisted), so the store holds a real state. */
+    /** Bob has received once (persisted) on the settled pairing. */
     private fun bootstrapped() {
         assertEquals(listOf("a0"), bDrain(listOf(aEnc("a0"))))
     }
 
     @Test
     fun anUncommittedDrain_persistsNothing_untilCommit_andCommitIsIdempotent() {
+        if (!mlKemUp()) return
         bootstrapped()
         val before = storeB.blob()!!
         val w1 = aEnc("a1")
@@ -76,6 +87,7 @@ class RatchetPendingAdvanceTest {
 
     @Test
     fun noCommit_theRedeliveryAfterTheLeaseDecryptsAgain() {
+        if (!mlKemUp()) return
         bootstrapped()
         val w1 = aEnc("a1")
         assertEquals(listOf("a1"), bDrain(listOf(w1), group = Any()))   // never committed (teardown / abandoned)
@@ -85,6 +97,7 @@ class RatchetPendingAdvanceTest {
 
     @Test
     fun aPersistingDrain_neverBuildsOnAnUncommittedAdvance_itsWiresAreNotProcessed() {
+        if (!mlKemUp()) return
         bootstrapped()
         val w1 = aEnc("a1"); val w2 = aEnc("a2")
         val rep = RatchetManager.DecryptBatchReport()
@@ -100,6 +113,7 @@ class RatchetPendingAdvanceTest {
 
     @Test
     fun theSameDrainGroup_chains_andCommittingTheHeadCommitsTheBase() {
+        if (!mlKemUp()) return
         bootstrapped()
         val g = Any()
         val r1 = RatchetManager.DecryptBatchReport(); val r2 = RatchetManager.DecryptBatchReport()
@@ -113,6 +127,7 @@ class RatchetPendingAdvanceTest {
 
     @Test
     fun anotherDrainGroup_discardsTheStaleAdvance_releasesIt_andNothingIsLost() {
+        if (!mlKemUp()) return
         bootstrapped()
         val w1 = aEnc("a1"); val w2 = aEnc("a2")
         val r1 = RatchetManager.DecryptBatchReport()
@@ -129,6 +144,7 @@ class RatchetPendingAdvanceTest {
 
     @Test
     fun aSend_discardsTheUncommittedAdvance_neverCommitsItImplicitly() {
+        if (!mlKemUp()) return
         bootstrapped()
         val w1 = aEnc("a1")
         val r1 = RatchetManager.DecryptBatchReport()
@@ -144,6 +160,7 @@ class RatchetPendingAdvanceTest {
 
     @Test
     fun aCommitOverAStoreSomeoneElseMoved_isDiscarded_notAFork() {
+        if (!mlKemUp()) return
         bootstrapped()
         val w1 = aEnc("a1"); val w2 = aEnc("a2")
         val r1 = RatchetManager.DecryptBatchReport()
@@ -160,6 +177,7 @@ class RatchetPendingAdvanceTest {
 
     @Test
     fun scrub_discardsUncommittedAdvances_withoutFiringReleaseHooks() {
+        if (!mlKemUp()) return
         bootstrapped()
         val before = storeB.blob()!!
         val r1 = RatchetManager.DecryptBatchReport()
@@ -174,6 +192,7 @@ class RatchetPendingAdvanceTest {
 
     @Test
     fun abandon_discardsTheAdvance_andTheBlobDecryptsAgain() {
+        if (!mlKemUp()) return
         bootstrapped()
         val w1 = aEnc("a1")
         val r1 = RatchetManager.DecryptBatchReport()
@@ -185,8 +204,12 @@ class RatchetPendingAdvanceTest {
 
     @Test
     fun theCutoffTail_isReportedNotProcessed_notRejected() {
+        if (!mlKemUp()) return
         bootstrapped()
-        val junk = List(RatchetManager.MAX_CONSECUTIVE_FAILURES_PER_BATCH) { ByteArray(40) + generateSecureRandom(48) }
+        // Real wires with a broken tag: each passes the header checks and fails the AEAD.
+        val junk = List(RatchetManager.MAX_CONSECUTIVE_FAILURES_PER_BATCH) {
+            aEnc("x$it").also { w -> w[w.size - 1] = (w[w.size - 1].toInt() xor 1).toByte() }
+        }
         val rep = RatchetManager.DecryptBatchReport()
         val out = bDrain(junk + aEnc("a1"), report = rep)
         assertTrue(out.all { it == null })
@@ -201,6 +224,7 @@ class RatchetPendingAdvanceTest {
      */
     @Test
     fun aDuplicateFromAnOldChain_afterADhStep_isDeferredAsOldChain_andHarmlessWhenTried() {
+        if (!mlKemUp()) return
         val a1 = aEnc("a1")
         assertEquals(listOf("a1"), bDrain(listOf(a1)))
         aDec(bEnc("b1"))                                  // Alice ratchets → chain A2

@@ -91,11 +91,12 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
 - The message is a privacy **promise**, not a summary. Any future edit to the
   five-item list is a semantic change: re-translate, never `relock`.
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-`conversation_ratchet_refused_body` (ConversationScreen.kt / ConversationView.swift)
-— the conversation banner shown when the ratchet refuses a role-colliding
-session, so nothing is going out at all. Hard rules in every locale:
+`conversation_secure_channel_lost_body` (ConversationScreen.kt / ConversationView.swift)
+— the conversation banner shown when the secure channel with a contact is lost,
+so nothing is going out at all. These rules were set for the removed 2.0
+ratchet-refusal banner, whose wording it shares. Hard rules in every locale:
 
 - Render "secure channel" with the locale's **channel** noun, never with its
   *connection* noun. The Tor/relay connection is a separate, user-actionable
@@ -105,14 +106,11 @@ session, so nothing is going out at all. Hard rules in every locale:
   forecast and not a hedge ("may not arrive"). Keep it factual and short.
 - "pair again" reuses the locale's established pairing lexeme from
   `add_contact_cancel_pairing` / `contact_list_reset_relay_message`. Never coin a
-  new verb, and never fall back on the milder "add again" of
-  `conversation_fs_stalled_body`: that string describes a degraded-but-working
-  channel, this one a dead one.
+  new verb, and never fall back on a milder "add again": the channel is dead.
 
 | English term | en rendering |
 | --- | --- |
 | secure channel | secure channel |
-| could not be established | could not be established |
 | Messages are not being sent. | Messages are not being sent. |
 | pair again | pair again |
 
@@ -302,6 +300,42 @@ medium-style date.
 | ru | ключ | Сменить ключи | Ключ сменён %1$s |
 | mk | клуч | Замени ги клучевите | Клучот е заменет на %1$s |
 
+### Post-quantum sweep (2026-12-23)
+
+`about_e2e_body`, `about_forensic_body`, `about_groups_body`, store `play-full` /
+`appstore-full` (first paragraph + the first feature line). Hard rules in every locale:
+
+- "post-quantum encryption" names the METHOD. Never say or imply "quantum-safe",
+  "quantum-proof", "secure against quantum computers" or similar (sv *kvantsäker*,
+  de *quantensicher*, fr *résistant aux ordinateurs quantiques*, fi *kvanttiturvallinen*
+  / *kvantinkestävä*, ru *квантово-устойчивый*, da/nb *kvantesikker* are all wrong).
+  Use the term in the table; reuse it (inflected as the language needs) in UI and store.
+- `ML-KEM-768`, `X25519`, `AES-256-GCM` stay verbatim and uninflected (fi writes
+  "ML-KEM-768 ja X25519 yhdessä" to avoid a case ending on X25519).
+- "traffic recorded today is not opened by keys taken from a phone later, or by a
+  future quantum computer" keeps its limited scope (today's recorded traffic); do not
+  turn it into "can never be broken".
+- "is marked until you have scanned each other's QR codes" reuses the pairing verb
+  and "in person" of `v3_pair_again_row_notice` / `v3_pair_again_banner`; "introduced"
+  reuses the term sheet's introduce verb.
+- "for up to a day" stays vague (no hour count, no *24 h*); fa avoids *حداکثر* there
+  (it is the Maximum tier name) and says *تا یک روز*.
+
+| locale | post-quantum encryption | feature-line form | pairing in person |
+| --- | --- | --- | --- |
+| sv | postkvantkryptering | Postkvantkryptering med nya nycklar … | parkoppla personligen |
+| de | Post-Quanten-Verschlüsselung | Post-Quanten-Verschlüsselung mit neuen Schlüsseln … | persönlich koppeln |
+| fr | chiffrement post-quantique | Chiffrement post-quantique avec de nouvelles clés … | appairage en personne |
+| es | cifrado poscuántico | Cifrado poscuántico con claves nuevas … | emparejarse en persona |
+| nb | postkvantekryptering | Postkvantekryptering med nye nøkler … | parkoble ansikt til ansikt |
+| da | postkvantekryptering | Postkvantekryptering med nye nøgler … | parre sig ansigt til ansigt |
+| fi | post-kvanttisalaus (*post-kvanttisalauksella*) | Post-kvanttisalaus ja uudet avaimet … | paritus kasvokkain |
+| ar | تشفير ما بعد الكم | تشفير ما بعد الكم مع مفاتيح جديدة … | الاقتران حضوريًا |
+| fa | رمزگذاری پساکوانتومی | رمزگذاری پساکوانتومی با کلیدهای تازه … | جفت‌سازی حضوری |
+| so | sirsiin nooca post-quantum ah (no established term; plain "encryption of the post-quantum kind") | — (no store copy) | si toos ah (kulan) la isu lammaaneeyo |
+| ru | постквантовое шифрование | Постквантовое шифрование с новыми ключами … | сопряжение лично |
+| mk | постквантно шифрирање | Постквантно шифрирање со нови клучеви … | спарување лично |
+
 ## sv — Swedish
 
 | concept | rendering |
@@ -467,14 +501,13 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
   "well-established native term" exception, not a calque. `Debugläge` rejected.
 - "ids" → **id** (uninflected in the compound *inkorgs- eller kontakt-id*).
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | sv rendering |
 | --- | --- |
 | secure channel | **säker kanal** |
-| could not be established | Det gick inte att upprätta … |
 | Messages are not being sent. | Meddelanden skickas inte. |
 | pair again | **parkoppla på nytt** |
 
@@ -645,14 +678,13 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
 - "(an)" (not "(ein)") so the row and `debug_mode_message_off` (*ist an*) agree.
 - "ids" → **IDs** (*Postfach- oder Kontakt-IDs*); inbox stays *Postfach*.
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | de rendering |
 | --- | --- |
 | secure channel | **sicherer Kanal** |
-| could not be established | konnte kein … aufgebaut werden |
 | Messages are not being sent. | Nachrichten werden nicht gesendet. |
 | pair again | **die Kopplung erneut durchführen** |
 
@@ -812,14 +844,13 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
 - "identifies you or this device" → *rien qui permette de vous identifier, vous ou
   cet appareil* (avoids the ungrammatical *rien qui vous identifie, vous ou…*).
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | fr rendering |
 | --- | --- |
 | secure channel | **canal sécurisé** |
-| could not be established | Impossible d'établir … |
 | Messages are not being sent. | Les messages ne sont pas envoyés. |
 | pair again | **appairez-vous à nouveau** |
 
@@ -986,18 +1017,17 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
 - The five negations keep the *ni … ni …* series (not *sin*), mirroring the
   English repetition item-for-item.
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | es rendering |
 | --- | --- |
 | secure channel | **canal seguro** |
-| could not be established | No se ha podido establecer … |
 | Messages are not being sent. | Los mensajes no se están enviando. |
 | pair again | **vuelve a emparejarlo** |
 
-- Transitive *vuelve a emparejarlo* (object = *el contacto*) parallels *vuelve a añadirlo* in `conversation_fs_stalled_body` and stays in the tú register. The reciprocal vosotros form *volver a emparejaros* is kept only in `contact_list_reset_relay_message`, where the subject really is the two of you.
+- Transitive *vuelve a emparejarlo* (object = *el contacto*) stays in the tú register. The reciprocal vosotros form *volver a emparejaros* is kept only in `contact_list_reset_relay_message`, where the subject really is the two of you.
 - *canal*, not *conexión* (« Comprueba tu conexión » is the relay family).
 
 ## nb — Norwegian Bokmål
@@ -1180,14 +1210,13 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
 - "ids" → **ID-er** (*innboks- eller kontakt-ID-er*).
 - `modus` is masculine, so the off-prompt is *Slå **den** av*, never *det*.
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | nb rendering |
 | --- | --- |
 | secure channel | **sikker kanal** |
-| could not be established | Kunne ikke opprette … |
 | Messages are not being sent. | Meldinger blir ikke sendt. |
 | pair again | **parkoble på nytt** |
 
@@ -1342,14 +1371,13 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
 - "ids" → **id'er** (the apostrophe is correct Danish; `apply` escapes it to \').
 - `tilstand` is common gender, so the off-prompt is *Slå **den** fra*.
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | da rendering |
 | --- | --- |
 | secure channel | **sikker kanal** |
-| could not be established | Der kunne ikke oprettes … |
 | Messages are not being sent. | Beskeder bliver ikke sendt. |
 | pair again | **par jer igen** |
 
@@ -1513,14 +1541,13 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
 - *anonyymeja* (back harmony: *anonyymi* contains a/o), not *anonyymejä*.
 - "ids" → **-tunnus** (*postilaatikko- tai kontaktitunnuksia*).
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | fi rendering |
 | --- | --- |
 | secure channel | **suojattu kanava** |
-| could not be established | … ei voitu muodostaa |
 | Messages are not being sent. | Viestejä ei lähetetä. |
 | pair again | **tee paritus uudelleen** |
 
@@ -1726,14 +1753,13 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
   repeated for the device on purpose; do not collapse it to a single genitive.
 - The five negations keep the *لا … ولا …* series; "ids" → **معرّفات**.
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | ar rendering |
 | --- | --- |
 | secure channel | **قناة آمنة** |
-| could not be established | تعذّر إنشاء … |
 | Messages are not being sent. | لا يتم إرسال الرسائل. |
 | pair again | **أعد الاقتران** |
 
@@ -1903,14 +1929,13 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
 - relay stays **رله** per the section table; inbox stays **صندوق ورودی**.
 - The five negations keep the *نه … نه …* series; "ids" → **شناسه**.
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | fa rendering |
 | --- | --- |
 | secure channel | **کانال امن** |
-| could not be established | … ممکن نشد |
 | Messages are not being sent. | پیام‌ها ارسال نمی‌شوند. |
 | pair again | **دوباره جفت‌سازی کنید** |
 
@@ -2101,21 +2126,18 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
   (impersonal `la-` passive — no subject gender, per this section's gender rule).
 - "ids" → **aqoonsiyo**; inbox → *sanduuq*; contact → *xiriiriye*.
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | so rendering |
 | --- | --- |
 | secure channel | **kanaal ammaan ah** |
-| could not be established | Lama samayn karin … |
 | Messages are not being sent. | Fariimaha lama dirayo. |
 | pair again | **lammaanaanta mar kale samee** |
 
 - **kanaal** (loanword) was chosen over *xiriir ammaan ah*: *xiriir* collides with *xiriiriye* (contact), which appears in the same sentence.
 - The pairing noun is **lammaanaan** (`add_contact_cancel_pairing` *Jooji lammaanaanta*, `group_info_no_verified_pairing`); *lammaanaanta mar kale samee* keeps the plain singular imperative and stays gender-free.
-- *Lama samayn karin …* follows the locale's negative-passive failure pattern (*lama diri karin*, *lama gaari karin*); the relative clause *oo aad xiriiriyahan la leedahay* mirrors *lammaanaan … oo aad la leedahay xubintan*.
-- Sentence order mirrors `conversation_fs_stalled_body`'s *xiriiriyaha tirtir, kadibna …*.
 
 ## ru — Russian
 
@@ -2316,14 +2338,13 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
 - The five negations keep the *ни … ни …* series; "ids" → **идентификаторы**;
   inbox → *почтовый ящик*.
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | ru rendering |
 | --- | --- |
 | secure channel | **защищённый канал** |
-| could not be established | Не удалось установить … |
 | Messages are not being sent. | Сообщения не отправляются. |
 | pair again | **выполните сопряжение заново** |
 
@@ -2595,14 +2616,13 @@ Do not soften it to "minimal data", do not merge the five items, do not add clai
 - The five negations keep the *ниту … ниту …* series; "ids" → **идентификатори**;
   inbox → *сандаче* (pl. *сандачиња*).
 
-### Ratchet-refusal notice sweep (2026-09-18)
+### Secure-channel-lost notice (rules of the 2026-09-18 ratchet-refusal sweep)
 
-See the shared rules in the `## en` section (`conversation_ratchet_refused_body`).
+See the shared rules in the `## en` section (`conversation_secure_channel_lost_body`).
 
 | English term | mk rendering |
 | --- | --- |
 | secure channel | **безбеден канал** |
-| could not be established | Не можеше да се воспостави … |
 | Messages are not being sent. | Пораките не се испраќаат. |
 | pair again | **спарете се повторно** |
 

@@ -7,18 +7,8 @@
     <string name="conversation_contact_fallback">Contact</string>
 
     <!-- Forward-secrecy-stalled notice (ConversationScreen.kt / ConversationView.swift) -->
-    <string name="conversation_fs_stalled_title">Forward secrecy hasn\'t engaged</string>
-    <string name="conversation_fs_stalled_body">Messages to this contact are still encrypted, but they don\'t yet get the extra protection that keeps past messages safe if a key is later exposed. This usually clears once they reply. If it persists, pair again, then delete the old contact.</string>
 
     <!-- Ratchet role-collision refusal notice (ConversationScreen.kt / ConversationView.swift) -->
-    <string name="conversation_ratchet_refused_body">Secure channel could not be established with this contact. Messages are not being sent. Pair again, then delete this contact.</string>
-
-    <!-- Older-pairing notice, one small line under the header (ConversationScreen.kt / ConversationView.swift) -->
-    <plurals name="conversation_older_pairing_notice">
-        <item quantity="one">Older pairing: this contact is removed in %1$d day unless you pair again.</item>
-        <item quantity="other">Older pairing: this contact is removed in %1$d days unless you pair again.</item>
-    </plurals>
-    <string name="conversation_older_pairing_notice_soon">Older pairing: this contact is about to be removed unless you pair again.</string>
 
     <!-- Secure channel lost notice (ConversationScreen.kt / ConversationView.swift) -->
     <string name="conversation_secure_channel_lost_body">The secure channel with this contact was lost. Messages are not being sent. Pair again, then delete this contact.</string>
@@ -32,12 +22,6 @@
 
     <!-- iOS-only manual-screenshot warning banner (ScreenshotProtection.swift) -->
     <string name="conversation_screenshot_warning_banner">⚠ Screenshot saved to Photos — that image is NOT encrypted and can sync to iCloud.</string>
-
-    <!-- NO-PARK (2026-10-06): a GROUP text that this conversation's poll fetched is shown
-         here, marked with its group (ConversationScreen.kt / ConversationView.swift; the
-         group screens reuse both for another group's text). %1$s = the group's name. -->
-    <string name="conversation_group_echo_label">Group message in %1$s</string>
-    <string name="conversation_group_echo_open">Open group</string>
 
     <!-- Asked before Copy / Cut of a draft in the message field; Continue does it, Cancel
          leaves the draft as it was (DraftCopyWarning.kt / ComposerTextField in UIComponents.swift) -->

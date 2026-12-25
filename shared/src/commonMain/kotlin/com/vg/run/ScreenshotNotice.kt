@@ -10,17 +10,12 @@ package com.vg.run
 //   • 1:1   — a body-less DIRECT control message on the control channel
 //             (MessageManager.CONTROL_KIND_SCREENSHOT), the same envelope the
 //             referral handshake and the in-band inbox announce use.
-//   • Group — a body-less GROUP control message fanned out per member exactly
-//             like GroupManager.KIND_ACTIVITY, with the same shuffle + jitter
-//             discipline and the same "sender must be a current, resolved
-//             member" trust rule on receive.
+//   • Group — a relay-group message of kind GroupV2Wire.KIND_SCREENSHOT
+//             (GroupV2Manager), sealed under the group key like a group text.
 //
-// Both therefore inherit, unchanged: the AES-GCM/ratchet envelope, the
-// per-contact monotonic counter + epoch anti-replay, the "ch" channel tag and
-// "di" destination-inbox binding, and the power-of-two padding buckets. Nothing
-// here adds a wire rule of its own — the persistence below is purely local
-// RECEIVER semantics, so a new sender and an old receiver still interoperate
-// (the old receiver just keeps the pre-2026-08-21 burn-on-read behaviour).
+// The 1:1 notice rides the contact's RAT2 ratchet (a status notice, skipped before
+// the channel is ready); a static-envelope one is dropped. Nothing here adds a wire
+// rule of its own — the persistence below is purely local RECEIVER semantics.
 //
 // PERSISTED for 24 h — this is NOT ephemeral any more (design
 // docs/screenshot-notice-persistence-design.md §0). It used to live only in RAM,

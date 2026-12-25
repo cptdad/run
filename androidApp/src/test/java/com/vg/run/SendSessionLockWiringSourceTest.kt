@@ -216,7 +216,7 @@ class SendSessionLockWiringSourceTest {
 
     @Test
     fun iosVaultOpen_beginsANewSessionFirst() {
-        val body = iosController.functionBody("private fun adoptOpenedVault(opened: VaultDatabase) {")
+        val body = iosController.functionBody("private fun adoptOpenedVault(opened: VaultDatabase): Boolean {")
         val beginAt = body.indexOf(BEGIN)
         assertTrue("adoptOpenedVault must begin a new session epoch", beginAt >= 0)
         assertTrue("…before the vault is published", beginAt < body.indexOf("vault = opened"))
@@ -293,7 +293,7 @@ class SendSessionLockWiringSourceTest {
             }
         }
         assertTrue("the managers' own background work too",
-            viewModel.contains("groupBackfillLauncher = { work -> launchInSession { work() } }"))
+            viewModel.contains("backgroundLauncher = { work -> launchInSession { work() } }"))
     }
 
     // iOS: a control sweep blocks for seconds. The loop uses its own session's manager only.

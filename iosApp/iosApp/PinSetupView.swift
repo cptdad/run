@@ -236,8 +236,11 @@ struct PinSetupView: View {
                 }
                 .disabled(!canSubmit || processing)
                 .accessibilityIdentifier("passphrase_continue")
+                // The keys are as wide as the screen: they leave this column's side margin,
+                // or the whole column would be laid out wider than the screen and lose it.
                 PassphraseKeysArea(text: $phrase, disabled: processing,
                                    onDone: { if canSubmit && !processing { submitPassphrase() } })
+                    .padding(.horizontal, -28)
             }
             .padding(.horizontal, 28).padding(.bottom, 8)
         }

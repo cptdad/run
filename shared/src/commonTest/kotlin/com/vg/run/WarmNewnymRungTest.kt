@@ -274,4 +274,36 @@ class WarmNewnymRungTest {
         assertEquals(0L, cold.warmDarkForSeconds(), "fast failures never start a dark run")
         assertEquals(0L, warmManager().warmDarkForSeconds(), "an answering transport is not dark")
     }
+
+    // -----------------------------------------------------------------------
+    // Pairing under way (3.0): the first fire comes sooner, the caps do not move.
+    // -----------------------------------------------------------------------
+
+    private fun duePairing(timeouts: Int, darkForMs: Long, sinceLastFireMs: Long = 0L, firesThisRun: Int = 0, firesInWindow: Int = 0) =
+        MessageManager.shouldFireWarmNewnym(
+            warmTransport = true,
+            consecutiveFullBudgetTimeouts = timeouts,
+            darkForMs = darkForMs,
+            msSinceLastFireThisRun = sinceLastFireMs,
+            firesThisRun = firesThisRun,
+            firesInWindow = firesInWindow,
+            pairingUnderWay = true,
+        )
+
+    @Test
+    fun whileAPairingIsUnderWay_theFirstFireNeedsTwoTimeoutsSpanning18s_withTheSameCaps() {
+        assertEquals(2, MessageManager.WARM_NEWNYM_PAIRING_MIN_TIMEOUTS)
+        assertEquals(18_000L, MessageManager.WARM_NEWNYM_PAIRING_MIN_DARK_MS)
+        assertTrue(duePairing(2, 18_000L))
+        assertFalse(due(timeouts = 2, darkForMs = 18_000L), "not without a pairing")
+        assertFalse(duePairing(1, 60_000L), "one timeout is never enough")
+        assertFalse(duePairing(2, 17_999L), "18 s of darkness at least")
+        assertFalse(duePairing(2, 18_000L, firesThisRun = MessageManager.WARM_NEWNYM_MAX_PER_RUN), "per-run cap")
+        assertFalse(duePairing(2, 18_000L, firesInWindow = MessageManager.WARM_NEWNYM_MAX_PER_WINDOW), "per-hour cap")
+        // The repeat rule is the ordinary one.
+        assertEquals(
+            due(timeouts = 2, sinceLastFireMs = 39_000L, firesThisRun = 1),
+            duePairing(2, 18_000L, sinceLastFireMs = 39_000L, firesThisRun = 1),
+        )
+    }
 }

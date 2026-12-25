@@ -252,6 +252,31 @@ object TestHooks {
         null
     }
 
+    /**
+     * Group absence limit override of format-8 groups (`--el TEST_GROUP_ABSENCE_MS <ms>` on the
+     * launch intent; iOS sibling: RunApp.swift's `--test-group-absence-ms=<ms>`). Persisted in the
+     * debug-only prefs file because every relaunch is a fresh process; a TEST_WIPE launch without
+     * the extra drops it. Applied on EVERY onCreate through [setGroupAbsenceOverrideForTest]
+     * (itself a no-op outside a debug build). The release stub never reads the extra.
+     */
+    fun handleTestGroupAbsence(activity: Activity, intent: Intent?) {
+        val prefs = activity.applicationContext.getSharedPreferences(E2E_PREFS, Activity.MODE_PRIVATE)
+        when {
+            intent?.hasExtra(EXTRA_GROUP_ABSENCE_MS) == true -> {
+                val ms = intent.getLongExtra(EXTRA_GROUP_ABSENCE_MS, 0L)
+                if (ms > 0L) prefs.edit().putLong(KEY_GROUP_ABSENCE_MS, ms).commit()
+                else prefs.edit().remove(KEY_GROUP_ABSENCE_MS).commit()
+            }
+            wipedThisLaunch -> prefs.edit().remove(KEY_GROUP_ABSENCE_MS).commit()
+        }
+        val ms = try { prefs.getLong(KEY_GROUP_ABSENCE_MS, 0L) } catch (_: Exception) { 0L }
+        setGroupAbsenceOverrideForTest(ms)
+        if (ms > 0L) LogBuffer.append("W", "MainActivity", "TEST_GROUP_ABSENCE_MS=$ms — group absence limit override")
+    }
+
+    private const val EXTRA_GROUP_ABSENCE_MS = "TEST_GROUP_ABSENCE_MS"
+    private const val KEY_GROUP_ABSENCE_MS = "group_absence_ms"
+
     private const val EXTRA_INACTIVITY_WINDOW = "TEST_INACTIVITY_ALARM_WINDOW_MS"
     private const val KEY_INACTIVITY_WINDOW = "inactivity_alarm_window_ms"
 

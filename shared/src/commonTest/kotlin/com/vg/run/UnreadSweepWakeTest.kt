@@ -23,7 +23,7 @@ class UnreadSweepWakeTest {
     @AfterTest
     fun tearDown() {
         UnreadSweepWake.clear()
-        UnreadSweepWake.clockMs = { GroupUnreadTally.monotonicNowMs() }
+        UnreadSweepWake.clockMs = { UnreadCounts.monotonicNowMs() }
     }
 
     /** One sweep as [GroupManager.contactUnreadSweep] brackets it. */

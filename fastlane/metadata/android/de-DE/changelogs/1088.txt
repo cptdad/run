@@ -1,0 +1,4 @@
+• Alle müssen aktualisieren: Kontakte mit einer älteren Version sind erst danach erreichbar. Alte Gruppen werden entfernt; erstelle sie neu.
+• Nachrichten sind mit Post-Quanten-Verschlüsselung (ML-KEM-768 zusammen mit X25519) geschützt, mit neuen Schlüsseln für jede Nachricht.
+• Kontakte bleiben erhalten; erneutes persönliches Koppeln gibt die höchste Sicherheit. Kontakte mit „Ältere Kopplung“ werden entfernt.
+• Klarerer Status für Vorstellungen und Einladungen.

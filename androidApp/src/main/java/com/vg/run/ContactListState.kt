@@ -20,22 +20,11 @@ data class ContactListSnapshot(
     val maximumIds: Set<String> = emptySet(),
     /** Contacts whose one-time-key secure channel is lost ("pair again" row marker). Ids only. */
     val lostIds: Set<String> = emptySet(),
-    /** The older-pairing sunset: how many older contacts exist and the days left ([OlderPairingSunset.state]). */
-    val olderPairing: OlderPairingSunset.State = OlderPairingSunset.State(0, null),
-    /** Contacts the sunset removed that the user has not been told about yet ([OlderPairingSunset.removedCount]). */
+    /** Older contacts 3.0 removed that the user has not been told about yet ([V3FirstUnlock.removedContactsPending]). */
     val olderRemovedCount: Int = 0,
     /** The headings the user made (vault-local, read together with the list); empty = the flat list. */
     val headings: ListHeadingsState = ListHeadingsState.EMPTY,
-) {
-    /** How many contacts use an older pairing (the banner's count). */
-    val olderPairingCount: Int get() = olderPairing.olderCount
-
-    /** Days until the older pairings are removed; null = unknown just now (or none). */
-    val olderPairingDaysLeft: Int? get() = olderPairing.daysLeft
-
-    /** The contact-list banner shows whenever an older pairing exists (it cannot be closed). */
-    val showOlderPairingBanner: Boolean get() = olderPairing.olderCount > 0
-}
+)
 
 /**
  * The next referral offer and the next group invite parked in the session's

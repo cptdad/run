@@ -479,7 +479,7 @@ internal fun migDecodeDocuments(): LinkedHashMap<String, String> = linkedMapOf(
     "num_as_string" to doc(contacts = C_MIN.replace("\"trustLevel\":1", "\"trustLevel\":\"1\"")),
     "string_as_number" to doc(contacts = C_MIN.replace("\"alias\":\"a\"", "\"alias\":7")),
     "version_string" to "{\"v\":\"1\",\"schema\":10,\"from\":\"android\",\"created\":5,\"bid\":\"$MIG_FIX_BID\",$TAIL}",
-    "version_2" to "{\"v\":2,\"schema\":10,\"from\":\"android\",\"created\":5,\"bid\":\"$MIG_FIX_BID\",$TAIL}",
+    "version_3" to "{\"v\":3,\"schema\":10,\"from\":\"android\",\"created\":5,\"bid\":\"$MIG_FIX_BID\",$TAIL}",
     "version_float" to "{\"v\":1.0,\"schema\":10,\"from\":\"android\",\"created\":5,\"bid\":\"$MIG_FIX_BID\",$TAIL}",
     "schema_out_of_int" to "{\"v\":1,\"schema\":2147483648,\"from\":\"android\",\"created\":5,\"bid\":\"$MIG_FIX_BID\",$TAIL}",
     "schema_missing" to "{\"v\":1,\"from\":\"android\",\"created\":5,\"bid\":\"$MIG_FIX_BID\",$TAIL}",

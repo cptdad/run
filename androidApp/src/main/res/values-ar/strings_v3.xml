@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">أعد الاقتران حضوريًا لأعلى مستوى من الأمان</string>
+    <string name="v3_pair_again_banner">للحصول على أعلى مستوى من الأمان، أعد الاقتران بجهة الاتصال هذه حضوريًا.</string>
+    <string name="v3_upgrade_waiting_row">بانتظار التحديث</string>
+    <string name="v3_upgrade_waiting_banner">لم تحدّث جهة الاتصال هذه Rún بعد. يمكنك إرسال الرسائل بعد أن تحدّثه.</string>
+    <string name="v3_setting_up_banner">جارٍ إعداد القناة الآمنة. يمكنك الإرسال بعد لحظة.</string>
+    <string name="v3_removed_old_title">أُزيلت المجموعات السابقة</string>
+    <string name="v3_removed_old_message">يستخدم هذا الإصدار من Rún مفاتيح مجموعات جديدة. أُزيلت مجموعاتك السابقة ورسائلها من هذا الهاتف. أنشئ المجموعات من جديد وادعُ الأعضاء.</string>
+    <string name="v3_group_shut_out">لم يعد بإمكانك القراءة أو الإرسال في هذه المجموعة. اطلب من المشرف أن يدعوك مرة أخرى.</string>
+    <string name="v3_group_invite_again">دعوة مرة أخرى</string>
+    <string name="v3_group_invite_again_note">لا يمكن قراءة المجموعة بعد الآن</string>
+    <string name="v3_group_handoff_pending">جارٍ تسليم الإشراف إلى %1$s…</string>
+    <string name="v3_group_handoff_frozen">لا يمكن إضافة الأعضاء أو إزالتهم إلى أن يكتمل التسليم أو يُلغى.</string>
+    <string name="v3_group_handoff_cancel">إلغاء التسليم</string>
+    <string name="v3_group_handoff_cancel_title">إلغاء التسليم؟</string>
+    <string name="v3_group_handoff_cancel_message">يبقى الإشراف على هذه المجموعة لك. يمكنك اختيار مشرف جديد لاحقًا.</string>
+    <string name="v3_group_handoff_keep">متابعة الانتظار</string>
+    <string name="v3_group_handoff_cancel_too_late">التسليم قيد التنفيذ بالفعل ولا يمكن إلغاؤه الآن.</string>
+    <string name="v3_first_unlock_progress">جارٍ تحديث جهات اتصالك لهذا الإصدار. قد يستغرق ذلك لحظة.</string>
+</resources>

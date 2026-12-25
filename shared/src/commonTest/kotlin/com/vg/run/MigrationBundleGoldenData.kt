@@ -194,8 +194,8 @@ internal object MigrationBundleGoldenData {
             "ERR:FormatException:field 'alias' is not a string",
         "version_string" to
             "ERR:FormatException:missing bundle version",
-        "version_2" to
-            "ERR:FormatException:unsupported bundle version 2",
+        "version_3" to
+            "ERR:FormatException:unsupported bundle version 3",
         "version_float" to
             "ERR:FormatException:missing bundle version",
         "schema_out_of_int" to

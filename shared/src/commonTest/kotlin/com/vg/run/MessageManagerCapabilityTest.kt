@@ -449,12 +449,9 @@ class MintInboxPairTest {
         assertEquals(FIXTURE_WRITE_CAP, pair.main.writeCapability)
         assertEquals(FIXTURE_INBOX_ID, pair.ctl.inboxId)
         assertEquals(FIXTURE_WRITE_CAP, pair.ctl.writeCapability)
-        // …and the GROUP inbox, minted the same way.
-        assertNotNull(pair.grp)
-        assertEquals(FIXTURE_INBOX_ID, pair.grp.inboxId)
-        assertEquals(FIXTURE_WRITE_CAP, pair.grp.writeCapability)
-        // Three inboxes, each a challenge fetch + a solution submit = 6 POSTs.
-        assertEquals(6, http.postCount)
+        // Two inboxes (3.0 mints no group inbox), each a challenge fetch + a
+        // solution submit = 4 POSTs.
+        assertEquals(4, http.postCount)
     }
 
     @Test

@@ -119,45 +119,30 @@ class MintAbortTest {
     }
 
     @Test
-    fun abortBeforeTheThirdMint_stopsItButKeepsThePairing() = runTest {
-        // The pairing mint is THREE sequential 20-bit grinds, so a deadline is
-        // likeliest to expire before the last one — and the MINT-ABORT check still
-        // stops that third grind dead.
-        //
-        // What it deliberately does NOT do is abandon the pairing. The group inbox
-        // is an OPTIONAL optimisation whose absence every layer already handles
-        // (`MintedInboxPair.grp` is nullable, `PairingVault` writes no `*-grp` row,
-        // the QR carries no `gib`, `sendGroupText` falls back to the text inbox,
-        // and §1.6's backfill converges it on a later control sweep) — so throwing
-        // away two good inboxes, two completed grinds and the user's IRL pairing
-        // moment would be strictly worse than shipping the pairing in exactly the
-        // state every pre-change pairing is already in. Contrast
-        // `abortAfterTheFirstMint…` above: the CONTROL inbox is not optional.
+    fun anAbortAfterBothMints_isNeverAskedAgain_andKeepsThePairing() = runTest {
+        // 3.0 mints exactly TWO inboxes (the third, group, grind is gone). An abort
+        // that would fire only after both mints are done finds no further grind to
+        // stop: the pair is returned whole and nothing is destroyed.
         val relay = PairMintRelay()
         val mgr = MessageManager(InMemoryVault(), "http://relay.test", relay)
 
         val pair = mgr.mintInboxPair(abort = PowAbort { relay.mints >= 2 })
 
-        assertNotNull(pair, "an aborted THIRD mint must still yield a usable pairing")
-        assertNull(pair.grp, "…without the group inbox, which the backfill mints later")
-        assertEquals(4, relay.posts, "the THIRD mint must never start (2 handshakes = 4 POSTs)")
-        assertEquals(
-            0, relay.deletes,
-            "neither successfully minted inbox may be destroyed — they are the pairing",
-        )
+        assertNotNull(pair, "both inboxes minted: the pairing stands")
+        assertEquals(4, relay.posts, "two handshakes = 4 POSTs, and no third mint")
+        assertEquals(0, relay.deletes, "neither minted inbox may be destroyed — they are the pairing")
     }
 
     @Test
-    fun withoutAnAbort_thePairStillMintsAllThreeInboxes() = runTest {
+    fun withoutAnAbort_thePairMintsExactlyTwoInboxes() = runTest {
         val relay = PairMintRelay()
         val mgr = MessageManager(InMemoryVault(), "http://relay.test", relay)
 
         val pair = mgr.mintInboxPair()
         assertNotNull(pair)
-        assertEquals(3, relay.mints, "the text, the control AND the group inbox")
-        assertEquals(6, relay.posts, "three two-request handshakes")
+        assertEquals(2, relay.mints, "the text and the control inbox; 3.0 mints no group inbox")
+        assertEquals(4, relay.posts, "two two-request handshakes")
         assertEquals(0, relay.deletes, "nothing to clean up on the happy path")
-        assertNotNull(pair.grp, "a successful pair mint always carries a group inbox")
     }
 
     @Test

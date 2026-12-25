@@ -65,4 +65,9 @@ object TestHooks {
 
     @Suppress("UNUSED_PARAMETER")
     fun inactivityAlarmWindowOverrideMs(context: android.content.Context): Long? = null
+
+    // Group absence limit override (`--el TEST_GROUP_ABSENCE_MS <ms>`): release stub — a shipped
+    // APK never reads the extra. See the debug variant's kdoc.
+    @Suppress("UNUSED_PARAMETER")
+    fun handleTestGroupAbsence(activity: Activity, intent: Intent?) { /* no-op in release */ }
 }

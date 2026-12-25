@@ -154,21 +154,24 @@ class GroupV2Audit202Test {
     }
 
     @Test
-    fun d02_anOwedObligationOfTheSameGroup_holdsBackAnAccept_andAnUndecodableOneIsKept() {
+    fun d02_anOwedObligationOfTheSameGroup_holdsBackAnAccept_andAnUndecodableOneIsDeletedAtFirstSight() {
         if (!gv2Up()) return
         val w = GroupV2World()
         val (a, b, d) = w.phones("A", "B", "D")
         val gid = w.formGroup(a, listOf(b))
         assertEquals(GroupV2OpResult.OK, a.mgr.invite(gid, a.contactOf(d))); w.deliver()
-        // D still owes the relay half of an earlier membership (here: one this build cannot read).
-        d.vault.meta[GroupV2MetaKeys.leaveKey(gid)] = "junk"
+        // D still owes the relay half of an earlier membership, and the relay does not answer the leave.
+        val owed = GroupV2LeaveObligation(GroupV2LeaveObligation.LEAVE, listOf("5", "L9MKlAwBsAZdVvEEBUDe11YpHEBZH2RSIeZKulEjUAQ"), emptyList()).encode()
+        d.vault.meta[GroupV2MetaKeys.leaveKey(gid)] = owed
+        w.relay.faults = { if (it.op == "DELETE member") FakeFault.FAIL_BEFORE else null }
         assertEquals(GroupV2OpResult.RETRY_LATER, d.mgr.acceptInvite(gid))
-        assertEquals("junk", d.vault.meta[GroupV2MetaKeys.leaveKey(gid)], "never dropped without the relay")
-        d.mgr.resumePending()
-        assertEquals("junk", d.vault.meta[GroupV2MetaKeys.leaveKey(gid)])
-        // Once it is gone, the accept goes ahead.
-        d.vault.meta.remove(GroupV2MetaKeys.leaveKey(gid))
+        assertTrue(d.vault.meta.getValue(GroupV2MetaKeys.leaveKey(gid)).startsWith("$owed|e"), "kept (and stamped) inside its lifetime")
+        // Build spec 11.6: one this build cannot read can never be run by it: it is deleted at first
+        // sight (no relay call), so it does not hold the accept back.
+        d.vault.meta[GroupV2MetaKeys.leaveKey(gid)] = "junk"
+        w.relay.faults = { null }
         assertEquals(GroupV2OpResult.OK, d.mgr.acceptInvite(gid))
+        assertNull(d.vault.meta[GroupV2MetaKeys.leaveKey(gid)])
     }
 
     private fun activeInbox(w: GroupV2World, gid: String, inbox: String): Boolean =

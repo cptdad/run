@@ -322,21 +322,10 @@ export const Ids = {
     groupBubbleSent: 'group_bubble_sent',
     groupBubbleReceived: 'group_bubble_received',
     /**
-     * INLINE PRIVATE / GROUP-ECHO bubbles (2026-10-06 decision, see
-     * inline-private-and-group-messages): a 1:1 text the GROUP poll fetches is shown
-     * in the group view as a PRIVATE bubble (never counted as group_bubble_received);
-     * "Reply privately" arms a composer chip and the reply shows as PRIVATE_SENT. A
-     * group text a 1:1 poll fetches is shown in the 1:1 view as a GROUP-ECHO bubble.
+     * 2.0's INLINE PRIVATE bubble (a 1:1 text shown in the group view). 3.0 has none: the
+     * group screen reads only the group's own inbox. Kept for the specs' negative checks.
      */
     groupPrivateBubble: 'group_private_bubble',
-    groupPrivateLabel: 'group_private_label',
-    groupPrivateReply: 'group_private_reply',
-    groupPrivateSentBubble: 'group_private_sent_bubble',
-    composerPrivateChip: 'composer_private_chip',
-    composerPrivateChipClose: 'composer_private_chip_close',
-    conversationGroupEchoBubble: 'conversation_group_echo_bubble',
-    conversationGroupEchoLabel: 'conversation_group_echo_label',
-    conversationGroupEchoOpen: 'conversation_group_echo_open',
     /**
      * The delivered/total indicator on a SENT group bubble — the honest
      * partial-fan-out surface (GroupManager.sendGroupMessage returns
@@ -713,6 +702,12 @@ export const Ids = {
     referralOfferRow: (introId: string) => `referral_offer_row_${introId}`,
     /** Prefix of every [referralOfferRow] id, for "any pending introduction row" selectors. */
     referralOfferRowPrefix: 'referral_offer_row_',
+    /** INTRODUCER notice line in the contact list while the offers are sent (usually 5-15 s). */
+    referralSendingNotice: 'referral_sending_notice',
+    /** INTRODUCER notice line after the send, about 10 s (also the partly-sent outcome). */
+    referralSentNotice: 'referral_sent_notice',
+    /** Prefix of the INTRODUCEE's non-tappable "waiting for the other person" row (one per introduction). */
+    referralWaitingRowPrefix: 'referral_waiting_row_',
     /** INTRODUCER-side modal: raised each time this device's control-inbox
      *  drain relays an introducee's accept onward — title "Introduction
      *  accepted" (first accept, or a queued one) or "Introduction complete"
@@ -858,25 +853,10 @@ export const Ids = {
      *  session saw them finish. Both platforms. */
     moveSecuringStatus: 'move_securing_status',
 
-    // ---- Pairing kind + "How to pair again" (RÚN-03) — same ids on both platforms ----
-    /** Contact long-press menu: the pairing label's VALUE text ("Current" /
-     *  "Older pairing"). Read the text, never key on the wording (WIDEN, never
-     *  narrow — it is localised). */
-    menuPairingKind: 'menu_pairing_kind',
-    /** Contact long-press menu: "How to pair again". Present ONLY for a contact
-     *  on an older pairing. Opens pairAgainGuide. */
-    menuPairAgainHelp: 'menu_pair_again_help',
-    /** The "How to pair again" guide overlay (container). */
-    pairAgainGuide: 'pair_again_guide',
-    /** The guide's Close button. */
-    pairAgainGuideClose: 'pair_again_guide_close',
-    /** Contact list: the banner shown while at least one contact uses an older
-     *  pairing, with the days left before such contacts are removed. Not
-     *  dismissible (2026-12-10). Tap opens pairAgainGuide. */
+    /** Contact list of a 2.0 app (3.0 has no such banner): the banner shown while at least one
+     *  contact uses an older pairing. Read only by the 2.0 side of the upgrade suites. */
     olderPairingBanner: 'older_pairing_banner',
-    /** Conversation with an older-pairing contact: the one-line notice under the header. */
-    conversationOlderPairingNotice: 'conversation_older_pairing_notice',
-    /** Contact list, after the sunset removed contacts: the one-time dialog and its button. */
+    /** Contact list, after 3.0 removed older contacts: the one-time dialog and its button. */
     olderPairingRemovedAlert: 'older_pairing_removed_alert',
     olderPairingRemovedOk: 'older_pairing_removed_ok',
     /** Contact list, after unlock: "Important!" — the app was left before a message was sent. */

@@ -690,6 +690,8 @@ class MainActivity : ComponentActivity() {
         // alarm's short debug window. After handleTestWipe, which drops it unless
         // this launch sets it again.
         TestHooks.handleTestInactivityAlarm(this, intent)
+        // e2e-only: the 3.0 group absence limit override (debug TestHooks; release stub is a no-op).
+        TestHooks.handleTestGroupAbsence(this, intent)
 
         // e2e app-language pin (`--es test_language <tag>`) — the Android
         // sibling of iOS's `--test-language=` launch argument, and the only
@@ -1243,13 +1245,10 @@ private fun NavGraphBuilder.entryRoutes(
         // app can lift this one (there, a device passcode set meanwhile does), so the only
         // other answer a press could get is a store read that failed for a moment, and that
         // must not open the session. The finished change leaves through onDone below.
+        // Nothing is logged here or where the screen is chosen: this screen is shown for one
+        // reason only, so any line of its own would say that reason to whoever reads the log.
         BackHandler(enabled = true) {
-            if (changeInFlight) {
-                LogBuffer.append("W", "PassphraseGate", "back ignored: a passphrase change is in flight")
-            } else {
-                LogBuffer.append("W", "PassphraseGate", "back on the required passphrase change: finishing")
-                activity.finish()
-            }
+            if (!changeInFlight) activity.finish()
         }
         ChangeCredentialScreen(
             viewModel = viewModel,
@@ -1318,8 +1317,12 @@ private fun NavGraphBuilder.sessionRoutes(
                 mustChangePassphrase = viewModel.mustChangePassphraseNow(),
             )
             if (next != Routes.CONTACTS) {
-                LogBuffer.append("W", "ProtectionLevel",
-                    "contact list entered while a gate still applies — rerouting to the gate")
+                // Logged for the forced level change only. The other gate has one cause, and
+                // this line without the level gate's own line before it would name that cause.
+                if (next == Routes.PROTECTION_FORCED) {
+                    LogBuffer.append("W", "ProtectionLevel",
+                        "contact list entered while the level gate still applies — rerouting to it")
+                }
                 navController.navigateClearing(next, upTo = Routes.CONTACTS)
             }
         }
@@ -1402,10 +1405,6 @@ private fun NavGraphBuilder.sessionRoutes(
                 focusManager.clearFocus()   // the keyboard must not stay up under the info
                 infoOpen = true
             },
-            // NO-PARK: another group's GROUP_ECHO "Open group" replaces this one.
-            onOpenGroup = { otherGroupId ->
-                navController.replaceTop(Routes.group(otherGroupId))
-            },
             infoOpen = infoOpen,
         )
         if (infoOpen) {
@@ -1483,11 +1482,6 @@ private fun NavGraphBuilder.sessionRoutes(
                 // iOS sibling: ContentView's navPath onChange).
                 UnreadSweepWake.backToList()
             },
-            // NO-PARK: a GROUP_ECHO bubble's "Open group" REPLACES this
-            // conversation (back then returns to the contact list).
-            onOpenGroup = { groupId ->
-                navController.replaceTop(Routes.group(groupId))
-            }
         )
     }
 }
@@ -1629,15 +1623,11 @@ internal fun postUnlockRoute(viewModel: RunViewModel, lock: DeviceLockState): St
             "device has no lock screen and vault is at ${stored?.storageValue} — forcing the tier change")
     }
     // Asked only once the level gates have nothing to say (their screens come first).
-    val route = sessionRouteFor(
+    // The passphrase gate's answer is not logged: it has one cause, so a line would name it.
+    return sessionRouteFor(
         protectionRoute,
         mustChangePassphrase = protectionRoute == Routes.CONTACTS && viewModel.mustChangePassphraseNow(),
     )
-    if (route == Routes.PASSPHRASE_FORCED) {
-        // Says that the screen is shown, never why: nothing about the passphrase is logged.
-        LogBuffer.append("W", "PassphraseGate", "a change of passphrase is required before the session: showing it")
-    }
-    return route
 }
 
 /**
@@ -1660,14 +1650,18 @@ internal fun contactListEntryRoute(postUnlock: String, mustChangePassphrase: Boo
  * Where the one-time level chooser hands the session on, from [postUnlock] =
  * [postUnlockRoute]'s answer. PURE.
  *
- * Whatever the decision says, except the chooser itself: it has just been answered, and an
- * unreadable level would otherwise show it again for ever. In that case the session goes
- * where it went before (the contact list) unless the forced change of passphrase holds it,
- * which it does on its own ([mustChangePassphrase]) exactly as at the contact list's entry.
+ * The forced LEVEL change first, as everywhere. Then the forced change of passphrase, which
+ * holds ON ITS OWN ([mustChangePassphrase]) exactly as at the contact list's entry: the two
+ * arguments come from two store reads, and when the first read a lower level ("contacts")
+ * while the second failed toward strict, taking the first alone would compose the contact
+ * list and start its work before that screen's entry check could turn the session back.
+ * Otherwise whatever the decision says, except the chooser itself: it has just been answered,
+ * and an unreadable level would show it again for ever, so the session goes on to the list.
  */
 internal fun afterChooserRoute(postUnlock: String, mustChangePassphrase: Boolean): String = when {
-    postUnlock != Routes.PROTECTION_SETUP -> postUnlock
+    postUnlock == Routes.PROTECTION_FORCED -> postUnlock
     mustChangePassphrase -> Routes.PASSPHRASE_FORCED
+    postUnlock != Routes.PROTECTION_SETUP && postUnlock != Routes.CONTACTS -> postUnlock
     else -> Routes.CONTACTS
 }
 

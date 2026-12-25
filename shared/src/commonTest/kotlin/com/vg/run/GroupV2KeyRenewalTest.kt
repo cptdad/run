@@ -60,8 +60,11 @@ private fun GroupV2World.take(to: String, kind: String): List<GroupV2World.BusMs
 
 private fun GroupV2Phone.feed(msgs: List<GroupV2World.BusMsg>) { for (m in msgs) mgr.onControl(m.fromContact, m.gid, m.kind, m.body) }
 
+/** A well-formed chain field (`pc`): the refusals below happen before the chain value is looked at. */
+private val ANY_PC = "A".repeat(GroupV3Chain.WIRE_CHARS)
+
 private fun g2keyBody(slot: Int, pk: ByteArray, pop: ByteArray = ByteArray(32)) =
-    "{\"v\":\"1\",\"slot\":\"$slot\",\"pk\":\"${encodeBase64Url(pk)}\",\"pop\":\"${encodeBase64Url(pop)}\"}"
+    "{\"v\":\"3\",\"slot\":\"$slot\",\"pk\":\"${encodeBase64Url(pk)}\",\"pop\":\"${encodeBase64Url(pop)}\",\"${GroupV3Chain.WIRE_FIELD}\":\"$ANY_PC\"}"
 
 /** A `g2key` body whose proof is made with [priv] / [pub] (the key it names) for the admin of [gid]. */
 private fun provenBody(admin: GroupV2Phone, gid: String, slot: Int, currentPub: ByteArray, priv: ByteArray, pub: ByteArray): String {
@@ -103,36 +106,34 @@ class GroupV2KeyRenewalTest {
     // ------------------------------------------------------------------ store
 
     @Test
-    fun store_writesTheLowestFormatThatHoldsTheFieldsInUse_andFormatsFourToSevenRead() {
+    fun store_aRecordWithARenewalUnderWay_isFormat8_andRoundTripsByteForByte() {
         if (!gv2Up()) return
         val t = trio()
         val key = GroupV2MetaKeys.stateKey(t.gid)
-        assertEquals(7, decodeBase64(t.b.vault.meta[key]!!)[4].toInt(), "a member key with its wrap secret (revision 8): format 7")
+        assertEquals(GroupV2Store.STATE_FMT_V8, decodeBase64(t.b.vault.meta[key]!!)[4].toInt())
         assertEquals(GroupV2OpResult.OK, t.ask())
         val raw = t.b.vault.meta[key]!!
-        assertEquals(7, decodeBase64(raw)[4].toInt())
+        assertEquals(GroupV2Store.STATE_FMT_V8, decodeBase64(raw)[4].toInt())
         val s = GroupV2Store.decodeState(t.gid, raw)!!
         assertNotNull(s.pending)
-        assertNotNull(s.pending!!.secret, "the pending key has its own wrap secret")
+        assertNotNull(s.v3!!.pendingChain, "the pending key has its own chain")
         assertTrue(s.pending!!.announcedAt > 0, "the relay took the announcement")
-        assertEquals(raw, GroupV2Store.encodeState(s), "format 7 round-trips byte for byte")
-        // Without a wrap secret in use the record is format 6, and reads back the same.
-        s.ownSecret = null; s.pending!!.secret = null
-        val six = GroupV2Store.encodeState(s)
-        assertEquals(6, decodeBase64(six)[4].toInt(), "a pending key and nothing of revision 8: format 6")
-        assertEquals(six, GroupV2Store.encodeState(GroupV2Store.decodeState(t.gid, six)!!))
+        assertEquals(raw, GroupV2Store.encodeState(s), "round-trips byte for byte")
         val adminRaw = t.a.vault.meta[key]!!
         val ad = GroupV2Store.decodeState(t.gid, adminRaw)!!
         assertEquals(2, ad.keyReqs.size)
         assertTrue(ad.keyReqs.all { it.newPub != null })
         assertEquals(adminRaw, GroupV2Store.encodeState(ad))
-        // A cleared record goes back to format 5.
-        s.pending = null
-        assertEquals(5, decodeBase64(GroupV2Store.encodeState(s))[4].toInt())
-        // A truncated format-6 tail does not decode (left untouched as corrupt, never misread).
-        val bytes = decodeBase64(six)
-        val cut = bytes.copyOfRange(0, bytes.size - 4 - s.chains.size - 3) + bytes.copyOfRange(bytes.size - 4 - s.chains.size, bytes.size)
-        assertNull(GroupV2Store.decodeState(t.gid, encodeBase64(cut)))
+        // A truncated record does not decode (left untouched as corrupt, never misread): the last byte
+        // cut, and one byte cut from a field in the middle (here inside the own key pair, and inside
+        // the renewal block's pending key).
+        val bytes = decodeBase64(raw)
+        assertNull(GroupV2Store.decodeState(t.gid, encodeBase64(bytes.copyOfRange(0, bytes.size - 1))))
+        val pendAt = (0..bytes.size - 32).first { i -> (0 until 32).all { bytes[i + it] == s.pending!!.pub[it] } }
+        for (cut in listOf(bytes.size / 2, 4 + 1 + 40, pendAt + 10)) {
+            val shorter = bytes.copyOfRange(0, cut) + bytes.copyOfRange(cut + 1, bytes.size)
+            assertNull(GroupV2Store.decodeState(t.gid, encodeBase64(shorter)), "a byte cut at $cut")
+        }
     }
 
     // ------------------------------------------------------------- happy path
@@ -313,9 +314,9 @@ class GroupV2KeyRenewalTest {
         // A fresh key without a valid proof, and one with no proof at all.
         val kq = x25519GenerateKeypair()
         t.a.mgr.onControl(fromB, t.gid, GroupV2Manager.KIND_NEW_KEY, g2keyBody(bSlot, kq.publicKey, ByteArray(32) { 7 }))
-        t.a.mgr.onControl(fromB, t.gid, GroupV2Manager.KIND_NEW_KEY, "{\"v\":\"1\",\"slot\":\"$bSlot\",\"pk\":\"${encodeBase64Url(kq.publicKey)}\"}")
-        // A version other than "1" is not read.
-        t.a.mgr.onControl(fromB, t.gid, GroupV2Manager.KIND_NEW_KEY, "{\"v\":\"2\",\"slot\":\"$bSlot\",\"pk\":\"${encodeBase64Url(x25519GenerateKeypair().publicKey)}\"}")
+        t.a.mgr.onControl(fromB, t.gid, GroupV2Manager.KIND_NEW_KEY, "{\"v\":\"3\",\"slot\":\"$bSlot\",\"pk\":\"${encodeBase64Url(kq.publicKey)}\",\"${GroupV3Chain.WIRE_FIELD}\":\"$ANY_PC\"}")
+        // A version other than "3" is not read (2.0's g2key was "1", with a `ps`).
+        t.a.mgr.onControl(fromB, t.gid, GroupV2Manager.KIND_NEW_KEY, "{\"v\":\"1\",\"slot\":\"$bSlot\",\"pk\":\"${encodeBase64Url(x25519GenerateKeypair().publicKey)}\"}")
         assertTrue(t.a.rec(t.gid).keyReqs.single { it.contactId == fromB }.newPub == null)
         assertEquals(GroupV2KeyRenewalState.WAITING, t.statusOf(t.b).state, "no conflict from refused answers")
         t.w.deliver()                         // C's real answer
@@ -325,6 +326,29 @@ class GroupV2KeyRenewalTest {
         t.w.now += GroupV2Manager.KEY_ROSTER_GAP_MS
         t.commitAndFollow(t.b)
         assertEquals(GroupV2KeyRenewalState.RENEWED, t.statusOf(t.b).state)
+    }
+
+    @Test
+    fun aKeyAnswerCarryingPs_isRefused_andNothingIsStored() {
+        if (!gv2Up()) return
+        val t = trio()
+        t.a.mgr.renewMemberKeys(t.gid)
+        t.b.feed(t.w.take("B", GroupV2Manager.KIND_RENEW_KEY))
+        val answer = t.w.take("A", GroupV2Manager.KIND_NEW_KEY).single()
+        val bPending = t.b.rec(t.gid).pending!!.pub
+        val fromB = t.w.contactId("A", "B")
+        val key = GroupV2MetaKeys.stateKey(t.gid)
+        val before = t.a.vault.meta[key]
+        val withPs = answer.body.dropLast(1) + ",\"ps\":\"${encodeBase64Url(ByteArray(32) { 5 })}\"}"
+        val v1Ps = withPs.replace("\"v\":\"3\"", "\"v\":\"1\"")
+        for (body in listOf(withPs, v1Ps)) {
+            t.a.mgr.onControl(fromB, t.gid, GroupV2Manager.KIND_NEW_KEY, body)
+            assertEquals(before, t.a.vault.meta[key], "nothing stored")
+            assertTrue(t.a.rec(t.gid).keyReqs.single { it.contactId == fromB }.newPub == null, "no key recorded")
+            assertFalse(t.a.rec(t.gid).v3!!.table!!.holds(bPending), "no chain taken")
+        }
+        t.a.mgr.onControl(fromB, t.gid, GroupV2Manager.KIND_NEW_KEY, answer.body)
+        assertContentEquals(bPending, t.a.rec(t.gid).keyReqs.single { it.contactId == fromB }.newPub)
     }
 
     @Test
@@ -358,14 +382,25 @@ class GroupV2KeyRenewalTest {
         val t = trio()
         val bOld = t.b.key(t.gid)
         t.ask()
-        assertEquals(GroupV2OpResult.OK, t.a.mgr.transferAdmin(t.gid, t.c.slot(t.gid)))
-        t.w.settle(t.gid)
+        assertEquals(GroupV2OpResult.OK, t.a.handOff(t.gid, t.c.slot(t.gid)))
         assertTrue(t.a.rec(t.gid).keyReqs.isEmpty())
+        // C installs the hand-off roster: it names B's OLD key (A's received replacement is not carried),
+        // and B keeps its pending key for a later request.
+        val bPending = t.b.rec(t.gid).pending!!.pub
+        t.c.mgr.refresh(t.gid)
         assertTrue(t.c.rec(t.gid).isAdmin)
-        assertTrue(t.c.rec(t.gid).keyReqs.isEmpty())
+        // Nothing of A's received key for B reached C: no answered request, no chain for that key, and
+        // the roster still names B's old key.
+        assertTrue(t.c.rec(t.gid).keyReqs.none { it.newPub != null }, "no received key carried to the new admin")
+        assertFalse(t.c.rec(t.gid).v3!!.table!!.holds(bPending), "the new admin holds no chain for B's pending key")
+        assertTrue(t.c.rec(t.gid).members.none { it.pub.contentEquals(bPending) })
         assertTrue(t.c.rec(t.gid).members.any { it.pub.contentEquals(bOld) }, "the hand-off roster has B's old key")
         assertContentEquals(bOld, t.b.key(t.gid))
         assertNotNull(t.b.rec(t.gid).pending, "B keeps its pending key for a later request")
+        // (A format-8 admin then asks every member for a new key after its first install as admin;
+        // B may answer with that same pending key.)
+        t.w.settle(t.gid)
+        assertTrue(t.c.rec(t.gid).isAdmin)
     }
 
     @Test
@@ -375,10 +410,11 @@ class GroupV2KeyRenewalTest {
         t.ask()
         val p1 = t.b.rec(t.gid).pending!!.pub
         val fromA = t.w.contactId("B", "A")
-        t.w.now += 30L * 24 * 60 * 60 * 1000
+        // 20 days: past the request's life, inside a format-8 admin's 30-day absence limit.
+        t.w.now += 20L * 24 * 60 * 60 * 1000
         t.b.mgr.refresh(t.gid)
         t.b.mgr.onControl(fromA, t.gid, GroupV2Manager.KIND_RENEW_KEY, "{\"v\":\"1\"}")
-        assertContentEquals(p1, t.b.rec(t.gid).pending!!.pub, "the same pending key, a month later")
+        assertContentEquals(p1, t.b.rec(t.gid).pending!!.pub, "the same pending key, weeks later")
         val answer = t.w.take("A", GroupV2Manager.KIND_NEW_KEY).last()
         assertTrue(answer.body.contains(encodeBase64Url(p1)))
         // Taken into use: the admin's request lapsed meanwhile, so it asks again (the button).
@@ -692,7 +728,7 @@ class GroupV2KeyRenewalTest {
         w.exchange(a, b); w.exchange(a, c); w.exchange(b, c)
         val gid = a.gm.createRelayGroup("Crew", listOf(a.cid(b), a.cid(c)))!!
         b.gm.pollAllControls(); c.gm.pollAllControls()
-        assertTrue(b.gm.acceptInvite(gid)); assertTrue(c.gm.acceptInvite(gid))
+        assertTrue(b.gm.acceptRelayGroupInvite(gid, b.cid(a))); assertTrue(c.gm.acceptRelayGroupInvite(gid, c.cid(a)))
         w.settle(gid)
         b.poll(gid); c.poll(gid); a.poll(gid)
         val bOld = b.memberId(gid, "B")

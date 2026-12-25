@@ -56,6 +56,7 @@ so protocol code never touches a platform API directly. When you change one side
 | `commonMain` declaration | Android actual | iOS actual |
 |---|---|---|
 | `PlatformCrypto.kt`: `sha256`, `constantTimeEquals`, `aesGcmEncrypt`/`aesGcmDecrypt`, `pbkdf2Sha256`, `argon2id`, `platformHmacSha256`, `x25519GenerateKeypair`, `x25519Ecdh` (top-level `expect fun`s) | `PlatformCrypto.android.kt` (JCA/Tink; native Argon2 via `NativeArgon2.kt`) | `PlatformCrypto.ios.kt` (calls the AES-GCM, X25519 and Argon2 bridges) |
+| `MlKem768.kt`: `mlKem768KeyGen`, `mlKem768Encaps`, `mlKem768Decaps` (ML-KEM-768, FIPS 203; refusals are values, never exceptions) | `MlKem768.android.kt` (BouncyCastle lightweight API) | `MlKem768.ios.kt` (through `MlKemBridgeHolder` → `SwiftMlKem`, vendored mlkem-native in `iosApp/MlKem/`) |
 | `PlatformHttpClient` (`expect class`); `RelayHttp` interface and `asRelayHttp()` | `PlatformHttpClient.android.kt`: OkHttp; `PlatformHttpClient.direct()` / `PlatformHttpClient.torProxy(socksPort)` | `PlatformHttpClient.ios.kt`: `PlatformHttpClient()` direct, `PlatformHttpClient(socksPort)` via `HttpBridge` → `SwiftTorHttp` (SOCKS5h with remote DNS over `NWConnection`) |
 | `KeyValueStore` | `KeyValueStore.android.kt` (SharedPreferences, synchronous `commit`) | `KeyValueStore.ios.kt` (Keychain via `KeychainBridge`, write-ahead journal) |
 | `CryptoProvider` (device-key AEAD) | `CryptoProvider.android.kt` + `CryptoManager.kt` (Tink keyset wrapped by an AndroidKeystore key) | `CryptoProvider.ios.kt` (Keychain-held device key, AES-GCM bridge) |
@@ -74,12 +75,13 @@ Not part of the seam: **Tor** is platform code on both sides (`androidMain/.../T
 `TorManager` class that runs the Tor binary as a child process; `iosApp/iosApp/TorManager.swift`,
 `TorManager.shared`, over `tor.xcframework`). `JsonParser.kt` is plain common code.
 
-**iOS bridge registration order.** Kotlin code on iOS reaches Swift through seven holder objects
+**iOS bridge registration order.** Kotlin code on iOS reaches Swift through eight holder objects
 in `iosMain`: `AesGcmBridgeHolder`, `X25519BridgeHolder`, `Argon2BridgeHolder`,
-`KeychainBridgeHolder`, `DatabaseBridgeHolder`, `HttpBridgeHolder`, `SecureEnclaveBridgeHolder`.
+`MlKemBridgeHolder`, `KeychainBridgeHolder`, `DatabaseBridgeHolder`, `HttpBridgeHolder`,
+`SecureEnclaveBridgeHolder`.
 Common code calls them synchronously while it constructs crypto, the database and HTTP clients, so
 every holder must be set before the first `KeyValueStore()` or `IosAppController()` is created.
-All seven are set in one place, `iosApp/iosApp/AppState.swift` → `AppState.registerBridges()`.
+All eight are set in one place, `iosApp/iosApp/AppState.swift` → `AppState.registerBridges()`.
 That function is idempotent and is called first in `RunApp.init()` and again at the top of
 `AppState.init()`, before `controller = IosAppController()`. A missing `Argon2BridgeHolder` fails
 the vault unlock. Do not move any construction ahead of `registerBridges()`.
@@ -119,26 +121,44 @@ the vault unlock. Do not move any construction ahead of `registerBridges()`.
 6. **`MessageManager.kt` → `MessageManager`**: the relay protocol. Inbox minting with proof of
    work (`mintInboxPair`); sending (`sendMessageWithOutcome` → `sendEnvelopeSerialized`); envelope
    parsing (`parseEnvelope`); draining (`prepareDrain` → `finishDrainCore`, per-blob
-   `BlobOutcome`); acknowledgement (`AckBatch`, `sendAcks`, `RETRIEVE_LEASE_QUERY`); pending
-   counts (`peekInboxesBatch`, `peekUnreadCountsWithGroup`). Also the top-level
+   `BlobOutcome`, `finishDrainCoreHoldingSecret`); the static first pass (`openLegacyBlobs`),
+   which opens nothing but the channel-lost notice on the control inbox; acknowledgement
+   (`AckBatch`, `sendAcks`, `RETRIEVE_LEASE_QUERY`); pending counts (`peekInboxesBatch`). Every
+   relay request carries `X-Proto: 3` (`RelayProto.kt`). Also the top-level
    `ratchetMetaKeysForContact` (ContactMetaPurge.kt), the purge list both `deleteContact` actuals use.
-7. **`RatchetManager.kt` → `RatchetManager`** (`tryEncrypt`, `decryptBatch`, `commitPending`) and
-   **`DoubleRatchet.kt` → `DoubleRatchet`** (`initAsAlice`/`initAsBob`, `encrypt`, `decrypt`,
-   `serialize`, role derivation in `ratchetSelfIsBobFromRoleOrder`). Look at when a contact
-   leaves the static envelope and how a pending advance stays in memory until committed.
-8. **`GroupManager.kt` → `GroupManager`**: groups are a fan-out over pairwise inboxes.
-   `sendGroupMessage`, `ingest` (control messages), `pollAllControls`.
-9. **`ReferralManager.kt` → `ReferralManager`**: introductions between two contacts with X25519
-   key agreement (`startReferral`, `acceptOffer`, `handleControl`).
-10. **Push.** `PushRegistration.kt` → `PushRegistration.register` / `unregister`, and
+7. **`RatchetManager.kt` → `RatchetManager`** (`tryEncryptRat2`, `decryptBatch`, `commitPending`,
+   `upgradeStoredState`) and **`DoubleRatchet.kt` → `DoubleRatchet`** with
+   **`DoubleRatchetRat2.kt`** (the RAT2 header codec and `Rat2Kdf`, the combiner that mixes the
+   X25519 output and the ML-KEM-768 secret into the root key). Births: `RatchetBootstrapV3.kt`
+   (the one-time X25519 bootstrap of a pairing) then `adoptRat2Pairing` (QR code),
+   `adoptRat2Introduction` (introduction) or `upgradeToRat2` (a 2.0 contact upgraded in place);
+   `encryptRat2`, `decryptRat2`, `serialize`; the role in `ratchetSelfIsBobFromRoleOrder`. Look at
+   the content-ready rule (no text on a chain that has not mixed an ML-KEM secret from each
+   side), the voucher rule for a new peer ML-KEM key, and how a pending advance stays in memory
+   until committed. There is no fall-back: a ratchet send that fails, fails.
+8. **`V3FirstUnlock.kt` → `V3FirstUnlock`**: the one-time work of the first unlock on 3.0
+   (`run`: old groups removed, every 2.0 contact made with the one-time key exchange upgraded in
+   place, proven by read-back; `removeOlderContacts`: contacts made before that exchange
+   deleted). The relay deletes it owes are queued in `RelayPurgeQueue` (MessageManager.kt). What
+   counts as 2.0 data is listed in `V3OldData.kt`.
+9. **Groups.** `GroupManager.kt` → `GroupManager` is the entry for the screens
+   (`sendGroupMessage`, `pollGroup`, `pollAllControls`); the relay groups themselves are
+   `GroupV2Manager.kt` (`commitRoster`, the hand-over and the absence removal),
+   `GroupV2Crypto.kt` (`sealRosterV3`, `acceptRosterV3`), `GroupV3MemberChain.kt` (one one-way
+   key chain per member key) and `GroupV3Group.kt` (the format-8 part of a group record), over
+   `RelayGroupApi.kt`. Only record format 8 is read.
+10. **`ReferralManager.kt` → `ReferralManager`**: introductions between two contacts. The two
+   introduced phones exchange one-time X25519 keys and ML-KEM keys through the introducer
+   (`startReferral`, `acceptOffer`, `handleControl`).
+11. **Push.** `PushRegistration.kt` → `PushRegistration.register` / `unregister`, and
     `allPushableInboxes`. Android: `VendorPush.kt` (`VendorPush.isAvailable` picks FCM when Play
     Services is present, else UnifiedPush), `RunFcmService.kt`, `RunPushService.kt`,
     `UnifiedPushSupport.kt`. iOS: `AppState.registerPushToken`, `AppState.handleRemotePushWake`.
-11. **Diagnostics that leave the device, all opt-in.** `ConnectTelemetry.kt` →
+12. **Diagnostics that leave the device, all opt-in.** `ConnectTelemetry.kt` →
     `ConnectTelemetry.send`, `DebugMode.kt` (`DebugMode.setEnabled`, `DebugLogRedactor.redactLine`,
     `DebugLogUploader`), `BugReportSender.kt` → `BugReportSender.send`. Look at what is redacted
     and when each one is allowed to send.
-12. **`ExternalTorProxy.kt` → `ExternalTorProxy`**: the user's own SOCKS5 proxy instead of the
+13. **`ExternalTorProxy.kt` → `ExternalTorProxy`**: the user's own SOCKS5 proxy instead of the
     embedded Tor (`parse`, `classify`). Enforced in `RunViewModel.connectViaExternalProxy`; the iOS
     implementation (`iosApp/iosApp/ExternalProxyMode.swift`) exists but the setting is hidden in the
     iOS app for now (see `docs/external-socks-proxy.md`).
@@ -185,14 +205,20 @@ bounded keep-alive; its rules are in `BackgroundTorKeepAlive.kt`.
 
 1. UI: `RunViewModel.sendMessageInBackground` / `AppState.sendMessage` →
    `MessageManager.sendMessageWithOutcome` → `sendEnvelope` → `sendEnvelopeSerialized`.
-2. If the ratchet has a sending chain, `sendOverTextRatchet` pads the envelope (`padMessage`) and
-   encrypts it with `RatchetManager.tryEncrypt`.
-3. Otherwise (no inbound ratchet message from the peer yet) the static envelope is used: a
-   per-contact counter is persisted before sending, the JSON envelope carries epoch, counter,
-   minute-rounded time, channel tag `ch` and destination inbox `di`, and it is padded
-   (`padMessage`, power-of-two buckets) and sealed with `aesGcmEncrypt`.
-4. `POST /inbox/{id}` over `RelayHttp.post`, with the write capability in the headers
-   (`sendHeaders`).
+2. The send gate in `sendEnvelopeSerialized`: the contact must be a v3 contact whose stored state
+   is RAT2, readable, not waiting for the peer's update and not "secure channel lost";
+   anything else refuses before anything is sealed or written.
+3. `sendOverRat2` → `RatchetManager.tryEncryptRat2`: the JSON body (minute-rounded time and
+   text) is padded so the whole wire fills a power-of-two bucket from 4096 to 65 536 bytes
+   (`Rat2Padding`) and sealed on the current sending chain. A text is refused (and a key message
+   sent instead) while that chain is not content-ready. A refusal or a failed post fails the
+   send; nothing falls back to another envelope.
+4. `postRat2Wire` → `POST /inbox/{id}` over `RelayHttp.post` to the contact's text inbox, with
+   the write capability in the headers (`sendHeaders`).
+
+The static AES-GCM envelope (per-contact counter persisted before sending, epoch, `ch`, `di`)
+is used for one message only, the channel-lost notice (`redriveChannelLostNotices`), and only
+to the contact's control inbox.
 5. The relay stores an opaque, padded blob until it is fetched and acknowledged or its TTL ends.
    What the relay can see is listed in `docs/RELAY_SPEC.md` §6.
 
@@ -202,10 +228,12 @@ bounded keep-alive; its rules are in `BackgroundTorKeepAlive.kt`.
    (iOS: `AppState.pollDirectPending`), which reaches `MessageManager.pollChannelPendingOutcome`
    → `prepareDrain`.
 2. `GET /inbox/{id}?lease=1` leases the blobs; nothing is deleted yet.
-3. `finishDrainCore` decides each blob: ratchet wire → `receiveOverTextRatchet` /
-   `RatchetManager.decryptBatch` (advance kept in memory); static wire → `aesGcmDecrypt`,
-   `unpadMessage`, `parseEnvelope`, then the epoch, strict counter, `ch` and `di` checks. Old
-   envelopes without a counter are dropped. Every blob gets a `BlobOutcome`.
+3. `finishDrainCore` decides each blob: a RAT2 wire for a contact whose state is RAT2 →
+   `receiveOverTextRatchet` / `RatchetManager.decryptBatch` (advance kept in memory). A 2.0
+   ratchet wire (RAT1) and every static blob on the text inbox are acknowledged and dropped
+   with no state change. On the control inbox `openLegacyBlobs` accepts only the channel-lost
+   notice, after the epoch, strict counter, `ch` and `di` checks. Every blob gets a
+   `BlobOutcome`.
 4. The screen adds the messages to its in-memory list, then calls `PendingDrain.commit()`: it
    persists the ratchet and anti-replay state, then sends a `POST /ack` in the background that
    deletes the handled blobs on the relay. If the screen is left before commit, the drain is
@@ -259,11 +287,14 @@ For the step-by-step setup, see `BUILDING.md`.
 ## 6. Tests
 
 - **JVM unit tests** (`./gradlew test`): `shared/src/commonTest` covers the protocol and vault
-  logic against fakes: envelope binding and replay (`AntiSpliceReplayTest`), retrieve-ack
-  (`RetrieveAckTest`), the ratchet (`DoubleRatchetTest`, `RatchetManagerTest`), the KDF
-  (`VaultKdfTest`), groups, referrals, push registration, connect timing and the reveal gate.
-  `shared/src/androidUnitTest` adds JVM-only tests such as the Argon2 known-answer vectors
-  (`Argon2BouncyCastleKatTest`) and schema pins (`MigrationSchemaPinTest`).
+  logic against fakes: the static-envelope rules (`StaticEnvelopeRulesTest`), retrieve-ack
+  (`RetrieveAckTest`), the ratchet (`DoubleRatchetTest`, `DoubleRatchetRat2Test`,
+  `Rat2ForwardSecrecyTest`, `Rat2UpgradeTest`, `Rat2IntroductionTest`, `RatchetManagerTest`),
+  the first unlock (`V3FirstUnlockOlderContactsTest`), the group chains (`GroupV3*Test`), the
+  KDF (`VaultKdfTest`), referrals, push registration, connect timing and the reveal gate.
+  `shared/src/androidUnitTest` adds JVM-only tests such as the Argon2 and ML-KEM known-answer
+  vectors (`Argon2BouncyCastleKatTest`, `MlKem768AcvpKatTest`) and schema pins
+  (`MigrationSchemaPinTest`).
   `androidApp/src/test` covers app-level policy. `shared/src/iosTest` runs on the simulator.
 - **Source-pinning tests.** Some invariants are about ordering or about something never being
   called, and a behaviour test cannot see them easily. These tests read source files as text and

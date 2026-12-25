@@ -103,8 +103,8 @@ class PairingWaitCadenceTest {
         // — the first tick of the visit re-anchors like our own control send would.
         var clock = 1_000_000L
         val mgr = manager { clock }
-        mgr.noteControlActivity(progress = false)
-        repeat(30) { clock += 50_000L; mgr.noteControlActivity(progress = false) }
+        mgr.armControlConvergence(progress = false)
+        repeat(30) { clock += 50_000L; mgr.armControlConvergence(progress = false) }
         assertFalse(mgr.isControlConverging(), "peer noise exhausted the episode")
 
         clock += 10_000L

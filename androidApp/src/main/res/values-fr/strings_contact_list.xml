@@ -50,6 +50,11 @@
     <string name="referral_no_candidates">Aucun autre contact à présenter.</string>
     <string name="referral_introduce_error">Pas encore connecté — réessayez dans un instant.</string>
     <string name="contact_list_referral_offer_row">Présentation : « %1$s »</string>
+    <string name="referral_sending">Envoi de la présentation… Gardez Rún ouvert jusqu\'à ce qu\'elle soit envoyée.</string>
+    <string name="referral_sent">Présentation envoyée. Les deux personnes doivent approuver avant de devenir contacts.</string>
+    <string name="referral_sent_partly">Présentation commencée. Rún enverra le reste à la prochaine ouverture de l\'appli.</string>
+    <string name="contact_list_referral_waiting_row">Présentation : « %1$s »</string>
+    <string name="contact_list_referral_waiting_hint">En attente d\'approbation</string>
     <string name="referral_offer_title">Demande de mise en relation</string>
     <string name="referral_offer_message">%1$s souhaite vous présenter « %2$s ». Approuvez pour l\'ajouter à vos contacts.</string>
     <string name="referral_offer_message_group">%1$s a ajouté « %2$s » au groupe « %3$s » et souhaite vous présenter l\'un à l\'autre. Approuvez pour l\'ajouter à vos contacts.</string>
@@ -67,8 +72,8 @@
     <string name="contact_list_pending_row_hint">Appuyez pour répondre</string>
     <string name="contact_list_group_invite_joining">Adhésion…</string>
     <string name="contact_list_group_invite_message">%1$s vous invite à rejoindre le groupe « %2$s ».</string>
-    <string name="contact_list_group_invite_mismatch">⚠️ %1$s vous invite à « %2$s », mais vous aviez déjà ce groupe sous un administrateur DIFFÉRENT. Ne le rejoignez que si vous faites confiance à %1$s pour gérer les membres de ce groupe.</string>
-    <string name="contact_list_group_invite_mismatch_with_prior">⚠️ %1$s vous invite à « %2$s », mais vous aviez déjà ce groupe sous un administrateur DIFFÉRENT (administré à l\'origine par « %3$s »). Ne le rejoignez que si vous faites confiance à %1$s pour gérer les membres de ce groupe.</string>
+    <string name="contact_list_group_invite_read_first">Lisez d’abord les messages qui attendent encore dans ce groupe, puis rejoignez-le de nouveau.</string>
+    <string name="contact_list_group_invite_failed">Impossible de rejoindre le groupe pour le moment. Réessayez dans un instant.</string>
 
     <!-- Delete-contact confirmation (Android wording) -->
     <string name="contact_list_delete_confirm_title">Supprimer %1$s ?</string>
@@ -124,17 +129,6 @@
     <string name="contact_list_reset_relay_in_progress">Réinitialisation de l\'accès au relais…</string>
     <string name="contact_list_reset_relay_button">Réinitialiser l\'accès au relais</string>
     <string name="contact_list_delete_contact_button">Supprimer le contact</string>
-    <string name="contact_list_pairing_label">Appairage</string>
-    <string name="contact_list_pairing_older">Ancien appairage</string>
-    <plurals name="contact_list_pairing_older_note_days">
-        <item quantity="one">Créé avec une ancienne version de Rún. Ce contact sera supprimé dans %1$d jour si vous ne vous appairez pas à nouveau.</item>
-        <item quantity="other">Créé avec une ancienne version de Rún. Ce contact sera supprimé dans %1$d jours si vous ne vous appairez pas à nouveau.</item>
-    </plurals>
-    <string name="contact_list_pairing_older_note_soon">Créé avec une ancienne version de Rún. Ce contact va bientôt être supprimé si vous ne vous appairez pas à nouveau.</string>
-    <string name="contact_list_pair_again_button">Comment s\'appairer à nouveau</string>
-    <string name="contact_list_pair_again_why">Les contacts avec un ancien appairage sont supprimés 30 jours après la première ouverture de cette version de Rún, sauf si vous vous appairez à nouveau.\n\nMaintenez un contact appuyé pour voir quel appairage il utilise.\n\nAvec un ancien appairage, quelqu\'un qui a enregistré vos messages pendant leur trajet et obtient plus tard la clé de cet appairage — depuis l\'un de vos deux téléphones ou, si vous vous êtes appairés en personne, depuis une photo des deux codes — pourrait lire vos premiers messages échangés (jusqu\'à ce que vous ayez tous deux écrit), ainsi que certains messages de groupe et de présentation. Des messages enregistrés ne suffisent pas à eux seuls. Les messages suivants sont protégés de la même façon qu\'avec un appairage actuel.\n\nS\'appairer à nouveau ne protège que les messages envoyés après.</string>
-    <string name="contact_list_pair_again_steps">1. Mettez tous les deux Rún à jour.\n2. Retrouvez-vous. Chacun maintient appuyé le contact de l\'autre et choisit S\'appairer à nouveau.\n3. Scannez les codes l\'un de l\'autre, comme lors de votre premier appairage.\n4. Le contact garde son nom et sa note de mémoire et reçoit de nouvelles clés. Vérifiez qu\'il n\'affiche plus « Ancien appairage » dans son menu et que les messages passent dans les deux sens.</string>
-    <string name="contact_list_pair_again_groups">Les groupes que vous partagez restent tels quels. Là, la personne peut apparaître sans nom pendant un moment ; cela peut prendre plus d\'une heure.</string>
     <string name="contact_list_pair_again_action">S\'appairer à nouveau</string>
     <string name="contact_list_pair_again_confirm_title">S\'appairer à nouveau avec %1$s ?</string>
     <string name="contact_list_pair_again_confirm_message">Vous devez être au même endroit, et chacun de vous choisit S\'appairer à nouveau sur le contact de l\'autre. Scannez les codes l\'un de l\'autre, comme lors de votre premier appairage.\n\nLe contact garde son nom et sa note de mémoire et reçoit de nouvelles clés. Les groupes que vous partagez restent tels quels ; là, la personne peut apparaître sans nom pendant un moment, et cela peut prendre plus d\'une heure. Les messages de ce contact que vous n\'avez pas encore ouverts sont perdus. Cette action est irréversible.</string>
@@ -170,11 +164,6 @@
         <item quantity="one">%1$d contact doit être réappairé. Touchez pour l\'ajouter à nouveau.</item>
         <item quantity="other">%1$d contacts doivent être réappairés. Touchez pour les ajouter à nouveau.</item>
     </plurals>
-    <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">Les contacts avec un ancien appairage sont supprimés dans %1$d jour si vous ne vous appairez pas à nouveau.</item>
-        <item quantity="other">Les contacts avec un ancien appairage sont supprimés dans %1$d jours si vous ne vous appairez pas à nouveau.</item>
-    </plurals>
-    <string name="contact_list_older_pairing_banner_soon">Les contacts avec un ancien appairage vont bientôt être supprimés. Appairez-vous à nouveau pour les garder.</string>
     <string name="contact_list_older_removed_title">Contacts supprimés</string>
     <plurals name="contact_list_older_removed_body">
         <item quantity="one">%1$d contact avec un ancien appairage a été supprimé. Appairez-vous à nouveau avec cette personne pour lui parler.</item>

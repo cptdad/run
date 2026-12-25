@@ -65,6 +65,7 @@ private class ScreenshotHarness {
         bVault.insertContact(ContactRecord("a", shared, 0, "Alias-A", 0L))
         bVault.insertInboxId(InboxIdRecord(SS_MAIN_OUT, "a", 1L, Long.MAX_VALUE, "inbound", SS_CAP))
         bVault.insertInboxId(InboxIdRecord(SS_CTL_OUT, "a", 1L, Long.MAX_VALUE, MessageManager.DIR_INBOUND_CTL, SS_CAP))
+        Rat2Births.adoptReady(aVault, bVault, "b", "a")
     }
 
     /** A sends one direct control of [kind]; returns the base64 blob it POSTed. */
@@ -100,7 +101,6 @@ class ScreenshotNoticeWireTest {
             MessageManager.CONTROL_KIND_SCREENSHOT.length <= 16,
             "the direct kind must fit the receive-side control-kind cap",
         )
-        assertTrue(GroupManager.KIND_SCREENSHOT.length <= 16, "the group kind must fit the same cap")
     }
 
     @Test
@@ -139,9 +139,6 @@ class ScreenshotNoticeWireTest {
 
         // The RAM drain is still one-shot — the poll tick appends each arrival once.
         assertEquals(0, h.bGm.drainScreenshotNotices("a").size)
-        // …and the anti-replay baseline advanced: a notice consumes counter space
-        // exactly like its control siblings.
-        assertEquals(1L, h.bVault.getContact("a")!!.inboundCtlCounter)
     }
 
     @Test
@@ -168,7 +165,7 @@ class ScreenshotNoticeWireTest {
     }
 
     @Test
-    fun replayedNotice_isRejectedByTheCounter_andFiresOnce() {
+    fun replayedNotice_isRejectedByTheRatchet_andFiresOnce() {
         if (!aeadUp()) return
         val h = ScreenshotHarness()
         val blob = h.aSendsScreenshotNotice()
@@ -176,11 +173,10 @@ class ScreenshotNoticeWireTest {
         h.bDrainsControl(blob)
         assertEquals(1, h.bGm.drainScreenshotNotices("a").size)
 
-        // A hostile relay re-serves the identical blob: counter <= baseline → drop,
+        // A hostile relay re-serves the identical blob: its message key is spent → drop,
         // so the notice does NOT fire a second time — and no second row is written.
         h.bDrainsControl(blob)
         assertEquals(0, h.bGm.drainScreenshotNotices("a").size, "a replayed notice must not fire again")
-        assertEquals(1L, h.bVault.getContact("a")!!.inboundCtlCounter)
         assertEquals(1, h.bVault.ssnKeys().size, "a replay must not duplicate the persisted row")
     }
 
@@ -333,248 +329,61 @@ class ScreenshotNoticeWireTest {
     }
 }
 
-class ScreenshotNoticeGroupTest {
+// ---------------------------------------------------------------------------
+// Manager-level bounds on the 1:1 path (ported from the removed group class,
+// 2026-12-23): the RAM buffer is capped per conversation, an ordinary lock keeps
+// the durable row, and a wipe takes every `ssn:` row with it.
+// ---------------------------------------------------------------------------
 
-    /** Admin device with [bob] resolved; no createGroup, so the only HTTP calls
-     *  are the ones a test triggers. */
-    private fun fixture(): Triple<GroupManager, InMemoryVault, String> {
-        val vault = InMemoryVault()
-        vault.insertContact(ContactRecord("c-bob", generateSecureRandom(32), 1, "Bob", 0L))
-        val gm = GroupManager(vault) { null }
-        val gid = GroupManager.newGroupId()
-        val me = ssMemberId(1)
-        vault.insertGroup(GroupRecord(gid, "crew", 1, adminMemberId = me, myMemberId = me, createdAt = 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid, me, null, 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid, ssMemberId(2), "c-bob", 0L))
-        return Triple(gm, vault, gid)
-    }
+class ScreenshotNoticeBoundsTest {
 
-    @Test
-    fun groupNotice_isAttributedToTheSendingMember_andIsPersisted() {
-        val (gm, vault, gid) = fixture()
-        gm.handleControl("c-bob", gid, GroupManager.KIND_SCREENSHOT, "{}")
-
-        val notices = gm.drainScreenshotNotices(gid)
-        assertEquals(1, notices.size)
-        assertEquals(gid, notices[0].conversationId)
-        assertTrue(notices[0].isGroup)
-        assertEquals("c-bob", notices[0].senderContactId, "attribution is the pairwise channel")
-        assertEquals("Bob", notices[0].senderAlias)
-        assertTrue(notices[0].receivedAt > 0)
-        assertEquals(notices[0].receivedAt + SCREENSHOT_NOTICE_TTL_MS, notices[0].expiresAt)
-
-        // It never became a message, and the RAM drain is still one-shot…
-        assertEquals(0, gm.drainScreenshotNotices(gid).size)
-        assertEquals(0, gm.takeGroupScreenItems(gid).size)
-        // …but it IS durable, and re-opening the group still renders it.
-        assertEquals(listOf("ssn:$gid:c-bob:${notices[0].receivedAt}"), vault.ssnKeys())
-        assertEquals(notices, gm.screenshotNotices(gid))
-    }
-
-    @Test
-    fun groupNotice_displayTimeIsTheSendersClaim_expiryIsOurs() {
-        // The envelope's "t" reaches handleControl through ingest and is used for
-        // DISPLAY only; a peer that backdates it cannot expire its own notice early.
-        val (gm, _, gid) = fixture()
-        val backdated = 1L    // absurdly old → not believable, falls back to our clock
-        gm.handleControl("c-bob", gid, GroupManager.KIND_SCREENSHOT, "{}", backdated)
-        val n = gm.screenshotNotices(gid).single()
-        assertEquals(n.receivedAt, n.timestamp, "an unbelievable claim renders as our receive time")
-        assertEquals(n.receivedAt + SCREENSHOT_NOTICE_TTL_MS, n.expiresAt)
-    }
-
-    @Test
-    fun groupNotice_lightsTheUnseenCount_untilTheGroupIsPolled() {
-        // DELIBERATE REVERSAL of the old `groupNotice_doesNotTouchTheUnreadCounters`
-        // (design §2.7). A notice is still not a queued message — it never touches
-        // the KIND_ACTIVITY tally — but it is now DURABLE, so something has to point
-        // the user at it: an UNSEEN persisted notice adds its own term to the dot,
-        // and opening the conversation clears it.
-        val (gm, _, gid) = fixture()
-        gm.handleControl("c-bob", gid, GroupManager.KIND_SCREENSHOT, "{}")
-        assertEquals(1, gm.groupUnreadCounts()[gid], "an unseen notice lights the group dot")
-
-        gm.pollGroup(gid)      // opening the group marks its notices seen
-        assertTrue(gm.groupUnreadCounts().isEmpty(), "opening the group clears the dot")
-        assertEquals(1, gm.screenshotNotices(gid).size, "…without deleting the notice")
-    }
-
-    @Test
-    fun groupNotice_fromNonMemberOrUnknownGroup_isIgnored() {
-        val (gm, vault, gid) = fixture()
-        vault.insertContact(ContactRecord("c-mallory", generateSecureRandom(32), 1, "M", 0L))
-        // Known group, sender is not a member.
-        gm.handleControl("c-mallory", gid, GroupManager.KIND_SCREENSHOT, "{}")
-        assertEquals(0, gm.drainScreenshotNotices(gid).size)
-        // Unknown group id.
-        val other = GroupManager.newGroupId()
-        gm.handleControl("c-bob", other, GroupManager.KIND_SCREENSHOT, "{}")
-        assertEquals(0, gm.drainScreenshotNotices(other).size)
-        assertEquals(0, vault.ssnKeys().size, "a rejected notice must write nothing to the vault")
-    }
-
-    @Test
-    fun groupNotice_reachesHandleControl_throughIngest() {
-        val (gm, _, gid) = fixture()
-        // The real delivery shape: a control ReceivedMessage carrying the group id.
-        gm.ingest(
-            "c-bob",
-            listOf(ReceivedMessage("", 0L, counter = 1, groupId = gid, controlKind = GroupManager.KIND_SCREENSHOT, controlBody = "{}")),
-            wantGroupId = null,
+    /** A sends [n] real notices; B's background control sweep drains them all. */
+    private fun ScreenshotHarness.deliverViaControlSweep(n: Int) {
+        val blobs = (1..n).map { aSendsScreenshotNotice() }
+        bHttp.script(
+            HttpResult(200, """{"pending":$n}""", true),
+            HttpResult(200, """{"blobs":[${blobs.joinToString(",") { "\"$it\"" }}]}""", true),
         )
-        assertEquals(1, gm.drainScreenshotNotices(gid).size)
-    }
-
-    @Test
-    fun unknownGroupKind_isDroppedSilently_byHandleControl() {
-        val (gm, vault, gid) = fixture()
-        val epochBefore = vault.getGroup(gid)!!.epoch
-        val membersBefore = vault.getGroupMembers(gid).size
-        // An old build receiving "screenshot" lands here: the `else` arm.
-        gm.handleControl("c-bob", gid, "future-kind", """{"n":"x","ep":99}""")
-        gm.ingest(
-            "c-bob",
-            listOf(ReceivedMessage("", 0L, counter = 1, groupId = gid, controlKind = "future-kind", controlBody = "{}")),
-            wantGroupId = null,
-        )
-        // Nothing rendered, nothing buffered, no vault mutation, no throw.
-        assertEquals(0, gm.drainScreenshotNotices(gid).size)
-        assertEquals(0, gm.takeGroupScreenItems(gid).size)
-        assertEquals(epochBefore, vault.getGroup(gid)!!.epoch)
-        assertEquals(membersBefore, vault.getGroupMembers(gid).size)
-        assertEquals(0, vault.ssnKeys().size)
-        assertTrue(gm.groupUnreadCounts().isEmpty())
+        bGm.pollAllControls()
     }
 
     @Test
     fun pendingNotices_areBounded_perConversation() {
-        val (gm, vault, gid) = fixture()
-        val flood = GroupManager.MAX_PENDING_SCREENSHOT_NOTICES_PER_CONVERSATION + 20
-        repeat(flood) { gm.handleControl("c-bob", gid, GroupManager.KIND_SCREENSHOT, "{}") }
+        if (!aeadUp()) return
+        val h = ScreenshotHarness()
+        val flood = GroupManager.MAX_PENDING_SCREENSHOT_NOTICES_PER_CONVERSATION + 4
+        h.deliverViaControlSweep(flood)
         assertEquals(
             GroupManager.MAX_PENDING_SCREENSHOT_NOTICES_PER_CONVERSATION,
-            gm.drainScreenshotNotices(gid).size,
-            "an authenticated member must not be able to park unbounded notices",
+            h.bGm.drainScreenshotNotices("a").size,
+            "an authenticated peer must not be able to park unbounded notices in RAM",
         )
         assertEquals(
-            ScreenshotNoticeStore.MAX_PER_CONVERSATION, vault.ssnKeys().size,
+            ScreenshotNoticeStore.MAX_PER_CONVERSATION, h.bVault.ssnKeys().size,
             "…nor grow the vault without bound",
         )
     }
 
     @Test
     fun scrubInMemory_dropsPendingNotices_butKeepsTheDurableRows() {
-        val (gm, vault, gid) = fixture()
-        gm.handleControl("c-bob", gid, GroupManager.KIND_SCREENSHOT, "{}")
-        gm.scrubInMemory()
-        assertEquals(0, gm.drainScreenshotNotices(gid).size, "lock/wipe must drop the RAM buffer")
-        // scrubInMemory runs on ORDINARY backgrounding. Dropping the durable row
-        // there would reinstate exactly the loss this feature fixes; the vault-wide
-        // crypto-erase is what removes it on a real wipe.
-        assertEquals(1, vault.ssnKeys().size, "an ordinary lock must NOT drop the persisted notice")
-        assertEquals(1, gm.screenshotNotices(gid).size)
+        if (!aeadUp()) return
+        val h = ScreenshotHarness()
+        h.deliverViaControlSweep(1)
+        h.bGm.scrubInMemory()
+        assertEquals(0, h.bGm.drainScreenshotNotices("a").size, "lock/wipe must drop the RAM buffer")
+        // scrubInMemory runs on ORDINARY backgrounding; the vault-wide crypto-erase is
+        // what removes the durable row on a real wipe.
+        assertEquals(1, h.bVault.ssnKeys().size, "an ordinary lock must NOT drop the persisted notice")
+        assertEquals(1, h.bGm.screenshotNotices("a").size)
     }
 
     @Test
     fun wipeAllTables_erasesThePersistedNotices() {
-        // The iOS wipe path (and every test double) clears `_meta` wholesale; the
-        // Android wipe deletes the whole encrypted file. Either way, nothing survives.
-        val (gm, vault, gid) = fixture()
-        gm.handleControl("c-bob", gid, GroupManager.KIND_SCREENSHOT, "{}")
-        assertEquals(1, vault.ssnKeys().size)
-        vault.wipeAllTables()
-        assertEquals(0, vault.ssnKeys().size, "a wipe must take the notices with it")
-    }
-
-    @Test
-    fun sendGroupScreenshotNotice_fansOutOneControlCopyPerResolvedMember() {
         if (!aeadUp()) return
-        val vault = InMemoryVault()
-        for (id in listOf("c-bob", "c-carol")) {
-            vault.insertContact(ContactRecord(id, generateSecureRandom(32), 1, "A-$id", 0L))
-            val base = id.hashCode().toUInt().toString(16).padStart(8, '0')
-            vault.insertInboxId(InboxIdRecord(
-                ("ou$base".padEnd(32, 'B')).take(32), id, 1L, Long.MAX_VALUE, "outbound", SS_CAP,
-            ))
-        }
-        val http = RecordingRelayHttp()
-        repeat(2) { http.script(HttpResult(202, "", true)) }
-        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
-        val gm = GroupManager(vault) { mgr }
-        val gid = GroupManager.newGroupId()
-        val me = ssMemberId(1)
-        vault.insertGroup(GroupRecord(gid, "crew", 1, adminMemberId = me, myMemberId = me, createdAt = 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid, me, null, 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid, ssMemberId(2), "c-bob", 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid, ssMemberId(3), "c-carol", 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid, ssMemberId(4), null, 0L))   // unresolved → skipped
-
-        gm.sendGroupScreenshotNotice(gid)
-
-        assertEquals(2, http.calls.size, "one control copy per RESOLVED member, self excluded")
-        assertEquals(2, http.calls.map { it.url }.toSet().size, "each copy goes to its own member inbox")
-        // No push wake for a non-message.
-        assertTrue(http.calls.all { it.headers["X-No-Push"] == "1" }, "a notice must not wake the peer's device")
-        // Sending is not receiving: our own screenshot writes nothing locally.
-        assertEquals(0, vault.ssnKeys().size)
-    }
-
-    @Test
-    fun sendGroupScreenshotNotice_withNoResolvedMembers_sendsNothing() {
-        val vault = InMemoryVault()
-        val http = RecordingRelayHttp()
-        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
-        val gm = GroupManager(vault) { mgr }
-        val gid = GroupManager.newGroupId()
-        val me = ssMemberId(1)
-        vault.insertGroup(GroupRecord(gid, "g", 1, adminMemberId = me, myMemberId = me, createdAt = 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid, me, null, 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid, ssMemberId(2), null, 0L))   // unresolved
-        gm.sendGroupScreenshotNotice(gid)
-        gm.sendGroupScreenshotNotice(GroupManager.newGroupId())                    // unknown group
-        assertEquals(0, http.calls.size, "nothing to fan out — and no throw")
-    }
-
-    @Test
-    fun notices_areKeyedPerConversation() {
-        val (gm, vault, gid) = fixture()
-        // A second group with the same member.
-        val gid2 = GroupManager.newGroupId()
-        val me2 = ssMemberId(5)
-        vault.insertGroup(GroupRecord(gid2, "crew2", 1, adminMemberId = me2, myMemberId = me2, createdAt = 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid2, me2, null, 0L))
-        vault.insertGroupMember(GroupMemberRecord(gid2, ssMemberId(6), "c-bob", 0L))
-
-        gm.handleControl("c-bob", gid, GroupManager.KIND_SCREENSHOT, "{}")
-        gm.handleControl("c-bob", gid2, GroupManager.KIND_SCREENSHOT, "{}")
-
-        assertEquals(1, gm.drainScreenshotNotices(gid).size)
-        val second = gm.drainScreenshotNotices(gid2)
-        assertEquals(1, second.size)
-        assertEquals(gid2, second[0].conversationId)
-        assertEquals("Bob", second[0].senderAlias)
-        // …and the durable rows are keyed per conversation too.
-        assertEquals(1, gm.screenshotNotices(gid).size)
-        assertEquals(1, gm.screenshotNotices(gid2).size)
-        assertEquals(2, vault.ssnKeys().size)
-    }
-
-    @Test
-    fun expiredNotices_areNotRendered_andArePruned() {
-        val (gm, vault, gid) = fixture()
-        gm.handleControl("c-bob", gid, GroupManager.KIND_SCREENSHOT, "{}")
-        assertEquals(1, gm.screenshotNotices(gid).size)
-
-        // Age the persisted row past the TTL by rewriting its key (the receivedAt
-        // suffix IS the anchor), then let the sweep hook GC it.
-        val key = vault.ssnKeys().single()
-        val value = vault.getMeta(key)!!
-        vault.deleteMeta(key)
-        val stale = currentTimeMillis() - SCREENSHOT_NOTICE_TTL_MS - 1
-        vault.putMeta("ssn:$gid:c-bob:$stale", value)
-
-        assertEquals(0, gm.screenshotNotices(gid).size, "an expired notice is never rendered")
-        gm.pruneExpiredScreenshotNotices()
-        assertEquals(0, vault.ssnKeys().size, "and the sweep hook removes the row")
+        val h = ScreenshotHarness()
+        h.deliverViaControlSweep(1)
+        assertEquals(1, h.bVault.ssnKeys().size)
+        h.bVault.wipeAllTables()
+        assertEquals(0, h.bVault.ssnKeys().size, "a wipe must take the notices with it")
     }
 }

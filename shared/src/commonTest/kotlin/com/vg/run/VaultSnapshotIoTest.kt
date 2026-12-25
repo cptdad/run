@@ -3,6 +3,8 @@ package com.vg.run
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -176,15 +178,16 @@ class VaultSnapshotIoTest {
     }
 
     @Test
-    fun theGroupInboxPairAndItsCounters_surviveExport_encode_decode_import() {
-        // v10 end-to-end: the THIRD pairwise pair (group text) has to reach the new
-        // phone the way the v7 control pair does — the inbox rows through
-        // getAllInboxIds (direction-agnostic), the counters through the bundle
-        // codec. A gap anywhere in this chain is a group channel that silently
-        // stops working after a move, with no error anywhere.
+    fun theGroupInboxRows_doNotSurviveTheImport_ourOwnIsQueuedForTheRelayDelete_theCountersStillDecode() {
+        // 3.0 has no group inbox. A bundle from a phone whose first unlock has not yet
+        // removed the 2.0 rows still carries them (the codec is direction-agnostic):
+        // the import writes neither row, and our OWN inbound one (it holds the read
+        // cap, so the relay inbox is ours to delete) is written ahead to the relay
+        // purge queue with its capability. The row counters stay in the encoding.
+        val inGrp = "g".repeat(32); val inGrpCap = "K".repeat(43)
         val old = MoveTestVault()
         old.insertContact(contact("c1", outbound = 5, outboundCtl = 7, outboundGrp = 13))
-        old.insertInboxId(inbox("in-grp", "c1", MessageManager.DIR_INBOUND_GRP))
+        old.insertInboxId(InboxIdRecord(inGrp, "c1", 1000L, 2000L, MessageManager.DIR_INBOUND_GRP, inGrpCap))
         old.insertInboxId(inbox("out-grp", "c1", MessageManager.DIR_OUTBOUND_GRP))
         old.insertInboxId(inbox("in-text", "c1", "inbound"))
 
@@ -203,15 +206,15 @@ class VaultSnapshotIoTest {
         val grpRows = fresh.getAllInboxIds().filter {
             it.direction == MessageManager.DIR_INBOUND_GRP || it.direction == MessageManager.DIR_OUTBOUND_GRP
         }
-        assertEquals(2, grpRows.size, "both group inbox rows must travel")
-        assertEquals(
-            setOf("cap-in-grp", "cap-out-grp"),
-            grpRows.map { it.cap }.toSet(),
-            "with their capabilities — a row without its cap is an unusable inbox",
-        )
-        // Both group rows are OWNED-read-direction-aware: the inbound one is in
-        // OWNED_READ_DIRECTIONS, so MoveManager's D4 pass rotates its read cap.
-        assertTrue(MessageManager.DIR_INBOUND_GRP in MessageManager.OWNED_READ_DIRECTIONS)
+        assertTrue(grpRows.isEmpty(), "no group inbox row is imported")
+        assertEquals("cap-in-text", fresh.getInboxIdForContact("c1", "inbound")?.cap, "the text row travels")
+        val purge = assertNotNull(fresh.getMeta(RelayPurgeQueue.PREFIX + inGrp), "our own group inbox is queued for the relay delete")
+        assertEquals(inGrpCap, purge.substringAfter('|'), "with its read capability")
+        assertTrue(fresh.metaKeys().none { it.startsWith(RelayPurgeQueue.PREFIX) && it != RelayPurgeQueue.PREFIX + inGrp },
+            "the peer's (outbound) group inbox is not ours to delete")
+        // Not rotated by a move, and not part of the owned directions any more.
+        assertFalse(MessageManager.DIR_INBOUND_GRP in MessageManager.OWNED_READ_DIRECTIONS)
+        assertTrue(inGrp !in (fresh.getMeta(MoveMetaKeys.ROTATE_PENDING) ?: ""), "never a rotation obligation")
 
         val moved = fresh.getContact("c1")!!
         assertEquals(13L + MoveConstants.COUNTER_JUMP, moved.outboundGrpCounter)

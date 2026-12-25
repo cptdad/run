@@ -46,11 +46,11 @@ class MoveRotationObligationsTest {
 
         val many = MoveFakeVault()
         val owned = seedMoveContacts(many, 300)
-        val mi = rotId('M', 1); val ci = rotId('N', 1); val gi = rotId('P', 1)
-        many.putMeta("ref_p:i1", pendingReferralRecord(mi, ci, gi))
+        val mi = rotId('M', 1); val ci = rotId('N', 1)
+        many.putMeta("ref_p:i1", pendingReferralRecord(mi, ci))
         val got = moveRotationObligations(VaultSnapshotIo.export(many))
-        assertEquals(903, got.size, "900 owned + 3 referral-minted, nothing truncated")
-        assertEquals(owned.toSet() + setOf(mi, ci, gi), got.toSet())
+        assertEquals(602, got.size, "600 owned + 2 referral-minted, nothing truncated")
+        assertEquals(owned.toSet() + setOf(mi, ci), got.toSet())
         assertEquals(got, got.distinct(), "de-duplicated")
     }
 
@@ -71,7 +71,7 @@ class MoveRotationObligationsTest {
         assertTrue(keys.indexOf(MoveMetaKeys.ROTATE_PENDING) < keys.indexOf(MoveMetaKeys.IMPORTED))
         assertEquals(MoveMetaKeys.IMPORTED, keys.last(), "mig_imported stays the last write")
         assertEquals(owned, MoveRotation.decode(target.getMeta(MoveMetaKeys.ROTATE_PENDING)))
-        assertEquals(MoveSecuringState.Pending(6), moveSecuringState(target))
+        assertEquals(MoveSecuringState.Pending(4), moveSecuringState(target))
     }
 
     @Test
@@ -88,7 +88,7 @@ class MoveRotationObligationsTest {
     @Test
     fun importReturnsBeforeAnyRotation_andTheBackgroundPassThenDrainsTheList() = runTest {
         val source = MoveFakeVault()
-        val owned = seedMoveContacts(source, 10)                 // 30 owned
+        val owned = seedMoveContacts(source, 10)                 // 20 owned
         val (handle, chunks) = sealForRotationTest(VaultSnapshotIo.export(source))
         val target = RollbackMoveVault()
         val transport = RotationTestTransport(chunks).apply { rotate = { id, _ -> rotCap("new$id") } }
@@ -100,12 +100,12 @@ class MoveRotationObligationsTest {
         assertTrue(result is MoveImportResult.Success, "$result")
         assertEquals(listOf(MoveImportStep.FETCHING, MoveImportStep.IMPORTING), steps, "no SECURING on the import screen")
         assertTrue(transport.attempts.isEmpty(), "the import itself spends no rotation")
-        assertEquals(MoveSecuringState.Pending(30), mgr.securingState(), "imported is not secured")
+        assertEquals(MoveSecuringState.Pending(20), mgr.securingState(), "imported is not secured")
 
         val after = mgr.secureImportedInboxes()
 
         // Batches of IMPORT_BUDGET, looped until nothing fresh is left (review finding 3).
-        assertEquals(30, transport.attempts.size, "every entry tried once")
+        assertEquals(20, transport.attempts.size, "every entry tried once")
         assertEquals(owned, transport.attempts, "in list order")
         assertEquals(MoveSecuringState.Complete, after)
         for (id in transport.rotated) assertEquals(rotCap("new$id"), target.getInboxId(id)?.cap, "persisted: $id")
@@ -147,16 +147,15 @@ class MoveRotationObligationsTest {
         val rotate = rotId('T', 1)
         val outbound = rotId('O', 1)
         val noCap = rotId('C', 1)
-        val superseded = rotId('G', 1)
-        val newerGrp = rotId('G', 2)
+        val superseded = rotId('S', 1)
         val gone = rotId('T', 9)
         val deferred = rotId('M', 1)
         v.insertInboxId(InboxIdRecord(rotate, "c", 10L, 20L, "inbound", rotCap(rotate)))
         v.insertInboxId(InboxIdRecord(outbound, "c", 10L, 20L, "outbound", rotCap(outbound)))
         v.insertInboxId(InboxIdRecord(noCap, "c", 10L, 20L, MessageManager.DIR_INBOUND_CTL, null))
-        v.insertInboxId(InboxIdRecord(superseded, "c", 5L, 20L, MessageManager.DIR_INBOUND_GRP, rotCap(superseded)))
-        v.insertInboxId(InboxIdRecord(newerGrp, "c", 15L, 20L, MessageManager.DIR_INBOUND_GRP, rotCap(newerGrp)))
-        v.putMeta("ref_p:i", pendingReferralRecord(deferred, rotId('N', 1), rotId('P', 1)))
+        // An older text row of the same contact: [rotate] (newer) is the operational one.
+        v.insertInboxId(InboxIdRecord(superseded, "c", 5L, 20L, "inbound", rotCap(superseded)))
+        v.putMeta("ref_p:i", pendingReferralRecord(deferred, rotId('N', 1)))
         v.putMeta(
             MoveMetaKeys.ROTATE_PENDING,
             listOf(rotate, outbound, "not-an-inbox-id", noCap, superseded, gone, deferred).joinToString(","),
@@ -220,7 +219,7 @@ class MoveRotationObligationsTest {
     @Test
     fun aBoundedPass_neverSpendsMoreThanItsBudget_andAFailingHeadNeverStarvesTheTail() {
         val v = RollbackMoveVault()
-        val owned = seedMoveContacts(v, 300)                   // 900 entries
+        val owned = seedMoveContacts(v, 300)                   // 600 entries
         v.putMeta(MoveMetaKeys.IMPORTED, "b")
         v.putMeta(MoveMetaKeys.ROTATE_VERSION, MoveRotation.VERSION)
         v.putMeta(MoveMetaKeys.ROTATE_PENDING, MoveRotation.encode(owned))
@@ -332,8 +331,8 @@ class MoveRotationObligationsTest {
         val owned = seedMoveContacts(v, 2)
         v.putMeta(MoveMetaKeys.IMPORTED, "bundle-old")
         v.putMeta(MoveMetaKeys.ROTATE_PENDING, owned[2])
-        val mi = rotId('M', 5); val ci = rotId('N', 5); val gi = rotId('P', 5)
-        v.putMeta("ref_p:pending", pendingReferralRecord(mi, ci, gi))
+        val mi = rotId('M', 5); val ci = rotId('N', 5)
+        v.putMeta("ref_p:pending", pendingReferralRecord(mi, ci))
 
         // A death inside the seed transaction: nothing of it lands.
         v.throwOnPutMetaKey = MoveMetaKeys.ROTATE_VERSION
@@ -356,7 +355,7 @@ class MoveRotationObligationsTest {
         assertTrue(MoveRotation.maybeReseedPreFixImport(v))
         val seeded = listedRotations(v)
         assertEquals(owned[2], seeded.first())
-        assertEquals((owned + listOf(mi, ci, gi)).toSet(), seeded.toSet())
+        assertEquals((owned + listOf(mi, ci)).toSet(), seeded.toSet())
         assertEquals(MoveRotation.VERSION, v.getMeta(MoveMetaKeys.ROTATE_VERSION))
 
         // Once only: a second call changes nothing, even after the list drained.

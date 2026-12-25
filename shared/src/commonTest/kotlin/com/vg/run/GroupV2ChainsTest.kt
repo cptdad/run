@@ -26,11 +26,11 @@ class GroupV2ChainsTest {
         val peers = peersIn ?: gv2Peers(2)
         val sender = peers[0]
         val receiver = peers[1]
-        val sealed = GroupV2Crypto.sealRosterWithSecret(
-            GV2_GID, version, sender.priv, sender.pub, 0, 0, "G",
-            peers.map { it.member() }, null, emptyList(), 1L, gs,
-        )!!
-        val chains: GroupV2ChainState = gv2Chains(receiver, gv2Accepted(gv2Accept(receiver, sealed.blob, sender.pub, 0)))
+        /** The installed roster of [version] as the receiver holds it: chain starts from the known secret [gs]. */
+        val chains: GroupV2ChainState = gv2Chains(receiver, GroupV2AcceptedRoster(
+            version, 0, sender.pub, 0, sender.pub, "G", peers.map { it.member() },
+            peers.associate { it.slot to GroupV2Crypto.chainStart(gs, version, it.slot) }, null, emptyList(), 1L,
+        ))
         val cache = receiver.cache()
         val tagKey = sender.cache().get(receiver.pub)!!.tagKey
         private var walkPos = 0L
@@ -172,11 +172,17 @@ class GroupV2ChainsTest {
         assertTrue(w.chains.prune(1_000L + 48 * hour))
         assertEquals(0, w.skipped())
         w.expectDrop(w.blob(1), GroupV2DropReason.REPLAY, now = 1_000L + 48 * hour)
-        // A stamp in the future (clock moved back) is never treated as expired.
+        // A stamp in the future (clock moved back) is brought back to now and expires one window later,
+        // never only once the clock has caught up with it.
         val w2 = World()
         w2.expectText(w2.blob(1), "m1", now = 10 * hour)
-        assertFalse(w2.chains.prune(0L))
+        assertTrue(w2.chains.prune(0L), "re-stamped: the caller persists")
         assertEquals(1, w2.skipped())
+        assertFalse(w2.chains.prune(0L), "idempotent")
+        assertFalse(w2.chains.prune(48 * hour - 1))
+        assertEquals(1, w2.skipped())
+        assertTrue(w2.chains.prune(48 * hour))
+        assertEquals(0, w2.skipped())
     }
 
     @Test
@@ -186,7 +192,7 @@ class GroupV2ChainsTest {
         val v1a = w.blob(0)
         val v1b = w.blob(1)
         // Install version 2 at t = 1 000.
-        val v2 = GroupV2Crypto.sealRoster(GV2_GID, 2, w.sender.priv, w.sender.pub, 0, 0, "G",
+        val v2 = gv2SealOrNull(GV2_GID, 2, w.sender.priv, w.sender.pub, 0, 0, "G",
             w.peers.map { it.member() }, null, emptyList(), 2L)!!
         val acc = gv2Accepted(gv2Accept(w.receiver, v2.blob, w.sender.pub, 1))
         assertTrue(acc.installInto(w.chains, 1_000L))
@@ -198,12 +204,31 @@ class GroupV2ChainsTest {
     }
 
     @Test
+    fun supersededVersion_stampedAheadOfTheClock_isErasedWithin48hOfTheFirstPrune() {
+        if (!gv2Up()) return
+        val w = World()
+        val year = 365L * 24 * hour
+        val v2 = gv2SealOrNull(GV2_GID, 2, w.sender.priv, w.sender.pub, 0, 0, "G",
+            w.peers.map { it.member() }, null, emptyList(), 2L)!!
+        // Version 1 is superseded while the clock is a year ahead.
+        assertTrue(gv2Accepted(gv2Accept(w.receiver, v2.blob, w.sender.pub, 1)).installInto(w.chains, 1_000L + year))
+        assertEquals(listOf(1, 2), w.chains.heldVersions())
+        // The clock is corrected: the stamp is brought back to now, then the 48-hour window runs.
+        assertTrue(w.chains.prune(1_000L), "re-stamped: the caller persists")
+        assertEquals(1_000L, w.chains.supersededAtOf(1))
+        assertFalse(w.chains.prune(1_000L + 48 * hour - 1))
+        assertEquals(listOf(1, 2), w.chains.heldVersions())
+        assertTrue(w.chains.prune(1_000L + 48 * hour))
+        assertEquals(listOf(2), w.chains.heldVersions())
+    }
+
+    @Test
     fun previousVersions_boundedCount() {
         if (!gv2Up()) return
         val w = World()
         // The current version plus at most 32 superseded ones.
         for (v in 2..35) {
-            val s = GroupV2Crypto.sealRoster(GV2_GID, v, w.sender.priv, w.sender.pub, 0, 0, "G",
+            val s = gv2SealOrNull(GV2_GID, v, w.sender.priv, w.sender.pub, 0, 0, "G",
                 w.peers.map { it.member() }, null, emptyList(), 2L)!!
             assertTrue(gv2Accepted(gv2Accept(w.receiver, s.blob, w.sender.pub, v - 1)).installInto(w.chains, 0L))
         }
@@ -271,7 +296,7 @@ class GroupV2ChainsTest {
     private fun richState(): World {
         val w = World()
         w.expectText(w.blob(5), "m5", now = 7L)
-        val v2 = GroupV2Crypto.sealRoster(GV2_GID, 2, w.sender.priv, w.sender.pub, 0, 0, "G",
+        val v2 = gv2SealOrNull(GV2_GID, 2, w.sender.priv, w.sender.pub, 0, 0, "G",
             w.peers.map { it.member() }, null, emptyList(), 2L)!!
         assertTrue(gv2Accepted(gv2Accept(w.receiver, v2.blob, w.sender.pub, 1)).installInto(w.chains, 100L))
         w.chains.nextSend()
@@ -295,6 +320,25 @@ class GroupV2ChainsTest {
         val e = GroupV2ChainState.empty(3)!!
         assertTrue(e.serialize().contentEquals(GroupV2ChainState.deserialize(e.serialize())!!.serialize()))
         assertEquals(0, GroupV2ChainState.deserialize(e.serialize())!!.currentVersion)
+    }
+
+    @Test
+    fun deepCopy_holdsTheSameKeys_andSharesNothing() {
+        if (!gv2Up()) return
+        val w = richState()
+        val before = w.chains.serialize()
+        val copy = w.chains.deepCopy()!!
+        assertTrue(before.contentEquals(copy.serialize()), "the copy differs from the original")
+        // Work on the copy leaves the original where it was (a drain runs on a copy and only
+        // a commit moves the live state).
+        val r = GroupV2Crypto.openMessage(GV2_GID, w.blob(2), copy, w.cache, 8L)
+        assertEquals("m2", (r as GroupV2OpenResult.Message).payload.decodeToString())
+        assertFalse(before.contentEquals(copy.serialize()), "the copy did not move")
+        assertTrue(before.contentEquals(w.chains.serialize()), "work on the copy moved the original")
+        // Wiping the copy takes nothing from the original.
+        copy.wipe()
+        assertTrue(before.contentEquals(w.chains.serialize()), "wiping the copy reached the original")
+        assertEquals(5, w.chains.skippedCount(1, 0))
     }
 
     @Test

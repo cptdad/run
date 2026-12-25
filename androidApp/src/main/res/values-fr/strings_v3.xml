@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">Réappairez-vous en personne pour une sécurité maximale</string>
+    <string name="v3_pair_again_banner">Pour une sécurité maximale, appairez-vous à nouveau avec ce contact en personne.</string>
+    <string name="v3_upgrade_waiting_row">En attente de mise à jour</string>
+    <string name="v3_upgrade_waiting_banner">Ce contact n’a pas encore mis à jour Rún. Vous pourrez envoyer des messages dès qu’il l’aura fait.</string>
+    <string name="v3_setting_up_banner">Mise en place du canal sécurisé. Vous pourrez envoyer dans un instant.</string>
+    <string name="v3_removed_old_title">Anciens groupes supprimés</string>
+    <string name="v3_removed_old_message">Cette version de Rún utilise de nouvelles clés de groupe. Vos anciens groupes et leurs messages ont été supprimés de ce téléphone. Recréez les groupes et invitez de nouveau les membres.</string>
+    <string name="v3_group_shut_out">Vous ne pouvez plus lire ni envoyer de messages dans ce groupe. Demandez à l’admin de vous inviter à nouveau.</string>
+    <string name="v3_group_invite_again">Inviter à nouveau</string>
+    <string name="v3_group_invite_again_note">Ne peut plus lire le groupe</string>
+    <string name="v3_group_handoff_pending">Transfert du rôle d’admin à %1$s…</string>
+    <string name="v3_group_handoff_frozen">Impossible d’ajouter ou de retirer des membres tant que le transfert n’est pas terminé ou annulé.</string>
+    <string name="v3_group_handoff_cancel">Annuler le transfert</string>
+    <string name="v3_group_handoff_cancel_title">Annuler le transfert ?</string>
+    <string name="v3_group_handoff_cancel_message">Vous restez l’admin de ce groupe. Vous pourrez choisir un nouvel admin plus tard.</string>
+    <string name="v3_group_handoff_keep">Continuer d’attendre</string>
+    <string name="v3_group_handoff_cancel_too_late">Le transfert est déjà en cours et ne peut plus être annulé.</string>
+    <string name="v3_first_unlock_progress">Mise à jour de vos contacts pour cette version. Cela peut prendre un instant.</string>
+</resources>

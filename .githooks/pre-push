@@ -52,6 +52,10 @@ echo "=== Pre-push: Argon2 vendored-source integrity ==="
 "$REPO_ROOT/scripts/verify-argon2-src.sh"
 
 echo ""
+echo "=== Pre-push: mlkem-native vendored-source integrity ==="
+"$REPO_ROOT/scripts/verify-mlkem-src.sh"
+
+echo ""
 echo "=== Pre-push: release-artifact signer identity ==="
 # Wire the signer-identity gate into the pipeline instead of leaving it a
 # manual step. The release .aab/.apk is (re)built around a push, not before it,

@@ -70,6 +70,8 @@ internal val migDeniedMeta: Map<String, String> = linkedMapOf(
     "older_pairing_banner_v1" to "DENIED-older-pairing-banner",
     // RÚN-06: persisted screenshot notices no longer travel (denied like grp-unread/).
     "ssn:conv-1:c-one:1725000000123" to "DENIED-screenshot-notice",
+    // The remembered "Later" answers (DeferredConsents) stay on the old phone.
+    "consent_later_v1" to "DENIED-consent-later",
     MoveMetaKeys.FROZEN to "DENIED-frozen",
     MoveMetaKeys.IMPORTED to "DENIED-imported",
     "locale" to "DENIED-locale",
@@ -311,7 +313,7 @@ class MigrationBundleTest {
 
     @Test
     fun unknownVersion_isRejected() {
-        for (v in listOf(0, 2, 99, -1)) {
+        for (v in listOf(0, 3, 99, -1)) {
             val json = MigrationBundleCodec.encodeToString(migBundle()).replaceFirst("\"v\":1", "\"v\":$v")
             assertFailsWith<MigrationBundleCodec.FormatException>("version $v must be rejected") {
                 MigrationBundleCodec.decodeFromString(json)
@@ -462,7 +464,7 @@ class MigrationBundleTest {
     @Test
     fun encodeRefusesANonCurrentVersion() {
         assertFailsWith<MigrationBundleCodec.FormatException> {
-            MigrationBundleCodec.encodeToString(migBundle().copy(version = 2))
+            MigrationBundleCodec.encodeToString(migBundle().copy(version = 3))
         }
     }
 

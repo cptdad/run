@@ -49,7 +49,7 @@ object UnreadSweepWake {
     private var lastSweepEndMs: Long? = null
 
     /** MONOTONIC milliseconds. Test seam. */
-    internal var clockMs: () -> Long = { GroupUnreadTally.monotonicNowMs() }
+    internal var clockMs: () -> Long = { UnreadCounts.monotonicNowMs() }
 
     /** The user went back from a conversation (1:1 or group) to the contact list. */
     fun backToList() {

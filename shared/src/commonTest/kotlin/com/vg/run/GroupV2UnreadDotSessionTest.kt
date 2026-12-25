@@ -43,7 +43,7 @@ class GroupV2UnreadDotSessionTest {
         val gid = a.gm.createRelayGroup("Two", listOf(a.cid(b)))
         assertNotNull(gid, "relay group created")
         b.gm.pollAllControls()
-        assertTrue(b.gm.acceptInvite(gid))
+        assertTrue(b.gm.acceptRelayGroupInvite(gid, b.cid(a)))
         val ibA = { a.v2.deliveryInboxes().single { it.groupId == gid && it.role == GroupV2InboxRole.MEMBER }.inboxId }
         val ibB = { b.v2.deliveryInboxes().single { it.groupId == gid && it.role == GroupV2InboxRole.MEMBER }.inboxId }
         repeat(3) { w.settle(gid); a.poll(gid); b.poll(gid) }   // join notices, first tags and asks: shown / applied, acknowledged
@@ -660,7 +660,7 @@ class GroupV2UnreadDotSessionTest {
         val gid = d.a.gm.createRelayGroup("Other", listOf(d.a.cid(d.b)))
         assertNotNull(gid, "second relay group created")
         d.b.gm.pollAllControls()
-        assertTrue(d.b.gm.acceptInvite(gid))
+        assertTrue(d.b.gm.acceptRelayGroupInvite(gid, d.b.cid(d.a)))
         repeat(3) { d.w.settle(gid); d.a.poll(gid); d.b.poll(gid); d.a.poll(d.gid); d.b.poll(d.gid) }
         val ib = d.a.v2.deliveryInboxes().single { it.groupId == gid && it.role == GroupV2InboxRole.MEMBER }.inboxId
         assertEquals(0, d.w.groupRelay.queued(ib), "precondition: nothing waits for A in the second group")

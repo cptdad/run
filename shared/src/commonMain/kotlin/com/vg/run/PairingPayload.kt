@@ -10,9 +10,13 @@ package com.vg.run
  * pinned by PairingPayloadTest.
  *
  * Wire format — JSON, depth-1, every value a string:
- *   secret-only: {"secret": <base64-std of the 32-byte secret>, "rv": "2"}
- *   full:        {"inbox","wcap","cib","cwcap"[,"gib","gwcap"],"secret","rv"}
- *                (cib/cwcap = control pair, v7; gib/gwcap = group-text pair)
+ *   secret-only: {"secret": <base64-std of the 32-byte secret>, "rv": "2", "ek", "h"}
+ *   full:        {"inbox","wcap","cib","cwcap","secret","rv","ek","h"}
+ *                (cib/cwcap = control pair, v7; ek = the one-time X25519 key; h = SHA-256
+ *                of the first ML-KEM key, 3.0; without it = a 2.0 code, refused as older)
+ *                A `gib`/`gwcap` pair (the 2.0 group inbox, also emitted by earlier 3.0
+ *                development builds) is not built and is IGNORED on parse: not read, not
+ *                validated, never stored.
  * The secret is STANDARD base64 (matches ByteArray base64 on both platforms); the
  * inbox ids + caps are base64url. All values are JSON-safe; they are escaped
  * defensively on build and parsed with the depth-1, stack-safe [parseTopLevelJson]
@@ -36,16 +40,6 @@ data class PairingScan(
      *  BOTH sides on the id-order rule, which is the only answer that agrees. */
     val roleRuleV2: Boolean = false,
     /**
-     * The peer's GROUP-text inbox pair. Null for a pre-group-inbox code and for a
-     * secret-only code, which is not an error: no `outbound-grp` row is written and
-     * the pairing simply sends group text down the text inbox, i.e. today's
-     * behaviour. Carrying it in the QR is NOT optional design-wise — the two-scan
-     * flow is asymmetric, and the side that SHOWED the full code never announces,
-     * so without this one direction would never learn the other's group inbox.
-     */
-    val grpInboxId: String? = null,
-    val grpWriteCap: String? = null,
-    /**
      * The peer's one-time X25519 public key (`"ek"`, base64url-no-pad of 32 bytes,
      * docs/ratchet-bootstrap-plan.md §4.1), already validated by [PairingPayload.parse]:
      * well-formed, not a low-order point, not our own. Null = the peer's build has no
@@ -53,6 +47,15 @@ data class PairingScan(
      * such a code (`OLDER_REFUSED`): this build never makes an older pairing.
      */
     val ephemeralPubB64: String? = null,
+    /**
+     * `"h"`: SHA-256 of the peer's first ML-KEM-768 encapsulation key, base64url-no-pad
+     * (43 characters), already validated by [PairingPayload.parse] (well-formed, not our
+     * own). Null for a code from a 2.0 app (well-formed in the old layout, no `h`): the
+     * save refuses it as older ([PairingSaveOutcome.OLDER_REFUSED]), so no pairing is made
+     * without it. The ratchet refuses a first peer key that does not hash to it (build
+     * spec 3.2).
+     */
+    val kemPkHashB64: String? = null,
 )
 
 object PairingPayload {
@@ -99,14 +102,26 @@ object PairingPayload {
     }
 
     /**
-     * [buildSecretOnly] plus `"ek"` — what a v3-capable session shows. Built only by
-     * [PairingSession]; the original builders stay byte-identical, so a screen that
-     * has not switched to the session keeps emitting a legacy code.
+     * `"h"` (build spec 3.2): SHA-256 of this side's first ML-KEM-768 encapsulation key,
+     * base64url-no-pad, appended after `"ek"` in both code shapes. Never the key itself
+     * (1184 bytes would not fit a QR code); the key rides the first ratchet message and
+     * the peer's ratchet checks it against this hash.
      */
-    internal fun buildSecretOnlyV3(secretB64: String, ekB64Url: String): String =
-        buildSecretOnly(secretB64).dropLast(1) + ekField(ekB64Url) + "}"
+    const val KEM_HASH_FIELD = "h"
 
-    /** [buildFull] plus `"ek"` (see [buildSecretOnlyV3]). */
+    private fun hField(hB64Url: String): String {
+        require(decodeEphemeralKey(hB64Url) != null) { "not a well-formed key hash" }
+        return ",${jsonEscapeString(KEM_HASH_FIELD)}:${jsonEscapeString(hB64Url)}"
+    }
+
+    /**
+     * [buildSecretOnly] plus `"ek"` and `"h"` — what a session shows. Built only by
+     * [PairingSession].
+     */
+    internal fun buildSecretOnlyV3(secretB64: String, ekB64Url: String, hB64Url: String): String =
+        buildSecretOnly(secretB64).dropLast(1) + ekField(ekB64Url) + hField(hB64Url) + "}"
+
+    /** [buildFull] plus `"ek"` and `"h"` (see [buildSecretOnlyV3]). */
     internal fun buildFullV3(
         inboxId: String,
         writeCap: String,
@@ -114,10 +129,9 @@ object PairingPayload {
         ctlWriteCap: String,
         secretB64: String,
         ekB64Url: String,
-        grpInboxId: String? = null,
-        grpWriteCap: String? = null,
-    ): String = buildFull(inboxId, writeCap, ctlInboxId, ctlWriteCap, secretB64, grpInboxId, grpWriteCap)
-        .dropLast(1) + ekField(ekB64Url) + "}"
+        hB64Url: String,
+    ): String = buildFull(inboxId, writeCap, ctlInboxId, ctlWriteCap, secretB64)
+        .dropLast(1) + ekField(ekB64Url) + hField(hB64Url) + "}"
 
     /**
      * Strict decode of an `"ek"` value: exactly 43 base64url characters, canonical (the
@@ -159,50 +173,37 @@ object PairingPayload {
         return (diff and 0xFF) == 0
     }
 
-    /**
-     * FULL payload (inbox + control pair + group pair + secret) for the Done step /
-     * paste.
-     *
-     * [grpInboxId]/[grpWriteCap] are appended LAST in the parameter list — never
-     * inserted mid-list — so every existing positional caller keeps compiling; on
-     * the WIRE they sit beside the control pair, before `secret`/`rv`. Both null
-     * (the default) emits exactly the code this build emitted before the group
-     * inbox existed, which a new build parses to `grp = null` ⇒ the text-inbox
-     * fallback.
-     */
+    /** FULL payload (inbox + control pair + secret) for the Done step / paste. */
     fun buildFull(
         inboxId: String,
         writeCap: String,
         ctlInboxId: String,
         ctlWriteCap: String,
         secretB64: String,
-        grpInboxId: String? = null,
-        grpWriteCap: String? = null,
-    ): String {
-        val grpPart =
-            if (grpInboxId != null && grpWriteCap != null)
-                "\"gib\":${jsonEscapeString(grpInboxId)}," +
-                    "\"gwcap\":${jsonEscapeString(grpWriteCap)},"
-            else ""
-        return "{\"inbox\":${jsonEscapeString(inboxId)}," +
+    ): String =
+        "{\"inbox\":${jsonEscapeString(inboxId)}," +
             "\"wcap\":${jsonEscapeString(writeCap)}," +
             "\"cib\":${jsonEscapeString(ctlInboxId)}," +
             "\"cwcap\":${jsonEscapeString(ctlWriteCap)}," +
-            grpPart +
             "\"secret\":${jsonEscapeString(secretB64)}$roleRuleField}"
-    }
 
     /**
      * Parse + validate a scanned/pasted payload against the same rules on both
      * platforms. Returns null on: malformed JSON, a non-string field, secret not
      * 32 bytes, echo (our own [myInboxId] or our own secret [mySecretB64] handed
-     * back), a half-present inbox/wcap, ctl or grp pair, an invalid inbox-id/cap
-     * shape, a ctl/grp pair on a secret-only code, or a ctl/grp inbox that is not
-     * distinct from the others.
+     * back), a half-present inbox/wcap or ctl pair, an invalid inbox-id/cap
+     * shape, a ctl pair on a secret-only code, or a ctl inbox that is not
+     * distinct from the text inbox. A `gib`/`gwcap` pair is ignored (see the
+     * wire-format note at the top of this file).
      * [requireFull] rejects a secret-only code (used by the paste path).
      */
     fun parse(raw: String, myInboxId: String?, mySecretB64: String?, requireFull: Boolean): PairingScan? =
-        parse(raw, myInboxId, mySecretB64, requireFull, myEphemeralPubB64 = null)
+        parse(raw, myInboxId, mySecretB64, requireFull, myEphemeralPubB64 = null, myKemPkHashB64 = null)
+
+    fun parse(
+        raw: String, myInboxId: String?, mySecretB64: String?, requireFull: Boolean,
+        myEphemeralPubB64: String?,
+    ): PairingScan? = parse(raw, myInboxId, mySecretB64, requireFull, myEphemeralPubB64, myKemPkHashB64 = null)
 
     /**
      * [parse] with the v3 one-time key checks against OUR key [myEphemeralPubB64]
@@ -212,10 +213,16 @@ object PairingPayload {
      * or a copy of our own key rejects the WHOLE code — the existing "invalid code"
      * result, never a crash. These checks run in the 4-argument [parse] too (minus
      * the echo check), so no build of this codec accepts a malformed `ek`.
+     *
+     * `"h"` (3.0): when present it must be a string of 43 canonical base64url characters
+     * (32 bytes) that is not our own [myKemPkHashB64], or the whole code is rejected. An
+     * ABSENT `h` parses (kemPkHashB64 = null): that is a 2.0 app's well-formed code, and
+     * [PairingSession.save] answers it with the distinct older-version outcome so the
+     * user learns the other phone needs the update. No pairing is ever made without `h`.
      */
     fun parse(
         raw: String, myInboxId: String?, mySecretB64: String?, requireFull: Boolean,
-        myEphemeralPubB64: String?,
+        myEphemeralPubB64: String?, myKemPkHashB64: String?,
     ): PairingScan? {
         return try {
             val json = parseTopLevelJson(raw)
@@ -264,19 +271,7 @@ object PairingPayload {
                     if (ctlInboxId == inboxId) return null       // control + message inbox must differ
                 }
 
-                // Optional GROUP pair — the exact mirror of the ctl block above, and
-                // the third id must differ from BOTH of the others (a code naming one
-                // id twice would write two rows on one primary key and break the
-                // channel with no re-pair UX). A code without it parses fine and the
-                // pairing keeps sending group text down the text inbox.
-                val grpInboxId = strField("gib")
-                val grpWriteCap = strField("gwcap")
-                if ((grpInboxId == null) != (grpWriteCap == null)) return null
-                if (grpInboxId != null && grpWriteCap != null) {
-                    if (inboxId == null) return null            // grp pair on a secret-only code is malformed
-                    if (!isValidInboxId(grpInboxId) || !isValidCap(grpWriteCap)) return null
-                    if (grpInboxId == inboxId || grpInboxId == ctlInboxId) return null
-                }
+                // `gib`/`gwcap` (the 2.0 group inbox) are deliberately never read.
                 // OPTIONAL, and never a rejection reason. A missing,
                 // non-string or unrecognised value reads as "this peer runs the old
                 // role rule", which is the agreeing answer — the marker can only ever
@@ -296,11 +291,22 @@ object PairingPayload {
                 } else {
                     ekB64 = null
                 }
+                // The ML-KEM key hash (3.0): strict and never our own when present; absent
+                // = a 2.0 app's code, refused as older by the save (never paired).
+                val hPresent = json.containsKey(KEM_HASH_FIELD)
+                val hB64 = if (hPresent) strField(KEM_HASH_FIELD) ?: return null else null
+                if (hB64 != null) {
+                    val h = decodeEphemeralKey(hB64) ?: return null
+                    if (myKemPkHashB64 != null) {
+                        val mine = decodeEphemeralKey(myKemPkHashB64)
+                        if (mine != null && mine.contentEquals(h)) return null
+                    }
+                }
                 PairingScan(
                     inboxId, writeCap, ctlInboxId, ctlWriteCap, secretB64,
                     roleRuleV2 = strField(ROLE_RULE_FIELD) == ROLE_RULE_V2,
-                    grpInboxId = grpInboxId, grpWriteCap = grpWriteCap,
                     ephemeralPubB64 = ekB64,
+                    kemPkHashB64 = hB64,
                 )
             } finally {
                 secretBytes.secureWipe()

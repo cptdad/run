@@ -146,6 +146,8 @@ private fun sealVault(vault: VaultDatabase): Pair<MoveHandle, List<ByteArray>> {
     val bundleId = MoveHandleCodec.newBundleId()
     val plaintext = MigrationBundleCodec.encode(
         MigrationBundle(
+            // A 3.0 bundle: the move mechanics, not the 2.0 filter (Rat2UpgradeTest covers that).
+            version = MigrationBundleCodec.CURRENT_VERSION,
             schema = MigrationBundleCodec.CURRENT_SCHEMA,
             from = MigrationBundle.FROM_IOS,
             createdMs = 1_700_000_000_000L,
@@ -179,6 +181,18 @@ class MoveTransferBufferLifetimeTest {
         assertTrue(encoder.last().isNotEmpty(), "precondition: a real bundle was encoded")
         assertTrue(seenAtPost.isNotEmpty(), "precondition: the bundle was uploaded")
         assertTrue(seenAtPost.all { it }, "the plaintext must already be zero at every upload: $seenAtPost")
+    }
+
+    @Test
+    fun export_writesTheCurrentBundleVersion_whichATwoPointOhReaderRefuses() = runTest {
+        val versions = mutableListOf<Int>()
+        val encoder = BufCapturingEncoder { b -> versions += b.version; MigrationBundleCodec.encode(b) }
+        val mgr = exportManager(lifetimeVault(), BufLifetimeTransport(), encoder)
+
+        mgr.beginExport()
+
+        assertEquals(listOf(MigrationBundleCodec.CURRENT_VERSION), versions)
+        assertEquals(2, versions.single())
     }
 
     @Test

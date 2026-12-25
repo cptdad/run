@@ -59,8 +59,8 @@ extension AppState {
 
     /// THE 1:1 delivery loop, shared by ConversationView's composer and the group
     /// screen's private reply (Android: RunViewModel.sendMessageInBackground, which its
-    /// private reply also uses). The ratchet-refusal gate comes first (P1-1 step B: a
-    /// durable role-collision refusal makes ZERO HTTP attempts). Then up to
+    /// private reply also uses). The lost-channel gate comes first (it makes ZERO HTTP
+    /// attempts). Then up to
     /// [directSendMaxAttempts] attempts with a random 1–5 s backoff that hides retry
     /// cadence from a network observer. It stops early on positive transport-death
     /// evidence (never a probe miss). Every attempt re-checks [isSendSessionCurrent].
@@ -70,8 +70,7 @@ extension AppState {
     func runDirectSendLoop(contactId: String, text: String,
                            sessionEpoch: Int64, logTag: String, what: String) async -> DirectSendLoopResult {
         let maxRetries = AppState.directSendMaxAttempts
-        if controller.ratchetRefused(contactId: contactId)
-            || (controller.messageManager?.secureChannelLost(contactId: contactId) ?? false) {
+        if controller.messageManager?.secureChannelLost(contactId: contactId) ?? false {
             LogBuffer.shared.append(level: "W", tag: logTag,
                 message: "\(what) refused — secure channel not established, 0 attempts made")
             return .failed
@@ -125,23 +124,6 @@ extension AppState {
     private func endSendMark(_ markVault: VaultDatabase?, _ sendEpoch: Int64) {
         guard let markVault, isSendSessionCurrent(sendEpoch) else { return }
         InterruptedSend.shared.end(vault: markVault)
-    }
-
-    /// A private reply from a GROUP screen to one member — the
-    /// EXISTING 1:1 send (no new wire format) through [runDirectSendLoop], then the
-    /// same post-send flag refreshes as the 1:1 screen. True = the relay accepted it.
-    /// [sessionEpoch]: captured at tap time by the caller, exactly as for
-    /// [runDirectSendLoop]; once the session it started in has ended the refreshes are
-    /// skipped, so a lock / wipe mid-backoff does not re-plant the contactId into the
-    /// notice maps.
-    func sendPrivateReply(contactId: String, text: String, sessionEpoch: Int64) async -> Bool {
-        let result = await runDirectSendLoop(contactId: contactId, text: text,
-                                             sessionEpoch: sessionEpoch, logTag: "GroupChat", what: "private reply")
-        guard result != .sessionEnded, isSendSessionCurrent(sessionEpoch) else { return false }
-        refreshForwardSecrecyStalled(contactId: contactId)
-        refreshRatchetRefused(contactId: contactId)
-        refreshSecureChannelLost(contactId: contactId)
-        return result == .delivered
     }
 
     /// Delete a contact locally AND best-effort DELETE its two inbound
@@ -200,13 +182,12 @@ extension AppState {
     // MARK: - Pending drains, screenshot notices, Groups API
 
     /// The 1:1 conversation poll — RETRIEVE-ACK (2026-11-03). Decrypts this contact's
-    /// text inbox and group inbox WITHOUT persisting or acking and returns the
+    /// text inbox WITHOUT persisting or acking and returns the
     /// uncommitted [PendingDrain] (nil if there is no GroupManager yet). The screen
     /// appends `messages` to its list and THEN calls [commitDrain]; if the messages
     /// will not be shown it calls [abandonDrain] (dropping it is also safe: the relay
     /// re-delivers after its lease). Parked items come first in `messages` and leave
-    /// the buffer only on commit. A group text drained alongside is a GROUP_ECHO item
-    /// (NO-PARK, 2026-10-06).
+    /// the buffer only on commit.
     func pollDirectPending(contactId: String) async -> PendingDrain<DirectItem>? {
         let groupManager = controller.groupManager
         // Establish the Block set on this ON-DEMAND path too, so an
@@ -232,11 +213,8 @@ extension AppState {
         Task.detached(priority: .utility) { drain.abandon() }
     }
 
-    /// NO-PARK: a screen just took a GROUP_ECHO item, i.e. a group text was shown in
-    /// a 1:1 (or another group). The shared count already gave that unit back
-    /// (GroupUnreadTally.shownElsewhere via GroupManager), but the published map only refreshed
-    /// on the control loop's next cycle (60–90 s idle), so the group row kept a dot
-    /// with nothing behind it. Republish now. Off-main: groupUnreadCounts can read
+    /// Republishes the group rows' unread counts now (otherwise they refresh on the
+    /// control loop's next cycle, 60–90 s idle). Off-main: groupUnreadCounts can read
     /// the vault.
     func refreshGroupUnreadCounts() {
         guard let gm = controller.groupManager else { return }
@@ -324,6 +302,41 @@ extension AppState {
         }.value
     }
 
+    /// Rún 3.0 (spec 4 rule 6), admin: the members to invite again, each linked to a contact.
+    /// Plain view read; off main like the other roster reads. Android sibling: GroupManager call
+    /// in GroupInfoScreen.kt.
+    func relayGroupInviteAgain(groupId: String) async -> [GroupV2MemberInfo] {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            (gm?.relayGroupInviteAgain(groupId: groupId) ?? []) as [GroupV2MemberInfo]
+        }.value
+    }
+
+    /// Rún 3.0 (spec 13.6), the outgoing admin: the successor of the open hand-off, nil without one.
+    func relayGroupHandoffPending(groupId: String) async -> GroupV2MemberInfo? {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            gm?.relayGroupHandoffPending(groupId: groupId)
+        }.value
+    }
+
+    /// Rún 3.0 (spec 13.6), the admin: a hand-off is open (also when its successor is no longer listed).
+    func relayGroupHandoffOpen(groupId: String) async -> Bool {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            gm?.relayGroupHandoffOpen(groupId: groupId) ?? false
+        }.value
+    }
+
+    /// Rún 3.0 (spec 13.6): the outgoing admin cancels the open hand-off. Takes the group's lock
+    /// (a relay call may hold it) → off main. Nil when there is no GroupManager.
+    func cancelRelayGroupAdminHandoff(groupId: String) async -> GroupV2OpResult? {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            gm?.cancelRelayGroupAdminHandoff(groupId: groupId)
+        }.value
+    }
+
     /// Local status of a relay group (no relay call, but takes the group's lock → off main).
     func relayGroupStatus(groupId: String) async -> GroupV2GroupStatus? {
         let gm = controller.groupManager
@@ -331,6 +344,18 @@ extension AppState {
             gm?.relayGroupStatus(groupId: groupId)
         }.value
     }
+
+    #if DEBUG
+    /// DEBUG only (the `debug_v3_group_state` hook): the e2e state string of a 3.0 group, nil for
+    /// any other. Read from the published view; never waits for the group's lock.
+    func debugV3GroupState(groupId: String) async -> String? {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .utility) { () -> String? in
+            guard let gm else { return nil }
+            return V3UiBridgeKt.debugV3GroupStateString(groupManager: gm, groupId: groupId)
+        }.value
+    }
+    #endif
 
     /// What a relay-group screen calls when it opens: state check, roster fetch, admin
     /// duties. Blocks on the relay → off main.
@@ -375,12 +400,11 @@ extension AppState {
         }.value
     }
 
-    /// The group conversation poll — RETRIEVE-ACK (2026-11-03). The fan-out (members'
-    /// GETs concurrent, GROUP-FANOUT) decrypts WITHOUT persisting or acking and
+    /// The group conversation poll — RETRIEVE-ACK (2026-11-03). The relay-group drain
+    /// decrypts WITHOUT persisting or acking and
     /// returns the uncommitted [PendingDrain] (nil if there is no GroupManager yet).
     /// Same contract as [pollDirectPending]: append, then [commitDrain]; [abandonDrain]
-    /// if the result will not be shown. Carries the group's own texts plus PRIVATE
-    /// (1:1) and GROUP_ECHO (other group) items.
+    /// if the result will not be shown. Carries the group's own texts.
     func pollGroupPending(groupId: String) async -> PendingDrain<GroupMessage>? {
         let gm = controller.groupManager
         // Opening a group with a blocked co-member must not poll
@@ -392,19 +416,8 @@ extension AppState {
         }.value
     }
 
-    /// NO-PARK: another group's echoed text no longer counts on its row. Call after
-    /// appending a drain's items.
-    func noteShownGroupEchoes(_ items: [GroupMessage]) {
-        if items.contains(where: { $0.isGroupEcho }) { refreshGroupUnreadCounts() }
-    }
-
-    /// NO-PARK (1:1 twin of [noteShownGroupEchoes]).
-    func noteShownDirectEchoes(_ items: [DirectItem]) {
-        if items.contains(where: { $0.isGroupEcho }) { refreshGroupUnreadCounts() }
-    }
-
     /// K-03: bound to the unlocked session that queued it ([sendEpoch], captured by the
-    /// caller at the tap, same rule as `sendPrivateReply`): a send whose session has
+    /// caller at the tap, same rule as `runDirectSendLoop`): a send whose session has
     /// ended (lock / wipe) is never started, and the caller re-checks before writing back.
     func sendGroupMessage(groupId: String, text: String, sessionEpoch sendEpoch: Int64) async -> GroupSendResult? {
         guard isSendSessionCurrent(sendEpoch) else { return nil }
@@ -505,6 +518,15 @@ extension AppState {
         }.value
     }
 
+    /// Like `transferGroupAdmin`, but tells done / pending (a hand-over is open and being driven) /
+    /// failed apart. Nil when there is no GroupManager.
+    func transferGroupAdminOutcome(groupId: String, newAdminMemberId: String) async -> GroupAdminTransferOutcome? {
+        let gm = controller.groupManager
+        return await Task.detached(priority: .userInitiated) {
+            gm?.transferAdminOutcome(groupId: groupId, newAdminMemberId: newAdminMemberId)
+        }.value
+    }
+
     // --- GROUP-1 consent gate: group invites awaiting accept/decline ---
 
     /// Invites parked awaiting the user's decision (polled by the contact list).
@@ -517,62 +539,71 @@ extension AppState {
     /// session (GroupInvitePresentation.kt in commonMain is the shared rule).
     func deferGroupInvite(inviteKey: String) {
         deferredGroupInviteIds.insert(inviteKey)
+        // Remembered across unlocks too (DeferredConsents.kt).
+        deferredConsentTokens = DeferredConsents.shared.addInvites(tokens: deferredConsentTokens, inviteKeys: [inviteKey])
+        persistDeferredConsents()
     }
 
-    /// Drops deferred ids whose invite is no longer pending (a re-invite then
-    /// presents afresh). Call only after a successful pending-list read.
+    /// Fills the deferred set with the listed invites answered "Later" in an earlier session
+    /// (DeferredConsents tokens), then drops deferred ids whose invite is no longer pending (a
+    /// re-invite seen after that presents afresh; one read together with the withdrawal has
+    /// the same key and stays a row: accepted) and forgets their tokens. Call only after a successful
+    /// pending-list read. Android sibling: RunViewModel.refreshPendingConsent.
     func pruneDeferredGroupInvites(pendingIds: [String]) {
-        deferredGroupInviteIds = GroupInvitePresentation.shared.pruneDeferred(
-            pendingIds: pendingIds, deferredIds: deferredGroupInviteIds)
+        let stored = DeferredConsents.shared.invitesDeferredAmong(pendingInviteKeys: pendingIds, tokens: deferredConsentTokens)
+        let current = deferredGroupInviteIds.union(stored)
+        let pruned = GroupInvitePresentation.shared.pruneDeferred(pendingIds: pendingIds, deferredIds: current)
+        deferredGroupInviteIds = pruned
+        let gone = current.subtracting(pruned)
+        if !gone.isEmpty {
+            deferredConsentTokens = DeferredConsents.shared.removeInvites(tokens: deferredConsentTokens, inviteKeys: Array(gone))
+            persistDeferredConsents()
+        }
     }
 
     /// "Later" on a referral offer: the dialog closes without deciding, the offer
-    /// stays pending and is not auto-presented again this session (same shared rule
-    /// as group invites: GroupInvitePresentation.kt).
+    /// stays pending and is not auto-presented again, also after the next unlock
+    /// (same shared rule as group invites: GroupInvitePresentation.kt; DeferredConsents.kt).
     func deferReferralOffer(introId: String) {
         deferredReferralOfferIds.insert(introId)
+        deferredConsentTokens = DeferredConsents.shared.addOffers(tokens: deferredConsentTokens, introIds: [introId])
+        persistDeferredConsents()
     }
 
     /// Approve un-defers first so a failed accept re-presents as Retry.
     func undeferReferralOffer(introId: String) {
         deferredReferralOfferIds.remove(introId)
+        deferredConsentTokens = DeferredConsents.shared.removeOffers(tokens: deferredConsentTokens, introIds: [introId])
+        persistDeferredConsents()
     }
 
-    /// Drops deferred introIds whose offer is no longer pending. Call only after a
+    /// Same as pruneDeferredGroupInvites, for referral offers (introIds). Call only after a
     /// successful pending-list read.
     func pruneDeferredReferralOffers(pendingIds: [String]) {
-        deferredReferralOfferIds = GroupInvitePresentation.shared.pruneDeferred(
-            pendingIds: pendingIds, deferredIds: deferredReferralOfferIds)
-    }
-
-    /// Accept a parked group invite: persists the group + members and fans out
-    /// our KIND_JOIN (disclosing our group tag) — off the main thread, as it
-    /// does vault writes + a network fan-out.
-    func acceptGroupInvite(groupId: String) async -> Bool {
-        let gm = controller.groupManager
-        let ok = await Task.detached(priority: .userInitiated) {
-            gm?.acceptInvite(groupId: groupId) ?? false
-        }.value
-        NotificationCenter.default.post(name: .contactsChanged, object: nil)
-        // Joining replays the activity notices parked while this was only an
-        // invitation (GroupManager.acceptInvite), i.e. the new row may already have a
-        // message waiting. The published counts otherwise refresh on the control
-        // loop's next cycle (60–90 s idle), so the row would sit dark that long.
-        refreshGroupUnreadCounts()
-        return ok
+        let stored = DeferredConsents.shared.offersDeferredAmong(pendingIntroIds: pendingIds, tokens: deferredConsentTokens)
+        let current = deferredReferralOfferIds.union(stored)
+        let pruned = GroupInvitePresentation.shared.pruneDeferred(pendingIds: pendingIds, deferredIds: current)
+        deferredReferralOfferIds = pruned
+        let gone = current.subtracting(pruned)
+        if !gone.isEmpty {
+            deferredConsentTokens = DeferredConsents.shared.removeOffers(tokens: deferredConsentTokens, introIds: Array(gone))
+            persistDeferredConsents()
+        }
     }
 
     /// Accept a parked RELAY-group invite (no name is chosen, contract 6.1; blocking: relay +
-    /// proof of work, so off the main thread). Same follow-ups as the old accept.
+    /// proof of work, so off the main thread).
     /// `inviterContactId` is the tapped card's inviter (review K-L1): only that card is accepted.
-    func acceptGroupInvite(groupId: String, inviterContactId: String) async -> Bool {
+    /// Tells joined / read first / try later / failed apart (GroupManager.acceptRelayGroupInviteOutcome);
+    /// no GroupManager (the session is not ready) is try later.
+    func acceptGroupInviteOutcome(groupId: String, inviterContactId: String) async -> GroupInviteAcceptOutcome {
         let gm = controller.groupManager
-        let ok = await Task.detached(priority: .userInitiated) {
-            gm?.acceptRelayGroupInvite(groupId: groupId, inviterContactId: inviterContactId) ?? false
+        let outcome = await Task.detached(priority: .userInitiated) {
+            gm?.acceptRelayGroupInviteOutcome(groupId: groupId, inviterContactId: inviterContactId)
         }.value
         NotificationCenter.default.post(name: .contactsChanged, object: nil)
         refreshGroupUnreadCounts()
-        return ok
+        return outcome ?? GroupInviteAcceptOutcome.tryLater
     }
 
     /// Decline a parked group invite: persists a decline tombstone (a vault

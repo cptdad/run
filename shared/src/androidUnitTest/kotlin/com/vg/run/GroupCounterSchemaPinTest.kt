@@ -8,8 +8,9 @@ import kotlin.test.assertTrue
 // ---------------------------------------------------------------------------
 // DB v10 (2026-09-24) — the GROUP-text channel's counter columns, on BOTH actuals.
 //
-// `ContactRecord.outboundGrpCounter` / `inboundGrpCounter` are the anti-replay
-// counter space of the third pairwise inbox (MessageManager.Chan.GRP). They are
+// `ContactRecord.outboundGrpCounter` / `inboundGrpCounter` were the anti-replay
+// counter space of the 2.0 third pairwise inbox (3.0 has no group inbox and does
+// not use them, but the row encoding keeps them, so the pins stay). They were
 // RAM-only until both `VaultDatabase` actuals persist them, and the failure mode
 // of a half-done migration is silent and one-sided: the OUTBOUND counter resets
 // to 0 on every relaunch, so the peer's strict-monotonic check drops every group
@@ -101,16 +102,39 @@ class GroupCounterSchemaPinTest {
     @Test
     fun bothActualsPurgeInboxRowsByContactIdWithNoDirectionFilter() {
         for ((label, src) in vaultSources()) {
+            val deleteContact = bodyOf(src, "fun deleteContact(")
             assertTrue(
-                DELETES_INBOXES_BY_CONTACT.containsMatchIn(src),
+                DELETES_INBOXES_BY_CONTACT.containsMatchIn(deleteContact),
                 "$label.deleteContact must delete inbox rows by contact_id ALONE",
             )
             assertFalse(
-                DELETES_INBOXES_BY_DIRECTION.containsMatchIn(src),
-                "$label must not filter the inbox purge by direction — every direction, " +
-                    "including the v10 group pair, has to go with the contact",
+                DELETES_INBOXES_BY_DIRECTION.containsMatchIn(deleteContact),
+                "$label.deleteContact must not filter the inbox purge by direction — every direction, " +
+                    "including the 2.0 group pair a vault may still hold, has to go with the contact",
+            )
+            // The one direction-filtered delete is the first unlock's removal of the 2.0 group
+            // rows (VaultDatabase.deleteInboxRow), and it lives nowhere else.
+            val rest = src.replace(bodyOf(src, "fun deleteInboxRow("), " ")
+            assertFalse(
+                DELETES_INBOXES_BY_DIRECTION.containsMatchIn(rest),
+                "$label: a direction-filtered inbox delete outside deleteInboxRow",
             )
         }
+    }
+
+    /** The brace-balanced body of the first function whose declaration contains [signature]. */
+    private fun bodyOf(src: String, signature: String): String {
+        val at = src.indexOf(signature)
+        assertTrue(at >= 0, "precondition: `$signature` must exist")
+        val open = src.indexOf('{', at)
+        var depth = 0
+        for (i in open until src.length) {
+            when (src[i]) {
+                '{' -> depth++
+                '}' -> { depth--; if (depth == 0) return src.substring(at, i + 1) }
+            }
+        }
+        throw AssertionError("precondition: `$signature` must be closed")
     }
 
     /** A guard that cannot fire reads as coverage. (Fabricated source.) */
@@ -131,6 +155,22 @@ class GroupCounterSchemaPinTest {
         )
         assertFalse(
             DELETES_INBOXES_BY_DIRECTION.containsMatchIn("""exec("DELETE FROM inbox_ids WHERE contact_id = ?", contactId)"""),
+        )
+        // The Android spellings.
+        assertTrue(
+            DELETES_INBOXES_BY_DIRECTION.containsMatchIn(
+                """db.delete(TABLE_INBOX_IDS, "${'$'}COL_CONTACT_ID = ? AND ${'$'}COL_DIRECTION = ?", arrayOf(contactId, direction))"""
+            ),
+        )
+        assertTrue(
+            DELETES_INBOXES_BY_DIRECTION.containsMatchIn(
+                """db.execSQL("DELETE FROM ${'$'}TABLE_INBOX_IDS WHERE ${'$'}COL_DIRECTION = ?", arrayOf(d))"""
+            ),
+        )
+        assertFalse(
+            DELETES_INBOXES_BY_DIRECTION.containsMatchIn(
+                """db.delete(TABLE_INBOX_IDS, "${'$'}COL_CONTACT_ID = ?", arrayOf(contactId))"""
+            ),
         )
     }
 
@@ -177,9 +217,15 @@ class GroupCounterSchemaPinTest {
             RegexOption.IGNORE_CASE,
         )
 
-        /** The shape this migration must never grow: a direction-filtered purge. */
+        /**
+         * A direction-filtered inbox delete, in either platform's spelling: raw SQL (iOS, or an
+         * Android `execSQL` naming `$TABLE_INBOX_IDS` / `$COL_DIRECTION`) and the Android
+         * `db.delete(TABLE_INBOX_IDS, "… $COL_DIRECTION …", …)` form. IGNORE_CASE makes
+         * `direction` also match `COL_DIRECTION`.
+         */
         val DELETES_INBOXES_BY_DIRECTION = Regex(
-            """DELETE\s+FROM\s+inbox_ids\s+WHERE[^"]*direction""",
+            """DELETE\s+FROM\s+(inbox_ids|\$\{?TABLE_INBOX_IDS\}?)\s+WHERE[^"]*direction""" +
+                """|delete\(\s*TABLE_INBOX_IDS\s*,\s*"[^"]*direction""",
             RegexOption.IGNORE_CASE,
         )
     }

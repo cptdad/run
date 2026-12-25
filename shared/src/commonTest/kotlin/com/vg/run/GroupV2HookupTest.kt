@@ -58,18 +58,23 @@ internal class HookWorld {
         val eP = x25519GenerateKeypair(); val eQ = x25519GenerateKeypair()
         val ss = deriveSharedSecret(halfP, halfQ)
         val pIn = newInboxId(); val pCtl = newInboxId(); val qIn = newInboxId(); val qCtl = newInboxId()
+        val kP = Rat2Fixture.kemKey(); val kQ = Rat2Fixture.kemKey()
         fun save(v: VaultDatabase, cid: String, priv: ByteArray, peerPub: ByteArray, mine: ByteArray, peer: ByteArray,
-                 myIn: String, myCtl: String, peerIn: String, peerCtl: String, alias: String) {
+                 myIn: String, myCtl: String, peerIn: String, peerCtl: String, alias: String,
+                 myKem: MlKem768KeyGenResult.Generated, peerKemPk: ByteArray) {
             val r = PairingVault.savePairedContactV3(
                 vault = v, contactId = cid, pairingSecretFromHalves = ss.copyOf(),
                 myEphemeralPriv = priv, peerEphemeralPub = peerPub, mySecretHalf = mine, peerSecretHalf = peer,
                 peerInboxId = peerIn, peerWriteCap = WRITE, peerCtlInboxId = peerCtl, peerCtlWriteCap = WRITE,
                 myInboxId = myIn, myReadCap = READ, myCtlInboxId = myCtl, myCtlReadCap = READ, alias = alias,
+                myKemSeed = myKem.seed.copyOf(), myKemPk = myKem.encapsulationKey, peerKemPkHash = sha256(peerKemPk),
             )
             check(r is PairingVault.V3SaveResult.Saved) { "v3 save failed" }
         }
-        save(p.vault, p.cid(q), eP.privateKey, eQ.publicKey, halfP, halfQ, pIn, pCtl, qIn, qCtl, q.name)
-        save(q.vault, q.cid(p), eQ.privateKey, eP.publicKey, halfQ, halfP, qIn, qCtl, pIn, pCtl, p.name)
+        save(p.vault, p.cid(q), eP.privateKey, eQ.publicKey, halfP, halfQ, pIn, pCtl, qIn, qCtl, q.name, kP, kQ.encapsulationKey)
+        save(q.vault, q.cid(p), eQ.privateKey, eP.publicKey, halfQ, halfP, qIn, qCtl, pIn, pCtl, p.name, kQ, kP.encapsulationKey)
+        // RAT2: the apps' drains finish the key exchange before the first text.
+        Rat2Births.settle(p.mm, p.vault, p.cid(q), q.mm, q.vault, q.cid(p))
     }
 
     /** Ordinary 1:1 traffic both ways, so each side has seen the other's capability adverts. */
@@ -116,6 +121,17 @@ internal class HookPhone(val world: HookWorld, val name: String, val vault: V3Te
 
     fun cid(other: HookPhone) = "c-$name-${other.name}"
 
+    /** A format-8 hand-off to [who] through the façade: false while PENDING, so control sweeps carry it to the end. */
+    fun handOff(gid: String, who: String): Boolean {
+        val id = memberId(gid, who)
+        repeat(5) {
+            if (gm.transferAdmin(gid, id)) return true
+            if (gm.relayGroupMembers(gid).none { it.isSelf && it.isAdmin }) return true
+            world.settle(gid, 1)
+        }
+        return false
+    }
+
     /** Screen-style poll: show, then commit. */
     fun poll(gid: String): List<GroupMessage> {
         val out = ArrayList<GroupMessage>()
@@ -158,11 +174,10 @@ class GroupV2HookupTest {
         assertTrue(a.gm.isRelayGroup(gid))
         b.gm.pollAllControls(); c.gm.pollAllControls()
         val inv = b.gm.pendingInvites().single()
-        assertTrue(inv.isRelayGroup)
         assertEquals(gid, inv.groupId)
         assertEquals(b.cid(a), inv.inviterContactId)
-        assertTrue(b.gm.acceptInvite(gid))
-        assertTrue(c.gm.acceptInvite(gid))
+        assertTrue(b.gm.acceptRelayGroupInvite(gid, b.cid(a)))
+        assertTrue(c.gm.acceptRelayGroupInvite(gid, c.cid(a)))
         w.settle(gid)
         assertEquals(setOf("A", "B", "C"), a.names(gid))
         return w to gid
@@ -181,11 +196,7 @@ class GroupV2HookupTest {
         assertTrue(a.gm.isRelayGroup(gid), "always a relay group (no name is chosen, contract 6.1)")
         b.gm.pollAllControls()
         val inv = b.gm.pendingInvites().single()
-        assertTrue(inv.isRelayGroup)
         assertEquals(gid, inv.groupId)
-        // The old-style path stays: the two-argument create.
-        val old2 = a.gm.createGroup("Plain2", listOf(a.cid(b)))
-        assertNotNull(old2); assertFalse(a.gm.isRelayGroup(old2))
         // Only structural limits remain on the selection.
         assertFalse(a.gm.relayGroupPossible(emptyList()))
         assertFalse(a.gm.relayGroupPossible(listOf(a.cid(b), a.cid(b))))
@@ -235,6 +246,39 @@ class GroupV2HookupTest {
         assertTrue(w.phones.isNotEmpty())
     }
 
+    // The per-contact invite rate window (`inviteAllowed`) still gates relay invites.
+    // Ported from the removed GroupMembershipEdgeCaseTest (2026-12-23).
+    @Test
+    fun inviteRateWindow_full_dropsANewRelayInvite() {
+        if (!up()) return
+        val (_, ps, _) = threePaired()
+        val (a, b, _) = ps
+        val now = currentTimeMillis()
+        b.vault.putMeta("grp_inv_rl:" + b.cid(a),
+            (1..GroupManager.MAX_INVITES_PER_WINDOW).joinToString(",") { (now - 1_000L * it).toString() })
+        assertNotNull(a.gm.createRelayGroup("Crew", listOf(a.cid(b))))
+        b.gm.pollAllControls()
+        assertTrue(b.gm.pendingInvites().isEmpty(), "a full window must drop a new invite from that contact")
+    }
+
+    @Test
+    fun inviteRateWindow_discardsFutureStamps_afterAClockRollback() {
+        // inviteAllowed prunes stamps OUTSIDE (now - window)..now, including stamps in
+        // the FUTURE (device clock rolled back): a window "full" of future stamps must
+        // not wedge invites closed.
+        if (!up()) return
+        val (_, ps, _) = threePaired()
+        val (a, b, _) = ps
+        val now = currentTimeMillis()
+        b.vault.putMeta("grp_inv_rl:" + b.cid(a),
+            (1..GroupManager.MAX_INVITES_PER_WINDOW).joinToString(",") { (now + 3_600_000L * it).toString() })
+        val gid = a.gm.createRelayGroup("Crew", listOf(a.cid(b)))
+        assertNotNull(gid)
+        b.gm.pollAllControls()
+        assertEquals(listOf(gid), b.gm.pendingInvites().map { it.groupId },
+            "future (rolled-back-clock) stamps must be discarded, not counted against the window")
+    }
+
     @Test
     fun invitedContacts_areListedForTheAdmin_untilTheyAreMembers() {
         if (!up()) return
@@ -245,7 +289,7 @@ class GroupV2HookupTest {
         assertEquals(listOf(a.cid(b), a.cid(c)), a.gm.relayGroupInvited(gid))
         assertEquals(1, a.gm.relayGroupMembers(gid).size)
         b.gm.pollAllControls()
-        assertTrue(b.gm.acceptInvite(gid))
+        assertTrue(b.gm.acceptRelayGroupInvite(gid, b.cid(a)))
         w.settle(gid)
         // B is a member now and no longer listed as invited; C still is.
         assertEquals(listOf(a.cid(c)), a.gm.relayGroupInvited(gid))
@@ -264,7 +308,7 @@ class GroupV2HookupTest {
         val (a, b, c) = ps
         val gid = a.gm.createRelayGroup("Crew", listOf(a.cid(b), a.cid(c)))!!
         b.gm.pollAllControls()
-        assertTrue(b.gm.acceptInvite(gid))
+        assertTrue(b.gm.acceptRelayGroupInvite(gid, b.cid(a)))
         w.settle(gid)
         // C never answers (an older app drops the invite).
         assertEquals(listOf(a.cid(c)), a.gm.relayGroupOpenInvites(gid))
@@ -272,7 +316,7 @@ class GroupV2HookupTest {
         assertTrue(a.gm.relayGroupOpenInvites(gid).isEmpty())
         assertFalse(a.gm.withdrawRelayGroupInvite(gid, a.cid(c)), "nothing left to withdraw")
         assertTrue(b.gm.relayGroupOpenInvites(gid).isEmpty(), "not the admin")
-        assertTrue(a.gm.transferAdmin(gid, a.memberId(gid, "B")))
+        assertTrue(a.handOff(gid, "B"))
     }
 
     @Test
@@ -286,11 +330,10 @@ class GroupV2HookupTest {
         val apk = encodeBase64Url(x25519GenerateKeypair().publicKey)
         val jt = encodeBase64Url(generateSecureRandom(32))
         assertTrue(c.mm.sendGroupControl(c.cid(b), gid, GroupV2Manager.KIND_INVITE,
-            "{\"v\":\"1\",\"name\":\"Fake\",\"slot\":\"9\",\"jt\":\"$jt\",\"as\":\"0\",\"apk\":\"$apk\",\"n\":\"2\"}", ""))
+            "{\"v\":\"3\",\"name\":\"Fake\",\"slot\":\"9\",\"jt\":\"$jt\",\"as\":\"0\",\"apk\":\"$apk\",\"n\":\"2\"}", ""))
         b.gm.pollAllControls()
         val cards = b.gm.pendingInvites().filter { it.groupId == gid }
         assertEquals(setOf(b.cid(a), b.cid(c)), cards.map { it.inviterContactId }.toSet())
-        assertFalse(b.gm.acceptInvite(gid), "two cards for one group: the old call does not guess")
         assertEquals(2, b.gm.pendingInvites().count { it.groupId == gid })
         assertTrue(b.gm.acceptRelayGroupInvite(gid, b.cid(a)))
         w.settle(gid)
@@ -312,7 +355,7 @@ class GroupV2HookupTest {
         val apk = encodeBase64Url(x25519GenerateKeypair().publicKey)
         val jt = encodeBase64Url(generateSecureRandom(32))
         assertTrue(c.mm.sendGroupControl(c.cid(b), gid, GroupV2Manager.KIND_INVITE,
-            "{\"v\":\"1\",\"name\":\"Fake\",\"slot\":\"9\",\"jt\":\"$jt\",\"as\":\"0\",\"apk\":\"$apk\",\"n\":\"2\"}", ""))
+            "{\"v\":\"3\",\"name\":\"Fake\",\"slot\":\"9\",\"jt\":\"$jt\",\"as\":\"0\",\"apk\":\"$apk\",\"n\":\"2\"}", ""))
         b.gm.pollAllControls()
         val cards = b.gm.pendingInvites().filter { it.groupId == gid }
         assertEquals(2, cards.size)
@@ -525,10 +568,6 @@ class GroupV2HookupTest {
         assertEquals(b.cid(c), fromC.senderContactId)
         assertEquals(b.memberId(gid, "C"), fromC.senderKey)
         assertEquals(listOf("from cy"), a.texts(gid))
-        // The v1 code never sees the relay group (its member rows would look unresolved to it).
-        assertTrue(b.vault.getGroupMembers(gid).any { it.contactId == null })
-        assertFalse(b.gm.hasUnresolvedMembers())
-        assertFalse(a.gm.hasUnresolvedMembers())
     }
 
     @Test
@@ -546,7 +585,7 @@ class GroupV2HookupTest {
         assertTrue(atB.any { it.isSystem && it.text == platformString(GroupManager.NOTICE_REMOVED_KEY, "C") })
         assertTrue(c.texts(gid).isEmpty(), "a removed member receives nothing")
         // Hand-off to B, then A leaves.
-        assertTrue(a.gm.transferAdmin(gid, a.memberId(gid, "B")))
+        assertTrue(a.handOff(gid, "B"))
         w.settle(gid)
         assertTrue(b.gm.relayGroupMembers(gid).single { it.isSelf }.isAdmin)
         var deleted = false
@@ -647,7 +686,7 @@ class GroupV2HookupTest {
         assertEquals(2, atA.size, "one notice per join")
         assertEquals(a.memberId(gid, "B"), atA.single { it.senderAlias == "B" }.senderKey)
         assertTrue(a.poll(gid).none { it.isSystem && it.text == joinText }, "not repeated")
-        assertTrue(a.gm.transferAdmin(gid, a.memberId(gid, "B")))
+        assertTrue(a.handOff(gid, "B"))
         w.settle(gid)
         val adminText = platformString(GroupManager.NOTICE_NEW_ADMIN_KEY, "x")
         // The new admin's own phone uses the second-person sentence ("You are now the admin.").
@@ -656,131 +695,6 @@ class GroupV2HookupTest {
         assertEquals(listOf(platformString(GroupManager.MEMBER_SELF_KEY)), atB.map { it.senderAlias }, "the new admin sees itself as \"You\"")
         assertEquals(listOf("B"), a.poll(gid).filter { it.isSystem && it.text == adminText }.map { it.senderAlias })
         assertTrue(b.poll(gid).none { it.isSystem && (it.text == adminText || it.text == ownAdminText) }, "not repeated")
-    }
-
-    /** A legacy (static-envelope) pairing whose vault can fail reads of ONE key a given number of times. */
-    private class LegacyRx {
-        val vault = V3TestVault()
-        val relay = LeasingRelay()
-        val mm = MessageManager(vault, "http://relay.test", relay).syncAcks()
-        val cid = "legacy-2"
-        val secret = generateSecureRandom(32)
-        val ctlIn = HookWorld.newInboxId()
-        val gm: GroupManager
-        init {
-            vault.insertContact(ContactRecord(cid, secret, 0, "A", 0L))
-            vault.insertInboxId(InboxIdRecord(HookWorld.newInboxId(), cid, 1L, Long.MAX_VALUE, "inbound", HookWorld.READ))
-            vault.insertInboxId(InboxIdRecord(ctlIn, cid, 1L, Long.MAX_VALUE, MessageManager.DIR_INBOUND_CTL, HookWorld.READ))
-            vault.insertInboxId(InboxIdRecord(HookWorld.newInboxId(), cid, 1L, Long.MAX_VALUE, "outbound", HookWorld.WRITE))
-            gm = GroupManager(vault) { mm }
-            val groupRelay = FakeGroupRelay()
-            val api = RelayGroupApi(groupRelay) { FakeGroupRelay.BASE }
-            gm.attachRelayGroups(GroupV2Manager(vault, api, MessageManagerGroupV2Host(vault) { mm }), api, groupRelay) { FakeGroupRelay.BASE }
-        }
-        fun failReads(key: String, times: Int) {
-            var left = times
-            vault.hookedKey = key
-            vault.hook = { if (left > 0) { left--; throw IllegalStateException("read failed") } else vault.inner.getMeta(key) }
-        }
-        fun deliverV1Invite(counter: Long, gid: String) {
-            val adm = "0123456789abcdef"; val you = "fedcba9876543210"
-            val body = "{\"n\":\"Old\",\"ep\":1,\"adm\":\"$adm\",\"you\":\"$you\",\"mem\":[\"$adm\",\"$you\"]}"
-            val env = "{\"e\":\"${legacyEpochFor(secret)}\",\"c\":$counter,\"t\":0,\"ch\":\"c\",\"di\":\"$ctlIn\"," +
-                "\"g\":\"$gid\",\"h\":\"\",\"k\":\"invite\",\"b\":${jsonEscapeString(body)},\"m\":\"\"}"
-            relay.deliver(ctlIn, sealLegacyEnvelopeBytes(secret, env))
-        }
-    }
-
-    @Test
-    fun failedPresenceRead_once_neitherDropsNorMisroutesAV1Control() {
-        if (!up()) return
-        val rx = LegacyRx()
-        val gid = encodeBase64Url(generateSecureRandom(24))
-        rx.failReads(GroupV2MetaKeys.stateKey(gid), times = 1)
-        rx.deliverV1Invite(1, gid)
-        rx.gm.pollAllControls()
-        assertEquals(listOf(gid), rx.gm.pendingInvites().map { it.groupId }, "the second read answered: applied at once")
-        assertEquals(0, rx.gm.presenceHeldCountForTest())
-    }
-
-    @Test
-    fun failedPresenceRead_persistent_holdsTheV1Control_andReplaysIt() {
-        if (!up()) return
-        val rx = LegacyRx()
-        val gid = encodeBase64Url(generateSecureRandom(24))
-        rx.failReads(GroupV2MetaKeys.stateKey(gid), times = 2)
-        rx.deliverV1Invite(1, gid)
-        rx.gm.pollAllControls()
-        assertTrue(rx.gm.pendingInvites().isEmpty(), "not applied blind")
-        assertEquals(1, rx.gm.presenceHeldCountForTest(), "held, not dropped")
-        // The read answers again: the next sweep replays it through the same route.
-        rx.gm.pollAllControls()
-        assertEquals(listOf(gid), rx.gm.pendingInvites().map { it.groupId })
-        assertEquals(0, rx.gm.presenceHeldCountForTest())
-        // Lock: the held RAM goes with the session.
-        rx.failReads(GroupV2MetaKeys.stateKey(gid), times = 2)
-        rx.deliverV1Invite(2, encodeBase64Url(generateSecureRandom(24)).also { rx.failReads(GroupV2MetaKeys.stateKey(it), times = 2) })
-        rx.gm.pollAllControls()
-        assertEquals(1, rx.gm.presenceHeldCountForTest())
-        rx.gm.scrubInMemory()
-        assertEquals(0, rx.gm.presenceHeldCountForTest())
-    }
-
-    // K-04 (review of 2.0.14): the age limit of a held item holds on every path, and the
-    // buffer is sealed when the session ends.
-    @Test
-    fun k04_aHeldItemPastItsTime_isDropped_evenOnceItsGroupKindIsReadable_andTheBufferIsSealedAtSessionEnd() {
-        if (!up()) return
-        val rx = LegacyRx()
-        var t = currentTimeMillis()
-        rx.gm.clockMs = { t }
-        val gid = encodeBase64Url(generateSecureRandom(24))
-        rx.failReads(GroupV2MetaKeys.stateKey(gid), times = 2)
-        rx.deliverV1Invite(1, gid)
-        rx.gm.pollAllControls()
-        assertEquals(1, rx.gm.presenceHeldCountForTest(), "held, not dropped")
-        // The read answers again, but only after the item's time is up: dropped, not applied late.
-        t += GroupManager.PENDING_UNRESOLVED_GROUP_TEXT_TTL_MS + 1
-        rx.gm.replayHeldForPresence()
-        assertEquals(0, rx.gm.presenceHeldCountForTest())
-        assertTrue(rx.gm.pendingInvites().isEmpty(), "an expired held item is not applied")
-
-        // Session end: sealed. A hold that arrives afterwards on this instance keeps nothing.
-        val late = encodeBase64Url(generateSecureRandom(24))
-        rx.failReads(GroupV2MetaKeys.stateKey(late), times = 2)
-        rx.gm.scrubInMemory()
-        rx.deliverV1Invite(2, late)
-        try { rx.gm.pollAllControls() } catch (_: Exception) { }
-        assertEquals(0, rx.gm.presenceHeldCountForTest(), "nothing is held after the session ended")
-    }
-
-    @Test
-    fun v1AndV2Groups_sideBySide_stayIndependent() {
-        if (!up()) return
-        val (w, gid) = formed()
-        val (a, b, _) = w.phones.values.toList()
-        val old = a.gm.createGroup("Old", listOf(a.cid(b)))
-        assertNotNull(old)
-        b.gm.pollAllControls()
-        val oldInvite = b.gm.pendingInvites().single { it.groupId == old }
-        assertFalse(oldInvite.isRelayGroup)
-        assertTrue(b.gm.acceptInvite(old))
-        w.settle(gid)
-        assertFalse(b.gm.isRelayGroup(old))
-        // One relay-group text: B's dot is on the relay group only.
-        assertEquals(2, a.gm.sendGroupMessage(gid, "dot"). delivered)
-        b.gm.contactUnreadSweep()
-        val counts = b.gm.groupUnreadCounts()
-        assertEquals(1, counts[gid])
-        assertEquals(0, counts[old] ?: 0)
-        // Opening clears it; the text is there.
-        b.gm.markGroupRead(gid)
-        assertEquals(0, b.gm.groupUnreadCounts()[gid] ?: 0)
-        assertEquals(listOf("dot"), b.texts(gid))
-        // An old-style text still flows on its own path.
-        assertEquals(1, a.gm.sendGroupMessage(old, "old text").delivered)
-        assertTrue(b.poll(old).any { it.text == "old text" })
-        assertTrue(b.texts(gid).isEmpty())
     }
 
     @Test
@@ -812,8 +726,8 @@ class GroupV2HookupTest {
         val env = "{\"e\":\"${legacyEpochFor(secret)}\",\"c\":1,\"t\":0,\"ch\":\"c\",\"di\":\"$ctlIn\"," +
             "\"g\":\"$gid\",\"h\":\"\",\"k\":\"g2inv\",\"b\":${jsonEscapeString(body)},\"m\":\"\"}"
         relay.deliver(ctlIn, sealLegacyEnvelopeBytes(secret, env))
-        // Positive control on the same inbox: an old-style invite at the next counter lands
-        // (so the envelope shape is right and only the relay-group kind was dropped).
+        // An old-style invite at the next counter: also a static envelope, also dropped
+        // (3.0 has no old groups, and a static envelope carries only the channel-lost notice).
         val v1Gid = encodeBase64Url(generateSecureRandom(24))
         val adm = "0123456789abcdef"; val you = "fedcba9876543210"
         val v1Body = "{\"n\":\"Old\",\"ep\":1,\"adm\":\"$adm\",\"you\":\"$you\",\"mem\":[\"$adm\",\"$you\"]}"
@@ -823,9 +737,9 @@ class GroupV2HookupTest {
         gm.pollAllControls()
         assertTrue(relay.getUrls.any { it.contains(ctlIn) && !it.substringBefore("?").endsWith("/peek") }, "the control inbox was drained")
         assertTrue(v2.pendingInvites().isEmpty())
-        assertEquals(listOf(v1Gid), gm.pendingInvites().map { it.groupId })
-        assertFalse(gm.pendingInvites().single().isRelayGroup)
-        assertEquals(2L, vault.getContact(cid)!!.inboundCtlCounter, "only the old-style invite advanced the counter")
+        assertTrue(gm.pendingInvites().isEmpty(), "an old-style invite is dropped too")
+        assertTrue(vault.getAllGroups().none { it.groupId == v1Gid })
+        assertEquals(0L, vault.getContact(cid)!!.inboundCtlCounter, "no static envelope moved the counter")
     }
 
     @Test
@@ -836,7 +750,7 @@ class GroupV2HookupTest {
         val rowsBefore = b.vault.getGroupMembers(gid).toSet()
         // A (a real contact of B) sends an old-style roster naming the relay group id.
         val mid = a.memberId(gid, "A")
-        assertTrue(a.mm.sendGroupControl(a.cid(b), gid, GroupManager.KIND_ROSTER, "{\"ep\":9,\"adm\":\"$mid\",\"mem\":[]}", "x"))
+        assertTrue(a.mm.sendGroupControl(a.cid(b), gid, GroupV2Manager.KIND_NEW_KEY, "{\"ep\":9,\"adm\":\"$mid\",\"mem\":[]}", "x"))
         b.gm.pollAllControls()
         assertEquals(rowsBefore, b.vault.getGroupMembers(gid).toSet(), "v1 never touched the relay group's rows")
         assertTrue(b.gm.isRelayGroup(gid))
@@ -871,6 +785,10 @@ class GroupV2HookupTest {
         val snap = VaultSnapshotIo.export(b.vault)
         val newVault = V3TestVault()
         VaultSnapshotIo.import(newVault, snap, MoveConstants.COUNTER_JUMP, "bundle-1")
+        // Every import arms the 3.0 first unlock again (V3FirstUnlock.MARKER_KEY). This test pins the
+        // move mechanics of a vault in the form before 3.0, so the marker is taken off again; what
+        // 3.0 does after a move (upgrade, removal, refusals) is in Rat2UpgradeTest.
+        newVault.deleteMeta(V3FirstUnlock.MARKER_KEY)
         val moved = HookPhone(w, "B", newVault)
         w.phones["B"] = moved
         assertTrue(moved.gm.isRelayGroup(gid))
@@ -898,6 +816,10 @@ class GroupV2HookupTest {
         val snap = VaultSnapshotIo.export(a.vault)
         val newVault = V3TestVault()
         VaultSnapshotIo.import(newVault, snap, MoveConstants.COUNTER_JUMP, "bundle-km1")
+        // Every import arms the 3.0 first unlock again (V3FirstUnlock.MARKER_KEY). This test pins the
+        // move mechanics of a vault in the form before 3.0, so the marker is taken off again; what
+        // 3.0 does after a move (upgrade, removal, refusals) is in Rat2UpgradeTest.
+        newVault.deleteMeta(V3FirstUnlock.MARKER_KEY)
         val moved = HookPhone(w, "A", newVault).also { it.mm = a.mm; w.phones["A"] = it }
         moved.gm.runRelayGroupSweep(); moved.gm.runRelayGroupSweep()
         // Whoever extracts the old, frozen vault cannot administer the group any more.
@@ -962,29 +884,5 @@ class GroupV2HookupTest {
         assertTrue(allInboundInboxes(b.vault).any { it.inboxId == ib.inboxId })
         b.vault.putMeta(MoveMetaKeys.FROZEN, "1")
         assertTrue(allPushableInboxes(b.vault).isEmpty())
-    }
-
-    @Test
-    fun v1View_hidesRelayGroups_andRefusesTheirRows() {
-        val inner = InMemoryVault()
-        val gid = encodeBase64Url(ByteArray(24) { 7 })
-        val v1 = encodeBase64Url(ByteArray(24) { 9 })
-        inner.insertGroup(GroupRecord(gid, "relay", 1, "a", "b", 1))
-        inner.insertGroup(GroupRecord(v1, "old", 1, "a", "a", 1))
-        inner.putMeta(GroupV2MetaKeys.stateKey(gid), "x")
-        val presence = GroupV2Presence(inner)
-        val view = GroupV1VaultView(inner, presence::hidesFromV1)
-        assertEquals(listOf(v1), view.getAllGroups().map { it.groupId })
-        assertNull(view.getGroup(gid))
-        assertTrue(view.getGroupMembers(gid).isEmpty())
-        assertTrue(runCatching { view.insertGroup(GroupRecord(gid, "x", 1, "a", "a", 1)) }.isFailure)
-        assertTrue(runCatching { view.deleteGroup(gid) }.isFailure)
-        assertNotNull(inner.getGroup(gid), "the relay group is untouched")
-        // An unreadable presence hides (never routes a relay group into v1).
-        val broken = object : VaultDatabase by inner {
-            override fun getMeta(key: String): String? = if (key.startsWith(GroupV2MetaKeys.STATE_PREFIX)) throw IllegalStateException() else inner.getMeta(key)
-        }
-        assertNull(GroupV2Presence(broken).state(v1))
-        assertTrue(GroupV2Presence(broken).hidesFromV1(v1))
     }
 }

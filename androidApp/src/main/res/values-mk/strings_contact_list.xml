@@ -41,6 +41,11 @@
     <string name="referral_no_candidates">Нема други контакти за претставување.</string>
     <string name="referral_introduce_error">Сè уште не сте поврзани — обидете се повторно за момент.</string>
     <string name="contact_list_referral_offer_row">Претставување: „%1$s“</string>
+    <string name="referral_sending">Се испраќа претставувањето… Оставете го Rún отворен додека не се испрати.</string>
+    <string name="referral_sent">Претставувањето е испратено. И двете страни треба да одобрат пред да станат контакти.</string>
+    <string name="referral_sent_partly">Претставувањето е започнато. Rún ќе го испрати остатокот следниот пат кога ќе ја отворите апликацијата.</string>
+    <string name="contact_list_referral_waiting_row">Претставување: „%1$s“</string>
+    <string name="contact_list_referral_waiting_hint">Се чека одобрување</string>
     <string name="referral_offer_title">Барање за поврзување</string>
     <string name="referral_offer_message">%1$s сака да ве претстави на „%2$s“. Одобрете за да ги додадете како контакт.</string>
     <string name="referral_offer_message_group">%1$s го додаде „%2$s“ во групата „%3$s“ и сака да ве претстави еден на друг. Одобрете за да ги додадете како контакт.</string>
@@ -56,8 +61,8 @@
     <string name="contact_list_pending_row_hint">Допрете за одговор</string>
     <string name="contact_list_group_invite_joining">Се приклучува…</string>
     <string name="contact_list_group_invite_message">%1$s ве покани во групата „%2$s“.</string>
-    <string name="contact_list_group_invite_mismatch">⚠️ %1$s ве покани во „%2$s“, но претходно ја имавте оваа група под ДРУГ администратор. Приклучете се само ако имате доверба во %1$s да го контролира членството во оваа група.</string>
-    <string name="contact_list_group_invite_mismatch_with_prior">⚠️ %1$s ве покани во „%2$s“, но претходно ја имавте оваа група под ДРУГ администратор (изворно администрирана од „%3$s“). Приклучете се само ако имате доверба во %1$s да го контролира членството во оваа група.</string>
+    <string name="contact_list_group_invite_read_first">Прво прочитајте ги пораките што сè уште чекаат во оваа група, а потоа приклучете се повторно.</string>
+    <string name="contact_list_group_invite_failed">Во моментов не може да се приклучите. Обидете се повторно по малку.</string>
     <string name="contact_list_delete_confirm_title">Да се избрише %1$s?</string>
     <string name="contact_list_delete_confirm_message">Сите пораки трајно ќе бидат уништени</string>
     <string name="contact_list_delete_contact_title">Избриши контакт</string>
@@ -99,17 +104,6 @@
     <string name="contact_list_reset_relay_in_progress">Се ресетира пристапот до релето…</string>
     <string name="contact_list_reset_relay_button">Ресетирај пристап до релето</string>
     <string name="contact_list_delete_contact_button">Избриши контакт</string>
-    <string name="contact_list_pairing_label">Спарување</string>
-    <string name="contact_list_pairing_older">Постаро спарување</string>
-    <plurals name="contact_list_pairing_older_note_days">
-        <item quantity="one">Направено со постара верзија на Rún. Овој контакт ќе биде отстранет за %1$d ден ако не се спарите повторно.</item>
-        <item quantity="other">Направено со постара верзија на Rún. Овој контакт ќе биде отстранет за %1$d дена ако не се спарите повторно.</item>
-    </plurals>
-    <string name="contact_list_pairing_older_note_soon">Направено со постара верзија на Rún. Овој контакт наскоро ќе биде отстранет ако не се спарите повторно.</string>
-    <string name="contact_list_pair_again_button">Како да се спарите повторно</string>
-    <string name="contact_list_pair_again_why">Контактите со постаро спарување се отстрануваат 30 дена по првото отворање на оваа верзија на Rún, ако не се спарите повторно.\n\nПритиснете и задржете контакт за да видите кое спарување го користи.\n\nКај постаро спарување, некој што ги снимил вашите пораки на нивниот пат и подоцна ќе дојде до клучот на ова спарување — од еден од вашите два телефона или, ако сте се спариле лично, од фотографија на двата кода — би можел да ги прочита вашите први пораки еден до друг (додека и двајцата не сте напишале порака), како и некои групни пораки и пораки за претставување. Само снимените пораки не се доволни. Подоцнежните пораки се заштитени исто како и кај ажурно спарување.\n\nПовторното спарување ги штити само пораките испратени по него.</string>
-    <string name="contact_list_pair_again_steps">1. И двајцата ажурирајте го Rún.\n2. Сретнете се. Секој од вас притиснува и држи на контактот на другиот и избира „Спарете се повторно“.\n3. Скенирајте ги кодовите еден на друг, како кога првпат се спаривте.\n4. Контактот го задржува името и личната белешка и добива нови клучеви. Проверете дали во менито повеќе не покажува „Постаро спарување“ и дали пораките стигнуваат во двата правца.</string>
-    <string name="contact_list_pair_again_groups">Групите што ги споделувате остануваат како што се. Таму лицето може некое време да се прикажува без име; може да потрае повеќе од еден час.</string>
     <string name="contact_list_pair_again_action">Спарете се повторно</string>
     <string name="contact_list_pair_again_confirm_title">Спарете се повторно со %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Треба да сте на исто место, и двајцата избирате „Спарете се повторно“ на контактот на другиот. Скенирајте ги кодовите еден на друг, како кога првпат се спаривте.\n\nКонтактот го задржува името и личната белешка и добива нови клучеви. Групите што ги споделувате остануваат како што се; таму лицето може некое време да се прикажува без име, и може да потрае повеќе од еден час. Пораките од овој контакт што сè уште не сте ги отвориле се губат. Тоа не може да се врати.</string>
@@ -139,11 +133,6 @@
         <item quantity="one">%1$d контакт треба да се спари повторно. Допрете за повторно да го додадете.</item>
         <item quantity="other">%1$d контакти треба да се спарат повторно. Допрете за повторно да ги додадете.</item>
     </plurals>
-    <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">Контактите со постаро спарување ќе бидат отстранети за %1$d ден ако не се спарите повторно.</item>
-        <item quantity="other">Контактите со постаро спарување ќе бидат отстранети за %1$d дена ако не се спарите повторно.</item>
-    </plurals>
-    <string name="contact_list_older_pairing_banner_soon">Контактите со постаро спарување наскоро ќе бидат отстранети. Спарете се повторно за да ги задржите.</string>
     <string name="contact_list_older_removed_title">Контактите се отстранети</string>
     <plurals name="contact_list_older_removed_body">
         <item quantity="one">Отстранет е %1$d контакт со постаро спарување. Спарете се повторно со тоа лице за да разговарате со него.</item>

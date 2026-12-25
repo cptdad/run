@@ -2,7 +2,7 @@ package com.vg.run
 
 /**
  * Two devices paired through the real v3 pairing transaction
- * ([PairingVault.savePairedContactV3]) and talking through real [MessageManager]s
+ * ([PairingVault.savePairedContactV3], born RAT2 with ML-KEM keys) and talking through real [MessageManager]s
  * over a leasing relay double — the harness for the step-A message rules
  * (docs/ratchet-bootstrap-plan.md §3.5, §7).
  *
@@ -22,6 +22,21 @@ internal class V3TestVault(val inner: InMemoryVault = InMemoryVault()) : VaultDa
         val h = hook
         if (h != null && key == hookedKey) return h()
         return inner.getMeta(key)
+    }
+
+    /**
+     * The iOS shape of a failed read: with this set, a hooked [getMeta] answers what the hook
+     * says (null = looks absent) while [getMetaOrThrow] of the same key throws, as
+     * `IosVaultDatabase` does for a closed database or a failed statement.
+     */
+    var hookedReadFailsWhenChecked = false
+    override fun getMetaOrThrow(key: String): String? {
+        val h = hook
+        if (h != null && key == hookedKey) {
+            if (hookedReadFailsWhenChecked) throw RuntimeException("vault read failed")
+            return h()
+        }
+        return inner.getMetaOrThrow(key)
     }
 }
 
@@ -47,7 +62,10 @@ internal class V3Device(
     val stateKey: String get() = VaultRatchetStore.stateKey(V3Messaging.CID, MessageManager.RATCHET_TEXT_CHANNEL)
     fun stateBlob(): ByteArray? = vault.inner.meta[stateKey]?.let { decodeBase64(it) }
     /** Bob's state at birth has no remote key (plan §3.2). Meaningful before the first receive. */
-    fun isBobAtBirth(): Boolean = V3BootstrapOracle.parseState(stateBlob()!!).remote == null
+    fun isBobAtBirth(): Boolean = stateBlob()!!.let {
+        if (it[0].toInt() == DoubleRatchet.SER_VERSION_RAT2.toInt()) Rat2StateView.parse(it).remote == null
+        else V3BootstrapOracle.parseState(it).remote == null
+    }
     fun contact(): ContactRecord = vault.inner.contacts.getValue(V3Messaging.CID)
 }
 
@@ -59,6 +77,9 @@ internal class V3Messaging(
 ) {
     val alice: V3Device get() = if (a.isBobAtBirth()) b else a
     val bob: V3Device get() = if (a.isBobAtBirth()) a else b
+
+    /** Runs the RAT2 key exchange over the relay until both sides can send content. */
+    fun settle(): V3Messaging = also { Rat2Births.settle(a.mm, a.vault, CID, b.mm, b.vault) }
 
     companion object {
         const val CID = "c1"
@@ -74,14 +95,21 @@ internal class V3Messaging(
             // Re-pair into existing vaults / over an existing relay (delete + re-pair).
             vA: V3TestVault = V3TestVault(), vB: V3TestVault = V3TestVault(),
             relay: RecordingLeasingRelay = RecordingLeasingRelay(),
+            // The vault content a 2.0 app wrote for this pairing (a v3 state without ML-KEM
+            // keys, no 3.0 row mark): what the upgrade in place starts from. 3.0 itself can
+            // no longer write it, so the fixture rewrites the 3.0 birth into that form.
+            twoPointOh: Boolean = false,
         ): V3Messaging {
             val halfA = generateSecureRandom(32); val halfB = generateSecureRandom(32)
             val eA = x25519GenerateKeypair(); val eB = x25519GenerateKeypair()
             val leakA = if (leakKeys) eA.privateKey.copyOf() else null
             val leakB = if (leakKeys) eB.privateKey.copyOf() else null
             val ss = deriveSharedSecret(halfA, halfB)
+            val kA = Rat2Fixture.kemKey(); val kB = Rat2Fixture.kemKey()
             fun save(v: VaultDatabase, priv: ByteArray, peerPub: ByteArray, mine: ByteArray, peer: ByteArray,
-                     myIn: String, myCtl: String, peerIn: String?, peerCtl: String?) {
+                     myIn: String, myCtl: String, peerIn: String?, peerCtl: String?,
+                     myKem: MlKem768KeyGenResult.Generated, peerKemPk: ByteArray) {
+                val privCopy = priv.copyOf()
                 val r = PairingVault.savePairedContactV3(
                     vault = v, contactId = CID, pairingSecretFromHalves = ss.copyOf(),
                     myEphemeralPriv = priv, peerEphemeralPub = peerPub,
@@ -90,12 +118,23 @@ internal class V3Messaging(
                     peerCtlInboxId = peerCtl, peerCtlWriteCap = peerCtl?.let { WRITE_CAP },
                     myInboxId = myIn, myReadCap = READ_CAP, myCtlInboxId = myCtl, myCtlReadCap = READ_CAP,
                     alias = "peer",
+                    myKemSeed = myKem.seed.copyOf(), myKemPk = myKem.encapsulationKey, peerKemPkHash = sha256(peerKemPk),
                 )
                 check(r is PairingVault.V3SaveResult.Saved) { "v3 save failed: $r" }
+                if (twoPointOh) {
+                    val first = checkNotNull(ratchetRoleOrderBit(mine, peer))
+                    val ready = RatchetBootstrapV3.bootstrap(privCopy, peerPub, ss.copyOf(), first) as RatchetBootstrapV3.Result.Ready
+                    check(ready.pairingSecret.contentEquals(v.getContact(CID)!!.sharedSecret)) { "the row secret is the bootstrap's" }
+                    VaultRatchetStore(v).save(CID, MessageManager.RATCHET_TEXT_CHANNEL, ready.ratchet.serialize())
+                    v.deleteMeta(V3FirstUnlock.rowMarkKey(CID))
+                    v.deleteMeta(MessageManager.drAnnounceConfirmedKey(CID))
+                    ready.wipe()
+                }
+                privCopy.secureWipe()
             }
             save(vA, eA.privateKey, eB.publicKey, halfA, halfB, IN_A, CTL_A,
-                if (secretOnlyA) null else IN_B, if (secretOnlyA) null else CTL_B)
-            save(vB, eB.privateKey, eA.publicKey, halfB, halfA, IN_B, CTL_B, IN_A, CTL_A)
+                if (secretOnlyA) null else IN_B, if (secretOnlyA) null else CTL_B, kA, kB.encapsulationKey)
+            save(vB, eB.privateKey, eA.publicKey, halfB, halfA, IN_B, CTL_B, IN_A, CTL_A, kB, kA.encapsulationKey)
             fun mm(v: VaultDatabase) = MessageManager(v, "http://relay.test", relay).syncAcks()
             return V3Messaging(
                 relay,

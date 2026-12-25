@@ -218,7 +218,7 @@ class ControlSweepConcurrencyTest {
         val peeksBefore = relay.peeks
         val drainsBefore = relay.drains
 
-        mgr.noteControlActivity(progress = true)
+        mgr.armControlConvergence(progress = true)
         assertTrue(mgr.isControlConverging())
         gm.pollAllControls()
 
@@ -239,7 +239,7 @@ class ControlSweepConcurrencyTest {
         }
         // The FAST window a convergence round-trip opens is untouched — a
         // join→roster→resolve chain must still settle in seconds.
-        mgr.noteControlActivity(progress = true)
+        mgr.armControlConvergence(progress = true)
         val fast = mgr.controlPollDelayMs(convergingNow = false)
         assertTrue(fast < MessageManager.CONTROL_POLL_IDLE_BASE_MS, "fast cadence was $fast")
     }

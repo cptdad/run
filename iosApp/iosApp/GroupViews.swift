@@ -88,7 +88,8 @@ struct CreateGroupView: View {
 
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(eligible) { candidate in
+                            // Rún 3.0: a waiting contact (peer not updated yet) is not offered.
+                            ForEach(eligible.filter { !appState.contactV3Waiting($0.id) }) { candidate in
                                 Button {
                                     if selectedIds.contains(candidate.id) {
                                         selectedIds.remove(candidate.id)
@@ -182,7 +183,7 @@ struct CreateGroupView: View {
         creating = true
         createFailed = false
         let name = groupName.trimmingCharacters(in: .whitespaces)
-        let members = Array(selectedIds)
+        let members = Array(selectedIds).filter { !appState.contactV3Waiting($0) }   // Rún 3.0: never a waiting contact
         Task { @MainActor in
             let groupId = await appState.createGroup(name: name, memberContactIds: members)
             creating = false
@@ -198,16 +199,6 @@ struct GroupConversationView: View {
     @ObservedObject private var theme = RunestoneThemeStore.shared
     @ObservedObject private var plain = PlainModeStore.shared   // plain mode: re-draw on a flip
     let groupId: String
-    /// NO-PARK (2026-10-06): another group's GROUP_ECHO "Open group".
-    var onOpenGroup: (String) -> Void = { _ in }
-    // NO-PARK private-reply mode: the 1:1 counterpart, or nil. Entered from a
-    // PRIVATE bubble's "Reply privately"; it STAYS until the user closes the chip,
-    // so a follow-up line is never accidentally sent to the group.
-    @State private var privateReplyTo: (contactId: String, alias: String)? = nil
-    // K-01: ONE draft per target (the group, or one member's private reply). RAM-only
-    // screen state: never persisted, gone with the screen.
-    @State private var replyDrafts = GroupReplyDrafts()
-
     @State private var messages: [GroupChatMessage] = []
     // New sent bubbles are in `messages` at once but drawn only after sentBubbleShowDelayNanos.
     @StateObject private var heldSent = HeldSentBubbles()
@@ -227,6 +218,9 @@ struct GroupConversationView: View {
     // GroupConversationScreen.kt.
     @State private var isRelay = false
     @State private var relayStatus: GroupV2GroupStatus? = nil
+    /// Admin of a relay group: invited contacts who have not joined yet, for the header line.
+    /// Android sibling: GroupConversationScreen.kt (invitedCount).
+    @State private var invitedCount: Int = 0
     // Long-press on a received bubble: VIEW the sender's personal memory —
     // read-only here; editing lives in the contact list.
     @State private var memoryPopup: (alias: String, mnemonic: String)? = nil
@@ -250,10 +244,9 @@ struct GroupConversationView: View {
         let isSent: Bool    // true = outbound (right), false = inbound (left) — layout auto-mirrors under RTL (leading/trailing are reading-relative)
         let senderAlias: String
         let senderContactId: String
-        // Relay group: the sender's stable member id (empty for an old group). Avatar colour only.
+        // The sender's stable member id. Avatar colour only.
         var senderKey: String = ""
         let timestamp: Int64
-        let membershipOk: Bool
         // System notice (e.g. "X left the group") — centered/muted, no bubble.
         var isSystem: Bool = false
         // "X may have taken a screenshot" notice — same centered/muted
@@ -273,16 +266,7 @@ struct GroupConversationView: View {
         var delivered: Int32? = nil
         var total: Int32? = nil
         var unreachable: Int32? = nil
-        // NO-PARK (2026-10-06): PRIVATE / PRIVATE_SENT carry the 1:1 counterpart in
-        // senderContactId/senderAlias; GROUP_ECHO names ANOTHER group.
-        var kind: RowKind = .group
-        var echoGroupId: String = ""
-        var echoGroupName: String = ""
-        // False for an echo of a group we are only INVITED to: nothing to open yet.
-        var echoGroupJoined: Bool = true
     }
-
-    enum RowKind { case group, privateReceived, privateSent, groupEcho }
 
     // Captured once so the runestone frame is a constant CGSize and can never
     // re-measure (the zoom-free guarantee — see ContactListView).
@@ -346,6 +330,8 @@ struct GroupConversationView: View {
             plainRelayLine
             messageList
             statusBanner
+            inviteReadFirstNotice
+            shutOutNotice
             Divider().background(Color.runDivider)
             inputBar
             // The app's own keys, on the Maximum level, while the message field is edited.
@@ -447,6 +433,7 @@ struct GroupConversationView: View {
         }
         .burnOnReadNotice(isPresented: $showBurnNotice)
         .onDisappear {
+            appState.clearInviteReadFirst(groupId: groupId)
             appState.controller.setGroupConversationForeground(screenKey: "conv:\(groupId)", open: false)
             if let token = screenshotScopeToken {
                 appState.unregisterScreenshotScope(token)
@@ -511,39 +498,18 @@ struct GroupConversationView: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     ForEach(shownMessages) { msg in
-                        if msg.kind == .groupEcho {
-                            GroupEchoBubbleView(
-                                groupName: msg.echoGroupName,
-                                senderAlias: msg.senderAlias,
-                                text: msg.text,
-                                timestamp: msg.timestamp,
-                                onOpenGroup: msg.echoGroupJoined ? { onOpenGroup(msg.echoGroupId) } : nil,
-                                bubbleId: "group_echo_bubble",
-                                labelId: "group_echo_label",
-                                openId: "group_echo_open"
-                            )
+                        GroupBubble(message: msg)
                             .id(msg.id)
-                            .holdToPeek(timePeek, millis: msg.timestamp)
-                        } else if msg.kind == .privateReceived || msg.kind == .privateSent {
-                            PrivateBubble(message: msg) {
-                                setReplyTarget((msg.senderContactId, msg.senderAlias))
+                            .holdToPeek(timePeek, millis: (msg.isSystem || msg.isScreenshotNotice) ? 0 : msg.timestamp) {
+                                guard !msg.isSent, !msg.isSystem, !msg.isScreenshotNotice, !msg.senderContactId.isEmpty else { return }
+                                // getContact() carries a raw
+                                // sharedSecret; project the mnemonic then wipe.
+                                let senderRecord = appState.vault?.getContact(contactId: msg.senderContactId)
+                                let mnemonic = senderRecord?.mnemonic ?? ""
+                                senderRecord?.sharedSecret.secureWipe()
+                                memoryPopup = (msg.senderAlias, mnemonic)
+                                showMemoryAlert = true
                             }
-                            .id(msg.id)
-                            .holdToPeek(timePeek, millis: msg.timestamp)
-                        } else {
-                            GroupBubble(message: msg)
-                                .id(msg.id)
-                                .holdToPeek(timePeek, millis: (msg.isSystem || msg.isScreenshotNotice) ? 0 : msg.timestamp) {
-                                    guard !msg.isSent, !msg.isSystem, !msg.isScreenshotNotice, !msg.senderContactId.isEmpty else { return }
-                                    // getContact() carries a raw
-                                    // sharedSecret; project the mnemonic then wipe.
-                                    let senderRecord = appState.vault?.getContact(contactId: msg.senderContactId)
-                                    let mnemonic = senderRecord?.mnemonic ?? ""
-                                    senderRecord?.sharedSecret.secureWipe()
-                                    memoryPopup = (msg.senderAlias, mnemonic)
-                                    showMemoryAlert = true
-                                }
-                        }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -560,8 +526,43 @@ struct GroupConversationView: View {
 
     /// Relay group: the "removed" and "needs a new invite" states — nothing can be sent any more.
     private var composerLocked: Bool {
-        guard isRelay, let kind = relayStatus?.kind else { return false }
-        return kind == GroupV2StatusKind.removed || kind == GroupV2StatusKind.needsNewInvite
+        guard isRelay, let st = relayStatus else { return false }
+        // Rún 3.0: a member this phone's group key chain cannot open any more is shut out.
+        if st.shutOut { return true }
+        return st.kind == GroupV2StatusKind.removed || st.kind == GroupV2StatusKind.needsNewInvite
+    }
+
+    /// A Join tap on this group's invitation answered "read first" and opened this conversation
+    /// (AppState.inviteReadFirstGroupId): one line says why; the invitation waits in the list.
+    /// Android sibling: GroupConversationScreen.kt (group_invite_read_first_notice).
+    @ViewBuilder
+    private var inviteReadFirstNotice: some View {
+        if appState.inviteReadFirstGroupId == groupId {
+            Text(L10n.contactListGroupInviteReadFirst)
+                .font(.runeCaption)
+                .foregroundColor(Color.runTextSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color.runSurface)
+                .accessibilityIdentifier("group_invite_read_first_notice")
+        }
+    }
+
+    /// Rún 3.0 (GroupV2GroupStatus.shutOut): the notice above the composer. Android sibling:
+    /// GroupConversationScreen.kt (group_shut_out_notice).
+    @ViewBuilder
+    private var shutOutNotice: some View {
+        if isRelay, relayStatus?.shutOut == true {
+            Text(L10n.v3GroupShutOut)
+                .font(.runeCaption)
+                .foregroundColor(Color.runTextSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color.runSurface)
+                .accessibilityIdentifier("group_shut_out_notice")
+        }
     }
 
     /// Relay group status: one line above the composer when the group is not fully OK.
@@ -601,37 +602,6 @@ struct GroupConversationView: View {
         // here. On the Maximum level the field has no system keyboard at all: it is
         // typed on the app's own keys (OwnKeysInput.swift).
         return VStack(alignment: .leading, spacing: 8) {
-            // Private-reply chip (NO-PARK): while shown, Send goes to that contact's 1:1
-            // channel. Explicit exit only — the × closes it.
-            if let target = privateReplyTo {
-                HStack(spacing: 6) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 10))
-                        .foregroundColor(Color.runPrivateAccent)
-                    Text(L10n.groupPrivateReplyChip(target.alias))
-                        .font(.runeCaption)
-                        .foregroundColor(Color.runPrivateAccent)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Button { setReplyTarget(nil) } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(Color.runPrivateAccent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.groupPrivateReplyChipClose)
-                    .accessibilityIdentifier("composer_private_chip_close")
-                }
-                .padding(.leading, 10)
-                .padding(.trailing, 4)
-                .padding(.vertical, 4)
-                .background(Color.runPrivateBubble)
-                .clipShape(Capsule())
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("composer_private_chip")
-            }
             HStack(spacing: 8) {
                 ComposerTextField(text: $inputText, copyRequest: $copyRequest,
                                   identifier: "group_message_input",
@@ -679,6 +649,16 @@ struct GroupConversationView: View {
             // group's lock, so never on the main actor).
             let relayCount: Int? = relay ? (gm?.relayGroupMembers(groupId: gid) ?? []).count : nil
             let relayStatusNow: GroupV2GroupStatus? = relay ? gm?.relayGroupStatus(groupId: gid) : nil
+            // Plain reads (no relay call): 0 unless this phone administers the group.
+            var invitedNow = 0
+            if relay, let gm {
+                let roster = gm.relayGroupMembers(groupId: gid)
+                if roster.contains(where: { $0.isSelf && $0.isAdmin }) {
+                    invitedNow = groupHeaderInvitedCount(
+                        invitedContactIds: gm.relayGroupInvited(groupId: gid),
+                        memberContactIds: Set(roster.compactMap { $0.contactId as String? }))
+                }
+            }
             await MainActor.run {
                 guard let group else {
                     dismiss()   // admin removed us (roster applied during some poll)
@@ -687,10 +667,15 @@ struct GroupConversationView: View {
                 groupName = group.name
                 if relay {
                     if let st = relayStatusNow { relayStatus = st }
+                    if invitedNow != invitedCount { invitedCount = invitedNow }
                     let n = (relayCount ?? 0) > 0 ? relayCount ?? 0 : members.count
                     // A count of 0 is "roster not known yet" (a relay group we were invited to,
                     // before the admin's phone added us): no count instead of "0 members".
-                    subtitle = n <= 0 ? "" : L10n.groupInfoMembers(n) + (group.isAdmin ? " · " + L10n.groupInfoAdminSuffix : "")
+                    // Admin with invited contacts who have not joined: "1 member, 2 invited".
+                    let counted = (group.isAdmin && invitedNow > 0)
+                        ? L10n.groupHeaderMembersInvited(L10n.groupInfoMembers(n), invitedNow)
+                        : L10n.groupInfoMembers(n)
+                    subtitle = n <= 0 ? "" : counted + (group.isAdmin ? " · " + L10n.groupInfoAdminSuffix : "")
                     return
                 }
                 let resolved = members.filter { $0.contactId != nil }.count + 1   // self
@@ -706,27 +691,9 @@ struct GroupConversationView: View {
     }
 
     /// RÚN-07: the conversations whose text is in this screen's list right now — this
-    /// group, plus: the 1:1 behind every private row (received, or our own "Reply
-    /// privately"), and the group of every GROUP_ECHO row with the contact it came from
-    /// (that sender is what addresses a group we are only invited to). "In the list",
-    /// not "scrolled into view" — see ConversationView.screenshotOrigins.
+    /// group alone (the list holds only this group's rows).
     private func screenshotOrigins() -> [ScreenshotOrigin] {
-        var origins = [ScreenshotOrigin(conversationId: groupId, isGroup: true, senderContactId: "")]
-        for msg in messages {
-            switch msg.kind {
-            case .privateReceived, .privateSent:
-                if !msg.senderContactId.isEmpty {
-                    origins.append(ScreenshotOrigin(conversationId: msg.senderContactId, isGroup: false, senderContactId: msg.senderContactId))
-                }
-            case .groupEcho:
-                if !msg.echoGroupId.isEmpty {
-                    origins.append(ScreenshotOrigin(conversationId: msg.echoGroupId, isGroup: true, senderContactId: msg.senderContactId))
-                }
-            case .group:
-                break
-            }
-        }
-        return origins
+        [ScreenshotOrigin(conversationId: groupId, isGroup: true)]
     }
 
     // Keep the list ordered by timestamp. Group traffic merges
@@ -739,57 +706,16 @@ struct GroupConversationView: View {
         messages.insert(msg, at: idx)
     }
 
-    // K-01: the ONLY place the private-reply target changes. The text in the field is
-    // stored as the draft of the target being left and the field shows the draft of
-    // the target being entered, so nothing typed for one target is ever sent to
-    // another (the keyboard return key included: it sends the current target's own
-    // draft). Same contact, new alias: nothing to swap.
-    private func setReplyTarget(_ next: (contactId: String, alias: String)?) {
-        let from = privateReplyTo?.contactId
-        if from != next?.contactId {
-            inputText = replyDrafts.swap(from: from, current: inputText, to: next?.contactId)
-        }
-        privateReplyTo = next
-    }
-
     private func sendMessage() {
         let text = inputText.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, appState.isTorConnected else { return }
         inputText = ""
 
         let msgId = UUID().uuidString
-        if let target = privateReplyTo {
-            // Private reply: the EXISTING 1:1 send path to that contact (no
-            // new wire format), shown inline as PRIVATE_SENT — see
-            // AppState.sendPrivateReply. Like the group send it survives leaving.
-            insertByTimestamp(GroupChatMessage(
-                id: msgId, text: text, isSent: true,
-                senderAlias: target.alias, senderContactId: target.contactId,
-                timestamp: Int64(Date().timeIntervalSince1970 * 1000),
-                membershipOk: true, kind: .privateSent
-            ))
-            heldSent.hold(msgId)   // drawn after the hold (1 s); the send below starts now
-            let cid = target.contactId
-            // Captured at tap time: the reply's attempts run under this session only
-            // (AppState.sendPrivateReply re-checks it before every attempt).
-            let sendEpoch = SendSession.companion.shared.sessionEpoch
-            let task = Task { @MainActor in
-                let success = await appState.sendPrivateReply(contactId: cid, text: text, sessionEpoch: sendEpoch)
-                // The session ended meanwhile (lock / wipe): write nothing back.
-                guard appState.isSendSessionCurrent(sendEpoch) else { return }
-                if success, let idx = messages.firstIndex(where: { $0.id == msgId }) {
-                    messages[idx].delivered = 1
-                    messages[idx].total = 1
-                }
-            }
-            sendTasks.append(task)
-            return
-        }
         insertByTimestamp(GroupChatMessage(
             id: msgId, text: text, isSent: true,
             senderAlias: "", senderContactId: "",
-            timestamp: Int64(Date().timeIntervalSince1970 * 1000),
-            membershipOk: true
+            timestamp: Int64(Date().timeIntervalSince1970 * 1000)
         ))
         heldSent.hold(msgId)   // drawn after the hold (1 s); the send below starts now
 
@@ -820,7 +746,7 @@ struct GroupConversationView: View {
                     id: "g-sys-local-undelivered-\(now)",
                     text: L10n.groupNoticeNotDelivered(Int(undelivered)),
                     isSent: false, senderAlias: "", senderContactId: "",
-                    timestamp: now, membershipOk: true, isSystem: true
+                    timestamp: now, isSystem: true
                 ))
             }
         }
@@ -859,7 +785,6 @@ struct GroupConversationView: View {
                     senderAlias: n.senderAlias,
                     senderContactId: n.senderContactId,
                     timestamp: n.timestamp,
-                    membershipOk: true,
                     isScreenshotNotice: true,
                     expiresAt: n.expiresAt
                 ))
@@ -920,24 +845,14 @@ struct GroupConversationView: View {
                     break
                 }
                 let received = (drain?.messages ?? []) as [GroupMessage]
-                appState.noteShownGroupEchoes(received)
                 for gm in received {
                     // Stable dedupe key: pairwise channel + sender counter. System
                     // notices share counter 0, so key those by timestamp instead.
-                    // NO-PARK: PRIVATE / GROUP_ECHO rows get their own namespaces.
-                    let stableId: String
-                    let kind: RowKind
-                    // Relay group: no contact id — the member id keeps the key per sender.
+                    // No contact id — the member id keeps the key per sender.
                     let who = gm.senderContactId.isEmpty ? gm.senderKey : gm.senderContactId
-                    if gm.isSystem {
-                        stableId = "g-sys-\(who)-\(gm.timestamp)"; kind = .group
-                    } else if gm.isPrivate {
-                        stableId = "gp-\(gm.senderContactId)-\(gm.dedupeId)"; kind = .privateReceived
-                    } else if gm.isGroupEcho {
-                        stableId = "ge-\(gm.groupId)-\(gm.senderContactId)-\(gm.dedupeId)"; kind = .groupEcho
-                    } else {
-                        stableId = "g-\(who)-\(gm.dedupeId)"; kind = .group   // T1: dedupeId is rx-/dr- namespaced
-                    }
+                    let stableId = gm.isSystem
+                        ? "g-sys-\(who)-\(gm.timestamp)"
+                        : "g-\(who)-\(gm.dedupeId)"   // T1: dedupeId is rx-/dr- namespaced
                     if messages.contains(where: { $0.id == stableId }) { continue }
                     insertByTimestamp(GroupChatMessage(
                         id: stableId,
@@ -947,12 +862,7 @@ struct GroupConversationView: View {
                         senderContactId: gm.senderContactId,
                         senderKey: gm.senderKey,
                         timestamp: gm.timestamp,
-                        membershipOk: gm.membershipOk,
-                        isSystem: gm.isSystem,
-                        kind: kind,
-                        echoGroupId: gm.isGroupEcho ? gm.groupId : "",
-                        echoGroupName: gm.isGroupEcho ? gm.groupName : "",
-                        echoGroupJoined: gm.groupJoined
+                        isSystem: gm.isSystem
                     ))
                 }
                 // "Screenshot taken" notices: collected automatically inside the
@@ -978,7 +888,6 @@ struct GroupConversationView: View {
                             senderAlias: n.senderAlias,
                             senderContactId: n.senderContactId,
                             timestamp: n.timestamp,
-                            membershipOk: true,
                             isScreenshotNotice: true,
                             expiresAt: n.expiresAt
                         ))
@@ -1041,6 +950,17 @@ struct GroupInfoView: View {
     @State private var invited: [Candidate] = []
     /// G-01: relay group, admin only: members whose removal is still under way (shown dimmed, no actions).
     @State private var removing: [MemberDisplay] = []
+    /// Rún 3.0 (spec 4 rule 6), relay group, admin only: members left out of the roster's wraps (or
+    /// lost by the relay) that are linked to a contact; each row offers "Invite again".
+    /// Android sibling: GroupInfoScreen.kt relayInviteAgain.
+    @State private var inviteAgain: [MemberDisplay] = []
+    /// Rún 3.0 (spec 13.6), the outgoing admin: the successor of the open hand-off, nil without
+    /// one. While set the membership is frozen. Android sibling: GroupInfoScreen.kt handoffPending.
+    @State private var handoffPending: GroupV2MemberInfo? = nil
+    /// A hand-off is open at all (also when its successor is no longer listed): the cancel stays reachable.
+    @State private var handoffOpen = false
+    @State private var showCancelHandoff = false
+    @State private var handoffTooLate = false
     // What reload() last showed — compared by watchRoster() (see there).
     @State private var rosterStamp: String? = nil
     @State private var working = false
@@ -1070,6 +990,15 @@ struct GroupInfoView: View {
     /// state only: gone with the sheet, never logged. Android sibling: GroupInfoScreen.kt keyStatus.
     @State private var keyStatus: GroupV2KeyRenewalStatus? = nil
     @State private var renewResult: String? = nil
+    #if DEBUG
+    /// DEBUG only: the state string of `debug_v3_group_state` (nil for an older-format group).
+    @State private var debugV3State: String? = nil
+    #endif
+
+    /// Spec 13.6: an open hand-off freezes the membership; what the shared layer would refuse is off.
+    private var membershipFrozen: Bool {
+        isRelay && V3UiBridgeKt.groupMembershipFrozen(isAdmin: isAdmin, handoffPending: handoffOpen || handoffPending != nil)
+    }
 
     struct MemberDisplay: Identifiable {
         let id: String          // memberId
@@ -1117,11 +1046,27 @@ struct GroupInfoView: View {
                             .cornerRadius(12)
                             .padding(.horizontal)
                     }
-                    .disabled(working)
+                    // Spec 13.6: while a hand-off is open a leave is refused (it needs that hand-off).
+                    .disabled(working || membershipFrozen)
+                    .opacity(membershipFrozen ? 0.4 : 1)
                     .accessibilityIdentifier("group_info_leave_button")
                     .padding(.bottom, 12)
                 }
             }
+            #if DEBUG
+            // DEBUG-only e2e hook (helpers/V3Contract.ts): 1 pt clear-ink Text, text = state string.
+            // Android sibling: GroupInfoScreen.kt (BuildConfig.DEBUG).
+            .overlay(alignment: .topLeading) {
+                if let debugV3State {
+                    Text(debugV3State)
+                        .font(.runeCaption2)
+                        .foregroundColor(.clear)
+                        .frame(width: 1, height: 1)
+                        .clipped()
+                        .accessibilityIdentifier("debug_v3_group_state")
+                }
+            }
+            #endif
             .navigationTitle(groupName)
             .navigationBarTitleDisplayMode(.inline)
             .runNavigationBarChrome()
@@ -1192,6 +1137,16 @@ struct GroupInfoView: View {
                                 if let c = withdrawTarget { withdrawInvite(c) }
                             },
                         ])
+            // Rún 3.0 (spec 13.6): cancel the open hand-off. OK brings the admin controls back;
+            // RETRY_LATER = its roster already goes through. Android sibling: GroupInfoScreen.kt.
+            .runeDialog(isPresented: $showCancelHandoff,
+                        title: L10n.v3GroupHandoffCancelTitle,
+                        message: L10n.v3GroupHandoffCancelMessage,
+                        a11yId: "group_handoff_cancel_alert",
+                        actions: [
+                            .secondary(L10n.v3GroupHandoffKeep, a11yId: "group_handoff_cancel_dismiss") { },
+                            RuneDialogAction(L10n.v3GroupHandoffCancel, a11yId: "group_handoff_cancel_confirm") { cancelHandoff() },
+                        ])
             .runeDialog(isPresented: $transferFailed,
                         title: isRelay ? L10n.groupInfoTransferPendingTitle : L10n.groupInfoTransferFailedTitle,
                         message: isRelay ? L10n.groupInfoTransferPendingMessage : L10n.groupInfoTransferFailedMessage,
@@ -1221,6 +1176,9 @@ struct GroupInfoView: View {
                     ForEach(invited) { contact in
                         invitedRow(contact)
                     }
+                    ForEach(inviteAgain) { member in
+                        inviteAgainRow(member)
+                    }
                 }
             }
         }
@@ -1230,6 +1188,9 @@ struct GroupInfoView: View {
     /// Admin-only rows above the member list (today: "Add member").
     @ViewBuilder
     private var adminActions: some View {
+        if isRelay, V3UiBridgeKt.groupHandoffStatusLine(isAdmin: isAdmin, handoffOpen: handoffOpen, successorKnown: handoffPending != nil) != .hidden {
+            handoffSection(handoffPending)
+        }
         if isAdmin {
             Button {
                 showAddPicker = true
@@ -1249,12 +1210,56 @@ struct GroupInfoView: View {
                 .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
-            .disabled(working)
+            .disabled(working || membershipFrozen)
+            .opacity(membershipFrozen ? 0.4 : 1)
             .accessibilityIdentifier("add_group_member_button")
         }
         if isRelay && isAdmin, let keys = keyStatus {
             keysSection(keys)
         }
+    }
+
+    /// Rún 3.0 (spec 13.6), the outgoing admin: "Handing over admin to <name>…", why the member
+    /// list is frozen, and "Cancel hand-over" (confirmed first). Android sibling: GroupInfoScreen.kt.
+    @ViewBuilder
+    private func handoffSection(_ pendingTo: GroupV2MemberInfo?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            // The successor named while it is listed; else the neutral "admin change not finished".
+            Text(pendingTo.map { L10n.v3GroupHandoffPending(bidiIsolate($0.name)) } ?? L10n.groupInfoTransferPendingTitle)
+                .font(.runeBody)
+                .foregroundColor(Color.runTextPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("group_handoff_pending")
+            Text(L10n.v3GroupHandoffFrozen)
+                .font(.runeCaption2)
+                .foregroundColor(Color.runTextSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("group_handoff_frozen_reason")
+            Button {
+                showCancelHandoff = true
+            } label: {
+                Text(L10n.v3GroupHandoffCancel)
+                    .font(.runeHeadline)
+                    .foregroundColor(Color.runTextPrimary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(Color.runSurface)
+                    .cornerRadius(12)
+            }
+            .disabled(working)
+            .accessibilityIdentifier("group_handoff_cancel")
+            .padding(.top, 4)
+            if handoffTooLate {
+                Text(L10n.v3GroupHandoffCancelTooLate)
+                    .font(.runeCaption2)
+                    .foregroundColor(Color.runTextSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("group_handoff_cancel_result")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Admin of a relay group: "Renew keys" with its explanation, result line and admin note.
@@ -1513,11 +1518,62 @@ struct GroupInfoView: View {
         .accessibilityIdentifier("group_invited_row_\(contact.id)")
     }
 
+    /// Rún 3.0 (spec 4 rule 6), relay group, admin only: a member left out of the roster's wraps
+    /// (no usable chain) or lost by the relay, linked to a contact. "Invite again" is an ordinary
+    /// invite over the 1:1 channel (addGroupMember); it replaces the row with an invited one. Off
+    /// while a hand-off is open (frozen). Android sibling: GroupInfoScreen.kt relayInviteAgain.
+    @ViewBuilder
+    private func inviteAgainRow(_ member: MemberDisplay) -> some View {
+        if let cid = member.contactId {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color.runSurface)
+                        .frame(width: 40, height: 40)
+                    Text(member.alias.prefix(1).uppercased())
+                        .font(.runeHeadline)
+                        .foregroundColor(Color.runTextSecondary)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(member.alias)
+                        .font(.runeBody)
+                        .foregroundColor(Color.runTextSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(L10n.v3GroupInviteAgainNote)
+                        .font(.runeCaption2)
+                        .foregroundColor(Color.runTextSecondary)
+                }
+                Spacer()
+                Button {
+                    runOp { _ = await appState.addGroupMember(groupId: groupId, contactId: cid) }
+                } label: {
+                    Text(L10n.v3GroupInviteAgain)
+                        .font(.runeCaption)
+                        .foregroundColor(Color.runTextPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.runSurface)
+                        .cornerRadius(8)
+                }
+                .disabled(working || membershipFrozen)
+                .opacity(working || membershipFrozen ? 0.4 : 1)
+                .accessibilityIdentifier("group_invite_again_\(cid)")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            // `.contain`: the row's id must not replace the button's (`group_invite_again_<id>`).
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("group_lost_member_row_\(cid)")
+        }
+    }
+
     @ViewBuilder
     private func memberRow(_ member: MemberDisplay) -> some View {
         Button {
-            // Only the admin gets member actions, never on their own row.
-            if isAdmin && !member.isSelf && !working { actionMember = member }
+            // Only the admin gets member actions, never on their own row (and none while a
+            // hand-off freezes the membership, spec 13.6).
+            if isAdmin && !member.isSelf && !working && !membershipFrozen { actionMember = member }
         } label: {
             HStack(spacing: 12) {
                 ZStack {
@@ -1594,7 +1650,7 @@ struct GroupInfoView: View {
                         .foregroundColor(Color.runTextSecondary)
                         .padding(.horizontal)
                         .padding(.top, 12)
-                    if eligibleToAdd.isEmpty {
+                    if eligibleToAdd.filter({ !appState.contactV3Waiting($0.id) }).isEmpty {
                         Text(L10n.groupInfoAddMemberEmpty)
                             .font(.runeBody)
                             .foregroundColor(Color.runTextSecondary)
@@ -1605,7 +1661,8 @@ struct GroupInfoView: View {
                     } else {
                         ScrollView {
                             LazyVStack(spacing: 0) {
-                                ForEach(eligibleToAdd) { candidate in
+                                // Rún 3.0: a waiting contact (peer not updated yet) is not offered.
+                                ForEach(eligibleToAdd.filter { !appState.contactV3Waiting($0.id) }) { candidate in
                                     Button {
                                         showAddPicker = false
                                         add(candidate)
@@ -1760,6 +1817,9 @@ struct GroupInfoView: View {
                 return row
             }
             members = shown
+            #if DEBUG
+            debugV3State = await appState.debugV3GroupState(groupId: gid)
+            #endif
             // Read with the member list, so it follows every refresh of it (a renewed key
             // changes the member id: matched against this list).
             keyStatus = await appState.relayGroupKeyRenewal(groupId: gid)
@@ -1777,6 +1837,28 @@ struct GroupInfoView: View {
                 )
             }
             invited = invitedRows.filter { row in !shown.contains { $0.contactId == row.id } }
+            // Spec 4 rule 6 / 13.6: plain view reads, no group lock, no relay call.
+            let againInfos = await appState.relayGroupInviteAgain(groupId: gid)
+            inviteAgain = againInfos.compactMap { info in
+                guard let cid = info.contactId,
+                      !shown.contains(where: { $0.contactId == cid }),
+                      !invitedRows.contains(where: { $0.id == cid }) else { return nil }
+                return MemberDisplay(
+                    id: info.memberId,
+                    contactId: cid,
+                    alias: info.name,
+                    mnemonic: "",
+                    isSelf: false,
+                    isAdmin: false,
+                    resolved: true,
+                    youTag: false
+                )
+            }
+            let ho = await appState.relayGroupHandoffPending(groupId: gid)
+            let hoOpen = await appState.relayGroupHandoffOpen(groupId: gid)
+            if ho == nil && !hoOpen { handoffTooLate = false }
+            handoffPending = ho
+            handoffOpen = hoOpen
             relayLoaded = true
             if leaveAsked { leaveAsked = false; decideLeave() }
             let allContacts = vault.getAllContacts()
@@ -1797,6 +1879,14 @@ struct GroupInfoView: View {
         }
     }
 
+    /// Rún 3.0 (spec 13.6): the confirmed "Cancel hand-over".
+    private func cancelHandoff() {
+        runOp {
+            let r = await appState.cancelRelayGroupAdminHandoff(groupId: groupId)
+            handoffTooLate = r == GroupV2OpResult.retryLater
+        }
+    }
+
     private func add(_ candidate: Candidate) {
         runOp { _ = await appState.addGroupMember(groupId: groupId, contactId: candidate.id) }
     }
@@ -1813,10 +1903,13 @@ struct GroupInfoView: View {
     private func transferAdmin(to member: MemberDisplay) {
         actionMember = nil
         runOp {
-            let ok = await appState.transferGroupAdmin(groupId: groupId, newAdminMemberId: member.id)
-            // Relay group: false = the hand-off has not gone through yet (it resumes on the
-            // next try). Old groups keep their silent behaviour.
-            if !ok && isRelay { transferFailed = true }
+            let r = await appState.transferGroupAdminOutcome(groupId: groupId, newAdminMemberId: member.id)
+            // Relay group: pending = the hand-over is open and being driven (the status line and
+            // its cancel action show after the reload): no dialog. Anything but done/pending
+            // failed. Old groups keep their silent behaviour.
+            if r != GroupAdminTransferOutcome.done && r != GroupAdminTransferOutcome.pending && isRelay {
+                transferFailed = true
+            }
         }
     }
 
@@ -1860,9 +1953,10 @@ struct GroupInfoView: View {
         working = true
         showChooseAdmin = false
         Task { @MainActor in
-            let transferred = await appState.transferGroupAdmin(groupId: groupId, newAdminMemberId: member.id)
-            guard transferred else {
-                // Fail-closed: keep the admin role local, surface the error, don't leave.
+            let transferred = await appState.transferGroupAdminOutcome(groupId: groupId, newAdminMemberId: member.id)
+            guard transferred == GroupAdminTransferOutcome.done else {
+                // Fail-closed (also while the hand-over is only pending): keep the admin role
+                // local, reload so the pending line shows, surface the dialog, don't leave.
                 working = false
                 reload()
                 transferFailed = true
@@ -1876,86 +1970,6 @@ struct GroupInfoView: View {
 }
 
 // MARK: - Group bubble
-
-/// NO-PARK: a PRIVATE (received) or PRIVATE_SENT bubble — a 1:1 text shown in the
-/// group screen, visible only to us. Distinct colour family + padlock + label.
-/// The sent side's delivery mark deliberately carries NO `group_delivery_status`
-/// id (e2e reads the LAST of those for the group fan-out).
-private struct PrivateBubble: View {
-    let message: GroupConversationView.GroupChatMessage
-    let onReply: () -> Void
-
-    private var sent: Bool { message.kind == .privateSent }
-
-    var body: some View {
-        HStack {
-            if sent { Spacer(minLength: 60) }
-            if sent {
-                // Grey + translucent until delivered, then opaque + real colour (SentBubbleFade).
-                SentBubbleFading(sentAtMs: message.timestamp, delivered: message.delivered == 1) { alpha, mix in
-                    bubble(alpha: alpha, mix: mix)
-                }
-            } else {
-                bubble(alpha: 1, mix: 1)
-            }
-            if !sent { Spacer(minLength: 60) }
-        }
-    }
-
-    private func bubble(alpha: Double, mix: Double) -> some View {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 10))
-                        .foregroundColor(Color.runPrivateAccent)
-                    if sent {
-                        Text(L10n.groupPrivateTo(message.senderAlias))
-                            .font(.runeCaption2)
-                            .foregroundColor(Color.runPrivateAccent)
-                    } else {
-                        Text(L10n.groupPrivateFrom(message.senderAlias))
-                            .font(.runeCaption2)
-                            .foregroundColor(Color.runPrivateAccent)
-                            .accessibilityIdentifier("group_private_label")
-                    }
-                }
-                Text(message.text)
-                    .font(.runeBody)
-                    .foregroundColor(.white)
-                HStack(spacing: 8) {
-                    if !sent && !message.senderContactId.isEmpty {
-                        Button(action: onReply) {
-                            Text(L10n.groupPrivateReply)
-                                .font(.runeCaption)
-                                .foregroundColor(Color.runPrivateAccent)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("group_private_reply")
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(
-                ZStack {
-                    if sent {
-                        Color(hex: Int(SentBubbleFade.shared.PENDING_GREY_RGB))
-                        Color.runPrivateBubbleSent.opacity(mix)
-                    } else {
-                        Color.runPrivateBubble
-                    }
-                }
-                // Owner choice 2026-12-01: background at FILL_ALPHA (75 %), text unchanged.
-                .compositingGroup()
-                .opacity(Double(SentBubbleFade.shared.FILL_ALPHA))
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .opacity(alpha)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(sent ? "group_private_sent_bubble" : "group_private_bubble")
-    }
-}
 
 private struct GroupBubble: View {
     let message: GroupConversationView.GroupChatMessage
@@ -2049,11 +2063,6 @@ private struct GroupBubble: View {
                 .accessibilityIdentifier(message.isSent ? "group_bubble_sent" : "group_bubble_received")
 
                 HStack(spacing: 4) {
-                    if !message.membershipOk {
-                        Text(L10n.groupMemberListDiffers)
-                            .font(.system(size: 9))
-                            .foregroundColor(.red)
-                    }
                     if message.timestamp > 0 {
                         // Test hook, same idea as the 1:1 bubble's message_sent_*: pending until
                         // the send's result is back, delivered once it came back as sent
@@ -2097,7 +2106,7 @@ private struct GroupBubble: View {
                 hiddenStatus("✓")
             } else {
                 // Nobody addressable (0/0).
-                Text("\(delivered)/\(total)").font(.runeCaption2).foregroundColor(.red)
+                Text(L10n.groupDeliveryNobody).font(.runeCaption2).foregroundColor(.red)
                     .accessibilityIdentifier("group_delivery_status")
             }
         } else {
@@ -2145,25 +2154,10 @@ fileprivate func formatNoticeTime(_ millis: Int64) -> String {
     return sameDay ? time : L10n.commonTimeYesterday(time)
 }
 
-/// K-01: the drafts of the group conversation's single input field, one per target.
-/// Target key = the member's contact id for a private reply, nil for the group.
-/// `swap` stores `current` as the draft of the target being left and returns the draft
-/// of the target being entered (removing it: the live field owns it again), or "".
-struct GroupReplyDrafts {
-    private var drafts: [String: String] = [:]
-    private var groupDraft = ""
 
-    mutating func swap(from: String?, current: String, to: String?) -> String {
-        if from == to { return current }
-        let keep = current.trimmingCharacters(in: .whitespaces).isEmpty ? "" : current
-        if let from { drafts[from] = keep.isEmpty ? nil : keep } else { groupDraft = keep }
-        if let to {
-            let entered = drafts[to] ?? ""
-            drafts[to] = nil
-            return entered
-        }
-        let entered = groupDraft
-        groupDraft = ""
-        return entered
-    }
+/// Header line of a relay group, admin only: how many invited contacts are in no roster yet.
+/// A contact who joined between the two reads is a member, never counted as invited. Pure.
+/// Android sibling: GroupConversationScreen.kt (groupHeaderInvitedCount).
+func groupHeaderInvitedCount(invitedContactIds: [String], memberContactIds: Set<String>) -> Int {
+    Set(invitedContactIds).filter { !memberContactIds.contains($0) }.count
 }

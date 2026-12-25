@@ -16,6 +16,12 @@
 // credential KDF (KDF_VERSION_3). See Argon2/README-VENDOR.md for provenance.
 #import "../Argon2/argon2.h"
 
+// Vendored mlkem-native (../MlKem) — ML-KEM-768 keypair_derand / enc_derand / dec,
+// every symbol prefixed RUN_MLKEM768_, deterministic API only (no randombytes).
+// Called from MlKem/SwiftMlKem.swift. See MlKem/README-VENDOR.md for provenance
+// and the configuration (MlKem/mlkem_native_config.h).
+#import "../MlKem/mlkem_native.h"
+
 // SQLCipher codec API — the ONE entry point SwiftDatabaseBridge.rekey(key:) needs.
 //
 // Why it has to be declared here: swift-sqlcipher declares sqlite3_rekey_v2 in its

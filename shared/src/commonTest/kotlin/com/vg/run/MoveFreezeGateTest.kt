@@ -111,6 +111,7 @@ private class FreezeFakeSession(private val transport: MoveTransport?) : MoveSes
 private fun freezeVault(frozen: Boolean): MoveFakeVault {
     val v = MoveFakeVault()
     v.insertContact(ContactRecord(FZ_CONTACT, ByteArray(32) { 7 }, 2, "Frozen Peer", 0L))
+    Rat2Births.makeReady(v, FZ_CONTACT)
     v.insertInboxId(InboxIdRecord(FZ_INBOUND, FZ_CONTACT, 1L, Long.MAX_VALUE, "inbound", FZ_CAP_IN))
     v.insertInboxId(
         InboxIdRecord(FZ_INBOUND_CTL, FZ_CONTACT, 1L, Long.MAX_VALUE, MessageManager.DIR_INBOUND_CTL, FZ_CAP_IN_CTL)
@@ -156,10 +157,9 @@ class MoveFreezeGateTest {
         // control channel, consumes counter space against) a chain the new phone
         // inherits.
         assertFalse(mm.sendMessage(FZ_CONTACT, "text"), "1:1 text")
-        assertFalse(mm.sendGroupText(FZ_CONTACT, FZ_GROUP, "hash", "group text"), "group text")
         assertFalse(
             mm.sendGroupControl(FZ_CONTACT, FZ_GROUP, "roster", "{}", "hash"),
-            "group control (incl. the membership redrive)",
+            "group control",
         )
         assertFalse(mm.sendDirectControl(FZ_CONTACT, "ref-offer", "{}"), "referral handshake")
         assertFalse(mm.sendScreenshotNotice(FZ_CONTACT), "screenshot notice")
@@ -184,19 +184,10 @@ class MoveFreezeGateTest {
 
         assertTrue(mm.pollMessages(FZ_CONTACT).isEmpty(), "text drain")
         assertTrue(mm.pollControlMessages(FZ_CONTACT).isEmpty(), "control drain")
-        // The THIRD inbox is a text-carrying channel like the other two — a
-        // drain there advances the SAME ratchet chain (docs/device-move.md fact 5),
-        // so it must be just as frozen.
-        assertTrue(mm.pollGroupInbox(FZ_CONTACT).isEmpty(), "group-text drain")
-        assertNull(mm.peekGroupInboxPending(FZ_CONTACT), "group unread peek")
-        assertTrue(mm.inboundGroupPeekTargets(listOf(FZ_CONTACT)).isEmpty(), "group peek snapshot")
         assertNull(mm.peekInbox(FZ_CONTACT), "unread peek (the iOS sweep calls this directly)")
         assertNull(mm.peekControlPending(FZ_CONTACT), "control peek (bridged straight to Swift)")
         assertTrue(mm.peekUnreadCounts().isEmpty(), "unread sweep")
-        assertTrue(
-            mm.peekUnreadCountsWithGroup(emptySet(), setOf(FZ_CONTACT)).group.isEmpty(),
-            "unread sweep, group half",
-        )
+        assertTrue(mm.peekUnreadSweep(emptySet()).text.isEmpty(), "unread sweep (the contact-list path)")
         assertTrue(mm.inboundTextPeekTargets().isEmpty(), "connect-time unread prime snapshot")
         assertNull(mm.peekInboxRef(FZ_INBOUND, FZ_CAP_IN), "unread prime worker peek")
         // The BATCH peek answers FAILED (= unknown for every ref), never UNSUPPORTED:
@@ -220,15 +211,6 @@ class MoveFreezeGateTest {
         // A pairing mint would create inbox rows the already-built bundle cannot
         // contain — a contact that exists on the old phone and nowhere else.
         assertNull(mm.mintInboxPair(), "pairing mint")
-        // docs/device-move.md §1.6: `mintInbox` is deliberately NOT freeze-gated (it is the move's own
-        // transfer-inbox primitive), so the group-inbox backfill MUST carry its own
-        // gate or a frozen old phone would mint inboxes the exported bundle does not
-        // contain — live capabilities on a relay that no device will ever own.
-        assertEquals(
-            MessageManager.GroupBackfillOutcome.SKIPPED,
-            mm.maybeBackfillGroupInbox(FZ_CONTACT),
-            "group-inbox backfill mint",
-        )
         // Rotating a CONTACT inbox's read cap after the snapshot leaves the new phone
         // importing a cap the relay no longer accepts.
         assertFalse(mm.resetRelayAccess(FZ_CONTACT), "reset relay access")
@@ -297,6 +279,7 @@ class MoveFreezeGateTest {
             }
         }
         vault.insertContact(ContactRecord(FZ_CONTACT, ByteArray(32) { 7 }, 2, "Peer", 0L))
+        Rat2Births.makeReady(vault, FZ_CONTACT)
         vault.insertInboxId(InboxIdRecord(FZ_OUTBOUND, FZ_CONTACT, 1L, Long.MAX_VALUE, "outbound", FZ_CAP_OUT))
         val relay = RouteRelayHttp()
         val mm = MessageManager(vault, FZ_RELAY, relay)
@@ -343,7 +326,6 @@ class MoveFreezeGateTest {
 
         assertTrue(mm.sendMessage(FZ_CONTACT, "ordinary message"))
         assertEquals(1, relay.calls.size)
-        assertEquals(1L, vault.getContact(FZ_CONTACT)!!.outboundCounter)
     }
 
     // -----------------------------------------------------------------------

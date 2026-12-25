@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">Parkoppla på nytt personligen för högsta säkerhet</string>
+    <string name="v3_pair_again_banner">För högsta säkerhet, parkoppla på nytt med den här kontakten personligen.</string>
+    <string name="v3_upgrade_waiting_row">Väntar på uppdatering</string>
+    <string name="v3_upgrade_waiting_banner">Den här kontakten har inte uppdaterat Rún än. Du kan skicka meddelanden när de har uppdaterat.</string>
+    <string name="v3_setting_up_banner">Den säkra kanalen upprättas. Du kan skicka om en stund.</string>
+    <string name="v3_removed_old_title">Tidigare grupper borttagna</string>
+    <string name="v3_removed_old_message">Den här versionen av Rún använder nya gruppnycklar. Dina tidigare grupper och deras meddelanden har tagits bort från den här telefonen. Skapa grupperna igen och bjud in medlemmarna.</string>
+    <string name="v3_group_shut_out">Du kan inte längre läsa eller skicka i den här gruppen. Be admin att bjuda in dig igen.</string>
+    <string name="v3_group_invite_again">Bjud in igen</string>
+    <string name="v3_group_invite_again_note">Kan inte längre läsa gruppen</string>
+    <string name="v3_group_handoff_pending">Överlämnar adminrollen till %1$s…</string>
+    <string name="v3_group_handoff_frozen">Medlemmar kan inte läggas till eller tas bort förrän överlämningen är klar eller avbruten.</string>
+    <string name="v3_group_handoff_cancel">Avbryt överlämningen</string>
+    <string name="v3_group_handoff_cancel_title">Avbryta överlämningen?</string>
+    <string name="v3_group_handoff_cancel_message">Du förblir admin för den här gruppen. Du kan välja en ny admin igen senare.</string>
+    <string name="v3_group_handoff_keep">Fortsätt vänta</string>
+    <string name="v3_group_handoff_cancel_too_late">Överlämningen är redan på väg igenom och kan inte längre avbrytas.</string>
+    <string name="v3_first_unlock_progress">Uppdaterar dina kontakter för den här versionen. Det kan ta en stund.</string>
+</resources>

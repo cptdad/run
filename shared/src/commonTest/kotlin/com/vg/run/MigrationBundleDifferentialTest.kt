@@ -121,7 +121,8 @@ class MigrationBundleDifferentialTest {
         val from = when (r.int(10)) { 0 -> ""; 1 -> "Android"; 2 -> "abcdefghijklmnopq"; 3 -> "abcdefghij_-0189"; 4 -> "ios"; else -> "android" }
         val bid = if (r.chance(15)) "short" else MIG_FIX_BID
         return MigrationBundle(
-            version = if (r.chance(40)) 2 else 1,
+            // 2 is this build's own version (the reference is the 2.0 reader); 3 is unknown to both.
+            version = if (r.chance(40)) 3 else 1,
             schema = schema, from = from, createdMs = if (r.chance(10)) -5 else num(r).let { if (it < 0) -it - 1 else it },
             bundleId = bid, snapshot = VaultSnapshot(contacts, inboxes, groups, members, meta),
         )

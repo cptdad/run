@@ -137,7 +137,7 @@ class GroupV2WireTest {
     fun rosterBlob_roundTrip_andLayout() {
         val enc = GroupV2Wire.encodeRosterBlob(blob())!!
         assertEquals("RG2R", enc.copyOfRange(0, 4).decodeToString())
-        assertEquals(1, enc[4].toInt())
+        assertEquals(GroupV2Wire.ROSTER_FMT_V3, enc[4].toInt())
         assertEquals(42 + 1 + 2 * 61 + 4 + 200, enc.size)
         val d = GroupV2Wire.decodeRosterBlob(enc)!!
         assertEquals(3, d.version); assertEquals(0, d.authorSlot)

@@ -18,6 +18,7 @@ class ConcurrentSendSerializationTest {
         val vault = InMemoryVault()
         val contactId = "c-serial"
         vault.insertContact(ContactRecord(contactId, generateSecureRandom(32), 1, "T", 0L))
+        Rat2Births.makeReady(vault, contactId)
         vault.insertInboxId(InboxIdRecord(
             inboxId = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX", contactId = contactId,
             createdAt = 1L, expiresAt = Long.MAX_VALUE, direction = "inbound", cap = "A".repeat(43),
@@ -72,94 +73,6 @@ class ConcurrentSendSerializationTest {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Channel-tag drain ordering. These go through
-// aesGcmEncrypt (Tink on the JVM/Android target) to build authentic legacy
-// blobs, so they live here, not in commonTest — same reason as the send test
-// above.
-// ---------------------------------------------------------------------------
-class ChannelTagDrainOrderingTest {
-    private val readCap = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-    private val inboundInboxId = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX"
-
-    /** Deterministic contact so the derived epoch/key/AAD are reproducible here. */
-    private fun seed(vault: InMemoryVault, contactId: String): ByteArray {
-        val sharedSecret = ByteArray(32) { it.toByte() }
-        vault.insertContact(ContactRecord(contactId, sharedSecret, 1, "T", 0L))
-        vault.insertInboxId(InboxIdRecord(
-            inboxId = inboundInboxId, contactId = contactId,
-            createdAt = 1L, expiresAt = Long.MAX_VALUE,
-            direction = "inbound", cap = readCap,
-        ))
-        return sharedSecret
-    }
-
-    /** Reproduces the wire format MessageManager seals on send + the relay base64s. */
-    private fun sealBlob(sharedSecret: ByteArray, envelope: String): String {
-        val key = sha256(sharedSecret)
-        val aad = sha256(key + "message-aead".encodeToByteArray())
-        return encodeBase64(aesGcmEncrypt(padMessage(envelope.encodeToByteArray()), key, aad))
-    }
-
-    private fun epochOf(sharedSecret: ByteArray): String =
-        bytesToHex(sha256(sharedSecret + "msg-epoch".encodeToByteArray()).copyOfRange(0, 6))
-
-    @Test
-    fun upgradeDrain_taggedBeforeLegacy_keepsBothMessages() {
-        // The one-time upgrade drain: this peer sends an OLD untagged blob (counter 1,
-        // before channel tagging) and a NEW tagged blob (counter 2, after it). A hostile — or unlucky —
-        // relay serves the TAGGED one FIRST. Pre-fix, seeing the tag flipped the
-        // "peer tags channels" flag mid-drain, so the genuinely-legacy untagged blob
-        // that arrived second was dropped as "missing tag from channel-tagging peer" — a
-        // real message silently lost. The fix decides the flag for the whole drain
-        // from persisted state up front, so BOTH are delivered.
-        val vault = InMemoryVault()
-        val contactId = "c-upgrade"
-        val ss = seed(vault, contactId)
-        val epoch = epochOf(ss)
-
-        val untagged = sealBlob(ss, """{"e":"$epoch","c":1,"t":0,"m":"older"}""")
-        val tagged   = sealBlob(ss, """{"e":"$epoch","c":2,"t":0,"ch":"m","m":"newer"}""")
-
-        val http = RecordingRelayHttp()
-        // Adversarial arrival order: tagged (newer) first, legacy (older) second.
-        http.script(HttpResult(code = 200, body = """{"blobs":["$tagged","$untagged"]}""", isSuccess = true))
-        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
-
-        val msgs = mgr.pollMessages(contactId)
-
-        assertEquals(2, msgs.size, "both the tagged and the genuinely-legacy untagged blob must be delivered")
-        assertEquals(setOf("older", "newer"), msgs.map { it.text }.toSet())
-        // The upgrade flag is persisted AFTER the drain, so the NEXT drain enforces it.
-        assertEquals("1", vault.getMeta(MessageManager.channelTagSeenKey(contactId)))
-    }
-
-    @Test
-    fun steadyState_untaggedFromKnownTaggingPeer_isDropped() {
-        // SIBLING PATH (fix-sibling-path coverage): once the peer is KNOWN to tag
-        // (flag already persisted from a prior drain), an untagged blob is a
-        // downgrade / cross-channel splice and MUST still be dropped. The fix
-        // relaxes only the ONE-TIME upgrade drain, never the enforced steady state.
-        val vault = InMemoryVault()
-        val contactId = "c-steady"
-        val ss = seed(vault, contactId)
-        vault.putMeta(MessageManager.channelTagSeenKey(contactId), "1")  // already upgraded
-        val epoch = epochOf(ss)
-
-        val untagged = sealBlob(ss, """{"e":"$epoch","c":1,"t":0,"m":"spliced"}""")
-        val tagged   = sealBlob(ss, """{"e":"$epoch","c":2,"t":0,"ch":"m","m":"legit"}""")
-
-        val http = RecordingRelayHttp()
-        http.script(HttpResult(code = 200, body = """{"blobs":["$tagged","$untagged"]}""", isSuccess = true))
-        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
-
-        val msgs = mgr.pollMessages(contactId)
-
-        assertEquals(1, msgs.size, "the untagged blob from an M2-capable peer must be dropped")
-        assertEquals("legit", msgs.single().text)
-    }
-}
-
 /**
  * Android-only piece of the MessageManager auth-matrix tests.
  *
@@ -186,6 +99,7 @@ class MessageManagerSendHeaderTest {
                 aliasLastRotated = 0L,
             )
         )
+        Rat2Births.makeReady(vault, contactId)
         val inboundInboxId = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX"
         val outboundInboxId = "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
         val readCap  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -228,6 +142,7 @@ class MessageManagerSendHeaderTest {
         vault.insertContact(
             ContactRecord(contactId, generateSecureRandom(32), 1, "T", 0L)
         )
+        Rat2Births.makeReady(vault, contactId)
         val outboundInboxId = "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
         val writeCap = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
         vault.insertInboxId(InboxIdRecord(
@@ -260,6 +175,7 @@ class MessageManagerSendHeaderTest {
         vault.insertContact(
             ContactRecord(contactId, generateSecureRandom(32), 1, "T", 0L)
         )
+        Rat2Births.makeReady(vault, contactId)
         val outboundInboxId = "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
         val writeCap = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
         vault.insertInboxId(InboxIdRecord(
@@ -295,7 +211,7 @@ class MessageManagerSendHeaderTest {
      * so the persisted counter builds on the advanced value.
      */
     @Test
-    fun sendMessage_outboundCounter_readFreshUnderLock_noClobber() {
+    fun channelLostNotice_outboundCounter_readFreshUnderLock_noClobber() {
         val inner = InMemoryVault()
         val contactId = "c-race"
         val outboundInboxId = "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
@@ -307,14 +223,18 @@ class MessageManagerSendHeaderTest {
                 trustLevel = 1,
                 alias = "T",
                 aliasLastRotated = 0L,
-                outboundCounter = 0L,
+                outboundCtlCounter = 0L,
             )
         )
+        Rat2Births.makeReady(inner, contactId)
         inner.insertInboxId(InboxIdRecord(
             inboxId = outboundInboxId, contactId = contactId,
             createdAt = 1L, expiresAt = Long.MAX_VALUE,
-            direction = "outbound", cap = writeCap,
+            direction = MessageManager.DIR_OUTBOUND_CTL, cap = writeCap,
         ))
+        // 3.0: the one send that stamps an outbound counter is the channel-lost notice
+        // (static envelope, control counter); a ratchet send carries none.
+        inner.putMeta(MessageManager.drLostKey(contactId), MessageManager.DR_LOST_NOTICE_OWED)
 
         // A concurrent send is modelled as: the outbound counter has already been
         // advanced to 5 in the vault by the time this send re-reads under the lock.
@@ -326,7 +246,7 @@ class MessageManagerSendHeaderTest {
             override fun getContact(id: String): ContactRecord? {
                 val c = inner.getContact(id) ?: return null
                 getCount++
-                return if (getCount >= 2) c.copy(outboundCounter = advancedTo) else c
+                return if (getCount >= 2) c.copy(outboundCtlCounter = advancedTo) else c
             }
         }
 
@@ -334,143 +254,17 @@ class MessageManagerSendHeaderTest {
         http.script(HttpResult(code = 200, body = null, isSuccess = true))
         val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
 
-        val ok = mgr.sendMessage(contactId, "hello")
+        val ok = mgr.sendDirectControl(contactId, MessageManager.CONTROL_KIND_CHANNEL_LOST, "{}")
 
         assertTrue(ok, "send must succeed")
+        assertTrue(vault.getCount >= 2, "the snapshot and the locked re-read")
         // Post-fix: persisted counter = advanced(5) + 1 = 6 (built on the fresh
         // value). Pre-fix it would have been snapshot(0) + 1 = 1, clobbering the
         // concurrent advance.
         assertEquals(
             6L,
-            inner.getContact(contactId)!!.outboundCounter,
+            inner.getContact(contactId)!!.outboundCtlCounter,
             "outbound counter must build on the fresh (advanced) value, not the stale snapshot",
         )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// SR Finding 1: destination-inbox binding ("di"). A malicious/compromised relay
-// can copy a blob the victim POSTed to its OUTBOUND inbox into the victim's
-// INBOUND inbox; the separate inbound/outbound counter baselines let it pass the
-// replay check, so the victim's own ciphertext is accepted (attribution spoof /
-// self-echo DoS). The sender now seals the destination inbox id inside the AEAD;
-// on receive it must equal the inbox we polled. Real Tink AES → androidUnitTest.
-// ---------------------------------------------------------------------------
-class InboxBindingDrainTest {
-    private val readCap = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-    private val inboundInboxId  = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX"   // the inbox we poll (our inbound)
-    private val outboundInboxId = "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"    // our send-to inbox (a reflected blob's di)
-
-    private fun seed(vault: InMemoryVault, contactId: String): ByteArray {
-        val sharedSecret = ByteArray(32) { it.toByte() }
-        vault.insertContact(ContactRecord(contactId, sharedSecret, 1, "T", 0L))
-        vault.insertInboxId(InboxIdRecord(
-            inboxId = inboundInboxId, contactId = contactId,
-            createdAt = 1L, expiresAt = Long.MAX_VALUE, direction = "inbound", cap = readCap,
-        ))
-        return sharedSecret
-    }
-
-    /** Seals a blob with the SAME static key + AAD the receiver derives — the "di"
-     *  binding lives INSIDE the envelope plaintext, so the AAD is unchanged (a legacy
-     *  peer's blobs still decrypt). */
-    private fun sealBlob(sharedSecret: ByteArray, envelope: String): String {
-        val key = sha256(sharedSecret)
-        val aad = sha256(key + "message-aead".encodeToByteArray())
-        return encodeBase64(aesGcmEncrypt(padMessage(envelope.encodeToByteArray()), key, aad))
-    }
-    private fun epochOf(ss: ByteArray) = bytesToHex(sha256(ss + "msg-epoch".encodeToByteArray()).copyOfRange(0, 6))
-
-    @Test
-    fun boundBlobMatchingPolledInbox_isAccepted_andMarksPeerCapable() {
-        val vault = InMemoryVault()
-        val contactId = "c-di-ok"
-        val ss = seed(vault, contactId)
-        val epoch = epochOf(ss)
-        val bound = sealBlob(ss, """{"e":"$epoch","c":1,"t":0,"ch":"m","di":"$inboundInboxId","m":"hi"}""")
-        val http = RecordingRelayHttp()
-        http.script(HttpResult(code = 200, body = """{"blobs":["$bound"]}""", isSuccess = true))
-        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
-
-        val msgs = mgr.pollMessages(contactId)
-
-        assertEquals(1, msgs.size)
-        assertEquals("hi", msgs.single().text)
-        // A matching di marks the peer inbox-binding-capable → future drains ENFORCE it.
-        assertEquals("1", vault.getMeta(MessageManager.inboxBoundSeenKey(contactId)))
-    }
-
-    @Test
-    fun reflectedBlob_diNamesADifferentInbox_isDropped() {
-        // The relay reflects our OWN outbound blob (di = our OUTBOUND inbox) onto our
-        // INBOUND inbox. It decrypts (same key) and its counter passes the inbound
-        // baseline, but the sealed di names a DIFFERENT inbox than the one we polled → drop.
-        val vault = InMemoryVault()
-        val contactId = "c-di-reflect"
-        val ss = seed(vault, contactId)
-        val epoch = epochOf(ss)
-        val reflected = sealBlob(ss, """{"e":"$epoch","c":1,"t":0,"ch":"m","di":"$outboundInboxId","m":"reflected"}""")
-        val http = RecordingRelayHttp()
-        http.script(HttpResult(code = 200, body = """{"blobs":["$reflected"]}""", isSuccess = true))
-        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
-
-        val msgs = mgr.pollMessages(contactId)
-
-        assertEquals(0, msgs.size, "a blob whose sealed di != the polled inbox is a cross-inbox reflection — dropped")
-        // A reflected blob teaches us nothing: the capability marker stays unset.
-        assertNull(vault.getMeta(MessageManager.inboxBoundSeenKey(contactId)))
-    }
-
-    @Test
-    fun steadyState_diLessBlobFromBindingPeer_isDropped() {
-        // Once the peer is KNOWN to bind (marker persisted from a prior drain), a di-less
-        // blob is a downgrade / a reflected pre-binding blob and must still be dropped —
-        // the enforced steady state, relaxed only during the one-time upgrade drain.
-        val vault = InMemoryVault()
-        val contactId = "c-di-steady"
-        val ss = seed(vault, contactId)
-        vault.putMeta(MessageManager.inboxBoundSeenKey(contactId), "1")
-        val epoch = epochOf(ss)
-        val bound  = sealBlob(ss, """{"e":"$epoch","c":2,"t":0,"ch":"m","di":"$inboundInboxId","m":"legit"}""")
-        val diLess = sealBlob(ss, """{"e":"$epoch","c":1,"t":0,"ch":"m","m":"spliced"}""")
-        val http = RecordingRelayHttp()
-        http.script(HttpResult(code = 200, body = """{"blobs":["$bound","$diLess"]}""", isSuccess = true))
-        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
-
-        val msgs = mgr.pollMessages(contactId)
-
-        assertEquals(1, msgs.size, "the di-less blob from a binding-capable peer must be dropped")
-        assertEquals("legit", msgs.single().text)
-    }
-
-    @Test
-    fun inboxAnnounce_namingOurOwnInboundInbox_isRejected() {
-        // Defense-in-depth (control-channel half): the relay reflects our own inbox
-        // announce back onto our inbound inbox. Absent the guard, applyInboxAnnounce would
-        // repoint our OUTBOUND record at our OWN inbound inbox (self-echo DoS). The
-        // reflected announce is sealed di-less (a pre-binding reflection) so it reaches
-        // applyInboxAnnounce, where the self-inbox reject fires and the outbound is untouched.
-        val vault = InMemoryVault()
-        val contactId = "peer-b"
-        val ss = seed(vault, contactId)   // gives us inbound = inboundInboxId
-        // We already know the peer's real outbound inbox.
-        vault.insertInboxId(InboxIdRecord(
-            inboxId = outboundInboxId, contactId = contactId,
-            createdAt = 1L, expiresAt = Long.MAX_VALUE, direction = "outbound", cap = "B".repeat(43),
-        ))
-        val epoch = epochOf(ss)
-        // The reflected announce declares OUR OWN inbound inbox as the peer's inbox.
-        val announceBody = """{"ib":"$inboundInboxId","wc":"${"G".repeat(43)}"}"""
-        val env = """{"e":"$epoch","c":1,"t":0,"ch":"m","k":"inbox","b":${jsonEscapeString(announceBody)},"m":""}"""
-        val blob = sealBlob(ss, env)
-        val http = RecordingRelayHttp()
-        http.script(HttpResult(code = 200, body = """{"blobs":["$blob"]}""", isSuccess = true))
-        val mgr = MessageManager(vault, "http://relay.test", http as RelayHttp)
-
-        mgr.pollMessages(contactId)
-
-        // The outbound record must still point at the peer's REAL inbox, not our own.
-        assertEquals(outboundInboxId, vault.getInboxIdForContact(contactId, "outbound")?.inboxId,
-            "an announce naming our own inbound inbox is a reflection — the outbound target must be unchanged")
     }
 }

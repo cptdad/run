@@ -50,7 +50,7 @@ private fun sgMint() = MintedInboxPair(
 private fun sgAcceptJson(introId: String, peerPub: ByteArray) =
     """{"ii":${jsonEscapeString(introId)},"pk":${jsonEscapeString(encodeBase64(peerPub))},""" +
         """"ib":${jsonEscapeString(SG_PEER_IB)},"wc":${jsonEscapeString(SG_CAP_W)},""" +
-        """"cib":${jsonEscapeString(SG_PEER_CIB)},"cwc":${jsonEscapeString(SG_CAP_X)}}"""
+        """"cib":${jsonEscapeString(SG_PEER_CIB)},"cwc":${jsonEscapeString(SG_CAP_X)}}""".let(::threePointOhAccept)
 
 // ---------------------------------------------------------------------------
 // FIX 1 — confirmAcceptSent's sender guard.
@@ -84,7 +84,7 @@ class ReferralConfirmAcceptSenderGuardTest {
         )
 
         // rehydrate loads the stash into RAM; with no `pending` yet it is not applied.
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         assertNotNull(
             vault.getMeta(ReferralMetaKeys.STASH_PREFIX + introId),
             "precondition: the planted stash survived rehydrate (RAM + vault)",
@@ -129,7 +129,7 @@ class ReferralConfirmAcceptSenderGuardTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
 
         val introId = "sg-match-1"
         val carol = x25519GenerateKeypair()
@@ -170,7 +170,7 @@ class ReferralStashOutlivesOfferTest {
     fun absoluteCeilingExpiry_prunesTheOrphanedStash() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
 
         val introId = "sg-ceiling-1"
         val base = currentTimeMillis()
@@ -202,7 +202,7 @@ class ReferralStashOutlivesOfferTest {
         )
         // A later relaunch cannot resurrect an orphan that no longer exists.
         assertTrue(
-            preSunsetReferralManager(vault) { null }.pendingOffers().isEmpty(),
+            ReferralManager(vault) { null }.pendingOffers().isEmpty(),
             "nothing survives to be acted on after the prune",
         )
         assertTrue(
@@ -220,7 +220,7 @@ class ReferralStashOutlivesOfferTest {
     fun reDeliveredPeerAccept_keepsTheStashFirstSeenStamp_andItStillAgesOut() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
 
         val introId = "sg-sticky-1"
         val t0 = currentTimeMillis()
@@ -267,7 +267,7 @@ class ReferralStashOutlivesOfferTest {
     fun maxOffersEviction_coRemovesTheEvictedOffersStash() {
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
 
         // The oldest offer, with a peer accept stashed against it (pre-consent).
         val victim = "sg-evict-victim"

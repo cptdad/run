@@ -44,6 +44,34 @@ internal fun gv2Peers(n: Int, firstSlot: Int = 0): List<Gv2Peer> = (0 until n).m
     Gv2Peer(firstSlot + it, kp.privateKey, kp.publicKey, "m${firstSlot + it}")
 }
 
+/**
+ * Format 8: every test key's member chain starts from a `ps` fixed by (group, key), so a seal and
+ * an accept made independently agree without passing chain state around.
+ */
+internal fun gv2TestPs(gid: ByteArray, pub: ByteArray): ByteArray = sha256("gv2-test-ps".encodeToByteArray() + gid + pub)
+
+/** The chain value a member holds right after joining: `(pub, 0, t(0))`. */
+internal fun gv2Held(pub: ByteArray, gid: ByteArray = GV2_GID): GroupV3MemberChainValue =
+    GroupV3MemberChainValue.fromPs(gid, pub, gv2TestPs(gid, pub)) ?: fail("no chain for this key")
+
+/** An admin table holding a chain for each of [members] (keys without a valid chain are left out). */
+internal fun gv2Table(members: List<GroupV2Member>, gid: ByteArray = GV2_GID): GroupV3AdminChains {
+    val t = GroupV3AdminChains.empty()
+    for (m in members) {
+        val v = GroupV3MemberChainValue.fromPs(gid, m.pub, gv2TestPs(gid, m.pub)) ?: continue
+        try { t.take(gid, m.pub, v.encodeWire(), GroupV2Wire.MAX_VERSION.toLong()) } finally { v.wipe() }
+    }
+    return t
+}
+
+/** A format-8 seal; null when it is refused (bad input, or a member that cannot be wrapped for). */
+internal fun gv2SealOrNull(
+    gid: ByteArray, version: Int, authorPriv: ByteArray, authorPub: ByteArray, authorSlot: Int, adminSlot: Int,
+    name: String, members: List<GroupV2Member>, cap: String?, handoffs: List<GroupV2HandoffRecord>, ts: Long,
+): GroupV2SealedRoster? =
+    (GroupV2Crypto.sealRosterV3(gid, version, authorPriv, authorPub, authorSlot, adminSlot, name, members, cap, handoffs, ts, gv2Table(members, gid))
+        as? GroupV3RosterSeal.Sealed)?.roster
+
 internal fun gv2Seal(
     author: Gv2Peer,
     version: Int,
@@ -53,13 +81,13 @@ internal fun gv2Seal(
     handoffs: List<GroupV2HandoffRecord> = emptyList(),
     name: String = "Group",
     gid: ByteArray = GV2_GID,
-): GroupV2SealedRoster = GroupV2Crypto.sealRoster(
+): GroupV2SealedRoster = gv2SealOrNull(
     gid, version, author.priv, author.pub, author.slot, adminSlot, name,
     members.sortedBy { it.slot }.map { it.member() }, cap, handoffs, 1_700_000_000_000L,
 ) ?: fail("seal failed")
 
 internal fun gv2Accept(me: Gv2Peer, blob: ByteArray, pin: ByteArray, held: Int, gid: ByteArray = GV2_GID): GroupV2RosterResult =
-    GroupV2Crypto.acceptRoster(gid, blob, me.priv, me.pub, me.slot, pin, held)
+    GroupV2Crypto.acceptRosterV3(gid, blob, me.priv, me.pub, me.slot, pin, held, gv2Held(me.pub, gid))
 
 internal fun gv2Accepted(r: GroupV2RosterResult): GroupV2AcceptedRoster = when (r) {
     is GroupV2RosterResult.Accepted -> r.roster
@@ -181,32 +209,106 @@ class GroupV2CryptoTest {
     }
 
     // ---------------------------------------------- pinned whole-blob vectors
-    // Produced once by sealRosterWithSecret(gid 00..17, version 1, author A (slot 0), members
-    // A / B (body format 2, contract 6.1: no names), name "Pinned", ts 1 700 000 000 000, GS 20..3f) and sealMessage(A,
-    // text "hej", ts 1 700 000 000 123). Nonces are random, so these pin the OPEN side of the
-    // wire: a refactor that changes any layout, label or derivation makes them stop opening.
+    // PIN_ROSTER_BLOB_V8 was produced once (2026-12-23) from fixed inputs: gid 00..17, version 1,
+    // author A (RFC 7748 key, slot 0, admin), members A / B (slot 1), name "Pinned", ts
+    // 1 700 000 000 000, group secret 20..3f, member chains from gv2TestPs. Sealing is NOT
+    // deterministic (random content key and AES-GCM nonces), so this pins the OPEN side: header
+    // layout, the "RG2B" body AAD and body layout, the format-8 wraps and the chain starts.
+    // The message blob was sealed by A at version 1 under the same group secret (sealMessage, text
+    // "hej", ts 1 700 000 000 123). PIN_KWRAP_AB / PIN_T0_B / PIN_T1_B / PIN_WRAPKEY_B_V1 were
+    // recomputed independently of this code (Python hmac/hashlib, from the RFC 7748 shared secret):
+    // Kwrap = HMAC(HKDF(shared, gid, "run-grp2-pair" ‖ lo ‖ hi), "wrap"); t(0) = HMAC(ps, "RG3A" ‖ gid ‖ pub);
+    // t(1) = HMAC(t(0), "RG3T" ‖ u32(1) ‖ gid ‖ pub); s(1) = HMAC(t(1), "RG3S");
+    // wrap key = HKDF(s(1) ‖ Kwrap, gid, "run-grp3-wrap").
 
     private val alice = Gv2Peer(0, GV2_A_PRIV, GV2_A_PUB, "Alice")
     private val bob = Gv2Peer(1, GV2_B_PRIV, GV2_B_PUB, "Bob")
 
+    private fun pinnedRoster(): GroupV2AcceptedRoster = gv2Accepted(gv2Accept(bob, gv2Hex(PIN_ROSTER_BLOB_V8), GV2_A_PUB, 0))
+
     @Test
-    fun pinnedRosterBlob_stillOpens() {
+    fun pinnedRosterBlobV8_stillOpens() {
         if (!gv2Up()) return
-        val acc = gv2Accepted(gv2Accept(bob, gv2Hex(PIN_ROSTER_BLOB), GV2_A_PUB, 0))
-        assertEquals(1, acc.version)
-        assertEquals("Pinned", acc.name)
-        assertEquals(listOf(GV2_A_PUB.gv2ToHex(), GV2_B_PUB.gv2ToHex()), acc.members.map { it.pub.gv2ToHex() })
-        assertEquals(0, acc.adminSlot)
-        assertEquals(GroupV2Crypto.chainStart(gs, 1, 0).gv2ToHex(), acc.chainStarts[0]!!.gv2ToHex())
-        assertEquals(GroupV2Crypto.chainStart(gs, 1, 1).gv2ToHex(), acc.chainStarts[1]!!.gv2ToHex())
-        assertEquals(1_700_000_000_000L, acc.timestampMs)
+        val blob = gv2Hex(PIN_ROSTER_BLOB_V8)
+        // Header: "RG2R", format 8, u32 version, u8 author slot, author key.
+        assertEquals("RG2R", blob.copyOfRange(0, 4).decodeToString())
+        assertEquals(GroupV2Wire.ROSTER_FMT_V3, blob[4].toInt())
+        assertEquals("00000001", blob.copyOfRange(5, 9).gv2ToHex())
+        assertEquals(0, blob[9].toInt())
+        assertEquals(GV2_A_PUB.gv2ToHex(), blob.copyOfRange(10, 42).gv2ToHex())
+        for (who in listOf(alice, bob)) {
+            val acc = gv2Accepted(gv2Accept(who, blob, GV2_A_PUB, 0))
+            assertEquals(1, acc.version)
+            assertEquals("Pinned", acc.name)
+            assertEquals(listOf(GV2_A_PUB.gv2ToHex(), GV2_B_PUB.gv2ToHex()), acc.members.map { it.pub.gv2ToHex() })
+            assertEquals(0, acc.adminSlot)
+            assertEquals(GroupV2Crypto.chainStart(gs, 1, 0).gv2ToHex(), acc.chainStarts[0]!!.gv2ToHex())
+            assertEquals(GroupV2Crypto.chainStart(gs, 1, 1).gv2ToHex(), acc.chainStarts[1]!!.gv2ToHex())
+            assertEquals(1_700_000_000_000L, acc.timestampMs)
+            assertEquals(2L, acc.chainNext!!.index, "the chain to commit with the install is at version + 1")
+        }
+        // The independently computed values: Bob's chain and wrap key open Bob's wrap, and the content
+        // key opens the body under the "RG2B" AAD.
+        assertEquals(PIN_KWRAP_AB, GroupV2Crypto.derivePairKeys(GV2_GID, GV2_B_PRIV, GV2_B_PUB, GV2_A_PUB)!!.wrapKey.gv2ToHex())
+        val held = gv2Held(GV2_B_PUB)
+        assertEquals(PIN_T0_B, held.valueCopy().gv2ToHex())
+        val t1 = gv3Stepped(held.stepTo(GV2_GID, 1)).valueCopy()
+        assertEquals(PIN_T1_B, t1.gv2ToHex())
+        val wk = GroupV3Chain.wrapKey(GV2_GID, GroupV3Chain.secret(t1)!!, gv2Hex(PIN_KWRAP_AB))!!
+        assertEquals(PIN_WRAPKEY_B_V1, wk.gv2ToHex())
+        val rb = GroupV2Wire.decodeRosterBlob(blob)!!
+        val ck = assertNotNull(GroupV3Chain.openWrap(GV2_GID, gv2Hex(PIN_WRAPKEY_B_V1), rb.wraps.single { it.slot == 1 }.wrap, rb.headerBytes, 1, sha256(rb.bodyCiphertext)))
+        val body = GroupV2Wire.decodeRosterBody(aesGcmDecrypt(rb.bodyCiphertext, ck, "RG2B".encodeToByteArray() + GV2_GID + rb.headerBytes))!!
+        assertEquals("Pinned", body.name)
+        assertEquals(gs.gv2ToHex(), body.groupSecret.gv2ToHex())
+        // A copy of Bob's chain already past version 1 cannot open it.
+        assertEquals(GroupV2RosterReject.CHAIN_PAST, gv2Reason(GroupV2Crypto.acceptRosterV3(
+            GV2_GID, blob, GV2_B_PRIV, GV2_B_PUB, 1, GV2_A_PUB, 0, gv3Stepped(held.stepTo(GV2_GID, 2)))))
+    }
+
+    /** Where the three (always empty) revision-8 wrap-secret bytes sit in a format-8 record. */
+    private fun wrapSecretBytesAt(bytes: ByteArray, st: GroupV2State): Int =
+        bytes.size - (4 + st.chains.size) - GroupV3Record.encode(st.v3!!).size - 3
+
+    @Test
+    fun pinnedGroupRecordV8_decodes_andEncodesToTheSameBytes() {
+        if (!gv2Up()) return
+        val gid = encodeBase64Url(GV2_GID)
+        val st = assertNotNull(GroupV2Store.decodeState(gid, PIN_RECORD_V8))
+        assertEquals(GroupV2Store.STATE_FMT_V8, decodeBase64(PIN_RECORD_V8)[4].toInt())
+        assertEquals(GroupV2Status.ACTIVE, st.status)
+        assertEquals(1, st.ownSlot)
+        assertEquals(GV2_B_PUB.gv2ToHex(), st.ownPub.gv2ToHex())
+        assertEquals(GV2_B_PRIV.gv2ToHex(), st.ownPriv.gv2ToHex())
+        assertEquals("Pinned", st.name)
+        assertEquals(1, st.version)
+        assertEquals(0, st.adminSlot)
+        assertEquals(listOf(GV2_A_PUB.gv2ToHex(), GV2_B_PUB.gv2ToHex()), st.members.map { it.pub.gv2ToHex() })
+        assertEquals(listOf("contact-a"), st.contacts.map { it.contactId })
+        val own = st.v3!!.ownChain!!
+        assertEquals(2L, own.index)
+        assertEquals(gv3Stepped(gv2Held(GV2_B_PUB).stepTo(GV2_GID, 2)).valueCopy().gv2ToHex(), own.valueCopy().gv2ToHex())
+        assertEquals(PIN_RECORD_V8, GroupV2Store.encodeState(st), "encode reproduces the stored bytes")
+    }
+
+    @Test
+    fun pinnedGroupRecordV8_withAnyWrapSecretByteSet_doesNotDecode() {
+        if (!gv2Up()) return
+        val gid = encodeBase64Url(GV2_GID)
+        val st = GroupV2Store.decodeState(gid, PIN_RECORD_V8)!!
+        val bytes = decodeBase64(PIN_RECORD_V8)
+        val at = wrapSecretBytesAt(bytes, st)
+        assertEquals(listOf(0, 0, 0), (at until at + 3).map { bytes[it].toInt() }, "the three bytes are empty")
+        for (i in at until at + 3) for (v in listOf(1, 0xff)) {
+            val bad = bytes.copyOf().also { it[i] = v.toByte() }
+            assertNull(GroupV2Store.decodeState(gid, encodeBase64(bad)), "byte ${i - at} = $v")
+        }
     }
 
     @Test
     fun pinnedMessageBlob_stillOpens() {
         if (!gv2Up()) return
-        val acc = gv2Accepted(gv2Accept(bob, gv2Hex(PIN_ROSTER_BLOB), GV2_A_PUB, 0))
-        val chains = gv2Chains(bob, acc)
+        val chains = gv2Chains(bob, pinnedRoster())
         val r = GroupV2Crypto.openMessage(GV2_GID, gv2Hex(PIN_MESSAGE_BLOB), chains, bob.cache(), 0L)
         r as? GroupV2OpenResult.Message ?: fail("not opened: $r")
         assertEquals(GroupV2Wire.KIND_TEXT, r.kind)
@@ -270,10 +372,7 @@ class GroupV2CryptoTest {
     @Test
     fun roster_everySingleByteFlip_rejected() {
         if (!gv2Up()) return
-        val sealed = GroupV2Crypto.sealRosterWithSecret(
-            GV2_GID, 1, GV2_A_PRIV, GV2_A_PUB, 0, 0, "G",
-            listOf(alice.member(), bob.member()), null, emptyList(), 1L, gs,
-        )!!
+        val sealed = gv2Seal(alice, 1, listOf(alice, bob), name = "G")
         val blob = sealed.blob
         val ownWrapBob = 43 + 61 + 1 until 43 + 61 + 61       // Bob's wrap bytes (slot 1)
         for (i in blob.indices) {
@@ -304,11 +403,12 @@ class GroupV2CryptoTest {
         val victim = peers[2]
         val sealed = gv2Seal(admin, 1, peers)
         val rb = GroupV2Wire.decodeRosterBlob(sealed.blob)!!
-        // The insider recovers the content key from its own wrap.
+        // The insider recovers the content key from its own wrap (with its own chain).
         val ik = GroupV2Crypto.derivePairKeys(GV2_GID, insider.priv, insider.pub, admin.pub)!!
         val bodyHash = sha256(rb.bodyCiphertext)
         val ownWrap = rb.wraps.first { it.slot == insider.slot }.wrap
-        val ck = aesGcmDecrypt(ownWrap, ik.wrapKey, "RG2W".encodeToByteArray() + GV2_GID + rb.headerBytes + byteArrayOf(insider.slot.toByte()) + bodyHash)
+        val opened = GroupV3MemberSide.open(GV2_GID, gv2Held(insider.pub), rb.version, ik.wrapKey, rb.headerBytes, insider.slot, bodyHash, ownWrap)
+        val ck = (opened as? GroupV3MemberOpenResult.Opened)?.contentKey ?: fail("the insider's own wrap did not open: $opened")
         val forged = GroupV2RosterBody(insider.slot, "Forged", ByteArray(32) { 9 }, peers.map { it.member() }, null, emptyList(), 2L)
         val forgedCt = aesGcmEncrypt(GroupV2Wire.encodeRosterBody(forged)!!, ck, "RG2B".encodeToByteArray() + GV2_GID + rb.headerBytes)
         val forgedBlob = GroupV2Wire.encodeRosterBlob(GroupV2RosterBlob(rb.version, rb.authorSlot, rb.authorPub, rb.headerBytes, rb.wraps, forgedCt))!!
@@ -323,17 +423,17 @@ class GroupV2CryptoTest {
         val peers = gv2Peers(3)
         // Author not in the member list is refused at seal time.
         assertNull(
-            GroupV2Crypto.sealRoster(GV2_GID, 1, peers[0].priv, peers[0].pub, 0, 1, "G",
+            gv2SealOrNull(GV2_GID, 1, peers[0].priv, peers[0].pub, 0, 1, "G",
                 listOf(peers[1].member(), peers[2].member()), null, emptyList(), 1L)
         )
         // Admin slot outside the member list is refused at seal time.
         assertNull(
-            GroupV2Crypto.sealRoster(GV2_GID, 1, peers[0].priv, peers[0].pub, 0, 5, "G",
+            gv2SealOrNull(GV2_GID, 1, peers[0].priv, peers[0].pub, 0, 5, "G",
                 peers.map { it.member() }, null, emptyList(), 1L)
         )
         // A member list that drops the own key (substituted pub) is rejected by that member.
         val swapped = listOf(peers[0].member(), GroupV2Member(1, gv2Peers(1)[0].pub), peers[2].member())
-        val blob = GroupV2Crypto.sealRoster(GV2_GID, 1, peers[0].priv, peers[0].pub, 0, 0, "G", swapped, null, emptyList(), 1L)!!.blob
+        val blob = gv2SealOrNull(GV2_GID, 1, peers[0].priv, peers[0].pub, 0, 0, "G", swapped, null, emptyList(), 1L)!!.blob
         assertTrue(gv2Reason(gv2Accept(peers[1], blob, peers[0].pub, 0)) in
             setOf(GroupV2RosterReject.WRAP_OPEN_FAILED, GroupV2RosterReject.OWN_MEMBER_MISSING))
     }
@@ -403,7 +503,8 @@ class GroupV2CryptoTest {
         val rb = GroupV2Wire.decodeRosterBlob(handoffRoster)!!
         val mk = GroupV2Crypto.derivePairKeys(GV2_GID, w.m.priv, w.m.pub, rb.authorPub)!!
         val ownWrap = rb.wraps.first { it.slot == w.m.slot }.wrap
-        val ck = aesGcmDecrypt(ownWrap, mk.wrapKey, "RG2W".encodeToByteArray() + GV2_GID + rb.headerBytes + byteArrayOf(w.m.slot.toByte()) + sha256(rb.bodyCiphertext))
+        val opened0 = GroupV3MemberSide.open(GV2_GID, gv2Held(w.m.pub), rb.version, mk.wrapKey, rb.headerBytes, w.m.slot, sha256(rb.bodyCiphertext), ownWrap)
+        val ck = (opened0 as? GroupV3MemberOpenResult.Opened)?.contentKey ?: fail("own wrap did not open: $opened0")
         val body = GroupV2Wire.decodeRosterBody(aesGcmDecrypt(rb.bodyCiphertext, ck, "RG2B".encodeToByteArray() + GV2_GID + rb.headerBytes))!!
         val capWrap = body.adminCapWrap!!
         val opened = try { aesGcmDecrypt(capWrap, mk.wrapKey, "RG2A".encodeToByteArray() + GV2_GID + byteArrayOf(0, 0, 0, 2)) } catch (_: Exception) { null }
@@ -722,7 +823,7 @@ class GroupV2CryptoTest {
             assertEquals(63, r.tags.size)
             list = GroupV2Crypto.appendHandoff(list, r)!!
         }
-        val sealed = GroupV2Crypto.sealRoster(GV2_GID, 10, peers[8].priv, peers[8].pub, 8, 9, "x".repeat(256), mem, GV2_CAP, list, 1L)!!
+        val sealed = gv2SealOrNull(GV2_GID, 10, peers[8].priv, peers[8].pub, 8, 9, "x".repeat(256), mem, GV2_CAP, list, 1L)!!
         println("GV2 SIZE roster(64 members, 8 hand-offs, max name, cap) = ${sealed.blob.size}")
         assertTrue(sealed.blob.size <= 49_152, "roster ${sealed.blob.size}")
         gv2Accepted(gv2Accept(peers[63], sealed.blob, peers[8].pub, 9))
@@ -760,15 +861,31 @@ class GroupV2CryptoTest {
         const val PIN_CK1 = "beeae892a8521e6f79c41705a6efe2af0c1ae250216937ca58c2b363cc73cd61"
         const val PIN_HANDOFF_TAG = "9954f2e52f67a83c500cdaa9c4cdafbb"
         const val PIN_MESSAGE_TAG = "2c0a5900df7288fafa667c62d68065e9"
-        // Body format 2 (contract revision 5, 6.1): re-pinned 2026-11-29 when the nickname left the body.
-        const val PIN_ROSTER_BLOB =
-            "524732520100000001008520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a0200c3fee1a4" +
-            "3b965ee86495d4d05e139d6f2712b80b3aaeafb5f966f23d659f7b6bee0dea3fe116a2a1d69d39ca95efb3973b4034a9" +
-            "0078c52f2bd4e10901908dfde6c73330ca8c838130fe988bcc8451f726dacd0294d0d6d6ec9eb115ab76647c2dc83717" +
-            "81b73687f90492b68001d57abceedc71127a400d8e000000933a1a7c7d3eb2d16bc97b72413000a479b34b399549fd3c" +
-            "bb9ef77ab9879a3a491d7091487251ae0a816e07627f02adf65b8c2aeaa7624be4d3069602569f248375c1888d58f11c" +
-            "5413600db17dd925cef3f4a097c3524f4d591e7032d8fe8d4f562f70852394c25ab7632d6c3f9d5166fb61d87ba6aa3d" +
-            "09d686e80b0873c9e33fe5ce5ac05af4023ba5cc466424b225c9fae9"
+        const val PIN_ROSTER_BLOB_V8 =
+            "524732520800000001008520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a02001b455973" +
+            "3fdb3dbe1b9d020e0652fb808a8b8bab3212c9a54064319c57bf78aa3e180d80a833f8387b9eea3e59553560f938541d" +
+            "7046873ce3356cf101fa389683a7f45df240a4ba213bafb876e50b554999fe58093070c80fc89f76b1075f5cad92080d" +
+            "ca39be8c949d02bd2056d7fd8631e41e110dd7698f0000009335d64e47f01563e8e3d26b5824cb2c44b9d89ac46826b1" +
+            "0cd76a554867461824555fc07e18e507ff08c761dbed8d4c6e233862b9e9574515572ff2170874957c4208c814a57bf1" +
+            "e5057f00cf5e45ed32a574412b317fae2f978e51589bf14aeb33aaff7bd55a6a8c910d898f42c80eb9994d32f22ebe86" +
+            "dd8f2a15daa546920a33a6184eec9350d64e94e085ee872ecb2c1d0d"
+        const val PIN_KWRAP_AB = "cbd7605b698e958315bd1d29f9e18a58efa7b287c20150f946fcff621710aa0d"
+        const val PIN_T0_B = "20fddf90b118b0e6c388b11a34ae06d9f5aefd751116b3d7581ded904fabf2d2"
+        const val PIN_T1_B = "9b2ee30863992e4e2572fbac88340647914501d354d288df1be14a53cc83d9c2"
+        const val PIN_WRAPKEY_B_V1 = "249f5d7c63a35931ba6da67f641f9f26fbd59f97fd2e4c862769fbb3deb3a5de"
+        /** Bob's stored group record after installing PIN_ROSTER_BLOB_V8 (format 8). */
+        const val PIN_RECORD_V8 =
+            "UkcyRwgAIEFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYAAFdqwh+YkqKS3nhf4uDgA7mbzuxKSYYtv0cL4sn/4jg" +
+            "696e2317fcG001thwuzkNTc/g0PIW3hnTa38fhRviCtPACtCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hC" +
+            "d2NIQndjAQAgQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0MBACtCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NI" +
+            "QndjSEJ3Y0hCd2NIQndjAIUg8AmJMKdUdIt93LQ+91oNvzoNJjga9OukqY6qm05qAAAAAAZQaW5uZWQAAAABAgCFIPAJiTCn" +
+            "VHSLfdy0PvdaDb86DSY4GvTrpKmOqptOagHentt9e33BtNNbYcLs5DU3P4NDyFt4Z02t/H4Ub4grTwABAAljb250YWN0LWEA" +
+            "AAAAAAAABQAAAAAAAAAGAAIAAAAAAYUg8AmJMKdUdIt93LQ+91oNvzoNJjga9OukqY6qm05qAAljb250YWN0LWEAAAAAAAAA" +
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB3p7bfXt9wbTTW2HC7OQ1Nz+D" +
+            "Q8hbeGdNrfx+FG+IK08AAAACferSCmwwieZVb3aoqTwER7aXokkaCg3q/89vgBXvOEUAAAAArFJHMlMBAQEAAAAB////////" +
+            "//8CAIUg8AmJMKdUdIt93LQ+91oNvzoNJjga9OukqY6qm05qAQAAAAAAAAAAKwKuJu4IgjgFbWXMaY5x4/9kGMqhHAhnVQ98" +
+            "P0h2ih0AAAHentt9e33BtNNbYcLs5DU3P4NDyFt4Z02t/H4Ub4grTwEAAAAAAAAAAHiuEfvNSjxMLOzZDTqa32qJTOrf7jSl" +
+            "50Lo2owg2jKtAAA="
         const val PIN_MESSAGE_BLOB =
             "5247324d010000000100000000000101337d82759cbfe2585a0e520120d4ea45259d59d68d546bda6cb6ecf4e528ac72" +
             "caa4f900e4669ce42c8caff5dccdc54add6e045c7d5c19892a17c859edd008a91b9c17a16a812805aa0ce04f028d9588" +

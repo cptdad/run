@@ -1,0 +1,4 @@
+• Todos deben actualizar: no se puede contactar con quien tenga una versión antigua hasta que actualice. Los grupos antiguos se eliminan; créalos de nuevo.
+• Los mensajes están protegidos con cifrado poscuántico (ML-KEM-768 junto con X25519), con claves nuevas para cada mensaje.
+• Los contactos se conservan; volver a emparejar en persona da la máxima seguridad. Los contactos «Emparejamiento antiguo» se eliminan.
+• Estado más claro de presentaciones e invitaciones.

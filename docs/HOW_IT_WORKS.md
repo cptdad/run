@@ -196,10 +196,13 @@ minted **sequentially** so two grinds don't oversubscribe cores.
   ("Relay groups").
 
 ### 3.7 Device hardening
-- **Screenshots/recording**: Android `FLAG_SECURE`; iOS `isSecureTextEntry`
-  blanking + `UIScreen.isCaptured` cover + a synchronous black cover on
-  resign-active (app-switcher snapshot). A single iOS still-screenshot can't be
-  blocked (known limitation).
+- **Screenshots/recording**: Android `FLAG_SECURE`; iOS release builds draw every
+  app window under the content layer of a secure `UITextField`, which iOS leaves
+  out of screenshots and recordings, plus a `UIScreen.isCaptured` cover and a
+  synchronous black cover on resign-active (app-switcher snapshot). The iOS block
+  rests on undocumented behaviour: if the field's shape differs on a future iOS,
+  nothing is moved and a screenshot is only detected (a warning to the user and a
+  notice to the contact), as before 3.0.
 - **Lock on background**: Android finishes the activity → ViewModel cleared →
   vault/MessageManager nulled, Tor stopped, key wiped; iOS `lock()` clears nav +
   sheets + in-RAM key. PIN required on every return. Conversations hold messages

@@ -1,7 +1,4 @@
-• Rettet: et langt tryk på tekst i beskedfeltet kunne lukke appen.
-• På Maksimal erstatter Rún-taster telefonens tastatur (visse adgangssætninger skal skiftes); ingen fejlfindingstilstand.
-• Appen lukkes kort efter, at du forlader den, på Maksimal ved hver låsning.
-• Appen spørger, før en kladde kopieres eller klippes.
-• Kontakter markeret »Ældre parring« fjernes efter 30 dage uden ny parring.
-• Mislykkede beskeder sendes ikke igen af sig selv.
-• Hurtigere genforbindelse; sikkerhedsrettelser.
+• Alle skal opdatere: kontakter med en ældre version kan ikke nås, før de har gjort det. Gamle grupper fjernes; opret dem igen.
+• Beskeder beskyttes med postkvantekryptering (ML-KEM-768 sammen med X25519) med nye nøgler til hver besked.
+• Kontakterne bevares; at parre igen ansigt til ansigt giver den højeste sikkerhed. Kontakter markeret »Ældre parring« fjernes.
+• Tydeligere status for introduktioner og invitationer.

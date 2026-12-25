@@ -45,7 +45,7 @@ class GroupV2LoudPeekTest {
         val gid = a.gm.createRelayGroup("Two", listOf(a.cid(b)))
         assertNotNull(gid, "relay group created")
         b.gm.pollAllControls()
-        assertTrue(b.gm.acceptInvite(gid))
+        assertTrue(b.gm.acceptRelayGroupInvite(gid, b.cid(a)))
         val ibA = { a.v2.deliveryInboxes().single { it.groupId == gid && it.role == GroupV2InboxRole.MEMBER }.inboxId }
         val ibB = { b.v2.deliveryInboxes().single { it.groupId == gid && it.role == GroupV2InboxRole.MEMBER }.inboxId }
         repeat(3) { w.settle(gid); a.poll(gid); b.poll(gid) }
@@ -313,7 +313,7 @@ class GroupV2LoudPeekTest {
         w.pair(a, b); w.pair(a, c); w.exchange(a, b); w.exchange(a, c)
         val gid = assertNotNull(a.gm.createRelayGroup("Three", listOf(a.cid(b), a.cid(c))), "relay group created")
         b.gm.pollAllControls(); c.gm.pollAllControls()
-        assertTrue(b.gm.acceptInvite(gid)); assertTrue(c.gm.acceptInvite(gid))
+        assertTrue(b.gm.acceptRelayGroupInvite(gid, b.cid(a))); assertTrue(c.gm.acceptRelayGroupInvite(gid, c.cid(a)))
         repeat(3) { w.settle(gid); a.poll(gid); b.poll(gid); c.poll(gid) }
         val ibC = c.v2.deliveryInboxes().single { it.groupId == gid && it.role == GroupV2InboxRole.MEMBER }.inboxId
         assertEquals(0, w.groupRelay.queued(ibC), "precondition: nothing waits for C")

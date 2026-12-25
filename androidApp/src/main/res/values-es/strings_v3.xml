@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">Reempareja en persona para la máxima seguridad</string>
+    <string name="v3_pair_again_banner">Para la máxima seguridad, vuelve a emparejarte con este contacto en persona.</string>
+    <string name="v3_upgrade_waiting_row">Esperando actualización</string>
+    <string name="v3_upgrade_waiting_banner">Este contacto aún no ha actualizado Rún. Podrás enviar mensajes cuando lo haya actualizado.</string>
+    <string name="v3_setting_up_banner">Estableciendo el canal seguro. Podrás enviar en un momento.</string>
+    <string name="v3_removed_old_title">Grupos anteriores eliminados</string>
+    <string name="v3_removed_old_message">Esta versión de Rún usa claves de grupo nuevas. Tus grupos anteriores y sus mensajes se han eliminado de este teléfono. Crea los grupos de nuevo e invita a los miembros.</string>
+    <string name="v3_group_shut_out">Ya no puedes leer ni enviar mensajes en este grupo. Pide al administrador que te invite de nuevo.</string>
+    <string name="v3_group_invite_again">Invitar de nuevo</string>
+    <string name="v3_group_invite_again_note">Ya no puede leer el grupo</string>
+    <string name="v3_group_handoff_pending">Cediendo la administración a %1$s…</string>
+    <string name="v3_group_handoff_frozen">No se pueden añadir ni quitar miembros hasta que la cesión termine o se cancele.</string>
+    <string name="v3_group_handoff_cancel">Cancelar la cesión</string>
+    <string name="v3_group_handoff_cancel_title">¿Cancelar la cesión?</string>
+    <string name="v3_group_handoff_cancel_message">Sigues siendo quien administra este grupo. Podrás elegir otra persona administradora más adelante.</string>
+    <string name="v3_group_handoff_keep">Seguir esperando</string>
+    <string name="v3_group_handoff_cancel_too_late">La cesión ya está en curso y no se puede cancelar.</string>
+    <string name="v3_first_unlock_progress">Actualizando tus contactos para esta versión. Puede tardar un momento.</string>
+</resources>

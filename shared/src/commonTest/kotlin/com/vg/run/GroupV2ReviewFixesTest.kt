@@ -181,7 +181,7 @@ class GroupV2ReviewFixesTest {
         assertEquals(GroupV2OpResult.OK, b.mgr.acceptInvite(gid)); w.deliver()
         w.settle(gid)
         assertEquals(listOf(a.contactOf(c)), a.mgr.openInvites(gid))
-        assertEquals(GroupV2OpResult.OK, a.mgr.transferAdmin(gid, slotOf(b, gid)))
+        assertEquals(GroupV2OpResult.OK, a.handOff(gid, slotOf(b, gid)))
         assertTrue(a.mgr.openInvites(gid).isEmpty())
         assertEquals(0, w.relay.state(gid)!!.slots.count { it.state == "RESERVED" }, "C's reservation is freed")
         b.mgr.refresh(gid)
@@ -279,7 +279,7 @@ class GroupV2ReviewFixesTest {
         val apk = encodeBase64Url(x25519GenerateKeypair().publicKey)
         val jt = encodeBase64Url(generateSecureRandom(32))
         assertTrue(p.mgr.onControl(fromContact, gid, GroupV2Manager.KIND_INVITE,
-            "{\"v\":\"1\",\"name\":\"Fake\",\"slot\":\"9\",\"jt\":\"$jt\",\"as\":\"0\",\"apk\":\"$apk\",\"n\":\"2\"}"))
+            "{\"v\":\"3\",\"name\":\"Fake\",\"slot\":\"9\",\"jt\":\"$jt\",\"as\":\"0\",\"apk\":\"$apk\",\"n\":\"2\"}"))
     }
 
     @Test

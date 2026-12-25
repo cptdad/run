@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">Par jer igen ansigt til ansigt for højeste sikkerhed</string>
+    <string name="v3_pair_again_banner">For højeste sikkerhed: par jer igen med denne kontakt ansigt til ansigt.</string>
+    <string name="v3_upgrade_waiting_row">Venter på opdatering</string>
+    <string name="v3_upgrade_waiting_banner">Denne kontakt har ikke opdateret Rún endnu. Du kan sende beskeder, når vedkommende har opdateret.</string>
+    <string name="v3_setting_up_banner">Den sikre kanal oprettes. Du kan sende om et øjeblik.</string>
+    <string name="v3_removed_old_title">Tidligere grupper fjernet</string>
+    <string name="v3_removed_old_message">Denne version af Rún bruger nye gruppenøgler. Dine tidligere grupper og deres beskeder er fjernet fra denne telefon. Opret grupperne igen, og invitér medlemmerne.</string>
+    <string name="v3_group_shut_out">Du kan ikke længere læse eller sende i denne gruppe. Bed admin om at invitere dig igen.</string>
+    <string name="v3_group_invite_again">Invitér igen</string>
+    <string name="v3_group_invite_again_note">Kan ikke længere læse gruppen</string>
+    <string name="v3_group_handoff_pending">Overdrager admin til %1$s…</string>
+    <string name="v3_group_handoff_frozen">Medlemmer kan ikke tilføjes eller fjernes, før overdragelsen er gennemført eller annulleret.</string>
+    <string name="v3_group_handoff_cancel">Annullér overdragelsen</string>
+    <string name="v3_group_handoff_cancel_title">Annullere overdragelsen?</string>
+    <string name="v3_group_handoff_cancel_message">Du er fortsat admin for denne gruppe. Du kan vælge en ny admin igen senere.</string>
+    <string name="v3_group_handoff_keep">Bliv ved med at vente</string>
+    <string name="v3_group_handoff_cancel_too_late">Overdragelsen er allerede i gang og kan ikke længere annulleres.</string>
+    <string name="v3_first_unlock_progress">Opdaterer dine kontakter til denne version. Det kan tage et øjeblik.</string>
+</resources>

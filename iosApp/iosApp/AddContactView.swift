@@ -45,20 +45,11 @@ enum MintState {
     case solving
     // (text inbox, CONTROL inbox, GROUP-text inbox). The secret half and the one-time
     // key live in the shared PairingSession (`AddContactView.pairing`), never here.
-    // The control inbox (v7) is drained by the background poller so group
-    // invites and announces reach this device without a conversation being
-    // open; the group inbox (§1.6) is where a peer's group texts land, kept
-    // separate so a /peek on the text inbox never lights the contact dot for
-    // one.
-    //
-    // The GROUP inbox is OPTIONAL and `nil` is a fully supported pairing — the
-    // same state every pairing made before it existed is in. `mintInboxPair`
-    // returns the pair with `grp = null` when only the third grind failed
-    // (failing a whole IRL pairing over an optional optimisation would be
-    // strictly worse), the QR then carries no `gib`/`gwcap`, group texts ride
-    // the text inbox, and the §1.6 backfill converges it on a later control
-    // sweep. Keep this in lockstep with Android's AddContactScreen.kt.
-    case ready(MintedInbox, MintedInbox, MintedInbox?)
+    // The control inbox (v7) is drained by the background poller so invites
+    // and announces reach this device without a conversation being open.
+    // 3.0 mints no group inbox. Keep this in lockstep with Android's
+    // AddContactScreen.kt.
+    case ready(MintedInbox, MintedInbox)
     case failed(String)
 }
 
@@ -183,7 +174,7 @@ struct AddContactView: View {
 
     // Helpers to read the mint pipeline.
     private var myInboxId: String? {
-        if case .ready(let m, _, _) = mintState { return m.inboxId }
+        if case .ready(let m, _) = mintState { return m.inboxId }
         return nil
     }
     /// SECRET-ONLY payload for the Show step — renders INSTANTLY, before the
@@ -201,15 +192,11 @@ struct AddContactView: View {
     /// scans back, so it must carry the inbox.
     private var myPayload: String? {
         guard pairingSession == .active, let pairing = pairing,
-              case .ready(let m, let ctl, let grp) = mintState else { return nil }
-        // gib/gwcap appended LAST — Kotlin default args don't bridge, so every
-        // parameter is explicit (§1.4). BOTH-OR-NEITHER: with no group inbox the
-        // code is byte-identical to a pre-§1.4 one, which is exactly what an old
-        // build emits and what `PairingPayload.parse` reads back as `grp = null`.
+              case .ready(let m, let ctl) = mintState else { return nil }
+        // Kotlin default args don't bridge, so every parameter is explicit.
         return pairing.fullCode(
             inboxId: m.inboxId, writeCap: m.writeCapability,
-            ctlInboxId: ctl.inboxId, ctlWriteCap: ctl.writeCapability,
-            grpInboxId: grp?.inboxId, grpWriteCap: grp?.writeCapability)
+            ctlInboxId: ctl.inboxId, ctlWriteCap: ctl.writeCapability)
     }
 
     /// The pairing is only HALF done: we scanned their instant SECRET-ONLY code,
@@ -1342,14 +1329,8 @@ struct AddContactView: View {
             let pair: MintedInboxPair? = try? await mgr.mintInboxPair(abort: token)
             await MainActor.run {
                 guard !token.cancelled else { return }
-                // A nil `pair.grp` is a SUCCESSFUL pairing, not a failure: only the
-                // optional third mint fell over, and the pairing then behaves
-                // exactly like every one made before the group inbox existed until
-                // the §1.6 backfill converges it. Failing here would throw away two
-                // good inboxes, two completed grinds and the user's IRL moment.
-                // Android does the same (AddContactScreen.kt) — keep them in step.
                 if let pair = pair {
-                    mintState = .ready(pair.main, pair.ctl, pair.grp)
+                    mintState = .ready(pair.main, pair.ctl)
                     // Scan finished before the mint did (the finishing step is
                     // showing) — complete the save now.
                     if readyToSaveContact {
@@ -1390,7 +1371,7 @@ struct AddContactView: View {
     /// startMint's completion calls back here the moment .ready lands.
     private func completeSaveOrWait() {
         guard let scan = peerScan else { return }
-        if case .ready(_, _, _) = mintState {
+        if case .ready(_, _) = mintState {
             saveContact(scan: scan, alias: "")
         } else {
             step = .finishing
@@ -1412,7 +1393,7 @@ struct AddContactView: View {
             errorMessage = L10n.addContactInvalidCode
             return
         }
-        guard case .ready(_, _, _) = mintState else {
+        guard case .ready(_, _) = mintState else {
             errorMessage = L10n.addContactPasteNotReady
             return
         }
@@ -1430,7 +1411,7 @@ struct AddContactView: View {
         LogBuffer.shared.append(level: "D", tag: "AddContact",
             message: "[save] saveContact called: step=\(step)")
         guard let vault = appState.vault else { return }
-        guard case .ready(let minted, let ctlMinted, let grpMinted) = mintState else { return }
+        guard case .ready(let minted, let ctlMinted) = mintState else { return }
         guard pendingContactId == nil else { return }  // idempotency latch (parity with Android)
         // Never pair from an ended session.
         guard pairingSession == .active, let pairing = pairing else { return }
@@ -1443,9 +1424,7 @@ struct AddContactView: View {
         // runs the one-time-bootstrap transaction iff the peer's code carried `ek`,
         // else the legacy one. It never throws and wipes its own derived copies; our
         // half and `scan` stay ours (a retry after INBOX_IN_USE reuses them). Kotlin
-        // default arguments are not bridged, so every parameter is explicit; the group
-        // pair is absent when the optional third mint failed (the supported legacy
-        // shape the later backfill converges).
+        // default arguments are not bridged, so every parameter is explicit.
         let outcome = pairing.save(
             vault: vault,
             contactId: contactId,
@@ -1455,9 +1434,7 @@ struct AddContactView: View {
             myCtlInboxId: ctlMinted.inboxId,
             myCtlReadCap: ctlMinted.readCapability,
             alias: finalAlias,
-            mnemonic: pairAgainCarry?.mnemonic ?? "",
-            myGrpInboxId: grpMinted?.inboxId,
-            myGrpReadCap: grpMinted?.readCapability)
+            mnemonic: pairAgainCarry?.mnemonic ?? "")
 
         if outcome == PairingSaveOutcome.olderRefused {
             // Their app is older (new contact or pair again): nothing was saved and an existing
@@ -1494,7 +1471,7 @@ struct AddContactView: View {
             restartPairing(error: L10n.addContactStartAgainError)
             return
         }
-        // savedV3 / savedLegacy: the success path.
+        // savedV3: the success path.
         LogBuffer.shared.append(level: "D", tag: "Contacts", message: "contact added")
         // Pair again: the new contact exists; the old one goes once the pairing is complete
         // (pairAgainRetireDue), through the SAME full delete path as the manual "Delete contact".
@@ -1522,10 +1499,6 @@ struct AddContactView: View {
                 peerWriteCap: minted.writeCapability,
                 myCtlInboxId: ctlMinted.inboxId,
                 peerCtlWriteCap: ctlMinted.writeCapability,
-                // Both nil when the optional third mint failed — `sendInboxAnnounce`
-                // is both-or-neither per pair and simply omits `gib`/`gwc`.
-                myGrpInboxId: grpMinted?.inboxId,
-                peerGrpWriteCap: grpMinted?.writeCapability,
                 onDelivered: {
                     // No name and note carried over (the old record was unreadable): the old
                     // contact stays, and the contact list says so.

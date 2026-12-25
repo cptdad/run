@@ -1,0 +1,4 @@
+• Kaikkien on päivitettävä: vanhempaa versiota käyttäviä kontakteja ei tavoita ennen kuin he päivittävät. Vanhat ryhmät poistetaan; luo ne uudelleen.
+• Viestit suojataan post-kvanttisalauksella (ML-KEM-768 ja X25519 yhdessä), ja jokainen viesti saa uudet avaimet.
+• Kontaktit säilyvät; uusi paritus kasvokkain antaa parhaan turvallisuuden. Kontaktit, joilla on merkintä ”Vanhempi paritus”, poistetaan.
+• Selkeämpi tila esittelyille ja kutsuille.

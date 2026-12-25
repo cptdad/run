@@ -1,7 +1,6 @@
-• Behoben: Langes Drücken auf Text im Nachrichtenfeld schloss teils die App.
-• Auf Maximum tippst du auf Tasten von Rún (evtl. neue Passphrase nötig); kein Debug-Modus.
+• Auf Maximum ersetzen eigene Tasten von Rún die Telefontastatur (eine Passphrase, die sie nicht tippen können, ist zu ersetzen); kein Debug-Modus.
 • Die App beendet sich kurz nach dem Verlassen, auf Maximum bei jeder Sperre.
-• Entwurf kopieren oder ausschneiden fragt erst nach.
-• Kontakte mit „Ältere Kopplung“ entfallen nach 30 Tagen ohne neue Kopplung.
-• Fehlgeschlagene Nachrichten werden nicht selbst neu gesendet.
+• Kopieren oder Ausschneiden eines Entwurfs fragt erst nach.
+• Kontakte mit „Ältere Kopplung“ werden nach 30 Tagen entfernt, außer ihr koppelt neu.
+• Fehlgeschlagene Nachrichten werden nicht von selbst neu gesendet.
 • Schnellere Neuverbindung; Sicherheitskorrekturen.

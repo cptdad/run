@@ -12,6 +12,10 @@ package com.vg.run
 //
 //   v3 iff the PEER's code carries a well-formed `ek` (parse enforces "well-formed").
 //
+// Since 3.0 every code also carries `h`, the hash of the session's first ML-KEM-768 key,
+// and every pairing saved here is born on the RAT2 ratchet (PairingVault). A code without
+// `h` does not parse.
+//
 // Both sides apply the same rule to each other's code, and a session always shows
 // its own `ek`, so two sessions pair v3. A peer code WITHOUT `ek` (an older build, or
 // a code with the key stripped) is refused at the save since the older-pairing sunset
@@ -37,13 +41,40 @@ package com.vg.run
  *    answers null. Never an all-zero scalar — a consumed or wiped holder cannot be
  *    used for a pairing (and the bootstrap refuses a zero scalar as a backstop).
  */
-class PairingKeyHolder private constructor(private var priv: ByteArray?, private var pub: ByteArray?) {
+class PairingKeyHolder private constructor(
+    private var priv: ByteArray?,
+    private var pub: ByteArray?,
+    // The session's first ML-KEM-768 key (build spec 3.2): the 64-byte seed and the
+    // encapsulation key. Same lifetime and wipe points as [priv]: made at session start,
+    // handed to the save once ([takeKemForSave]), wiped by [wipe]. Null when the platform
+    // refused the key generation: no code is shown and no save can run.
+    private var kemSeed: ByteArray?,
+    private var kemPk: ByteArray?,
+    // SHA-256 of [kemPk], the code's `"h"`; cached like [pub], because the scan-first side
+    // shows its full code after its save.
+    private var kemHash: ByteArray?,
+) {
 
     /** True while the private key has neither been used for a save nor wiped. */
-    val canSave: Boolean get() = priv != null
+    val canSave: Boolean get() = priv != null && kemSeed != null
 
     /** Our public key as `"ek"` text, or null after [wipe]. Still available after a save. */
     fun publicKeyB64Url(): String? = pub?.let { encodeBase64Url(it) }
+
+    /** Our `"h"` text, or null after [wipe] (or when no ML-KEM key could be made). Still available after a save. */
+    fun kemPkHashB64Url(): String? = kemHash?.let { encodeBase64Url(it) }
+
+    /**
+     * Hands the ML-KEM seed and key to the save (which consumes the seed on every path)
+     * and forgets them. Null if already taken, wiped or never made.
+     */
+    internal fun takeKemForSave(): Pair<ByteArray, ByteArray>? {
+        val seed = kemSeed ?: return null
+        val pk = kemPk ?: return null
+        kemSeed = null
+        kemPk = null
+        return seed to pk
+    }
 
     /**
      * Hands the private key to the bootstrap (which wipes it) and forgets it. Null if
@@ -61,13 +92,22 @@ class PairingKeyHolder private constructor(private var priv: ByteArray?, private
         priv?.secureWipe()
         priv = null
         pub = null
+        kemSeed?.secureWipe()
+        kemSeed = null
+        kemPk = null
+        kemHash = null
     }
 
     companion object {
-        /** A fresh one-time keypair. */
+        /** A fresh one-time keypair and a fresh first ML-KEM key. */
         fun generate(): PairingKeyHolder {
             val kp = x25519GenerateKeypair()
-            return PairingKeyHolder(kp.privateKey, kp.publicKey.copyOf())
+            val kem = mlKem768KeyGen() as? MlKem768KeyGenResult.Generated
+            if (kem == null) platformLogError("PairingSession", "ML-KEM key generation refused — no pairing code")
+            return PairingKeyHolder(
+                kp.privateKey, kp.publicKey.copyOf(),
+                kem?.seed, kem?.encapsulationKey, kem?.let { sha256(it.encapsulationKey) },
+            )
         }
     }
 }
@@ -77,16 +117,9 @@ enum class PairingSaveOutcome {
     /** Saved with the one-time bootstrap (the peer's code carried `ek`). */
     SAVED_V3,
     /**
-     * NEVER RETURNED since the older-pairing sunset (2026-12-09): a code without the one-time
-     * key is [OLDER_REFUSED]. Kept only so screens that still switch over it compile.
-     */
-    @Deprecated("Never returned since the older-pairing sunset: a code without the one-time key is OLDER_REFUSED")
-    SAVED_LEGACY,
-    /**
-     * Nothing was saved and nothing spent: the peer's code carries no one-time key (its build
-     * is older, or the key was stripped). Always refused since the older-pairing sunset (owner
-     * order 2026-12-09; before it only for "Pair again" of a current contact, D-02). The
-     * session is still usable: a code with a one-time key completes it.
+     * Nothing was saved and nothing spent: the peer's code carries no one-time key or no 3.0
+     * key hash (its app is older, or a field was stripped). The session is still usable: a
+     * code with both completes it.
      */
     OLDER_REFUSED,
     /** The peer's code is unusable (the existing "invalid code" surface). */
@@ -126,7 +159,8 @@ class PairingSession private constructor(
     fun secretOnlyCode(): String? {
         val s = mySecretB64() ?: return null
         val ek = keys.publicKeyB64Url() ?: return null
-        return PairingPayload.buildSecretOnlyV3(s, ek)
+        val h = keys.kemPkHashB64Url() ?: return null
+        return PairingPayload.buildSecretOnlyV3(s, ek, h)
     }
 
     /** The full code (also the debug paste code). Null after [end]. */
@@ -135,12 +169,11 @@ class PairingSession private constructor(
         writeCap: String,
         ctlInboxId: String,
         ctlWriteCap: String,
-        grpInboxId: String? = null,
-        grpWriteCap: String? = null,
     ): String? {
         val s = mySecretB64() ?: return null
         val ek = keys.publicKeyB64Url() ?: return null
-        return PairingPayload.buildFullV3(inboxId, writeCap, ctlInboxId, ctlWriteCap, s, ek, grpInboxId, grpWriteCap)
+        val h = keys.kemPkHashB64Url() ?: return null
+        return PairingPayload.buildFullV3(inboxId, writeCap, ctlInboxId, ctlWriteCap, s, ek, h)
     }
 
     /**
@@ -150,13 +183,13 @@ class PairingSession private constructor(
      */
     fun parsePeerCode(raw: String, myInboxId: String?, requireFull: Boolean): PairingScan? {
         val s = mySecretB64() ?: return null
-        return PairingPayload.parse(raw, myInboxId, s, requireFull, keys.publicKeyB64Url())
+        return PairingPayload.parse(raw, myInboxId, s, requireFull, keys.publicKeyB64Url(), keys.kemPkHashB64Url())
     }
 
     /**
      * Saves the contact for the peer's code [peer] through the v3 transaction
-     * ([PairingVault.savePairedContactV3]) — only when [peer] carries `ek`. A peer code
-     * without it is refused ([PairingSaveOutcome.OLDER_REFUSED]) before anything is
+     * ([PairingVault.savePairedContactV3]) — only when [peer] carries `ek` and the 3.0 `h`.
+     * A peer code without either is refused ([PairingSaveOutcome.OLDER_REFUSED]) before anything is
      * written or spent (older-pairing sunset, owner order 2026-12-09): no path through
      * here makes an older contact, in either scan order (the pending side and the
      * scan-back side each save from the OTHER phone's code). Call it once per session,
@@ -178,13 +211,18 @@ class PairingSession private constructor(
         myCtlReadCap: String,
         alias: String,
         mnemonic: String = "",
-        myGrpInboxId: String? = null,
-        myGrpReadCap: String? = null,
     ): PairingSaveOutcome {
         val mine = half ?: return PairingSaveOutcome.START_AGAIN
         // Older-pairing sunset: a code without the one-time key is refused BEFORE anything is
         // decoded, derived, written or spent (the one-time key stays for a code that has one).
         val ekB64 = peer.ephemeralPubB64 ?: return PairingSaveOutcome.OLDER_REFUSED
+        // 3.0: a code without the ML-KEM key hash comes from a 2.0 app — the same
+        // older-version answer, before anything is spent (parse already checked a present one).
+        val peerKemHashB64 = peer.kemPkHashB64 ?: return PairingSaveOutcome.OLDER_REFUSED
+        val peerKemHash = PairingPayload.decodeEphemeralKey(peerKemHashB64) ?: return PairingSaveOutcome.INVALID_CODE
+        // Our ML-KEM key is checked BEFORE the one-time X25519 key is taken, so a session
+        // without one spends nothing; both are then consumed by the save on every path.
+        if (!keys.canSave) return PairingSaveOutcome.START_AGAIN
         val peerHalf = try { decodeBase64(peer.secretB64) } catch (_: Exception) { return PairingSaveOutcome.INVALID_CODE }
         var pairingSecret: ByteArray? = null
         try {
@@ -192,18 +230,23 @@ class PairingSession private constructor(
             val ss = deriveSharedSecret(mine, peerHalf)
             pairingSecret = ss
             val peerEk = PairingPayload.decodeEphemeralKey(ekB64) ?: return PairingSaveOutcome.INVALID_CODE
-            val priv = keys.takePrivateKeyForSave() ?: return PairingSaveOutcome.START_AGAIN
+            val kem = keys.takeKemForSave() ?: return PairingSaveOutcome.START_AGAIN
+            val priv = keys.takePrivateKeyForSave() ?: run {
+                kem.first.secureWipe()
+                return PairingSaveOutcome.START_AGAIN
+            }
             val r = PairingVault.savePairedContactV3(
                 vault = vault, contactId = contactId, pairingSecretFromHalves = ss,
                 myEphemeralPriv = priv, peerEphemeralPub = peerEk,
+                // The RAT2 birth (build spec 3.2): our first ML-KEM key (the seed is
+                // consumed by the save on every path) and the peer's `h`.
+                myKemSeed = kem.first, myKemPk = kem.second, peerKemPkHash = peerKemHash,
                 mySecretHalf = mine, peerSecretHalf = peerHalf,
                 peerInboxId = peer.inboxId, peerWriteCap = peer.writeCap,
                 peerCtlInboxId = peer.ctlInboxId, peerCtlWriteCap = peer.ctlWriteCap,
                 myInboxId = myInboxId, myReadCap = myReadCap,
                 myCtlInboxId = myCtlInboxId, myCtlReadCap = myCtlReadCap,
                 alias = alias, mnemonic = mnemonic,
-                peerGrpInboxId = peer.grpInboxId, peerGrpWriteCap = peer.grpWriteCap,
-                myGrpInboxId = myGrpInboxId, myGrpReadCap = myGrpReadCap,
             )
             val outcome = outcomeOf(r)
             // Contract 6.3: a contact was gained — the relay groups send their contact tags again.

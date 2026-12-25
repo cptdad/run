@@ -14,13 +14,14 @@
     <!-- Appended after the member count with a " · " separator added in code -->
     <string name="group_info_not_reachable_suffix">%1$d نفر هنوز در دسترس نیستند</string>
     <string name="group_info_admin_suffix">شما مدیر هستید</string>
+    <string name="group_header_members_invited">%1$s، دعوت‌شده: %2$d</string>
 
     <!-- Group conversation -->
-    <string name="group_member_list_differs">⚠ فهرست اعضا متفاوت است</string>
     <string name="group_delivery_not_delivered">به %1$d نفر نرسید</string>
+    <string name="group_delivery_nobody">نرسید: هیچ‌کس دیگری در گروه نیست.</string>
     <string name="group_notice_not_delivered">پیام شما به %1$d نفر از اعضا نرسید: هنوز از این گوشی در دسترس نیستند، یا رله نسخهٔ آن‌ها را رد کرد. Rún هیچ نسخه‌ای برای ارسال بعدی نگه نمی‌دارد.</string>
     <string name="group_invite_introduction_note">با پیوستن، از طریق %1$s به اعضایی معرفی می‌شوید که هنوز در مخاطبان شما نیستند.</string>
-    <string name="group_status_joining">در انتظار اینکه مدیر شما را اضافه کند.</string>
+    <string name="group_status_joining">به گروه پیوستید. به‌محض اینکه مدیر Rún را باز کند، می‌توانید بنویسید. لازم نیست کار دیگری انجام دهید.</string>
     <string name="group_status_waiting_admin">در انتظار گوشی مدیر. فعلاً نمی‌توان پیام فرستاد.</string>
     <string name="group_status_removed">شما دیگر در این گروه نیستید.</string>
     <string name="group_status_needs_invite">این گوشی دیگر به گروه وصل نیست. از مدیر دعوت تازه‌ای بخواهید.</string>
@@ -90,10 +91,5 @@
     <string name="create_group_creating">در حال ایجاد…</string>
     <string name="create_group_select_members">انتخاب اعضا</string>
     <string name="create_group_button_label">ایجاد گروه (%1$d)</string>
-    <string name="group_private_from">خصوصی از %1$s · فقط شما این را می‌بینید</string>
-    <string name="group_private_to">خصوصی برای %1$s</string>
-    <string name="group_private_reply">پاسخ خصوصی</string>
-    <string name="group_private_reply_chip">پاسخ خصوصی به %1$s</string>
-    <string name="group_private_reply_chip_close">پایان پاسخ خصوصی</string>
 
 </resources>

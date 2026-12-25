@@ -137,20 +137,15 @@ private const val POLL_MIN_MS = 3_000L
 private const val COVERED_RECHECK_MS = 250L
 private const val POLL_MAX_MS = 8_000L
 
-// NO-PARK: what a row in this screen is. PRIVATE / PRIVATE_SENT carry
-// the 1:1 counterpart in senderContactId/senderAlias; GROUP_ECHO names ANOTHER group.
-private enum class GroupRowKind { GROUP, PRIVATE, PRIVATE_SENT, GROUP_ECHO }
-
 private data class GroupDisplayMessage(
     val id: String,
     val text: String,
     val isSent: Boolean,
     val senderAlias: String = "",
     val senderContactId: String = "",
-    // Relay group: the sender's stable member id (empty for an old group). Avatar colour only.
+    // The sender's stable member id. Avatar colour only.
     val senderKey: String = "",
     val timestamp: Long = 0L,
-    val membershipOk: Boolean = true,
     // System notice (e.g. "X left the group") — centered/muted, no bubble.
     val isSystem: Boolean = false,
     // "X may have taken a screenshot" notice — same centered/muted rendering
@@ -164,12 +159,6 @@ private data class GroupDisplayMessage(
     // row is dropped on the next poll tick without a vault read. Non-notice
     // rows never expire.
     val expiresAt: Long = Long.MAX_VALUE,
-    val kind: GroupRowKind = GroupRowKind.GROUP,
-    // GROUP_ECHO only: the group the text belongs to (not this screen's).
-    val echoGroupId: String = "",
-    val echoGroupName: String = "",
-    // False for an echo of a group we are only INVITED to: nothing to open yet.
-    val echoGroupJoined: Boolean = true,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -179,8 +168,6 @@ fun GroupConversationScreen(
     groupId: String,
     onBack: () -> Unit = {},
     onOpenInfo: () -> Unit = {},
-    // NO-PARK: another group's GROUP_ECHO "Open group".
-    onOpenGroup: (String) -> Unit = {},
     // Group info lies over this screen (MainActivity draws it on top, in the same destination, so
     // this screen and the messages on it stay). While it does, this screen is taken out of the
     // semantics tree (screen readers and UI tests see only the info).
@@ -236,6 +223,9 @@ fun GroupConversationScreen(
     // they only ever run off the main thread (below).
     val relay = remember(groupId) { viewModel.groupManager?.isRelayGroup(groupId) == true }
     var relayStatus by remember(groupId) { mutableStateOf<GroupV2GroupStatus?>(null) }
+    // Admin of a relay group: invited contacts who have not joined yet, for the header line.
+    // iOS sibling: GroupViews.swift (invitedCount).
+    var invitedCount by remember(groupId) { mutableIntStateOf(0) }
     LaunchedEffect(groupId, relay) {
         if (!relay) return@LaunchedEffect
         val gm = viewModel.groupManager ?: return@LaunchedEffect
@@ -246,10 +236,19 @@ fun GroupConversationScreen(
         relayStatus = st
         val n = withContext(Dispatchers.IO) { gm.relayGroupMembers(groupId).size }
         if (n > 0) memberCount = n
+        invitedCount = withContext(Dispatchers.IO) { relayInvitedCountNow(gm, groupId) }
     }
     val relayKind = relayStatus?.kind
     // "Removed" and "needs a new invite": nothing can be sent any more.
-    val composerLocked = relay && (relayKind == GroupV2StatusKind.REMOVED || relayKind == GroupV2StatusKind.NEEDS_NEW_INVITE)
+    // Rún 3.0: a group whose key chain this phone cannot open any more (GroupV2GroupStatus.shutOut) also
+    // locks the composer and shows `group_shut_out_notice`. iOS sibling: GroupViews.swift (shutOutNotice).
+    val shutOut = relay && relayStatus?.shutOut == true
+    // A Join tap on this group's invitation answered "read first" and opened this screen: one line
+    // says why (the invitation waits in the list). Gone when this screen closes. iOS sibling:
+    // GroupViews.swift (inviteReadFirstNotice).
+    val inviteReadFirst = viewModel.inviteReadFirstGroupId.collectAsState().value == groupId
+    DisposableEffect(groupId) { onDispose { viewModel.clearInviteReadFirst(groupId) } }
+    val composerLocked = shutOut || (relay && (relayKind == GroupV2StatusKind.REMOVED || relayKind == GroupV2StatusKind.NEEDS_NEW_INVITE))
 
     // If the admin removed us (roster handled during a poll anywhere in the
     // app), the group row disappears — leave the screen. A genuine (app-
@@ -378,21 +377,12 @@ fun GroupConversationScreen(
                 // anti-replay state drops the copies.
                 while (covered) delay(COVERED_RECHECK_MS)
                 val received = drain?.messages ?: emptyList()
-                // NO-PARK: another group's echoed text no longer counts on its row.
-                if (received.any { it.isGroupEcho }) viewModel.refreshGroupUnreadCounts()
                 for (gm in received) {
                     // Stable dedupe key: pairwise channel + sender's monotonic
                     // counter. System notices share counter 0, so key by timestamp.
-                    // NO-PARK: PRIVATE / GROUP_ECHO rows get their own namespaces so a
-                    // 1:1 id or another group's id can never collide with a group one.
-                    // Relay group: no contact id — the member id keeps the key per sender.
+                    // No contact id — the member id keeps the key per sender.
                     val who = gm.senderContactId.ifEmpty { gm.senderKey }
-                    val id = when {
-                        gm.isSystem -> "g-sys-$who-${gm.timestamp}"
-                        gm.isPrivate -> "gp-${gm.senderContactId}-${gm.dedupeId}"
-                        gm.isGroupEcho -> "ge-${gm.groupId}-${gm.senderContactId}-${gm.dedupeId}"
-                        else -> "g-$who-${gm.dedupeId}"   // dedupeId is rx-/dr- namespaced
-                    }
+                    val id = if (gm.isSystem) "g-sys-$who-${gm.timestamp}" else "g-$who-${gm.dedupeId}"
                     if (id !in knownIds) {
                         knownIds.add(id)
                         messages.add(
@@ -404,16 +394,7 @@ fun GroupConversationScreen(
                                 senderContactId = gm.senderContactId,
                                 senderKey = gm.senderKey,
                                 timestamp = gm.timestamp,
-                                membershipOk = gm.membershipOk,
                                 isSystem = gm.isSystem,
-                                kind = when {
-                                    gm.isPrivate -> GroupRowKind.PRIVATE
-                                    gm.isGroupEcho -> GroupRowKind.GROUP_ECHO
-                                    else -> GroupRowKind.GROUP
-                                },
-                                echoGroupId = if (gm.isGroupEcho) gm.groupId else "",
-                                echoGroupName = if (gm.isGroupEcho) gm.groupName else "",
-                                echoGroupJoined = gm.groupJoined,
                             )
                         )
                     }
@@ -460,7 +441,11 @@ fun GroupConversationScreen(
                         // as reachable (no "not reachable" suffix, ever).
                         val n = groupMgr.relayGroupMembers(groupId).size
                         val st = groupMgr.relayGroupStatus(groupId)
-                        withContext(Dispatchers.Main) { if (st != relayStatus) relayStatus = st }
+                        val inv = relayInvitedCountNow(groupMgr, groupId)
+                        withContext(Dispatchers.Main) {
+                            if (st != relayStatus) relayStatus = st
+                            if (inv != invitedCount) invitedCount = inv
+                        }
                         val total = if (n > 0) n else vault.getGroupMembers(groupId).size
                         Triple(vault.getGroup(groupId), total, total)
                     } else {
@@ -525,25 +510,6 @@ fun GroupConversationScreen(
     }
 
     var inputText by remember { mutableStateOf("") }
-
-    // NO-PARK private-reply mode: (contactId, alias) of the 1:1 counterpart, or null.
-    // Entered from a PRIVATE bubble's "Reply privately"; it STAYS until the user
-    // closes the chip, so a follow-up line is never accidentally sent to the group.
-    var privateReplyTo by remember(groupId) { mutableStateOf<Pair<String, String>?>(null) }
-
-    // K-01: ONE draft per target (the group, or one member's private reply). Plain
-    // RAM screen state: not saveable, not persisted, gone with the screen.
-    val replyDrafts = remember(groupId) { GroupReplyDrafts() }
-
-    // K-01: the ONLY place the private-reply target changes. The text in the field
-    // is stored as the draft of the target being left and the field shows the draft
-    // of the target being entered, so nothing typed for one target is ever sent to
-    // another. Same contact, new alias: nothing to swap.
-    fun setReplyTarget(next: Pair<String, String>?) {
-        val from = privateReplyTo?.first
-        if (from != next?.first) inputText = replyDrafts.swap(from, inputText, next?.first)
-        privateReplyTo = next
-    }
 
     // Long-press on a received bubble: VIEW the sender's personal memory
     // (alias to mnemonic) — read-only here; editing lives in the contact list.
@@ -635,12 +601,19 @@ fun GroupConversationScreen(
                         // A count of 0 is "roster not known yet" (a relay group we were invited to,
                         // before the admin's phone added us): no count instead of "0 members".
                         // The empty line keeps the header's height.
-                        text = if (memberCount <= 0) "" else pluralStringResource(R.plurals.group_info_members, memberCount, memberCount) +
-                            if (!relay && resolvedCount < memberCount)
-                                " · " + stringResource(R.string.group_info_not_reachable_suffix, memberCount - resolvedCount)
-                            else if (group?.isAdmin == true)
-                                " · " + stringResource(R.string.group_info_admin_suffix)
-                            else "",
+                        text = if (memberCount <= 0) "" else {
+                            val members = pluralStringResource(R.plurals.group_info_members, memberCount, memberCount)
+                            // Admin with invited contacts who have not joined: "1 member, 2 invited".
+                            val counted = if (relay && group?.isAdmin == true && invitedCount > 0)
+                                stringResource(R.string.group_header_members_invited, members, invitedCount)
+                            else members
+                            counted +
+                                if (!relay && resolvedCount < memberCount)
+                                    " · " + stringResource(R.string.group_info_not_reachable_suffix, memberCount - resolvedCount)
+                                else if (group?.isAdmin == true)
+                                    " · " + stringResource(R.string.group_info_admin_suffix)
+                                else ""
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                         color = RunGrey,
                         maxLines = 1,
@@ -678,33 +651,6 @@ fun GroupConversationScreen(
             ) {
                 item { Spacer(Modifier.height(8.dp)) }
                 items(shownMessages, key = { it.id }) { message ->   // stable key
-                    if (message.kind == GroupRowKind.GROUP_ECHO) {
-                        GroupEchoBubble(
-                            groupName = message.echoGroupName,
-                            senderAlias = message.senderAlias,
-                            text = message.text,
-                            timeText = if (message.timestamp > 0) formatTime(context, message.timestamp) else null,
-                            onOpenGroup = if (message.echoGroupJoined) {
-                                { onOpenGroup(message.echoGroupId) }
-                            } else null,
-                            bubbleTag = "group_echo_bubble",
-                            labelTag = "group_echo_label",
-                            openTag = "group_echo_open",
-                            onPeekTime = { timePeek.show(it) },
-                            onPeekEnd = { timePeek.hide() },
-                        )
-                        return@items
-                    }
-                    if (message.kind == GroupRowKind.PRIVATE || message.kind == GroupRowKind.PRIVATE_SENT) {
-                        PrivateBubble(
-                            message = message,
-                            delivery = deliveryState[message.id],
-                            onPeekTime = { timePeek.show(it) },
-                            onPeekEnd = { timePeek.hide() },
-                            onReply = { setReplyTarget(message.senderContactId to message.senderAlias) },
-                        )
-                        return@items
-                    }
                     GroupMessageBubble(
                         message = message,
                         delivery = deliveryState[message.id],
@@ -793,47 +739,30 @@ fun GroupConversationScreen(
                 }
             }
 
-            // Private-reply chip (NO-PARK): while shown, Send goes to that contact's
-            // 1:1 channel. Explicit exit only — the × closes it.
-            privateReplyTo?.let { (_, alias) ->
-                Row(
+            if (inviteReadFirst) {
+                Text(
+                    text = stringResource(R.string.contact_list_group_invite_read_first),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = RunGrey,
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(RunSurface)
-                        .padding(start = 12.dp, end = 12.dp, top = 8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(PrivateBubbleReceived)
-                            .testTag("composer_private_chip")
-                            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        LockGlyph(PrivateAccent)
-                        Text(
-                            text = stringResource(R.string.group_private_reply_chip, alias),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PrivateAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        val closeLabel = stringResource(R.string.group_private_reply_chip_close)
-                        Text(
-                            text = "×",
-                            fontSize = 18.sp,
-                            color = PrivateAccent,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { setReplyTarget(null) }
-                                .semantics { contentDescription = closeLabel }
-                                .testTag("composer_private_chip_close")
-                                .padding(horizontal = 8.dp),
-                        )
-                    }
-                }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag("group_invite_read_first_notice"),
+                )
+            }
+
+            if (shutOut) {
+                Text(
+                    text = stringResource(R.string.v3_group_shut_out),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = RunGrey,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(RunSurface)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag("group_shut_out_notice"),
+                )
             }
 
             // Input bar.
@@ -888,28 +817,6 @@ fun GroupConversationScreen(
                         val text = inputText.trim()
                         if (text.isEmpty()) return@IconButton
                         val msgId = UUID.randomUUID().toString()
-                        val privateTarget = privateReplyTo
-                        if (privateTarget != null) {
-                            // NO-PARK private reply: the EXISTING 1:1 send path to that
-                            // contact (no new wire format), shown inline as PRIVATE_SENT.
-                            val (cid, alias) = privateTarget
-                            messages.add(
-                                GroupDisplayMessage(
-                                    id = msgId, text = text, isSent = true,
-                                    senderAlias = alias, senderContactId = cid,
-                                    timestamp = System.currentTimeMillis(),
-                                    kind = GroupRowKind.PRIVATE_SENT,
-                                )
-                            )
-                            heldSent.hold(msgId)   // drawn after the hold (1 s); the send below starts now
-                            knownIds.add(msgId)
-                            inputText = ""
-                            // Bubble id = send token (same rule as the 1:1 screen).
-                            viewModel.sendMessageInBackground(cid, text, msgId) {
-                                deliveryState[msgId] = GroupSendResult(1, 1)
-                            }
-                            return@IconButton
-                        }
                         messages.add(
                             GroupDisplayMessage(
                                 id = msgId, text = text, isSent = true,
@@ -975,83 +882,6 @@ fun GroupConversationScreen(
                         mnemonic.ifEmpty { stringResource(R.string.contact_list_no_memory_yet) },
                         modifier = Modifier.testTag("group_memory_text"),
                     )
-                }
-            }
-        }
-    }
-}
-
-/** NO-PARK: a PRIVATE (received) or PRIVATE_SENT bubble — a 1:1 text shown in the
- *  group screen, visible only to us. Distinct colour family + padlock + label. */
-@Composable
-private fun PrivateBubble(
-    message: GroupDisplayMessage,
-    delivery: GroupSendResult?,
-    onPeekTime: (String) -> Unit,
-    onPeekEnd: () -> Unit,
-    onReply: () -> Unit,
-) {
-    val haptic = LocalHapticFeedback.current
-    val context = LocalContext.current
-    val sent = message.kind == GroupRowKind.PRIVATE_SENT
-    // Sent: grey + translucent until every copy is accepted, then opaque + real colour (SentBubbleFade).
-    val look = if (sent) rememberSentBubbleLook(message.id, message.timestamp, delivery?.allDelivered == true) else null
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .holdToPeek(
-                onLongPress = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    if (message.timestamp > 0) onPeekTime(formatTime(context, message.timestamp))
-                },
-                onRelease = onPeekEnd,
-                a11yTime = if (message.timestamp > 0) formatTime(context, message.timestamp) else null,
-            ),
-        contentAlignment = if (sent) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        Column(modifier = Modifier.widthIn(max = 280.dp)) {
-            Box(
-                modifier = Modifier
-                    .clip(
-                        if (sent) RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
-                        else RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
-                    )
-                    .sentBubbleBackground(look, if (sent) PrivateBubbleSent else PrivateBubbleReceived)
-                    .testTag(if (sent) "group_private_sent_bubble" else "group_private_bubble")
-                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
-            ) {
-                Column {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        LockGlyph(PrivateAccent)
-                        Text(
-                            text = if (sent) stringResource(R.string.group_private_to, message.senderAlias)
-                                   else stringResource(R.string.group_private_from, message.senderAlias),
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = PrivateAccent,
-                            modifier = if (sent) Modifier else Modifier.testTag("group_private_label"),
-                        )
-                    }
-                    Text(text = message.text, style = MaterialTheme.typography.bodyLarge, color = RunWhite, modifier = Modifier.sentBubbleContent(look))
-                    if (!sent && message.senderContactId.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.align(Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.group_private_reply),
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = PrivateAccent,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(onClick = onReply)
-                                    .testTag("group_private_reply")
-                                    .padding(vertical = 6.dp, horizontal = 2.dp),
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -1166,7 +996,7 @@ private fun GroupMessageBubble(
                                 )
                             } else {                                          // nobody addressable (0/0)
                                 Text(
-                                    text = "${delivery.delivered}/${delivery.total}",
+                                    text = stringResource(R.string.group_delivery_nobody),
                                     fontSize = 12.sp,
                                     color = RunError,
                                     modifier = Modifier.testTag("group_delivery_status"),
@@ -1197,33 +1027,21 @@ private fun GroupMessageBubble(
                     }
                 }
             }
-            if (!message.membershipOk) {
-                // The sender's member list differs from ours — never hide the disagreement.
-                Text(
-                    text = stringResource(R.string.group_member_list_differs),
-                    fontSize = 9.sp,
-                    lineHeight = 12.sp,
-                    color = RunError,
-                    modifier = Modifier.align(if (message.isSent) Alignment.End else Alignment.Start),
-                )
-            }
         }
     }
 }
 
 /**
- * K-01: the drafts of the group conversation's single input field, one per target.
- * Target key = the member's contact id for a private reply, null for the group.
- * [swap] stores [current] as the draft of the target being left ([from]) and returns
- * the draft of the target being entered ([to]), removing it (the live field owns it
- * again), or "" when there is none. A blank draft is not stored.
+ * Header line of a relay group, admin only: how many invited contacts are in no roster yet.
+ * A contact who joined between the two reads is a member, never counted as invited. Pure.
+ * iOS sibling: GroupViews.swift (groupHeaderInvitedCount).
  */
-internal class GroupReplyDrafts {
-    private val drafts = HashMap<String?, String>()
+internal fun groupHeaderInvitedCount(invitedContactIds: List<String>, memberContactIds: Set<String>): Int =
+    invitedContactIds.distinct().count { it !in memberContactIds }
 
-    fun swap(from: String?, current: String, to: String?): String {
-        if (from == to) return current
-        if (current.isBlank()) drafts.remove(from) else drafts[from] = current
-        return drafts.remove(to) ?: ""
-    }
-}
+/** Plain reads (no relay call): 0 unless this phone administers the relay group. Background thread. */
+private fun relayInvitedCountNow(gm: GroupManager, groupId: String): Int = try {
+    val members = gm.relayGroupMembers(groupId)
+    if (members.none { it.isSelf && it.isAdmin }) 0
+    else groupHeaderInvitedCount(gm.relayGroupInvited(groupId), members.mapNotNull { it.contactId }.toSet())
+} catch (e: CancellationException) { throw e } catch (_: Exception) { 0 }

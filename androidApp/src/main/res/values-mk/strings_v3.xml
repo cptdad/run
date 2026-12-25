@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">Спарете се повторно лично за највисока безбедност</string>
+    <string name="v3_pair_again_banner">За највисока безбедност, спарете се повторно со овој контакт лично.</string>
+    <string name="v3_upgrade_waiting_row">Се чека ажурирање</string>
+    <string name="v3_upgrade_waiting_banner">Овој контакт сè уште не го ажурирал Rún. Ќе можете да праќате пораки откако ќе го ажурира.</string>
+    <string name="v3_setting_up_banner">Се воспоставува безбедниот канал. Наскоро ќе можете да испраќате.</string>
+    <string name="v3_removed_old_title">Претходните групи се отстранети</string>
+    <string name="v3_removed_old_message">Оваа верзија на Rún користи нови групни клучеви. Вашите претходни групи и нивните пораки се отстранети од овој телефон. Создајте ги групите повторно и поканете ги членовите.</string>
+    <string name="v3_group_shut_out">Веќе не можете да читате или праќате во оваа група. Побарајте од администраторот повторно да ве покани.</string>
+    <string name="v3_group_invite_again">Покани повторно</string>
+    <string name="v3_group_invite_again_note">Повеќе не може да ја чита групата</string>
+    <string name="v3_group_handoff_pending">Администраторската улога се пренесува на %1$s…</string>
+    <string name="v3_group_handoff_frozen">Не може да се додаваат или отстрануваат членови додека пренесувањето не заврши или не се откаже.</string>
+    <string name="v3_group_handoff_cancel">Откажи го пренесувањето</string>
+    <string name="v3_group_handoff_cancel_title">Да се откаже ли пренесувањето?</string>
+    <string name="v3_group_handoff_cancel_message">Вие остануваате администратор на оваа група. Подоцна повторно можете да изберете нов администратор.</string>
+    <string name="v3_group_handoff_keep">Продолжи со чекање</string>
+    <string name="v3_group_handoff_cancel_too_late">Пренесувањето веќе е во тек и повеќе не може да се откаже.</string>
+    <string name="v3_first_unlock_progress">Вашите контакти се ажурираат за оваа верзија. Може да потрае малку.</string>
+</resources>

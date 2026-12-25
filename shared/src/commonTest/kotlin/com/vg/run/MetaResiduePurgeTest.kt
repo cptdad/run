@@ -198,18 +198,16 @@ class MetaResiduePurgeTest {
 
     @Test
     fun deleteContact_purgesTheGroupInboxBackfillThrottle() {
-        // `grp-ann/{contactId}` records how much of a per-contact budget of PoW
-        // mints + inbox announces has been spent, and a RE-PAIR is one of only two
-        // things that re-arm it. A record that outlived its contact would leave the
-        // re-paired peer permanently on the legacy group route — the backfill would
-        // read an exhausted budget for a pairing that never had one.
+        // `grp-ann/{contactId}`: the old group-inbox backfill throttle. Nothing writes
+        // it on 3.0 and V3FirstUnlock does not remove a leftover, so the contact
+        // delete must.
         val v = InMemoryVault()
         v.insertContact(ContactRecord(
             contactId = C1, sharedSecret = ByteArray(32) { 7 },
             trustLevel = 1, alias = "A", aliasLastRotated = 0L,
         ))
-        val mine = MessageManager.groupBackfillKey(C1)
-        val other = MessageManager.groupBackfillKey(C2)
+        val mine = V3OldData.groupInboxBackfillKey(C1)
+        val other = V3OldData.groupInboxBackfillKey(C2)
         v.putMeta(mine, "4|1700000000000")
         v.putMeta(other, "1|1700000000000")
 
@@ -224,7 +222,7 @@ class MetaResiduePurgeTest {
         // The HYPHEN is load-bearing: `grp_` is the GROUP-manager namespace and must
         // not swallow a per-CONTACT key (the near-miss that hid `group_admin:` from
         // the move allowlist). So it belongs to the exact-key list and to nothing else.
-        val k = MessageManager.groupBackfillKey(C1)
+        val k = V3OldData.groupInboxBackfillKey(C1)
         assertEquals("grp-ann/$C1", k)
         assertTrue(k in ratchetMetaKeysForContact(C1), "grp-ann must be purged by deleteContact")
         assertFalse(k in ratchetMetaKeysForContact(C2), "…and only for ITS contact")
@@ -563,10 +561,10 @@ class MetaResiduePurgeTest {
     // ---- classifier: PARKED GROUP INVITES (`grp_pinv:`) --------------------
     // Key `grp_pinv:<groupId>:<inviterContactId>` — the only `_meta` namespace whose
     // key carries BOTH ids, so it needs its own pair of classifiers and BOTH deletes
-    // must purge it from their own segment. Full behavioural coverage lives in
-    // GroupInvitePersistenceTest; this pins the cross-platform purge set.
+    // must purge it from their own segment. Only old groups wrote it; this pins the
+    // cross-platform purge set for a leftover.
 
-    private fun pinvKey(g: String, c: String) = GroupInviteStore.keyFor(g, c)
+    private fun pinvKey(g: String, c: String) = V3OldData.PARKED_INVITE_PREFIX + "$g:$c"
 
     @Test
     fun parkedInviteClassifiers_matchBothSegments_andNoOtherNamespace() {

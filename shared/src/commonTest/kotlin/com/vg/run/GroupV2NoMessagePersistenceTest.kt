@@ -222,10 +222,10 @@ class GroupV2NoMessagePersistenceTest {
             gid, GroupV2Status.ACTIVE, 3, ByteArray(32) { 1 }, ByteArray(32) { 2 }, cap, "C".repeat(32), cap, 0, ByteArray(32) { 4 },
             cap, null, null, "relay", 0, emptyList(), emptyList(), null, 5L, 0L, null, GroupV2State.JOIN_ANNOUNCED,
             ArrayList(), null, ArrayList(), ArrayList(), null, 0, false, GroupV2ChainState.empty(3)!!.serialize(),
-            undelivered = 1,
+            undelivered = 1, v3 = GroupV3Record(),
         )
         val enc = decodeBase64(GroupV2Store.encodeState(st))
-        assertEquals(GroupV2Store.STATE_FMT, enc[4].toInt(), "no new format number")
+        assertEquals(GroupV2Store.STATE_FMT_V8, enc[4].toInt(), "no new format number")
         val blob = ByteArray(300) { 0x2A }
         val legacy = withLegacyPost(gid, enc, 1, 7L, blob)
         val back = assertNotNull(GroupV2Store.decodeState(gid, encodeBase64(legacy)))

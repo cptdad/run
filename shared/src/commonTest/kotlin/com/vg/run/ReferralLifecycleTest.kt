@@ -38,7 +38,7 @@ private fun fbMint() = MintedInboxPair(
 private fun fbAcceptJson(introId: String, peerPub: ByteArray) =
     """{"ii":${jsonEscapeString(introId)},"pk":${jsonEscapeString(encodeBase64(peerPub))},""" +
         """"ib":${jsonEscapeString(FB_PEER_IB)},"wc":${jsonEscapeString(FB_CAP_W)},""" +
-        """"cib":${jsonEscapeString(FB_PEER_CIB)},"cwc":${jsonEscapeString(FB_CAP_X)}}"""
+        """"cib":${jsonEscapeString(FB_PEER_CIB)},"cwc":${jsonEscapeString(FB_CAP_X)}}""".let(::threePointOhAccept)
 
 private fun fbStoredTs(vault: InMemoryVault, key: String): Long? =
     vault.getMeta(key)?.let { firstStringFieldAnywhere(it, "ts")?.toLongOrNull() }
@@ -75,11 +75,11 @@ class ReferralRecordTtlTest {
         vault.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "ttl1",
             encodeStoredAccept(
-                StoredAccept("alice", "Carol", bob.privateKey, bob.publicKey, fbMint(), true, 0, old)
+                threePointOhStoredAccept("alice", "Carol", bob.privateKey, bob.publicKey, fbMint(), true, 0, old)
             ),
         )
 
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_ACCEPT, fbAcceptJson("ttl1", carol.publicKey))
 
         val c = vault.getAllContacts().single { it.contactId != "alice" }
@@ -98,7 +98,7 @@ class ReferralRecordTtlTest {
             ReferralMetaKeys.OFFER_PREFIX + "ttl2",
             encodeStoredOffer(StoredOffer("alice", "Alice", "Carol", old)),
         )
-        assertEquals(listOf("ttl2"), preSunsetReferralManager(vault, noTransport).pendingOffers().map { it.introId })
+        assertEquals(listOf("ttl2"), ReferralManager(vault, noTransport).pendingOffers().map { it.introId })
     }
 
     /** The bound still bites — 8 days is past even the new idle TTL. */
@@ -114,10 +114,10 @@ class ReferralRecordTtlTest {
         vault.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "ttl4",
             encodeStoredAccept(
-                StoredAccept("alice", "Carol", ByteArray(32) { 1 }, ByteArray(32) { 2 }, fbMint(), true, 0, ancient)
+                threePointOhStoredAccept("alice", "Carol", ByteArray(32) { 1 }, ByteArray(32) { 2 }, fbMint(), true, 0, ancient)
             ),
         )
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         assertTrue(rm.pendingOffers().isEmpty())
         assertTrue(vault.meta.keys.none { isReferralMetaKey(it) }, "found: ${vault.meta.keys}")
     }
@@ -134,14 +134,14 @@ class ReferralRecordTtlTest {
         vault.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "cap1",
             encodeStoredAccept(
-                StoredAccept(
+                threePointOhStoredAccept(
                     "alice", "Carol", ByteArray(32) { 1 }, ByteArray(32) { 2 }, fbMint(), true, 0,
                     createdAt = now,                                                // refreshed a moment ago
                     firstSeenAt = now - REFERRAL_RECORD_MAX_LIFETIME_MS - 60_000L,   // but first seen long ago
                 )
             ),
         )
-        preSunsetReferralManager(vault, noTransport)
+        ReferralManager(vault, noTransport)
         assertNull(
             vault.getMeta(ReferralMetaKeys.ACCEPT_PREFIX + "cap1"),
             "refresh-on-activity must not be able to carry a record past the absolute ceiling",
@@ -157,13 +157,13 @@ class ReferralRecordTtlTest {
         vault.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "cap2",
             encodeStoredAccept(
-                StoredAccept(
+                threePointOhStoredAccept(
                     "alice", "Carol", ByteArray(32) { 1 }, ByteArray(32) { 2 }, fbMint(), true, 0,
                     createdAt = now, firstSeenAt = now - REFERRAL_RECORD_TTL_MS * 2,
                 )
             ),
         )
-        preSunsetReferralManager(vault, noTransport)
+        ReferralManager(vault, noTransport)
         assertNotNull(vault.getMeta(ReferralMetaKeys.ACCEPT_PREFIX + "cap2"))
     }
 
@@ -184,7 +184,7 @@ class ReferralRecordTtlTest {
         assertEquals(ts, decoded.firstSeenAt, "a missing t0 migrates to the record's own createdAt")
 
         // The manager loads it, and any later persist re-writes it WITH t0.
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         assertEquals(listOf("leg1"), rm.pendingOffers().map { it.introId })
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_ACCEPT,
             fbAcceptJson("leg1", ByteArray(32) { 9 }))   // a stash arrival re-persists the offer
@@ -227,10 +227,10 @@ class ReferralRefreshOnActivityTest {
             ReferralMetaKeys.ACCEPT_PREFIX + "rf1",
             encodeStoredAccept(
                 // st=0: staged but never confirmed, so a peer accept is STASHED.
-                StoredAccept("alice", "Carol", ByteArray(32) { 5 }, ByteArray(32) { 6 }, fbMint(), false, 0, stale)
+                threePointOhStoredAccept("alice", "Carol", ByteArray(32) { 5 }, ByteArray(32) { 6 }, fbMint(), false, 0, stale)
             ),
         )
-        val rm = preSunsetReferralManager(vault, noTransport)
+        val rm = ReferralManager(vault, noTransport)
         assertEquals(stale, fbStoredTs(vault, ReferralMetaKeys.OFFER_PREFIX + "rf1"), "rehydrate must not re-stamp")
         assertEquals(stale, fbStoredTs(vault, ReferralMetaKeys.ACCEPT_PREFIX + "rf1"), "rehydrate must not re-stamp")
 
@@ -275,8 +275,8 @@ class ReferralRefreshOnActivityTest {
             encodeStoredRedrive(StoredRedrive("rf4", "dave", "alice", "{}", 0, stale)),
         )
 
-        preSunsetReferralManager(vault, noTransport)
-        preSunsetReferralManager(vault, noTransport)   // a second relaunch, for good measure
+        ReferralManager(vault, noTransport)
+        ReferralManager(vault, noTransport)   // a second relaunch, for good measure
 
         assertEquals(stale, fbStoredTs(vault, ReferralMetaKeys.OFFER_PREFIX + "rf2"))
         assertEquals(stale, fbStoredTs(vault, ReferralMetaKeys.SESSION_PREFIX + "rf3"))
@@ -342,12 +342,14 @@ private class FbIntroducerFixture {
 
     init {
         vault.insertContact(ContactRecord("bb", generateSecureRandom(32), 0, "Bob", 0L))
+        Rat2Births.makeReady(vault, "bb")
         vault.insertContact(ContactRecord("cc", generateSecureRandom(32), 0, "Carol", 0L))
+        Rat2Births.makeReady(vault, "cc")
         vault.insertInboxId(InboxIdRecord(bCtlOut, "bb", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, FB_CAP_W))
         vault.insertInboxId(InboxIdRecord(cCtlOut, "cc", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, FB_CAP_X))
     }
 
-    fun newManager() = preSunsetReferralManager(vault) { mgr }
+    fun newManager() = ReferralManager(vault) { mgr }
     fun paths() = http.calls.map { it.url.removePrefix(FB_RELAY) }
 }
 
@@ -390,6 +392,7 @@ class ReferralRelayTtlTest {
         val mgr = MessageManager(vault, FB_RELAY, http as RelayHttp)
         val out = "text" + "9".repeat(28)
         vault.insertContact(ContactRecord("bb", generateSecureRandom(32), 0, "Bob", 0L))
+        Rat2Births.makeReady(vault, "bb")
         vault.insertInboxId(InboxIdRecord(out, "bb", 1L, Long.MAX_VALUE, "outbound", FB_CAP_W))
         http.script(httpAccepted())
         assertTrue(mgr.sendMessage("bb", "hi"))
@@ -460,14 +463,16 @@ class ReferralDurableOfferTest {
     fun aThrowingOfferSend_isSwallowed_andStillQueuesTheIntroduction() {
         val inner = InMemoryVault()
         inner.insertContact(ContactRecord("bb", generateSecureRandom(32), 0, "Bob", 0L))
+        Rat2Births.makeReady(inner, "bb")
         inner.insertContact(ContactRecord("cc", generateSecureRandom(32), 0, "Carol", 0L))
+        Rat2Births.makeReady(inner, "cc")
         val vault = object : VaultDatabase by inner {
             override fun getInboxIdForContact(contactId: String, direction: String): InboxIdRecord? =
                 throw RuntimeException("vault read exploded mid-send")
         }
         val mgr = MessageManager(vault, FB_RELAY, RecordingRelayHttp() as RelayHttp)
         val introId = assertNotNull(
-            preSunsetReferralManager(vault) { mgr }.startReferral("bb", "cc"),
+            ReferralManager(vault) { mgr }.startReferral("bb", "cc"),
             "a throwing send must not take startReferral down — the session is already durable",
         )
         assertEquals(emptySet<String>(), assertNotNull(fbSession(inner, introId)).offered)
@@ -567,7 +572,7 @@ class ReferralStashNotConsumedEarlyTest {
         val inner = InMemoryVault()
         seedReferralContact(inner, "alice", "Alice")
         val vault = OneShotFailingVault(inner)
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
 
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, referralOfferJson("f4a", "Carol"))
         val carol = x25519GenerateKeypair()
@@ -586,7 +591,7 @@ class ReferralStashNotConsumedEarlyTest {
 
         // A relaunch re-drives it from the surviving stash and completes.
         rm.scrubInMemory()
-        preSunsetReferralManager(vault) { null }
+        ReferralManager(vault) { null }
         assertEquals(2, inner.getAllContacts().size, "the surviving stash must finalize on the next launch")
         assertTrue(metaKeysStartingWith(inner, ReferralMetaKeys.STASH_PREFIX).isEmpty(), "the winning transaction drops it")
     }
@@ -603,7 +608,7 @@ class ReferralStashNotConsumedEarlyTest {
         inner.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "f4b",
             encodeStoredAccept(
-                StoredAccept("alice", "Carol", bob.privateKey, bob.publicKey, fbMint(), true, 0, currentTimeMillis())
+                threePointOhStoredAccept("alice", "Carol", bob.privateKey, bob.publicKey, fbMint(), true, 0, currentTimeMillis())
             ),
         )
         inner.putMeta(
@@ -611,14 +616,14 @@ class ReferralStashNotConsumedEarlyTest {
             encodeStoredStash(StoredStash("alice", fbAcceptJson("f4b", carol.publicKey), currentTimeMillis())),
         )
 
-        preSunsetReferralManager(vault) { null }     // its rehydrate-time finalize throws
+        ReferralManager(vault) { null }     // its rehydrate-time finalize throws
         assertEquals(1, inner.getAllContacts().size)
         assertNotNull(
             inner.getMeta(ReferralMetaKeys.STASH_PREFIX + "f4b"),
             "a rehydrate-time finalize failure must not destroy the peer's accept",
         )
 
-        preSunsetReferralManager(vault) { null }     // the next launch succeeds
+        ReferralManager(vault) { null }     // the next launch succeeds
         assertEquals(2, inner.getAllContacts().size)
         assertTrue(metaKeysStartingWith(inner, ReferralMetaKeys.STASH_PREFIX).isEmpty())
     }
@@ -630,7 +635,7 @@ class ReferralStashNotConsumedEarlyTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, referralOfferJson("f4c", "Carol"))
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_ACCEPT,
             fbAcceptJson("f4c", x25519GenerateKeypair().publicKey))
@@ -658,16 +663,17 @@ class ReferralAttemptBudgetPerSessionTest {
         val mgr = MessageManager(vault, FB_RELAY, http as RelayHttp)
         val ctlOut = "acct" + "3".repeat(28)
         vault.insertContact(ContactRecord("aa", generateSecureRandom(32), 0, "Alice", 0L))
+        Rat2Births.makeReady(vault, "aa")
         vault.insertInboxId(InboxIdRecord(ctlOut, "aa", 1L, Long.MAX_VALUE, MessageManager.DIR_OUTBOUND_CTL, FB_CAP_W))
         // A record whose budget was fully spent in a previous session.
         vault.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "f9a",
             encodeStoredAccept(
-                StoredAccept("aa", "Carol", ByteArray(32) { 1 }, ByteArray(32) { 2 }, fbMint(), false, 12, currentTimeMillis())
+                threePointOhStoredAccept("aa", "Carol", ByteArray(32) { 1 }, ByteArray(32) { 2 }, fbMint(), false, 12, currentTimeMillis())
             ),
         )
 
-        val rm = preSunsetReferralManager(vault) { mgr }
+        val rm = ReferralManager(vault) { mgr }
         http.script(httpAccepted())
         rm.runMaintenance()
 
@@ -734,7 +740,7 @@ class ReferralFinalizeHookTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         var fired = 0
         rm.onIntroFinalized = { fired++ }
 
@@ -761,7 +767,7 @@ class ReferralFinalizeHookTest {
         // inbox-in-use rejection (terminal, nothing written).
         seedReferralContact(vault, "victim", "Victim")
         vault.insertInboxId(InboxIdRecord(FB_PEER_IB, "victim", 1L, Long.MAX_VALUE, "outbound", FB_CAP_W))
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         var fired = 0
         rm.onIntroFinalized = { fired++ }
 
@@ -779,7 +785,7 @@ class ReferralFinalizeHookTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         var fired = 0
         rm.onIntroFinalized = { fired++ }
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, referralOfferJson("hk3", "Carol"))
@@ -803,7 +809,7 @@ class ReferralFinalizeHookTest {
         vault.putMeta(
             ReferralMetaKeys.ACCEPT_PREFIX + "hk4",
             encodeStoredAccept(
-                StoredAccept("alice", "Carol", bob.privateKey, bob.publicKey, fbMint(), true, 0, currentTimeMillis())
+                threePointOhStoredAccept("alice", "Carol", bob.privateKey, bob.publicKey, fbMint(), true, 0, currentTimeMillis())
             ),
         )
         vault.putMeta(
@@ -811,7 +817,7 @@ class ReferralFinalizeHookTest {
             encodeStoredStash(StoredStash("alice", fbAcceptJson("hk4", carol.publicKey), currentTimeMillis())),
         )
 
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         assertEquals(2, vault.getAllContacts().size, "precondition: rehydrate finalized it")
 
         var fired = 0
@@ -828,7 +834,7 @@ class ReferralFinalizeHookTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         rm.onIntroFinalized = { throw RuntimeException("UI blew up") }
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, referralOfferJson("hk5", "Carol"))
         rm.registerAccepted("hk5", rm.pendingOffers().single(), x25519GenerateKeypair(), fbMint())
@@ -855,7 +861,7 @@ class ReferralDoneTombstoneHashingTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, referralOfferJson("dt1", "Carol"))
         rm.registerAccepted("dt1", rm.pendingOffers().single(), x25519GenerateKeypair(), fbMint())
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_ACCEPT,
@@ -878,7 +884,7 @@ class ReferralDoneTombstoneHashingTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_OFFER, referralOfferJson("dt2", "Carol"))
         rm.registerAccepted("dt2", rm.pendingOffers().single(), x25519GenerateKeypair(), fbMint())
         rm.handleControl("alice", MessageManager.CONTROL_KIND_REFERRAL_ACCEPT,
@@ -899,7 +905,7 @@ class ReferralDoneTombstoneHashingTest {
         // Simulate a vault written by pre-fix code: raw introIds in the v1 key.
         vault.putMeta(ReferralMetaKeys.COMPLETED_KEY, encodeCompletedIntros(listOf("legacy1", "legacy2"), 128))
 
-        val rm = preSunsetReferralManager(vault) { null }
+        val rm = ReferralManager(vault) { null }
 
         assertNull(vault.getMeta(ReferralMetaKeys.COMPLETED_KEY), "the legacy v1 key must be deleted on migration")
         val v2 = assertNotNull(vault.getMeta(ReferralMetaKeys.COMPLETED_KEY_V2))
@@ -920,7 +926,7 @@ class ReferralDoneTombstoneHashingTest {
         if (!x25519Up()) return
         val vault = InMemoryVault()
         seedReferralContact(vault, "alice", "Alice")
-        preSunsetReferralManager(vault) { null }
+        ReferralManager(vault) { null }
         assertNull(vault.getMeta(ReferralMetaKeys.COMPLETED_KEY))
         assertNull(vault.getMeta(ReferralMetaKeys.COMPLETED_KEY_V2), "a fresh vault must not gain a tombstone from rehydrate alone")
     }

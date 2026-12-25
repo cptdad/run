@@ -7,7 +7,7 @@ package com.vg.run
  * session-epoch check, iOS inside the `MainActor.run` block).
  *
  * [counts] is the sweep's arithmetic for every contact whose text-inbox peek the
- * relay ANSWERED ([GroupUnreadTally.contactCountsFrom]); a contact absent from it
+ * relay ANSWERED ([UnreadCounts.contactCounts]); a contact absent from it
  * has no dot. [carry] is the contacts whose peek this sweep could NOT answer (a Tor
  * timeout, a 429, a cap-rotation 404) — or every existing contact when there was no
  * transport at all — and for those an unknown answer KEEPS the dot already shown

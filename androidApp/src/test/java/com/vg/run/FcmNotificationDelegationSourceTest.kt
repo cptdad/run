@@ -23,7 +23,7 @@ import java.io.File
  * ([VendorPush.disableNotificationDelegation]) to revoke it.
  *
  * SOURCE-LEVEL, same technique and same reason as
- * [VendorPushOptOutTeardownSourceTest] / [ForwardSecrecyStalledNoticeSourceTest]:
+ * [VendorPushOptOutTeardownSourceTest]:
  * `RunApplication`/`VendorPush` need a real `Context`/Play-Services classpath
  * to exercise `FirebaseMessaging.getInstance()` behaviourally, and this
  * module's unit-test tier has no Robolectric. The DECISION under test — that

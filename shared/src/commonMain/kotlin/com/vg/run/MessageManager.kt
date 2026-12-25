@@ -176,10 +176,9 @@ class PendingDrain<T : Any> internal constructor(
     }
 }
 
-/** Retrieve-ack: process-wide registry behind MessageManager.pendingLegacy. */
-private object PendingLegacyRegistry {
+/** Retrieve-ack: the process-wide lock behind MessageManager.pendingLock. */
+private object PendingPartLock {
     val lock = SyncLock()
-    val map = mutableMapOf<String, MessageManager.PendingPart>()
 }
 
 /**
@@ -196,17 +195,6 @@ internal fun receiveDedupeId(ratchet: Boolean, counter: Long): String =
  * relay cannot mint a second valid wire for one message. RAM only (RÚN-05).
  */
 internal fun ratchetBlobKey(wire: ByteArray): String = "w:" + bytesToHex(sha256(wire).copyOfRange(0, 16))
-
-/**
- * [ReceivedMessage.blobKey] of a LEGACY receive: the channel tag, the envelope epoch and
- * the sender's counter, all sealed inside the AEAD. The counter is strict-monotonic per
- * (contact, channel) WITHIN one epoch, and the epoch is derived from the pairing secret,
- * so a re-pairing that ever reused a contactId would restart the counter under a NEW
- * epoch and could not collide. Unique per sender, stable across a re-delivery of the
- * same blob (RÚN-05).
- */
-internal fun legacyBlobKey(chan: MessageManager.Chan, epoch: String, counter: Long): String =
-    "l:${chan.tag}:$epoch:$counter"
 
 /**
  * Source of the `n` in a ratchet receive's UI id ("dr-{n}", [receiveDedupeId]).
@@ -247,21 +235,17 @@ data class MintedInbox(
 
 /**
  * The inboxes a pairing needs, minted together by [MessageManager.mintInboxPair]:
- * [main] carries 1:1 text messages, [ctl] carries v7 group-control traffic and
- * [grp] carries GROUP text.
+ * [main] carries 1:1 text messages, [ctl] carries the control traffic.
  *
- * **[grp] is nullable, and the name [MintedInboxPair] is deliberately unchanged.**
- * Renaming would change the Objective-C selector both Swift call sites use, and a
- * non-null third field would make [decodeStoredAccept] reject every referral accept
- * record written before this shipped — destroying a LIVE handshake mid-flight. So:
- * `null` means "this pair predates the group inbox" (a rehydrated legacy record),
- * which routes group text down the [MessageManager.Chan.MAIN] fallback exactly as
- * before. [MessageManager.mintInboxPair] always returns a non-null [grp].
+ * 3.0 mints no third (group) inbox: the 2.0 fan-out groups that used it are gone, and a
+ * relay group delivers on its own group inbox. A stored referral record from an earlier
+ * build that still carries a group mint decodes into this pair with that part ignored
+ * ([decodeStoredAccept]). The name is unchanged (the Objective-C selector both Swift
+ * call sites use).
  */
 data class MintedInboxPair(
     val main: MintedInbox,
     val ctl: MintedInbox,
-    val grp: MintedInbox? = null,
 )
 
 /**
@@ -355,8 +339,12 @@ class MessageManager(
      * the session" is endpoint-agnostic by construction.
      */
     private val httpClient: RelayHttp = object : RelayHttp {
+        // `X-Proto: 3` (build spec section 6, [RelayProto]): the platform transports add it
+        // to every request; this delegate adds it too, so whatever transport is injected
+        // (a test double included) sees it on every request this manager makes.
+        private fun proto(headers: Map<String, String>): Map<String, String> = RelayProto.withHeader(headers)
         override fun post(url: String, body: ByteArray, contentType: String, headers: Map<String, String>, timeoutSeconds: Int): HttpResult =
-            observeRelayResponse(transport.post(url, body, contentType, headers, timeoutSeconds))
+            observeRelayResponse(transport.post(url, body, contentType, proto(headers), timeoutSeconds))
         // The six-argument form MUST be forwarded explicitly. [RelayHttp]'s
         // default implementation delegates to the five-argument one, so without
         // this override the caller's `suppressLog` would be silently dropped by
@@ -364,31 +352,31 @@ class MessageManager(
         // be logged again, re-arming the 1 Hz self-feeding loop the flag exists
         // to kill. Same pure-observer contract as the rest.
         override fun post(url: String, body: ByteArray, contentType: String, headers: Map<String, String>, timeoutSeconds: Int, suppressLog: Boolean): HttpResult =
-            observeRelayResponse(transport.post(url, body, contentType, headers, timeoutSeconds, suppressLog))
+            observeRelayResponse(transport.post(url, body, contentType, proto(headers), timeoutSeconds, suppressLog))
         override fun put(url: String, body: ByteArray, contentType: String, headers: Map<String, String>, timeoutSeconds: Int): HttpResult =
-            observeRelayResponse(transport.put(url, body, contentType, headers, timeoutSeconds))
+            observeRelayResponse(transport.put(url, body, contentType, proto(headers), timeoutSeconds))
         override fun get(url: String, headers: Map<String, String>, timeoutSeconds: Int): HttpResult =
-            observeRelayResponse(transport.get(url, headers, timeoutSeconds))
+            observeRelayResponse(transport.get(url, proto(headers), timeoutSeconds))
         override fun delete(url: String, headers: Map<String, String>, timeoutSeconds: Int): HttpResult =
-            observeRelayResponse(transport.delete(url, headers, timeoutSeconds))
+            observeRelayResponse(transport.delete(url, proto(headers), timeoutSeconds))
         // NEWNYM ABORT forms, forwarded explicitly for the same reason as the
         // suppressLog post above: RelayHttp's defaults would drop the flag, and
         // the probe would silently lose its hard abort (only the epoch check
         // would remain).
         override fun get(url: String, headers: Map<String, String>, timeoutSeconds: Int, cancelOnNewCircuit: Boolean): HttpResult =
-            observeRelayResponse(transport.get(url, headers, timeoutSeconds, cancelOnNewCircuit))
+            observeRelayResponse(transport.get(url, proto(headers), timeoutSeconds, cancelOnNewCircuit))
         // First-byte form — forwarded for the same reason (the default would
         // silently drop the budget).
         override fun get(url: String, headers: Map<String, String>, timeoutSeconds: Int, cancelOnNewCircuit: Boolean, firstByteTimeoutSeconds: Int): HttpResult =
-            observeRelayResponse(transport.get(url, headers, timeoutSeconds, cancelOnNewCircuit, firstByteTimeoutSeconds))
+            observeRelayResponse(transport.get(url, proto(headers), timeoutSeconds, cancelOnNewCircuit, firstByteTimeoutSeconds))
         override fun post(url: String, body: ByteArray, contentType: String, headers: Map<String, String>, timeoutSeconds: Int, suppressLog: Boolean, cancelOnNewCircuit: Boolean): HttpResult =
-            observeRelayResponse(transport.post(url, body, contentType, headers, timeoutSeconds, suppressLog, cancelOnNewCircuit))
+            observeRelayResponse(transport.post(url, body, contentType, proto(headers), timeoutSeconds, suppressLog, cancelOnNewCircuit))
         override fun cancelNewCircuitSensitive(): Int = transport.cancelNewCircuitSensitive()
         // SOCKS isolation (RendezvousHedge) — forwarded for the same reason: the
         // defaults would report "cannot isolate" and drop the hedge's credential.
         override val supportsSocksIsolation: Boolean get() = transport.supportsSocksIsolation
         override fun get(url: String, headers: Map<String, String>, timeoutSeconds: Int, cancelOnNewCircuit: Boolean, firstByteTimeoutSeconds: Int, socksIsolation: String): HttpResult =
-            observeRelayResponse(transport.get(url, headers, timeoutSeconds, cancelOnNewCircuit, firstByteTimeoutSeconds, socksIsolation))
+            observeRelayResponse(transport.get(url, proto(headers), timeoutSeconds, cancelOnNewCircuit, firstByteTimeoutSeconds, socksIsolation))
     }
 
     /**
@@ -405,59 +393,13 @@ class MessageManager(
      */
     fun relayTransport(): RelayHttp = httpClient
 
-    // Double Ratchet for the TEXT channel (forward secrecy + post-compromise).
-    // Vault-backed per (contact, channel). SEND engages only for contacts whose
-    // `dr-on/{id}` marker is set — pairings made under this build (marked
-    // ratchet-capable via [markRatchetCapable]) whose first exchange has
-    // completed; every existing/legacy contact keeps the static AES-GCM envelope
-    // below, byte-for-byte unchanged. RECEIVE is self-describing (per-blob wire
-    // magic), so it reads either format regardless of this flag. The control
-    // channel is intentionally NOT ratcheted (group control, screenshot notices,
-    // referral handshakes stay on the static envelope): it carries the
-    // bootstrap-critical in-band inbox announce, which must flow before any
-    // ratchet can exist. The ONE exception (2026-09-08) is that same
-    // inbox announce AFTER the ratchet is live: it is then sealed by the text
-    // ratchet (posted to the control inbox), and a legacy announce is dropped once
-    // dr-rxlock is armed — so a one-time vault image cannot rewrite the peer's
-    // routing forever. Sealed control (2026-10-21) extends the same rule to the integrity-
-    // critical control kinds (referral handshake, group membership control), gated
-    // both ways on the peer's advert — see [isRatchetSealedControlKind]. The chatty
-    // control kinds (activity / screenshot notices) stay on the static envelope.
+    // The RAT2 ratchet (X25519 + ML-KEM in every DH step) for every contact-facing
+    // message but the channel-lost notice: text, the inbox announce, the referral
+    // handshake, relay-group control and the status notices. Vault-backed per contact
+    // (`dr/<id>/text`), written by the pairing transaction or the upgrade in place; never
+    // initialised here.
     private val ratchetManager = RatchetManager(
         VaultRatchetStore(databaseManager),
-        onCorruptReinit = { contactId, channel ->
-            // A corrupt local text-ratchet state is re-inited fresh
-            // (rooted at hkdf(sharedSecret), DESYNCED from the peer's advanced root).
-            // If we stayed engaged we'd emit fresh-root blobs the peer can't decrypt.
-            // Clear the LOCAL ratchet engagement so we don't immediately re-arm:
-            //   dr-rxlock  — stop dropping our own inbound legacy
-            //   dr-on      — send legacy this exchange, not the desynced ratchet
-            //   dr-rxseen  — so enableRatchetIfReady waits for a fresh inbound before
-            //                re-enabling dr-on (prevents a re-arm loop)
-            // Do NOT delete dr-intent. It is only ever set at pairing
-            // (markRatchetCapable), so deleting it permanently reverted the contact to
-            // the legacy static-key envelope (no forward secrecy) until a manual
-            // re-pair. Keeping dr-intent lets the pair RE-BOOTSTRAP back into the
-            // ratchet on the next exchange (dr-on re-enables once dr-rxseen is set by a
-            // fresh inbound), instead of dropping to permanent legacy.
-            // Known limitation: this heals the LOCAL side. If the PEER's dr-rxlock is
-            // armed it still drops our legacy until the peer independently recovers.
-            // Spontaneous local corruption only;
-            // not attacker-triggerable (vault is SQLCipher-authenticated).
-            // Also drop the two downgrade counters and the refusal latch.
-            // This re-init is a LOCAL disk anomaly (the vault is authenticated, so it is
-            // not attacker-triggerable) and it puts the pairing back at the bootstrap,
-            // where dr-on is off and every send is legacy again — exactly the traffic a
-            // stale latch would refuse, permanently, with no way back. The security
-            // property is preserved and merely re-earned: if the roles really did
-            // collide, the fresh ratchet resolves the SAME role again — from
-            // [ratchetSelfIsBobOverride] (the persisted role-order bit + the secret parity,
-            // role rule v2) or, without v2 evidence, the inbox-id order; nothing here
-            // touches either input — and the counters climb back to the threshold
-            // within 8 sends.
-            // The keys, in order, with the WHY of each: [ratchetReinitResetKeys].
-            if (channel == RATCHET_TEXT_CHANNEL) ratchetReinitResetKeys(contactId).forEach { deleteMetaBestEffort(it) }
-        },
         // A v3 contact's stored state is PROVEN corrupt (never on a single miss — see
         // RatchetManager.loadExistingOrThrow). Latch "secure channel lost, pair
         // again" and owe the peer the notice; nothing is reset, deleted or re-inited.
@@ -465,7 +407,6 @@ class MessageManager(
             if (channel == RATCHET_TEXT_CHANNEL) latchChannelLost(contactId, DR_LOST_NOTICE_OWED)
         },
     )
-    private fun ratchetSendOn(contactId: String) = databaseManager.getMeta(drOnKey(contactId)) == "1"
 
     /** A `_meta` write whose failure is swallowed — the exact semantics every call site
      *  had inline (`try { … } catch (_: Exception) {}`). A site that must REACT to a
@@ -490,7 +431,7 @@ class MessageManager(
     }
 
     // Per-contact lock serialising the anti-replay counter
-    // read-modify-write. All six counters (inbound/outbound × text/ctl/grp) plus
+    // read-modify-write. All the counters (inbound/outbound × text/ctl; the 2.0 group pair is kept unused) plus
     // inboundEpoch live in ONE ContactRecord row that both send and poll persist
     // via a whole-row upsert (insertContact). send() and the text/ctl poll loops
     // run on separate Dispatchers.IO coroutines, so without serialisation a
@@ -545,31 +486,6 @@ class MessageManager(
         c.sharedSecret.secureWipe()
         return true
     }
-
-    /**
-     * Sealed-control send gate, TRI-STATE: true = the peer advertised [CTL_RATCHET_CAP_FIELD];
-     * false = the marker is genuinely ABSENT (or not "1"); null = the read THREW.
-     * The null must never be collapsed into false for a sealed kind: a legacy send
-     * above a watermark the peer already holds is DROPPED by the peer, while a failed
-     * send is redriven (roster obligations, the `ref_*` accept/relay queues).
-     */
-    private fun peerCtlRatchetCapability(contactId: String): Boolean? = try {
-        databaseManager.getMeta(drCtlCapKey(contactId)) == "1"
-    } catch (_: Exception) { null }
-
-    /** [peerCtlRatchetCapability] where an unreadable marker may safely read as "no". */
-    private fun peerCtlRatchetCapable(contactId: String): Boolean = peerCtlRatchetCapability(contactId) == true
-
-    /** Sealed-control receive evidence: the peer's lowest ratchet-proven control commitment,
-     *  or null (unknown / unreadable / malformed ⇒ no lock — the fail-open side). */
-    private fun peerCtlWatermark(contactId: String): Long? = try {
-        parseCtlWatermark(databaseManager.getMeta(drCtlWatermarkKey(contactId)))
-    } catch (_: Exception) { null }
-
-    /** TEST SEAM ONLY: make this instance's envelopes look like a build that predates
-     *  sealed control (no `cr`, no `crw`) — the vault-moved-onto-an-older-install case. Never set
-     *  in production code. */
-    internal var simulatePreSealedControlBuildForTest: Boolean = false
 
     // SEALED-CONTROL CATCH-UP WAKE (RAM-only, session-scoped like this instance).
     //
@@ -690,23 +606,18 @@ class MessageManager(
      * only null the reference, which does not zero a still-resident collection.
      */
     fun scrubInMemory() {
-        // Retrieve-ack FIRST: no ack may be launched or sent, and no pending commit
-        // may write the vault, once teardown has begun (lock / wipe). Taking
-        // [pendingLock] fences a commit already inside its legacy persist. Nothing
-        // un-acked is lost: the relay re-delivers after its lease and the next
-        // session's anti-replay drops what was already persisted. The uncommitted
-        // ratchet advances are zeroed by [RatchetManager.scrubInMemory] below.
+        // Retrieve-ack FIRST: no ack may be launched or sent once teardown has begun
+        // (lock / wipe). Nothing un-acked is lost: the relay re-delivers after its
+        // lease and the next session's anti-replay drops what was already persisted.
+        // The uncommitted ratchet advances are zeroed by [RatchetManager.scrubInMemory]
+        // below, which also fences a commit in flight.
         acksClosed = true
         try { ackJob.cancel() } catch (_: Exception) {}
-        pendingLock.withLock {
-            for (part in pendingLegacy.values) { part.legacyDiscarded = true; part.settled = true }
-            pendingLegacy.clear()
-        }
         ackUnconfirmedLock.withLock { ackUnconfirmed.clear() }
-        // Contact ids + lease tokens, process-wide like the legacy registry above. The
-        // platforms ALSO clear it unconditionally at lock / wipe
-        // ([endProcessReceiveSession]): a manager dropped without a scrub never gets here.
-        TextLeaseLedger.scrub()
+        // The process-wide session ends with this manager. The platforms ALSO end it
+        // unconditionally at lock / wipe ([endProcessReceiveSession]): a manager dropped
+        // without a scrub never gets here.
+        ReceiveSession.end()
         screenshotNoticeLock.withLock { pendingScreenshotNotices.clear() }
         // The catch-up marks are contact ids (social-graph state) — same rule.
         sealedControlCatchUpLock.withLock {
@@ -714,6 +625,19 @@ class MessageManager(
             deferredRetryRequested.clear()
             undrainedPeekCache.clear()
         }
+        // RAT2: contact ids, and announce fields that hold a write capability.
+        rat2Lock.withLock {
+            rat2ReadinessKeyAt.clear()
+            rat2AnnounceToConfirm.clear()
+            rat2AnnounceResendAsked.clear()
+            upgradeHelloPosted.clear()
+            upgradeHelloNotOwed.clear()
+            upgradeExchange.clear()
+            rat2AnnounceTriggerNext.clear()
+            rat2SettingUp.clear()
+            channelLostReowed.clear()
+        }
+        v3StateCacheLock.withLock { v3StateCache.clear() }
         ratchetManager.scrubInMemory()
     }
 
@@ -801,7 +725,7 @@ class MessageManager(
      *
      * Classification is exactly [postWithTransientRetry]'s null: every POST attempt
      * threw or returned no HTTP status, or the transport was already known down.
-     * A relay 4xx/5xx (including the 404 the group-inbox fallback reads), a local
+     * A relay 4xx/5xx (404 included), a local
      * refusal (no contact / no outbound row / bad cap / too large / ratchet refused /
      * move-frozen) and a crypto or counter failure are all [SendOutcome.FAILED].
      * Nothing is kept for a later attempt: the caller's failed bubble + manual Retry
@@ -831,17 +755,18 @@ class MessageManager(
      * another, which the peer drops forever as a replay. With one value type every
      * site reads the SAME thing and a fourth channel could not desynchronise them.
      *
-     * [isText] is "this channel carries user TEXT" — true for [MAIN] and [GRP],
-     * false for [CTL]. It gates the ratchet (both text channels ride the one
-     * `dr/{contactId}/text` chain; control stays on the static envelope), the
-     * receive lock, the `dr-rxseen` / `dr-on` promotion and the role-collision
-     * downgrade detectors. Treating [GRP] as control there would silently pin a
-     * group-text-only pairing on the no-forward-secrecy static envelope forever.
+     * [isText] is "this channel carries user TEXT" — true for [MAIN] only, false for
+     * [CTL]. It gates the per-inbox receive rules and the screen drains.
+     *
+     * 3.0 has exactly these two channels. The 2.0 third channel (the per-contact group
+     * inbox, `GRP`) is gone: nothing sends, drains, peeks, rotates or registers it, and
+     * the first unlock removes an upgraded contact's group-inbox rows
+     * ([V3FirstUnlock]). Its directions survive only as [DIR_OUTBOUND_GRP] /
+     * [DIR_INBOUND_GRP], for that clean-up and the contact delete.
      */
     internal enum class Chan(val outDir: String, val inDir: String, val tag: String) {
         MAIN("outbound", "inbound", CHANNEL_TAG_MAIN),
-        CTL(DIR_OUTBOUND_CTL, DIR_INBOUND_CTL, CHANNEL_TAG_CTL),
-        GRP(DIR_OUTBOUND_GRP, DIR_INBOUND_GRP, CHANNEL_TAG_GRP);
+        CTL(DIR_OUTBOUND_CTL, DIR_INBOUND_CTL, CHANNEL_TAG_CTL);
 
         /** @see Chan */
         val isText: Boolean get() = this != CTL
@@ -850,21 +775,18 @@ class MessageManager(
         val logLabel: String get() = when (this) {
             MAIN -> "text"
             CTL  -> "control"
-            GRP  -> "group"
         }
 
         /** This channel's OUTBOUND anti-replay counter on [c]. */
         fun outCounterOf(c: ContactRecord): Long = when (this) {
             MAIN -> c.outboundCounter
             CTL  -> c.outboundCtlCounter
-            GRP  -> c.outboundGrpCounter
         }
 
         /** This channel's INBOUND anti-replay baseline on [c]. */
         fun inCounterOf(c: ContactRecord): Long = when (this) {
             MAIN -> c.inboundCounter
             CTL  -> c.inboundCtlCounter
-            GRP  -> c.inboundGrpCounter
         }
 
         /** [c] with ONLY this channel's outbound counter replaced — every sibling
@@ -872,14 +794,12 @@ class MessageManager(
         fun withOutCounter(c: ContactRecord, value: Long): ContactRecord = when (this) {
             MAIN -> c.copy(outboundCounter = value)
             CTL  -> c.copy(outboundCtlCounter = value)
-            GRP  -> c.copy(outboundGrpCounter = value)
         }
 
         /** [c] with ONLY this channel's inbound baseline replaced — same rule. */
         fun withInCounter(c: ContactRecord, value: Long): ContactRecord = when (this) {
             MAIN -> c.copy(inboundCounter = value)
             CTL  -> c.copy(inboundCtlCounter = value)
-            GRP  -> c.copy(inboundGrpCounter = value)
         }
     }
 
@@ -1133,7 +1053,20 @@ class MessageManager(
             msSinceLastFireThisRun = ledger.msSinceLastFireThisRun(nowMs),
             firesThisRun = ledger.firesThisRun,
             firesInWindow = ledger.firesInWindow(nowMs),
+            pairingUnderWay = pairingUnderWay(),
         )
+    }
+
+    /**
+     * A pairing is under way on this transport's session: a contact setting up (this session
+     * sent it a key message or announce and it is not ready yet), or the Add-contact screen
+     * ticked [notePairingAwaitingPeer] within [CONTROL_CONVERGENCE_WINDOW_MS]. Known here, so
+     * neither platform passes anything.
+     */
+    private fun pairingUnderWay(): Boolean {
+        if (rat2Lock.withLock { rat2SettingUp.isNotEmpty() }) return true
+        val now = controlConvergenceClockMs()
+        return lastPairingWaitTickMs != 0L && now >= lastPairingWaitTickMs && now - lastPairingWaitTickMs < CONTROL_CONVERGENCE_WINDOW_MS
     }
 
     /** Called by the platform ladder right after it actually fired the warm
@@ -2044,13 +1977,11 @@ class MessageManager(
     }
 
     /**
-     * Mints the inboxes a pairing needs — the text inbox, the control inbox (v7)
-     * and the GROUP-text inbox — SEQUENTIALLY. Each is an independent two-request
-     * PoW handshake ([mintInbox]); text first, then control, then group.
+     * Mints the two inboxes a pairing needs — the text inbox and the control inbox
+     * (v7) — SEQUENTIALLY. Each is an independent two-request PoW handshake
+     * ([mintInbox]); text first, then control. (3.0 mints no third, group inbox.)
      *
-     * Null ONLY when the text or the control inbox could not be minted. A failed
-     * GROUP mint returns the pair with `grp = null` — see the branch below for why
-     * that asymmetry is deliberate.
+     * Null when either inbox could not be minted.
      *
      * The mints run one after the other ON PURPOSE rather than in parallel.
      * Each [mintInbox] grind already fans across every CPU core, so two
@@ -2079,12 +2010,12 @@ class MessageManager(
         // deliberately NOT gated — it is what mints the move's own transfer inbox.
         if (moveFrozen("pairing mint")) return@withContext null
         // Don't spend PoW + fire mint POSTs into a cold circuit — wait (cheaply)
-        // for the relay to answer first, so all three inboxes mint on a warm circuit.
+        // for the relay to answer first, so both inboxes mint on a warm circuit.
         // Best-effort: returns even if never warm (then we mint anyway, as before),
         // but bails immediately if the caller's deadline (abort) has already passed.
         if (abort.shouldAbort()) return@withContext null
         waitForRelayWarm(abort)
-        // Mint the three inboxes SEQUENTIALLY with a short-circuit. Concurrent
+        // Mint the two inboxes SEQUENTIALLY with a short-circuit. Concurrent
         // minting (tried in 6a0c138) fires both mints' POST sequences at once;
         // on Tor's single constrained circuit that is observably UNRELIABLE — on
         // a physical device the cheap warm-gate GET reached the relay (404) but
@@ -2117,34 +2048,7 @@ class MessageManager(
             deleteInbox(main.inboxId, main.readCapability)
             return@withContext null
         }
-        // Abort check again before the THIRD grind — same check, same reason, and it
-        // matters MORE here: the pairing PoW cost is now three 20-bit grinds, so a
-        // caller whose deadline expired during the first two must not pay a third
-        // (ReferralManager's 480 s accept budget is the tight one).
-        val grp = if (abort.shouldAbort()) {
-            platformLog(LOG_TAG, "mintInboxPair: aborted after the ctl mint — not minting grp")
-            null
-        } else {
-            mintInbox(abort)
-        }
-        // A FAILED THIRD MINT IS NOT A FAILED PAIRING, and that asymmetry with the
-        // ctl mint above is deliberate. The main+ctl pair is everything a pairing
-        // NEEDS: the group inbox is an optimisation whose absence is a supported,
-        // fully-handled state at every layer — [MintedInboxPair.grp] is nullable,
-        // `PairingVault` writes no `*-grp` row, `PairingPayload.buildFull` emits no
-        // `gib`/`gwcap`, and `sendGroupText` falls back to [Chan.MAIN]. The backfill
-        // then converges it on a later control sweep. Throwing away two good
-        // inboxes plus two completed 20-bit grinds — and failing the user's IRL
-        // pairing — because a third optional grind timed out would be strictly
-        // worse than shipping the pairing in exactly the state every EXISTING
-        // pairing is already in.
-        if (grp == null) {
-            platformLogWarn(
-                LOG_TAG,
-                "mintInboxPair: the group inbox could not be minted — pairing anyway; the backfill will converge it",
-            )
-        }
-        MintedInboxPair(main, ctl, grp)
+        MintedInboxPair(main, ctl)
     }
 
     /**
@@ -2294,80 +2198,8 @@ class MessageManager(
         sendEnvelope(contactId, plaintext, extraFieldsJson = "", noPush = noPush)
 
     /**
-     * Sends a group TEXT message to one member over the normal pairwise
-     * channel. Identical crypto/counter/padding pipeline to [sendMessage]; the
-     * group routing fields live inside the GCM envelope. Note the group fields
-     * add 78 bytes, so a copy can land in a HIGHER padding bucket than a 1:1
-     * message of the same plaintext — one copy is not byte-identical to a 1:1
-     * send. Fan-out across members (with jitter) is
-     * GroupManager's job, not this layer's, and the fan-out pattern itself is
-     * group-shaped on the wire — see GroupManager's header.
-     */
-    internal fun sendGroupText(
-        contactId: String,
-        groupId: String,
-        membershipHash: String,
-        plaintext: String,
-        noPush: Boolean = false,
-    ): Boolean = sendGroupTextRouted(contactId, groupId, membershipHash, plaintext, noPush) != GroupTextRoute.FAILED
-
-    /**
-     * Which of the pairing's two TEXT channels a group-text copy ACTUALLY went out
-     * on. The caller needs the fact, not the intent: the 404 fallback can put a
-     * copy on the text inbox even when the group row is present, and the receiver's
-     * `KIND_ACTIVITY` notice carries `{"gi":"1"}` **iff the copy really rode the
-     * group inbox** — a notice that lies about the inbox would subtract a phantom
-     * from the sender's 1:1 badge or leave a real group text
-     * unattributed.
-     */
-    internal enum class GroupTextRoute { GRP, MAIN, FAILED }
-
-    /** @see GroupTextRoute — [sendGroupText] with the route reported. */
-    internal fun sendGroupTextRouted(
-        contactId: String,
-        groupId: String,
-        membershipHash: String,
-        plaintext: String,
-        noPush: Boolean = false,
-    ): GroupTextRoute {
-        val extraFieldsJson = ""","g":${jsonEscape(groupId)},"h":${jsonEscape(membershipHash)}"""
-        // THE capability signal: the peer's group inbox row. Present ⇒ the group
-        // text lands on a DIFFERENT relay inbox than a 1:1 text, which is what makes
-        // the receiver's contact dot correct by construction. Absent ⇒ a legacy /
-        // not-yet-backfilled peer, and this is byte-for-byte today's behaviour.
-        // [sendEnvelopeSerialized] re-resolves the same row and falls back on its
-        // own, so a row deleted between these two reads is still handled.
-        val hasGrp = try {
-            databaseManager.getInboxIdForContact(contactId, DIR_OUTBOUND_GRP) != null
-        } catch (_: Exception) { false }
-        if (!hasGrp) {
-            return if (sendEnvelope(contactId, plaintext, extraFieldsJson, noPush = noPush)) {
-                GroupTextRoute.MAIN
-            } else GroupTextRoute.FAILED
-        }
-        val status = SendStatus()
-        if (sendEnvelope(contactId, plaintext, extraFieldsJson, chan = Chan.GRP, noPush = noPush, status = status)) {
-            return GroupTextRoute.GRP
-        }
-        // 404 on the PEER's group inbox (gone, cap rotated out, or the relay lying).
-        // Retry this ONE send on the text inbox and MUTATE NOTHING: we do not delete a
-        // row on a relay answer we do not trust, and the peer's own inbound self-heal
-        // re-announces a fresh id. Degraded (their contact dot may light for this one
-        // message) but never lost. Not a retry-LOOP: postWithTransientRetry treats any
-        // real HTTP response as terminal, so this is one explicit second attempt.
-        if (!status.inboxGone) return GroupTextRoute.FAILED
-        platformLogWarn(
-            LOG_TAG,
-            "group text: the peer's group inbox answered 404 — retrying this one send on the text inbox",
-        )
-        return if (sendEnvelope(contactId, plaintext, extraFieldsJson, noPush = noPush)) {
-            GroupTextRoute.MAIN
-        } else GroupTextRoute.FAILED
-    }
-
-    /**
      * Announces OUR inbound inboxes to the peer, in-band:
-     * `{"ib":…,"wc":…[,"cib":…,"cwc":…][,"gib":…,"gwc":…],"rv":"2"}` inside the
+     * `{"ib":…,"wc":…[,"cib":…,"cwc":…],"rv":"2"}` inside the
      * AEAD envelope with control kind "inbox" (no group id).
      *
      * This is what makes the instant-QR pairing flow close: the first QR a
@@ -2380,12 +2212,9 @@ class MessageManager(
      *
      * [peerWriteCap] is the write capability the PEER will use on our inbox
      * (from our own mint result — held in memory at pairing time; it is not
-     * persisted in the vault). That non-persistence is exactly why EVERY pair
-     * here is optional and only "at least one complete pair" is required: a later
-     * announce (a group-inbox backfill, a 404 re-mint) physically cannot re-state
-     * `wc`, but it CAN state `gwc`, which comes straight out of the mint it just
-     * performed. A group-only announce therefore carries `{"gib","gwc","rv"}` and
-     * nothing else.
+     * persisted in the vault). Each pair is optional and only "at least one complete
+     * pair" is required. 3.0 announces no group inbox: an announce never carries
+     * `gib`/`gwc` (the per-contact group inbox is gone).
      *
      * PUSH IS ALWAYS SUPPRESSED here — there is no `noPush` parameter to
      * override it (removed: the one shipped Swift caller no longer passes
@@ -2394,21 +2223,14 @@ class MessageManager(
      */
     fun sendInboxAnnounce(
         contactId: String,
-        // OPTIONAL since the group inbox (see below): a LATER announce physically
-        // cannot re-state the text pair, because our own inbound WRITE cap is never
-        // persisted — it is held in RAM at pairing only. Both-or-neither.
+        // OPTIONAL: our own inbound WRITE cap is never persisted (it is held in RAM at
+        // pairing only). Both-or-neither.
         myInboxId: String?,
         peerWriteCap: String?,
         // Our CONTROL inbox pair (v7) — optional so pre-v7 callers/tests
         // still work; both-or-neither, like everywhere else.
         myCtlInboxId: String? = null,
         peerCtlWriteCap: String? = null,
-        // Our GROUP inbox pair — same shape, same both-or-neither rule. Unlike the
-        // text pair this CAN be re-announced later: a re-mint produces a fresh write
-        // cap we legitimately hold, which is what makes the group inbox the one inbox
-        // in the vault that can be replaced in-band (the 404 self-heal).
-        myGrpInboxId: String? = null,
-        peerGrpWriteCap: String? = null,
     ): Boolean {
         fun pairOk(id: String?, cap: String?, what: String): Boolean {
             if ((id == null) != (cap == null)) {
@@ -2423,17 +2245,13 @@ class MessageManager(
         }
         if (!pairOk(myInboxId, peerWriteCap, "text")) return false
         if (!pairOk(myCtlInboxId, peerCtlWriteCap, "ctl")) return false
-        if (!pairOk(myGrpInboxId, peerGrpWriteCap, "grp")) return false
         val textPart = if (myInboxId != null && peerWriteCap != null) {
             """"ib":${jsonEscape(myInboxId)},"wc":${jsonEscape(peerWriteCap)}"""
         } else ""
         val ctlPart = if (myCtlInboxId != null && peerCtlWriteCap != null) {
             """"cib":${jsonEscape(myCtlInboxId)},"cwc":${jsonEscape(peerCtlWriteCap)}"""
         } else ""
-        val grpPart = if (myGrpInboxId != null && peerGrpWriteCap != null) {
-            """"gib":${jsonEscape(myGrpInboxId)},"gwc":${jsonEscape(peerGrpWriteCap)}"""
-        } else ""
-        val pairs = listOf(textPart, ctlPart, grpPart).filter { it.isNotEmpty() }
+        val pairs = listOf(textPart, ctlPart).filter { it.isNotEmpty() }
         if (pairs.isEmpty()) {
             // An announce that declares nothing is not a message; the receiver would
             // drop it anyway (see [applyInboxAnnounce]'s "at least one pair" rule).
@@ -2444,8 +2262,7 @@ class MessageManager(
         // runs rule v2) and LAST, so the existing fields are byte-identical for any
         // reader; every older parser reads bodies field-by-field through
         // [firstStringFieldAnywhere] and simply never asks for it. Costs 10 bytes inside a
-        // padded envelope, i.e. nothing on the wire. `gib`/`gwc` sit AFTER the ctl
-        // pair and BEFORE `rv` for the same reason.
+        // padded envelope, i.e. nothing on the wire.
         val body = "{" + pairs.joinToString(",") +
             ""","$ROLE_RULE_FIELD":${jsonEscape(ROLE_RULE_V2)}}"""
         return sendEnvelope(
@@ -2474,9 +2291,10 @@ class MessageManager(
     }
 
     /**
-     * Sends a group CONTROL message (invite/join/roster/leave). [bodyJson]
-     * is carried as an escaped JSON string in the "b" field so the pragmatic
-     * regex envelope parser never has to handle nested JSON structure.
+     * Sends a relay-group CONTROL message to one contact ([GROUP_V2_CONTROL_KINDS]), sealed
+     * on the ratchet like every send but the channel-lost notice. [bodyJson] is carried as
+     * an escaped JSON string in the "b" field so the pragmatic regex envelope parser never
+     * has to handle nested JSON structure.
      */
     internal fun sendGroupControl(
         contactId: String,
@@ -2485,11 +2303,8 @@ class MessageManager(
         bodyJson: String,
         membershipHash: String,
         noPush: Boolean = false,
-        // Relay retention override (`?ttl=`), same
-        // affordance as [sendDirectControl]. Membership-change kinds pass 7 days
-        // so a member who does not open the app for a day still receives the
-        // roster/leave that removes someone from their fan-out. null = the
-        // relay's 24 h default (activity notices, screenshot notices).
+        // Relay retention override (`?ttl=`), same affordance as [sendDirectControl].
+        // null = the relay's 24 h default.
         ttlSeconds: Long? = null,
     ): Boolean = sendEnvelope(
         contactId, "",
@@ -2497,12 +2312,6 @@ class MessageManager(
         chan = Chan.CTL,
         noPush = noPush,
         ttlSeconds = ttlSeconds,
-        // Invite/join/roster/leave ride the text ratchet once the peer
-        // advertised it accepts them; `act`/`screenshot` stay on the static envelope.
-        sealedControl = isRatchetSealedControlKind(kind, groupScoped = true),
-        // Relay-group kinds (g2inv/g2join/g2dec) NEVER travel on the static envelope:
-        // they ride the ratchet or the send fails (every one has a retry path).
-        ratchetOnly = kind in GROUP_V2_CONTROL_KINDS,
     )
 
     /**
@@ -2537,10 +2346,8 @@ class MessageManager(
         chan = Chan.CTL,
         noPush = noPush,
         ttlSeconds = ttlSeconds,
-        // The referral handshake (offer, accept and the introducer's relayed
-        // accept) rides the text ratchet once the peer advertised it accepts it; the
-        // screenshot notice stays on the static envelope.
-        sealedControl = isRatchetSealedControlKind(kind, groupScoped = false),
+        statusNotice = isRat2StatusNoticeKind(kind),
+        channelLost = kind == CONTROL_KIND_CHANNEL_LOST,
     )
 
     /**
@@ -2610,9 +2417,10 @@ class MessageManager(
 
     /**
      * One send's out-of-band status, for the caller that needs more than a
-     * Boolean. Today exactly one does: [sendGroupText]'s 404 fallback has
-     * to tell "the peer's group inbox is GONE" from "the relay was unreachable",
-     * because only the first justifies re-sending on the text inbox.
+     * Boolean. Today exactly one does: [sendMessageWithOutcome] reads
+     * [transportFailed] to tell "the relay was unreachable" from any other failure.
+     * [inboxGone] is still set on a relay 404 but nothing reads it since 3.0 (its
+     * reader was 2.0's group-inbox fallback, gone with the group inbox).
      *
      * An out-parameter rather than a richer return type on purpose: every one of
      * [sendEnvelopeSerialized]'s dozen refusal paths already returns `false`, and
@@ -2633,7 +2441,7 @@ class MessageManager(
     // -----------------------------------------------------------------------
     // A relay 404 on a SEND is evidence that the peer's inbox is gone
     // ([PeerInboxGonePolicy] holds the rule and its bounds). Fed by the two POST
-    // sites ([sendEnvelopeSerialized], [sendOverTextRatchet]); read by every queued
+    // sites ([sendEnvelopeSerialized], [postRat2Wire]); read by every queued
     // item that re-drives on failure, which ends its retry on a GONE verdict instead
     // of re-POSTing to a missing inbox for the life of its record.
     // -----------------------------------------------------------------------
@@ -2737,11 +2545,10 @@ class MessageManager(
         // comma (`,"g":…,"h":…`, `,"k":…,"b":…`). Group fields, control kind/body —
         // and, on the ratchet branch, the cap adverts prepended to it.
         extraFieldsJson: String,
-        // Which of the pairing's three channels this envelope belongs to. A
-        // non-MAIN channel falls back to MAIN when the peer has no such outbound
-        // row — a peer paired before the control channel existed, or one that has
-        // not announced a group inbox — and the row, the counter space and the
-        // sealed `ch` tag then ALL come from the channel actually used.
+        // Which of the pairing's two channels this envelope belongs to. CTL falls
+        // back to MAIN when the peer has no control outbound row (a shape from before
+        // the control channel), and the row, the counter space and the sealed `ch`
+        // tag then ALL come from the channel actually used.
         chan: Chan = Chan.MAIN,
         // docs/RELAY_SPEC.md `X-No-Push`: sender-side push suppression for this one append.
         noPush: Boolean = false,
@@ -2753,15 +2560,13 @@ class MessageManager(
         announce: Boolean = false,
         // @see SendStatus
         status: SendStatus? = null,
-        // An integrity-critical control kind ([isRatchetSealedControlKind]) —
-        // takes the ratchet branch when the peer advertised it accepts that.
-        sealedControl: Boolean = false,
-        // A sealed kind that must NEVER fall back to the static envelope (relay-group
-        // control, [GROUP_V2_CONTROL_KINDS]): no ratchet path ⇒ `false`.
-        ratchetOnly: Boolean = false,
+        // A status notice ([isRat2StatusNoticeKind]): rides the ratchet for a RAT2 contact.
+        statusNotice: Boolean = false,
+        // The channel-lost notice: the one kind still sent static, to any contact.
+        channelLost: Boolean = false,
     ): Boolean {
         // "Move to new device" FREEZE GATE. THE single choke point for every
-        // contact-facing send — [sendMessage], [sendGroupText], [sendInboxAnnounce],
+        // contact-facing send — [sendMessage], [sendInboxAnnounce],
         // [sendGroupControl] (group control + the membership redrive),
         // [sendDirectControl] (referral handshake) and [sendScreenshotNotice] all
         // funnel through here — so one check covers all of them and none of them can
@@ -2775,9 +2580,13 @@ class MessageManager(
         // Serialize all sends to this contact (1:1 / group /
         // control all funnel through here) so POST order == counter order. See
         // sendOrderLock for why this is safe against the receive path + deadlock.
-        return sendOrderLock(contactId).withLock {
-            sendEnvelopeSerialized(contactId, plaintext, extraFieldsJson, chan, noPush, ttlSeconds, announce, status, sealedControl, ratchetOnly)
+        val sent = sendOrderLock(contactId).withLock {
+            sendEnvelopeSerialized(contactId, plaintext, extraFieldsJson, chan, noPush, ttlSeconds, announce, status, statusNotice, channelLost)
         }
+        // RAT2: a send refused for readiness may have asked for the held announce to go
+        // again; it is sent here, after the lock is released (it takes the lock itself).
+        resendHeldRat2AnnounceIfAsked(contactId)
+        return sent
     }
 
     private fun sendEnvelopeSerialized(
@@ -2789,8 +2598,8 @@ class MessageManager(
         ttlSeconds: Long? = null,
         announce: Boolean = false,
         status: SendStatus? = null,
-        sealedControl: Boolean = false,
-        ratchetOnly: Boolean = false,
+        statusNotice: Boolean = false,
+        channelLost: Boolean = false,
     ): Boolean {
         // Freeze gate again, one layer in. [sendEnvelope] is the only caller today,
         // so this is redundant BY DESIGN: it is what keeps a future direct caller of
@@ -2808,8 +2617,8 @@ class MessageManager(
         // copy is wiped on every exit instead of waiting for GC.
         try {
             // Channel selection, ONE decision for all five derived values (see [Chan]):
-            // a non-MAIN channel wants its own outbound row; absent (a pre-v7 peer, or
-            // one that has not announced a group inbox) it falls back to MAIN, and the
+            // a non-MAIN channel wants its own outbound row; absent (a pre-v7 shape) it
+            // falls back to MAIN, and the
             // counter space and the sealed `ch` tag below then come from the channel
             // ACTUALLY used, never from the one the caller asked for.
             val wantedRecord =
@@ -2853,7 +2662,7 @@ class MessageManager(
             // [CTL_RATCHET_CAP_FIELD]). In the size probe too, so the probe stays a strict
             // upper bound on the legacy envelope; the ratchet envelope (which may add the
             // ≤ 27-byte watermark) drops e/c/ch/di, so it is always smaller than this.
-            val capAdvert = if (simulatePreSealedControlBuildForTest) "" else ""","$CTL_RATCHET_CAP_FIELD":"1""""
+            val capAdvert = ""","$CTL_RATCHET_CAP_FIELD":"1""""
             val sizeProbeEnvelope =
                 """{"e":${jsonEscape(epoch)},"c":${Long.MAX_VALUE},"t":${Long.MAX_VALUE},"ch":"$channelTag","di":${jsonEscape(inboxRecord.inboxId)}$capAdvert$extraFieldsJson,"m":${jsonEscape(plaintext)}}"""
             if (utf8SizeOf(sizeProbeEnvelope) > MAX_PADDED_PAYLOAD_BYTES) {
@@ -2861,176 +2670,72 @@ class MessageManager(
                 return false
             }
 
-            // v3 pairing (docs/ratchet-bootstrap-plan.md §3.5 "Never legacy"), keyed off
-            // the CONTACT ROW, never a `_meta` read: text (1:1 and group), the announce
-            // and the sealed control kinds ride the ratchet or fail — visibly (`false`),
-            // never the static envelope, never a fallback count. The ratchet exists from
-            // pairing on BOTH sides (Bob sends on the pre-chain), so `dr-on` and the
-            // peer's capability marker are not consulted: a v3 peer seals control by
-            // construction. A lost channel ("pair again") blocks all of them. The chatty
-            // control kinds (activity / screenshot / level / channel-lost notices) are not
-            // in this set and take the static path below, as for every contact.
-            if (contact.ratchetBootstrapV3 && (chan.isText || announce || sealedControl)) {
-                if (channelLostBlocksSend(contactId)) {
-                    platformLogWarn(LOG_TAG, "send refused: the secure channel with this contact is lost — pair again")
+            // 3.0: everything but the channel-lost notice rides the RAT2 ratchet, or fails —
+            // visibly (`false`), never the static envelope. The contact must be a v3 row
+            // (the persisted row flag, never a `_meta` read) whose stored state is RAT2 and
+            // not waiting for the peer's update; a lost channel ("pair again") refuses too.
+            // Refused before anything is sealed or written. The channel-lost notice is the
+            // one static kind: the state that would seal it is what is gone.
+            if (!channelLost) {
+                val refusal = when {
+                    !contact.ratchetBootstrapV3 -> "send refused: an older pairing is not used by this version"
+                    else -> when (ratchetManager.storedStateKind(contactId, RATCHET_TEXT_CHANNEL)) {
+                        RatchetManager.StateKind.RAT2 -> {
+                            // Fails closed: a state that cannot be read as "not waiting" refuses.
+                            val v3 = contactV3State(contactId)
+                            if (v3 == null) "send refused: the contact's ratchet state could not be read or is damaged"
+                            else if (v3.waiting) "send refused: waiting for the contact's app to update"
+                            else if (channelLostBlocksSend(contactId)) "send refused: the secure channel with this contact is lost — pair again"
+                            else null
+                        }
+                        RatchetManager.StateKind.OTHER -> "send refused: this contact is not upgraded yet"
+                        // Present but not decodable: the ratchet's load below proves it corrupt,
+                        // latches "pair again" and owes the peer the notice; nothing is sealed.
+                        RatchetManager.StateKind.CORRUPT ->
+                            if (channelLostBlocksSend(contactId)) "send refused: the secure channel with this contact is lost — pair again"
+                            else null
+                        RatchetManager.StateKind.UNKNOWN -> "send refused: the contact's ratchet state could not be read"
+                    }
+                }
+                if (refusal != null) {
+                    platformLogWarn(LOG_TAG, refusal)
                     return false
                 }
+                // Non-MAIN → post to the resolved row while the ratchet seals it (the announce
+                // and control onto the control inbox).
                 val postTo = if (chan == Chan.MAIN) null else inboxRecord
-                val v3Advert = if (!simulatePreSealedControlBuildForTest) {
-                    val fresh = try {
-                        databaseManager.getContact(contactId)?.let { r -> r.sharedSecret.secureWipe(); r.outboundCtlCounter }
-                    } catch (_: Exception) { null }
-                    val committedFrom = maxOf(contact.outboundCtlCounter, fresh ?: 0L).coerceAtLeast(0L)
-                    capAdvert + ""","$CTL_RATCHET_WATERMARK_FIELD":"$committedFrom""""
-                } else capAdvert
-                return when (val sent = sendOverTextRatchet(contactId, contact, ratchetEnvelopeJson(plaintext, v3Advert + extraFieldsJson), noPush, postTo, ttlSeconds, status)) {
-                    true -> {
-                        if (chan == Chan.CTL) armControlConvergence(progress = true)
-                        true
-                    }
-                    // `false` (refused / transport) and `null` (no sending chain) fail
-                    // alike; only the log line tells them apart.
-                    else -> {
-                        platformLogWarn(LOG_TAG, v3RatchetSendFailureLine(sent))
-                        false
-                    }
-                }
-            }
-
-            // Double Ratchet text path (forward secrecy). Control traffic stays on
-            // the static envelope below — see [ratchetManager] note — with TWO
-            // exceptions: the integrity-critical control kinds (below, advert-gated)
-            // and the inbox ANNOUNCE. It is sealed by
-            // the TEXT ratchet (post-compromise security) but POSTed to the control
-            // inbox, so the peer's background control sweep applies it promptly and
-            // no phantom unread dot appears on the text inbox. A stolen sharedSecret
-            // can then no longer forge a routing rewrite once the peer's receive
-            // lock is armed (the receiver drops legacy announces after dr-rxlock).
-            // The ratchet supplies ordering + replay protection (header N/PN +
-            // one-shot keys), so the epoch/counter machinery is skipped here. A null
-            // result means the ratchet is not yet ready to send (responder before its
-            // first ratchet receive) — fall through to a legacy envelope, which the
-            // peer auto-detects by wire format (the accepted bootstrap window).
-            // [ttlSeconds] IS threaded through here. It used to be dropped on the
-            // ratchet branch on the grounds that "control never takes it" — no longer
-            // true since the inbox ANNOUNCE was routed over the text ratchet, and the
-            // announce now carries the uniform control ttl. Text sends still pass null,
-            // so a 1:1/group TEXT append is byte-identical to before.
-            //
-            // Read the refusal latch ONCE, BEFORE the ratchet attempt, and
-            // apply it AFTER. Reading it first is what makes the send that CROSSES a
-            // threshold still go out (it is the evidence, not yet the verdict) while the
-            // next one fails; applying it after is what keeps a SUCCESSFUL ratchet send
-            // unconditionally unblocked — a refusal stops the DOWNGRADE, never the secure
-            // path. One `_meta` read on the steady-state send path.
-            // NOTE both of these read the REQUESTED [chan], not the resolved [useChan]:
-            // a CONTROL send that fell back to the main inbox (a pre-v7 peer) must stay
-            // un-gated by the refusal latch and must stay OFF the ratchet branch, exactly
-            // as it was before this channel became a value. Only the tag and the counter
-            // follow the inbox actually used.
-            val refusedBeforeThisSend = chan.isText && refusalLatched(contactId)
-            // An integrity-critical control kind joins the announce on the ratchet
-            // branch — but ONLY once this peer has advertised that its control inbox
-            // accepts them. An older peer drops every non-announce ratchet blob on its
-            // control inbox, so without the advert this stays exactly the older legacy
-            // send. Like the announce, gated on the REQUESTED channel.
-            val capability = peerCtlRatchetCapability(contactId)
-            if (sealedControl && chan == Chan.CTL && capability == null) {
-                // Unreadable marker: we cannot tell whether the peer already holds a
-                // watermark from us, and a legacy copy above it would be DROPPED there.
-                // Fail the send instead — every sealed kind has a retry path (the roster/
-                // leave obligations, the `ref_*` accept / relay / offer redrives).
-                platformLogWarn(LOG_TAG, "sealed control send deferred: capability marker unreadable")
-                return false
-            }
-            val peerSealsControl = capability == true
-            val sealThisControl = sealedControl && chan == Chan.CTL && peerSealsControl
-            val sendOnRatchet = (chan.isText || announce || sealThisControl) && ratchetSendOn(contactId)
-            if (ratchetOnly && !(sealThisControl && sendOnRatchet)) {
-                // Relay-group control has no static-envelope form at all (the receiver
-                // drops one unconditionally): without a sealed control channel (v3, or the
-                // peer's `cr` advert + `dr-on`) and a live sending chain the send fails here,
-                // before any counter is spent.
-                platformLogWarn(LOG_TAG, "relay-group control not sent: no sealed channel to this contact yet")
-                return false
-            }
-            if (sendOnRatchet) {
-                // Non-MAIN → post to the resolved row while the TEXT ratchet seals it:
-                // the announce onto the control inbox and a group text onto the
-                // group inbox both do this. The ratchet instance/role is ALWAYS keyed on
-                // the text inbox pair, so there is exactly one chain per contact.
-                val postTo = if (chan == Chan.MAIN) null else inboxRecord
-                // Every ratchet envelope advertises the capability and — once we
-                // hold the peer's — commits to sealing from our CURRENT outbound control
-                // counter on. The value must never UNDER-state a counter we already used
-                // for a legacy control send (the peer would then drop that genuine blob),
-                // so it is the max of the snapshot and a fresh read; over-stating it only
-                // loosens the peer's lock, never bricks anything.
-                val ratchetAdvert = if (peerSealsControl && !simulatePreSealedControlBuildForTest) {
-                    val fresh = try {
-                        databaseManager.getContact(contactId)?.let { r -> r.sharedSecret.secureWipe(); r.outboundCtlCounter }
-                    } catch (_: Exception) { null }
-                    val committedFrom = maxOf(contact.outboundCtlCounter, fresh ?: 0L).coerceAtLeast(0L)
-                    capAdvert + ""","$CTL_RATCHET_WATERMARK_FIELD":"$committedFrom""""
-                } else capAdvert
-                when (sendOverTextRatchet(contactId, contact, ratchetEnvelopeJson(plaintext, ratchetAdvert + extraFieldsJson), noPush, postTo, ttlSeconds, status)) {
-                    // A landed ratchet send proves forward secrecy is engaged — clear
-                    // the fallback counter (the "consecutive" in its definition).
-                    true -> {
-                        noteRatchetSendLanded(contactId)
-                        // Same convergence arming the legacy path below gives a successful
-                        // control send: a ratchet-sealed roster/invite/join must not
-                        // drop the poll loop to the 60–90 s idle cadence mid-handshake.
-                        if (chan == Chan.CTL) armControlConvergence(progress = true)
-                        return true
-                    }
-                    false -> return false
-                    // The ratchet has no sending chain (responder pre-bootstrap, or a
-                    // relay dropping the peer's ratchet blobs to keep it that way). We fall
-                    // through to legacy — refusing a TRANSIENT drop would let the relay
-                    // silence the conversation — and count it, up to the threshold, past
-                    // which the role-collision gate below turns the same evidence into a refusal.
-                    // A sealed CONTROL kind falls through the same way but is NOT
-                    // counted: the counter's threshold arms the TEXT refusal, and a burst of
-                    // membership control must not move a text verdict. (The peer holds no
-                    // watermark from us yet — that needs a ratchet blob from us, i.e. a
-                    // sending chain, which is exactly what is missing here — except after
-                    // the onCorruptReinit local-corruption path, the same known
-                    // limitation as the sticky text lock.)
-                    null -> {
-                        if (ratchetOnly) {
-                            platformLogWarn(LOG_TAG, "relay-group control not sent: the ratchet has no sending chain yet")
-                            return false
-                        }
-                        if (chan.isText || announce) noteRatchetFallbackToLegacy(contactId)
-                    }
-                }
-            }
-
-            // A REFUSED contact never falls through to the static envelope.
-            // Reached only by a TEXT send (1:1 or group) that did not leave on the ratchet
-            // — either the ratchet had no sending chain (the both-Bob collision this
-            // refusal exists for) or `dr-on` is not set (e.g. cleared by onCorruptReinit
-            // after the refusal armed). CONTROL traffic is deliberately NOT gated: its
-            // static-envelope path is the designed fallback for every contact (the
-            // sealed kinds included, while the peer has not advertised or we hold no
-            // sending chain), so there is no downgrade to refuse, and blocking it would
-            // break group-membership convergence, the
-            // referral handshake and the inbox announce that a re-pair needs.
-            //
-            // The failure shape is the existing one — `false`, exactly what a relay refusal
-            // produces — because a thrown exception crossing the non-`@Throws` Swift bridge
-            // SIGABRTs iOS. [ratchetRefused] is what tells the UI why. Counts only in the
-            // log line, never an identifier.
-            if (refusedBeforeThisSend) {
-                platformLogWarn(
-                    LOG_TAG,
-                    "send refused: the secure channel never established for this contact " +
-                        "(ratchet role collision) — re-pair required",
+                // `cr` and the outbound control counter as `crw`: the bytes every 3.0
+                // envelope has carried since the sealed-control change. Kept unchanged on
+                // the wire; nothing on the receive side reads them any more.
+                val fresh = try {
+                    databaseManager.getContact(contactId)?.let { r -> r.sharedSecret.secureWipe(); r.outboundCtlCounter }
+                } catch (_: Exception) { null }
+                val committedFrom = maxOf(contact.outboundCtlCounter, fresh ?: 0L).coerceAtLeast(0L)
+                val advert = capAdvert + ""","$CTL_RATCHET_WATERMARK_FIELD":"$committedFrom""""
+                val sent = sendOverRat2(
+                    contactId, ratchetEnvelopeJson(plaintext, advert + extraFieldsJson),
+                    // The announce is its own message class (allowed on any chain); text and
+                    // control are CONTENT.
+                    if (announce) Rat2MessageClass.ANNOUNCE else Rat2MessageClass.CONTENT,
+                    noPush, postTo, ttlSeconds, status,
+                    announceFields = if (announce) extraFieldsJson else null,
+                    statusNotice = statusNotice,
                 )
+                if (!sent) {
+                    platformLogWarn(LOG_TAG, "ratchet send did not land (refused, or the relay or transport failed)")
+                    return false
+                }
+                if (chan == Chan.CTL) armControlConvergence(progress = true)
+                return true
+            }
+            // The channel-lost notice is opened only on the peer's CONTROL inbox. With no
+            // outbound control row the channel resolved to the text inbox above, where the
+            // receiver drops a static blob unopened: refused before anything is sealed or the
+            // counter moves, so the redrive keeps it owed instead of recording it as sent.
+            if (useChan != Chan.CTL) {
+                platformLogWarn(LOG_TAG, "send refused: the channel-lost notice needs the contact's control inbox")
                 return false
             }
-
             // Anti-replay: stamp a per-contact monotonic counter and
             // the shared-secret epoch inside the GCM envelope. Persist the
             // bumped counter to the vault BEFORE sending so a crash can only
@@ -3284,24 +2989,9 @@ class MessageManager(
      */
     fun pollControlMessages(contactId: String): List<ReceivedMessage> = pollChannel(contactId, Chan.CTL)
 
-    /**
-     * Drains the GROUP-text inbox for [contactId].
-     *
-     * Same leased drain, same anti-replay rules and the same ratchet chain as
-     * [pollMessages] — only the inbox and the counter space differ. A pairing with
-     * no `inbound-grp` row (legacy, or not yet backfilled) is a NETWORKLESS no-op,
-     * exactly as [pollControlMessages] is for a pre-v7 pairing, so such a contact
-     * can never record a group-channel 404 or a streak.
-     *
-     * Its caller is the conversation-poll layer (GRP-DRAIN-1: a poll drains BOTH of
-     * a contact's text inboxes together, which is what keeps skipped ratchet keys at
-     * today's level). Blocking (vault + network) — background dispatcher only.
-     */
-    fun pollGroupInbox(contactId: String): List<ReceivedMessage> = pollChannel(contactId, Chan.GRP)
-
     // Wall-clock (ms) of the last control-channel ARM — a successful control send
-    // (sendEnvelopeSerialized) or a QUALIFYING received control message
-    // ([noteControlActivity], called by GroupManager.ingest). Drives the fast/idle
+    // (sendEnvelopeSerialized) or the Add-contact scan-back screen
+    // ([notePairingAwaitingPeer]). Drives the fast/idle
     // poll cadence decision. Injectable clock seam, same pattern and same reason as
     // [relayLostClockMs]: the episode bound is a 10-minute property and a unit
     // test must drive it without real waits.
@@ -3318,32 +3008,16 @@ class MessageManager(
      * cycle. FAST (jittered, a few seconds — [CONTROL_POLL_FAST_BASE_MS]) while a
      * convergence round-trip is active, IDLE (jittered 60–90 s, the anti-traffic-
      * analysis default) once quiet. [convergingNow] is the caller's per-cycle
-     * signal that a join→roster→resolve chain is in flight — it should be true
-     * when THIS cycle received control traffic OR the device still has unresolved
-     * group members ([GroupManager.hasUnresolvedMembers]); a recent control SEND
-     * (marked in sendEnvelope) also keeps the window open to catch the reply.
-     * Gating on pending resolution — not just our own sends — is what makes
-     * member↔member convergence RELIABLE: iosMember keeps polling fast until the
-     * admin's roster actually lands, instead of idling out mid-round-trip and
-     * stalling past the 6-min budget. Shared so Android and iOS poll identically.
+     * signal — true when THIS cycle received control traffic or a group
+     * conversation is open ([GroupManager.isGroupConversationForeground]); a recent
+     * control SEND (marked in sendEnvelope) also keeps the window open to catch the
+     * reply. Shared so Android and iOS poll identically.
      *
-     * **(2026-09-16) [convergingNow] no longer RE-ARMS the persistent
-     * window — it decides THIS cycle only.** Both platforms pass
-     * `received || hasUnresolvedMembers()`, and `received` is true for ANY drained
-     * blob, including a group control whose kind is unknown and discarded. Arming a
-     * 60 s global window off that let one paired contact hold the device in 2.5–5 s
-     * sweeps forever with one POST a minute — and, worse, hold
-     * [isControlConverging] true, which disables the peek-before-drain for EVERY
-     * contact and turns every sweep into an unconditional drain. The
-     * half that is legitimate is preserved exactly: a cycle that reports
-     * `convergingNow` still gets ONE fast follow-up (that is all
-     * `hasUnresolvedMembers()` — itself bounded — ever needed), while the
-     * persistent window is armed only by [noteControlActivity] / a control send.
-     *
-     * **2026-10-01: both platforms now pass
-     * `received || hasUnresolvedMembers() || isGroupConversationForeground()`** —
-     * the fourth arming condition (`GroupManager.setGroupConversationForeground`),
-     * per cycle only, by the same rule: it never reaches [armControlConvergence].
+     * [convergingNow] decides THIS cycle only and never RE-ARMS the persistent
+     * window (2026-09-16): `received` is true for ANY drained blob, and arming a
+     * global window off that let one paired contact hold the device in 2.5–5 s sweeps
+     * forever — and hold [isControlConverging] true, which disables the
+     * peek-before-drain for every contact.
      */
     fun controlPollDelayMs(convergingNow: Boolean): Long {
         val converging = convergingNow || isControlConverging()
@@ -3360,22 +3034,18 @@ class MessageManager(
      * AND inside the [CONTROL_FAST_EPISODE_MAX_MS] episode bound.
      *
      * READ-ONLY, and that is the point: the only writers are [armControlConvergence]'s
-     * three callers (a control send, [noteControlActivity], [notePairingAwaitingPeer]),
+     * callers (a control send, [notePairingAwaitingPeer]),
      * so this can be used as a predicate. The control sweep asks it to
      * decide whether a `/peek` before the drain is worth an extra round-trip: while
-     * converging, a join→roster→resolve chain is in flight and traffic is EXPECTED,
-     * so the probe would only add an RTT per hop to the exchange the fast window
-     * exists to accelerate. See [GroupManager.pollAllControls].
+     * converging, traffic is EXPECTED, so the probe would only add an RTT per hop.
+     * See [GroupManager.pollAllControls].
      *
-     * The SECOND term is the absolute episode bound
-     * ([GroupManager.UNRESOLVED_MEMBER_FAST_WINDOW_MS] has the identical shape and
-     * rationale). Without it, an arm every 50 s keeps the 60 s window permanently
-     * open — "bounded by a window that any arm re-opens" is not a bound. An episode
+     * The SECOND term is the absolute episode bound. Without it, an arm every 50 s
+     * keeps the 60 s window permanently open — "bounded by a window that any arm re-opens" is not a bound. An episode
      * therefore expires [CONTROL_FAST_EPISODE_MAX_MS] after it started **regardless
      * of re-arms**, and only two things restart it: the window genuinely lapsing
      * (no arm for [CONTROL_CONVERGENCE_WINDOW_MS]) or an arm that carried PROGRESS
-     * — this device's own control send, or a received control message that actually
-     * mutated group state. Peer noise produces neither.
+     * — this device's own control send. Peer noise produces neither.
      */
     internal fun isControlConverging(): Boolean {
         val now = controlConvergenceClockMs()
@@ -3383,37 +3053,11 @@ class MessageManager(
         // cadence must never be frozen idle by an NTP correction, and the bound
         // exists to stop a remote pin, not to police the clock.
         if (now < lastControlActivityAtMs || now < fastEpisodeStartedAtMs) return true
+        // A RAT2 pairing or introduction still setting up keeps it fast, bounded the same way.
+        if (rat2SetupKeepsFast(now)) return true
         if (now - lastControlActivityAtMs >= CONTROL_CONVERGENCE_WINDOW_MS) return false
         return now - fastEpisodeStartedAtMs < CONTROL_FAST_EPISODE_MAX_MS
     }
-
-    /**
-     * Reports control-channel ACTIVITY without asking for a delay — the write half of
-     * the window [isControlConverging] reads.
-     *
-     * It exists because neither existing entry point fits a caller that only wants to
-     * SAY "control traffic just landed": [controlPollDelayMs] decides a cadence (so a
-     * caller would have to discard a delay it never wanted), and [isControlConverging]
-     * is deliberately read-only.
-     *
-     * **Who may call it: only a QUALIFYING arrival.** `GroupManager.ingest`
-     * arms it for a group-membership control kind (roster / leave / invite / join)
-     * from a contact that is a member of at least one group this device knows, OR
-     * while this device still has a window-bounded unresolved member, OR while an
-     * invite from that contact is parked awaiting consent — the only traffic a fast
-     * follow-up can actually help converge. Everything else (an activity notice, a
-     * screenshot notice, an unknown kind, a 1:1 text misrouted onto the control inbox)
-     * must NOT arm it: that was the pin. The two extra admissions (2026-09-17) exist
-     * because "is a RESOLVED member" is false for exactly the peer whose slot is still
-     * unresolved and for a first invite, i.e. the two cases that need the fast window
-     * most; both are themselves bounded (the 10 min fast window / the user's consent
-     * + the forced-join invite caps), so a chatty stranger still arms nothing.
-     *
-     * [progress] says the arrival MOVED group state (the epoch, the member set or
-     * the resolved-member count changed, or this is our own send). Progress
-     * re-anchors the episode bound in [isControlConverging]; a bare arm does not.
-     */
-    internal fun noteControlActivity(progress: Boolean = false) = armControlConvergence(progress)
 
     // When the Add-contact scan-back screen last ticked [notePairingAwaitingPeer];
     // a gap of [CONTROL_CONVERGENCE_WINDOW_MS] or more separates two VISITS.
@@ -3507,7 +3151,9 @@ class MessageManager(
             // nothing else already ends the wait, so it fires at most once per mark.
             (fastWantedNow || isControlConverging() || UnreadSweepWake.due() || consumeSealedControlWake())
 
-    private fun armControlConvergence(progress: Boolean) {
+    // Callers: a CTL send/receive, [notePairingAwaitingPeer], the sealed-control
+    // catch-up. `internal` for the cadence tests.
+    internal fun armControlConvergence(progress: Boolean) {
         val now = controlConvergenceClockMs()
         val lapsed = now < lastControlActivityAtMs || now - lastControlActivityAtMs >= CONTROL_CONVERGENCE_WINDOW_MS
         if (progress || lapsed) fastEpisodeStartedAtMs = now
@@ -4045,7 +3691,7 @@ class MessageManager(
     }
 
     /**
-     * The shared resolve step of [peekControlPending] and [peekGroupInboxPending]
+     * The resolve step of [peekControlPending]
      * (their side effects stay at the call sites): the contact-row check, then the
      * self-heal — finish any INTERRUPTED read-cap rotation BEFORE the cap is used, so
      * a peek can't 404 merely because we still hold the pre-rotation candidate
@@ -4100,33 +3746,25 @@ class MessageManager(
      * omitted (no badge rather than a wrong one).
      */
     fun peekUnreadCounts(blockedContactIds: Set<String> = emptySet()): Map<String, Int> =
-        peekUnreadCountsWithGroup(blockedContactIds, emptySet()).text
+        peekUnreadSweep(blockedContactIds).text
 
     /**
      * What one steady-state unread sweep learned. [text] is exactly what
      * [peekUnreadCounts] has always returned — the 1:1 TEXT inbox depths, and the
-     * ONLY input to a contact's unread dot. [group] is the GROUP inbox depth of the
-     * contacts the caller asked about, and it is deliberately a SEPARATE map: it
-     * must never be summed into, subtracted from, or otherwise reach the contact
-     * term, and keeping the two apart at the type level is what makes that
-     * reviewable at every call site.
+     * ONLY input to a contact's unread dot.
      *
      * [complete] (2026-10-14) is true ONLY when every peek this sweep issued got a
-     * definite answer — every text peek and every group peek non-null, and the
-     * sweep was not refused by the move freeze. A group peek that is null because
-     * the pairing has no group inbox yet also counts as incomplete: conservative,
-     * since the one consumer (Android's late-FCM-wake suppression,
+     * definite answer and the sweep was not refused by the move freeze. The one
+     * consumer (Android's late-FCM-wake suppression,
      * `PushWakeFreshness`) may only claim "the app has seen every inbox" on proof.
      * It never feeds a count.
      *
      * [textAnswered] (2026-11-18) is every TEXT-inbox depth the relay ANSWERED,
      * a genuine 0 included, and [swept] is every contact the sweep walked. A
      * contact in [swept] but not in [textAnswered] is UNKNOWN (its peek failed),
-     * which [text] alone cannot tell apart from an answered 0. Two consumers need
-     * that difference: the contact-dot carry rule
-     * ([GroupManager.contactUnreadSweep] — an unknown peek keeps the dot already
-     * on screen) and the legacy compensator's heal (only an answered 0 proves the
-     * text inbox is empty). A move-frozen sweep walks nothing, so both are empty.
+     * which [text] alone cannot tell apart from an answered 0: the contact-dot carry
+     * rule ([GroupManager.contactUnreadSweep]) keeps the dot already on screen for an
+     * unknown peek. A move-frozen sweep walks nothing, so both are empty.
      *
      * [peekStamps] (2026-12-06) is, per swept contact, [ReadStamps.current]
      * read just before that contact's text peek: the publish drops an answer above 0
@@ -4134,7 +3772,6 @@ class MessageManager(
      */
     internal class UnreadPeek(
         val text: Map<String, Int>,
-        val group: Map<String, Int>,
         val complete: Boolean = false,
         val textAnswered: Map<String, Int> = emptyMap(),
         val swept: Set<String> = emptySet(),
@@ -4142,28 +3779,14 @@ class MessageManager(
     )
 
     /**
-     * The steady-state unread sweep, now covering the GROUP inbox too.
-     *
-     * **Filtered on purpose** ([groupSharingContactIds]): a third inbox per contact
-     * would grow this serial, jittered sweep by 50 % for everyone, and a pairing we
-     * share no group with can have nothing in its group inbox worth a round trip.
-     * The caller passes exactly the contacts it shares a group with (one cheap
-     * vault read there, the same predicate the drain and the backfill use), so for
-     * the 1:1-only majority this sweep is byte-identical to what it has always been
-     * — same requests, same order, same jitter.
-     *
-     * A contact in [groupSharingContactIds] pays ONE extra `/peek` and one extra
-     * inter-request sleep, both inside the same CSPRNG-shuffled walk, so the sweep
-     * gains no new shape beyond its length.
+     * The steady-state unread sweep over every non-blocked contact's TEXT inbox, in a
+     * CSPRNG-shuffled order with the usual inter-request jitter.
      */
-    internal fun peekUnreadCountsWithGroup(
-        blockedContactIds: Set<String>,
-        groupSharingContactIds: Set<String>,
-    ): UnreadPeek {
+    internal fun peekUnreadSweep(blockedContactIds: Set<String>): UnreadPeek {
         // Freeze gate BEFORE the contact walk, so a frozen phone pays neither the
         // vault enumeration nor the 100–400 ms inter-request sleeps. [peekInbox] is
         // gated too; this one only makes the refusal cheap.
-        if (moveFrozen("unread sweep")) return UnreadPeek(emptyMap(), emptyMap())
+        if (moveFrozen("unread sweep")) return UnreadPeek(emptyMap())
         // Only the ids are used below: wipe every decoded secret at once.
         val contacts = databaseManager.getAllContacts()
             .onEach { it.sharedSecret.secureWipe() }
@@ -4172,7 +3795,6 @@ class MessageManager(
         contacts.secureShuffle()  // CSPRNG Fisher–Yates — non-predictable sweep order
         val counts = mutableMapOf<String, Int>()
         val answered = mutableMapOf<String, Int>()
-        val groupCounts = mutableMapOf<String, Int>()
         val peekStamps = mutableMapOf<String, Long>()
         var requests = 0
         var complete = true
@@ -4185,54 +3807,14 @@ class MessageManager(
             // Unknown (null) is NOT zero: absent from [answered] too.
             if (n != null) answered[c.contactId] = n
             if (n != null && n > 0) counts[c.contactId] = n
-            if (c.contactId !in groupSharingContactIds) continue
-            jitterBeforeRequest(requests); requests++
-            val g = peekGroupInboxPending(c.contactId)
-            // Unknown (null) is NOT zero — it simply leaves the previous depth
-            // standing, exactly as an unknown text peek leaves the previous dot.
-            if (g == null) complete = false
-            if (g != null) groupCounts[c.contactId] = g
         }
-        return UnreadPeek(counts, groupCounts, complete, answered, contacts.mapTo(mutableSetOf()) { it.contactId }, peekStamps)
+        return UnreadPeek(counts, complete, answered, contacts.mapTo(mutableSetOf()) { it.contactId }, peekStamps)
     }
 
-    /** The sweep's inter-request traffic discipline, single-sourced so the text
-     *  and group peeks can never drift apart: 100–400 ms of jitter before every
+    /** The sweep's inter-request traffic discipline: 100–400 ms of jitter before every
      *  request except the very first ([requestsSoFar] == 0) of a pass. */
     private fun jitterBeforeRequest(requestsSoFar: Int) {
         if (requestsSoFar > 0) sleepMillis(jitterMs(RELAY_REQUEST_JITTER_BASE_MS, RELAY_REQUEST_JITTER_SPREAD_MS))
-    }
-
-    /**
-     * Non-destructively asks the relay how many blobs are queued in [contactId]'s
-     * INBOUND GROUP inbox. The group sibling of [peekInbox], and the same three
-     * rules apply: it NEVER drains (group texts survive on the relay until their
-     * group conversation is opened, exactly like 1:1 texts), `null` means UNKNOWN
-     * and never "empty", and it records NO 404 of its own — the drain owns that
-     * bookkeeping, and here it would double-count toward the self-heal streak.
-     *
-     * Two deliberate differences from [peekInbox], both mirroring the CONTROL peek:
-     *
-     *  - **the read-cap reconcile runs first.** The group inbox is drained only
-     *    when a conversation is open, so an interrupted rotation could otherwise sit
-     *    unreconciled for days while every sweep peeked with a cap the relay no
-     *    longer holds — feeding the per-inbox read-strike lockout. Cheap-gated on
-     *    one `_meta` read, so the steady state costs one vault lookup.
-     *  - **the lease re-stamp still happens** ([noteInboxProvenLive]): for a
-     *    pairing that never exchanges group texts this peek is the ONLY thing that
-     *    ever touches that inbox, so it is the only lease refresh it will get.
-     *
-     * Returns null for a pairing with no `inbound-grp` row (legacy / not yet
-     * backfilled) WITHOUT touching the network. Blocking — background only.
-     */
-    internal fun peekGroupInboxPending(contactId: String): Int? {
-        if (moveFrozen("group unread peek")) return null
-        val inboxRecord = readOwnedInboxRecord(contactId, DIR_INBOUND_GRP, "group peek") ?: return null
-        val readCap = inboxRecord.cap ?: return null
-        val outcome = peekOnce(inboxRecord.inboxId, readCap)
-        if (!outcome.live) return null
-        noteInboxProvenLive(inboxRecord)
-        return outcome.pending
     }
 
     /**
@@ -4295,25 +3877,6 @@ class MessageManager(
         return out
     }
 
-    /**
-     * SNAPSHOT of the INBOUND GROUP inboxes for [contactIds] — the group sibling of
-     * [inboundControlPeekTargets], and resolved with exactly the per-contact lookup
-     * + shape checks [peekGroupInboxPending] performs (including the read-cap
-     * reconcile, so the batch never asks with a cap the single peek would not use —
-     * "never batch a cap you would not single-peek").
-     *
-     * The CALLER filters: it passes only contacts it shares a group with, so a
-     * 1:1-only device adds nothing at all to the connect-time batch.
-     *
-     * A contact that resolves to nothing (no group row — legacy or not yet
-     * backfilled, missing/malformed cap, malformed id) is SKIPPED, and its absence
-     * from the answer means UNKNOWN: the group depth simply stays as it was, never
-     * "empty". Order is preserved (the caller already shuffled). Blocking (vault) —
-     * background dispatcher only.
-     */
-    internal fun inboundGroupPeekTargets(contactIds: List<String>): List<PeekTarget> =
-        ownedInboxPeekTargets(contactIds, DIR_INBOUND_GRP, "group peek snapshot")
-
     // --- Relay-loss detection (control channel) -------------------------------
     // A PERSISTENT 404 on a contact's control inbox (the relay is up — it answered
     // 404 — but no longer knows the inbox) means the relay lost that contact's
@@ -4347,13 +3910,7 @@ class MessageManager(
     /**
      * The channels whose persistent 404 raises the "tap to re-pair" badge.
      *
-     * [Chan.GRP] is deliberately ABSENT, and that is the one deliberate exception
-     * in the 404 ladder: WE own that inbox, so a fresh mint plus a `{"gib","gwc"}`
-     * announce restores the channel with no user action, and the pairing itself
-     * (text + control) is untouched. Badging a re-pair for it would demand an IRL
-     * meeting to fix something the device can fix in band. Until it converges,
-     * group texts fall back to the text inbox — degraded, never broken.
-     * [groupInboxSelfHealDue] is the reader that drives that self-heal.
+     * Both 3.0 channels badge (the 2.0 group inbox is gone, see [Chan]).
      */
     private val badgingChannels = listOf(Chan.MAIN, Chan.CTL)
 
@@ -4380,23 +3937,6 @@ class MessageManager(
         m[contactId] = prev + 1
         val now = relayLostClockMs()
         if (badgingChannels.any { channelTripped(it, contactId, now) }) relayLostSet.add(contactId)
-    }
-
-    /**
-     * True when [contactId]'s GROUP inbox has 404'd persistently enough to be
-     * treated as GONE — the signal that the inbox should be re-minted and
-     * re-announced in band (never a re-pair badge; see [badgingChannels]).
-     *
-     * Same evidence bar as the badge: [RELAY_LOST_404_STREAK] consecutive 404s
-     * spanning at least [RELAY_LOST_MIN_WINDOW_MS], so a converging burst or a
-     * hostile relay 404-ing rapidly cannot trigger a mint. A contact with no group
-     * row never reaches the network on that channel, so it can never be due.
-     *
-     * Read by the throttled group-inbox backfill, which is also what bounds
-     * it: the mint is rate-limited per contact, so this cannot loop.
-     */
-    internal fun groupInboxSelfHealDue(contactId: String): Boolean = relayLossLock.withLock {
-        channelTripped(Chan.GRP, contactId, relayLostClockMs())
     }
 
     /**
@@ -4440,292 +3980,6 @@ class MessageManager(
     }
 
     // -----------------------------------------------------------------------
-    // The GROUP-inbox BACKFILL.
-    //
-    // Every pairing made before the third inbox existed has no group inbox, so
-    // without this they would stay on the legacy route forever
-    // and the invariant would have a permanent, pairing-shaped hole. It is
-    // also the 404 self-heal: the group inbox is the ONE inbox in the vault that
-    // can be replaced IN BAND, because a re-mint produces a fresh write cap we
-    // legitimately hold and can state in an announce.
-    //
-    // What it is NOT: a periodic task. The caller arms it from the control sweep
-    // for contacts it SHARES A GROUP WITH; the durable throttle below is what
-    // stops an inert pairing from becoming a Tor beacon.
-    // -----------------------------------------------------------------------
-
-    /** What one [maybeBackfillGroupInbox] pass did — for the caller's per-sweep budget and the tests. */
-    internal enum class GroupBackfillOutcome {
-        /** Nothing to do: both rows already exist and the channel is healthy. */
-        CONVERGED,
-
-        /** Refused before any work: frozen, no transport round-trip yet, no contact, throttled, or exhausted. */
-        SKIPPED,
-
-        /** A fresh inbox was minted (or re-minted) and its announce was sent. */
-        ANNOUNCED,
-
-        /** An attempt was made and did not land (mint failed, announce refused). Counted against the budget. */
-        FAILED,
-    }
-
-    // Serialises group-inbox backfill so the EAGER pass ([eagerBackfillGroupInboxes])
-    // and the control-sweep's lazy runDue never mint for the SAME pairing at once: a
-    // double mint would replace our inbound-grp row twice and could leave the peer
-    // announcing to an inbox we no longer read — transient group-text loss until a
-    // 404 self-heal. NON-BLOCKING by design (a second caller returns SKIPPED instead
-    // of waiting), so a control sweep is never stalled behind a background mint; held
-    // only across ONE contact's attempt. `backfillInFlight` is the per-attempt gate;
-    // `eagerPassInFlight` keeps a burst of membership events from launching redundant
-    // eager coroutines. Both under [backfillLock].
-    private val backfillLock = SyncLock()
-    private var backfillInFlight = false
-    private var eagerPassInFlight = false
-
-    /** @see maybeBackfillGroupInboxInner. The serialising gate that lets the eager
-     *  pass and the lazy sweep share [maybeBackfillGroupInboxInner] without racing the
-     *  throttle into a double mint. A concurrent attempt is a non-blocking SKIPPED —
-     *  the durable throttle + re-arm are the retry policy, so nothing is lost. */
-    internal fun maybeBackfillGroupInbox(contactId: String): GroupBackfillOutcome {
-        val admitted = backfillLock.withLock {
-            if (backfillInFlight) false else { backfillInFlight = true; true }
-        }
-        if (!admitted) return GroupBackfillOutcome.SKIPPED
-        return try {
-            maybeBackfillGroupInboxInner(contactId)
-        } finally {
-            backfillLock.withLock { backfillInFlight = false }
-        }
-    }
-
-    /**
-     * EAGER per-pair group-inbox establishment — the durability half of the group
-     * unread-dot fix. It runs the SAME mint+announce as the lazy control-sweep
-     * backfill ([GroupInboxBackfillArming.runDue]), but PROMPTLY after a membership
-     * event ([GroupManager]'s arming wrappers) and OFF the critical path, so a fresh
-     * group relationship converges its per-pair group inbox AHEAD of the first group
-     * message instead of over many idle sweeps. Once the inbox exists, a group text
-     * rides it (GRP route, [sendGroupTextRouted]) and its dot is re-derivable from the
-     * relay inbox depth on every session — durable across a teardown with nothing
-     * persisted.
-     *
-     * FAIL-SOFT in every direction, and never a new dependency:
-     *  - EMPTY / frozen / torn-down / no completed relay round-trip (cold connect) ⇒
-     *    does nothing, leaving the already-armed LAZY sweep as the backstop;
-     *  - launched fire-and-forget on a background coroutine, so it NEVER blocks or
-     *    delays a group create/join or a message;
-     *  - every per-contact attempt is the throttled, freeze-gated, idempotent
-     *    [maybeBackfillGroupInbox] — a converged pair is a no-op, a cold circuit a
-     *    SKIP, a failed mint a budget slot the lazy path retries.
-     *
-     * It is an optimisation of WHEN the existing backfill runs, not a new code path:
-     * the eligibility, throttle, mint and announce are all unchanged.
-     *
-     * BLOCKING (vault + PoW + network) — the caller ([GroupManager.eagerlyEstablishGroupInboxes])
-     * launches it on a background coroutine via its platform-wired launcher, so this
-     * never runs on a create/join thread. [eagerPassInFlight] keeps a burst of
-     * membership events from running overlapping passes.
-     */
-    internal fun eagerBackfillGroupInboxes(contactIds: List<String>) {
-        if (contactIds.isEmpty() || acksClosed) return
-        // Never grind PoW inside the connect wait — the exact gate the lazy sweep's
-        // runDue uses. If the relay has not answered yet, the armed lazy path converges
-        // it on a later sweep; eager is purely an optimisation of timing.
-        if (!hasCompletedRelayRoundTrip()) return
-        if (moveFrozen("eager group inbox backfill")) return
-        val admitted = backfillLock.withLock {
-            if (eagerPassInFlight) false else { eagerPassInFlight = true; true }
-        }
-        // A pass is already running: the new contacts stay armed for the lazy sweep.
-        if (!admitted) return
-        try {
-            for (contactId in contactIds.distinct().secureShuffled()) {
-                if (acksClosed) break
-                try { maybeBackfillGroupInbox(contactId) } catch (_: Exception) { /* fail-soft */ }
-            }
-        } finally {
-            backfillLock.withLock { eagerPassInFlight = false }
-        }
-    }
-
-    /**
-     * One throttled backfill/self-heal step for [contactId]'s GROUP inbox.
-     *
-     * The caller ([GroupManager]) owns the ELIGIBILITY half — "do we share a group
-     * with this contact (or hold a parked invite from them)" — because that is
-     * group state this layer does not model. This owns the MECHANICS half: the
-     * freeze gate, the throttle, the mint, the persist and the announce.
-     *
-     * Exactly TWO states do work, and the third deliberately does none:
-     *
-     *  1. **`inbound-grp` absent** (every pairing made before this shipped) ⇒ mint
-     *     ONE inbox ([mintInbox], not the pair), persist it, announce
-     *     `{"gib","gwc"}`. The mint is what the throttle exists for.
-     *  2. **`inbound-grp` present and the 404 streak says it is GONE**
-     *     ([groupInboxSelfHealDue]) ⇒ re-mint + re-announce, the deliberate
-     *     exception to the re-pair badge. Safe to destroy the old inbox here and
-     *     ONLY here: the relay has been answering 404 for it across the whole
-     *     streak window, so nothing of the peer's can be queued on it.
-     *  3. **`inbound-grp` present, `outbound-grp` absent** (we are the new side of a
-     *     mixed-vintage pairing) ⇒ **NOTHING.** The design sketch called for a bare
-     *     re-announce here, and it is not implementable: our own inbound WRITE cap
-     *     is never persisted, so the only `gwc` we can honestly state is one a mint
-     *     just produced — and re-minting would replace an inbox **the peer may
-     *     already have learned from our QR**, either destroying group texts queued
-     *     on it or orphaning a row whose live read cap `resetRelayAccess` would
-     *     then never rotate (the worst mistake available here). This pairing
-     *     converges from the PEER's side instead: once they upgrade, THEIR backfill
-     *     announces their `gib` to us and the outbound row appears. Known
-     *     limitation: until then a re-pair is the repair.
-     *
-     * **The freeze gate is mandatory and is this method's own.** [mintInbox] is
-     * deliberately NOT freeze-gated (it is the move's transfer-inbox primitive), so
-     * a frozen old phone would otherwise mint inboxes the exported bundle does not
-     * contain — live capabilities on a relay that no device will ever own.
-     *
-     * Never throws. Blocking (vault + PoW + network) — background dispatcher only.
-     *
-     * Reached only through the serialising [maybeBackfillGroupInbox] gate, so the
-     * eager pass and the lazy control-sweep runDue can never both be inside the
-     * throttle's read-then-spend for the same pairing at once.
-     */
-    private fun maybeBackfillGroupInboxInner(contactId: String): GroupBackfillOutcome {
-        if (moveFrozen("group inbox backfill")) return GroupBackfillOutcome.SKIPPED
-        // A cold circuit is the 6a0c138 lesson: never grind PoW before the relay
-        // has answered this transport at least once.
-        if (!hasCompletedRelayRoundTrip()) return GroupBackfillOutcome.SKIPPED
-        if (!(try { contactExists(contactId) } catch (_: Exception) { false })) return GroupBackfillOutcome.SKIPPED
-        // A pairing that has not learned the peer's own inbox yet is still
-        // mid-pairing: the announce would have nowhere to go, so refuse BEFORE the
-        // PoW grind rather than after it. (`sendEnvelopeSerialized` refuses too;
-        // this is what keeps the mint from being spent first.)
-        val peerRoute = try {
-            databaseManager.getInboxIdForContact(contactId, DIR_OUTBOUND_CTL)
-                ?: databaseManager.getInboxIdForContact(contactId, "outbound")
-        } catch (_: Exception) { null }
-        if (peerRoute == null) return GroupBackfillOutcome.SKIPPED
-        val inbound = try {
-            databaseManager.getInboxIdForContact(contactId, DIR_INBOUND_GRP)
-        } catch (_: Exception) { return GroupBackfillOutcome.SKIPPED }
-        val outbound = try {
-            databaseManager.getInboxIdForContact(contactId, DIR_OUTBOUND_GRP)
-        } catch (_: Exception) { return GroupBackfillOutcome.SKIPPED }
-        val selfHealDue = inbound != null && groupInboxSelfHealDue(contactId)
-        if (inbound != null && !selfHealDue) {
-            // Our inbox exists and the relay still answers for it. Either the
-            // pairing is CONVERGED (both rows) or it is case 3 above, which does
-            // nothing — and in both we drop a spent throttle record so a LATER
-            // self-heal starts from a full budget, BUT only once the record's last
-            // attempt is at least [GROUP_BACKFILL_MIN_INTERVAL_MS] old
-            // (2026-10-17). A peer cannot trigger this branch, but the RELAY can:
-            // it decides whether our inbox answers 404 (arming the self-heal) or
-            // 200 (this branch), and [backfillMintAndAnnounce] clears the streak
-            // itself, so an unconditional delete let a hostile relay force one
-            // PoW mint + announce per streak window — the 24 h / 4-attempt bound
-            // never accumulated for the self-heal path. The 24 h floor makes the
-            // relay's lever one re-mint per day; the record is NOT made permanent
-            // (that would exhaust the budget after four GENUINE losses).
-            try {
-                val record = databaseManager.getMeta(groupBackfillKey(contactId))
-                if (record != null) {
-                    val lastMs = record.substringAfter('|', "").toLongOrNull() ?: 0L
-                    val now = currentTimeMillis()
-                    // A malformed or future stamp (backward clock step) is treated as
-                    // expired, mirroring the mint path's "a future stamp is due now".
-                    if (lastMs !in 1..now || now - lastMs >= GROUP_BACKFILL_MIN_INTERVAL_MS) {
-                        databaseManager.deleteMeta(groupBackfillKey(contactId))
-                    }
-                }
-            } catch (_: Exception) { /* best effort — a stale record only costs budget */ }
-            return if (outbound != null) GroupBackfillOutcome.CONVERGED else GroupBackfillOutcome.SKIPPED
-        }
-        val now = currentTimeMillis()
-        val record = try { databaseManager.getMeta(groupBackfillKey(contactId)) } catch (_: Exception) { null }
-        val attempts = record?.substringBefore('|')?.toIntOrNull() ?: 0
-        val lastMs = record?.substringAfter('|', "")?.toLongOrNull() ?: 0L
-        if (attempts >= GROUP_BACKFILL_MAX_ATTEMPTS) return GroupBackfillOutcome.SKIPPED
-        // A backward clock step must not wedge the throttle open OR shut: treat a
-        // future stamp as "due now" (the attempt cap is the real bound).
-        if (lastMs in 1..now && now - lastMs < GROUP_BACKFILL_MIN_INTERVAL_MS) {
-            return GroupBackfillOutcome.SKIPPED
-        }
-        // Spend the attempt BEFORE the work, durably. A crash mid-mint must cost a
-        // budget slot, never re-enter the grind on the next sweep.
-        try {
-            databaseManager.putMeta(groupBackfillKey(contactId), "${attempts + 1}|$now")
-        } catch (e: Exception) {
-            // An unwritable throttle is the one state that could loop, so refuse.
-            platformLogWarn(LOG_TAG, "group backfill: throttle write failed — skipping this pass: ${e::class.simpleName}")
-            return GroupBackfillOutcome.SKIPPED
-        }
-        // Only case 1 (no inbox) and case 2 (ours is provably gone) reach here.
-        return backfillMintAndAnnounce(contactId, replacing = if (selfHealDue) inbound else null)
-    }
-
-    /**
-     * Mints ONE group inbox, persists it (replacing [replacing] when the self-heal
-     * is swapping a dead one), and announces `{"gib","gwc"}` to the peer.
-     *
-     * Ordering is the safety property: the row is only replaced AFTER a successful
-     * mint, and the announce carries the write cap the mint just produced — the one
-     * capability we legitimately hold for our own inbox and can therefore state
-     * in-band. If the announce is refused, the row still stands and the next
-     * allowed attempt re-announces it (the peer's copy is what is missing, not
-     * ours).
-     */
-    private fun backfillMintAndAnnounce(contactId: String, replacing: InboxIdRecord?): GroupBackfillOutcome {
-        val minted = try { mintInbox() } catch (e: Exception) {
-            platformLogWarn(LOG_TAG, "group backfill: mint threw: ${e::class.simpleName}")
-            null
-        } ?: return GroupBackfillOutcome.FAILED
-        val now = currentTimeMillis()
-        try {
-            databaseManager.withTransaction {
-                // Ownership gate, exactly as pairing and the announce apply it: a
-                // freshly minted id is unknown to this vault, so this can only fire
-                // on a relay that handed us an id we already hold.
-                firstUnavailableInboxClaim(
-                    databaseManager,
-                    listOf(InboxClaim(minted.inboxId, contactId, DIR_INBOUND_GRP)),
-                )?.let { throw InboxInUseException() }
-                databaseManager.insertInboxId(
-                    InboxIdRecord(
-                        inboxId = minted.inboxId, contactId = contactId,
-                        createdAt = now, expiresAt = now + VaultSeedDefaults.INBOX_LIFETIME_MS,
-                        direction = DIR_INBOUND_GRP, cap = minted.readCapability,
-                    )
-                )
-            }
-        } catch (e: Exception) {
-            platformLogWarn(LOG_TAG, "group backfill: persist failed: ${e::class.simpleName}")
-            return GroupBackfillOutcome.FAILED
-        }
-        // The replaced inbox is ours and is now unreferenced; destroying it is
-        // unambiguous (it answered 404 for the whole streak that armed this, so the
-        // DELETE almost always 404s too — which costs nothing). Best effort, and
-        // never before the new row is committed.
-        val oldCap = replacing?.cap
-        if (replacing != null && replacing.inboxId != minted.inboxId && !oldCap.isNullOrEmpty()) {
-            try { deleteInbox(replacing.inboxId, oldCap) } catch (_: Exception) { }
-        }
-        // The 404 streak described an inbox that no longer exists locally, so it
-        // must not keep this contact "due" and re-arm the self-heal every sweep.
-        noteRelayHealthy(contactId, Chan.GRP)
-        val announced = try {
-            sendInboxAnnounce(
-                contactId,
-                myInboxId = null, peerWriteCap = null,
-                myGrpInboxId = minted.inboxId, peerGrpWriteCap = minted.writeCapability,
-            )
-        } catch (e: Exception) {
-            platformLogWarn(LOG_TAG, "group backfill: announce threw: ${e::class.simpleName}")
-            false
-        }
-        platformLog(LOG_TAG, "group inbox backfill: minted and announced (ok=$announced)")
-        return if (announced) GroupBackfillOutcome.ANNOUNCED else GroupBackfillOutcome.FAILED
-    }
-
-    // -----------------------------------------------------------------------
     // Double Ratchet (text channel). Engaged only when `dr-on/{id}` is set;
     // everything above (the static AES-GCM envelope + epoch/counter anti-replay)
     // is the unchanged legacy path for every other contact. See [ratchetManager].
@@ -4736,242 +3990,491 @@ class MessageManager(
     private fun ratchetEnvelopeJson(plaintext: String, extraFieldsJson: String) =
         """{"t":${roundTimestampToMinute(currentTimeMillis())}$extraFieldsJson,"m":${jsonEscape(plaintext)}}"""
 
-    /** Our (inbound, outbound) TEXT inbox ids — the inputs to ratchet role
-     *  assignment. Null until BOTH exist (the responder learns its outbound
-     *  inbox in-band, after pairing), and only if both pass ID validation. */
-    private fun textInboxIds(contactId: String): Pair<String, String>? {
-        val inb = databaseManager.getInboxIdForContact(contactId, "inbound")?.inboxId ?: return null
-        val out = databaseManager.getInboxIdForContact(contactId, "outbound")?.inboxId ?: return null
-        if (!isValidInboxId(inb) || !isValidInboxId(out)) return null
-        return inb to out
+    // --- RAT2 (build spec 3.0 stage 2) -----------------------------------------
+    //
+    // A QR pairing made by 3.0 is born on the RAT2 ratchet (PairingVault): an ML-KEM-768
+    // step in every DH step. Three message classes, sealed inside the AEAD: KEY (zero fill to the bucket,
+    // carries the chain's KEM key / ciphertext), ANNOUNCE (the inbox announce) and
+    // CONTENT (everything the user or the app sends). CONTENT goes only on a
+    // content-ready chain, so a fresh pairing first exchanges an announce and up to
+    // three key messages, which this manager sends on its own:
+    //  - after every drain (and every commit of a screen drain), one KEY message when
+    //    the state says one is owed, or when a fresh pairing has no traffic at all yet
+    //    ([DoubleRatchet.rat2OpeningKeyDue]); posted to the peer's control inbox with
+    //    X-No-Push, never a banner;
+    //  - a user's content send that the chain refuses for readiness sends a KEY message
+    //    instead (at most one per contact per [RAT2_READINESS_KEY_MIN_INTERVAL_MS]) and
+    //    FAILS: the text stays in the existing send loop (three tries over a few
+    //    seconds) and then on the failed bubble with its manual Retry. Nothing is
+    //    written to disk (messages are never persisted);
+    //  - an announce sealed on a chain that was not content-ready is sent once more as
+    //    soon as the sending chain is content-ready, so the peer can confirm the
+    //    address (see [drAnnounceConfirmedKey]). Its fields are kept in RAM only.
+    // -----------------------------------------------------------------------
+
+    private val rat2Lock = SyncLock()
+    /** contactId → when a readiness key message was last sent. RAM only, scrubbed. */
+    private val rat2ReadinessKeyAt = mutableMapOf<String, Long>()
+    /** contactId → (announce fields, tries left) of an announce owed again on a ready chain. RAM only, scrubbed. */
+    private val rat2AnnounceToConfirm = mutableMapOf<String, Pair<String, Int>>()
+    /** Contacts whose held announce goes again at the end of the current send ([sendEnvelope]). RAM only, scrubbed. */
+    private val rat2AnnounceResendAsked = mutableSetOf<String>()
+    /**
+     * Upgraded contacts whose kept hello was POSTed in this session (build spec 3.4 rule 1:
+     * the same bytes once per session until the peer's first RAT2 message marks the state).
+     * RAM only, scrubbed: a new session (a new unlock) posts it again.
+     */
+    private val upgradeHelloPosted = mutableSetOf<String>()
+
+    /**
+     * Contacts [serviceOwedUpgradeHellos] found owing no hello in this session (not an
+     * upgraded, unmarked state). Nothing makes a state upgraded and unmarked inside a
+     * session (the first unlock and a move import both come before it), so one look per
+     * session is enough. RAM only, scrubbed.
+     */
+    private val upgradeHelloNotOwed = mutableSetOf<String>()
+
+    /**
+     * Upgraded contacts whose hello this session posted, or whose peer's first RAT2 message
+     * this session opened, and that are not ready yet: the three hops of the upgrade
+     * (hello, key message, key message) keep the control poll fast. Bounded like
+     * [rat2SettingUp]: at most [CONTROL_FAST_EPISODE_MAX_MS] from when the latest contact
+     * joined, and a contact joins at most once per session, so a peer still on 2.0 (which
+     * never answers) cannot hold the poll fast past that bound or re-arm it each sweep.
+     * Kept apart from [rat2SettingUp] because that one also means "a pairing is under way"
+     * to the warm NEWNYM rung, which an upgrade waiting on an old peer must not. RAM only, scrubbed.
+     */
+    private val upgradeExchange = mutableSetOf<String>()
+    private var upgradeExchangeStartedAtMs = 0L
+
+    /** Why the next announce of a contact goes (for its debug line); absent = its first one. RAM only, scrubbed. */
+    private val rat2AnnounceTriggerNext = mutableMapOf<String, Rat2ControlTrigger>()
+
+    /**
+     * Contacts this session sent a key message or an announce to that are not content-ready
+     * yet (a pairing or introduction still setting up). While one is listed the control poll
+     * stays fast, for at most [CONTROL_FAST_EPISODE_MAX_MS] from when the latest contact
+     * joined the list. RAM only, scrubbed.
+     */
+    private val rat2SettingUp = mutableSetOf<String>()
+
+    /** Contacts whose channel-lost notice this session owed again ([reoweChannelLostNoticeOnRat2]). RAM only, scrubbed. */
+    private val channelLostReowed = mutableSetOf<String>()
+    private var rat2SetupEpisodeStartedAtMs = 0L
+
+    /** What a RAT2 control send is, for its one debug line. */
+    internal enum class Rat2ControlKind(val label: String) { ANNOUNCE("announce"), KEY("key"), HELLO("hello"), NOTICE("notice") }
+
+    /** Why a RAT2 control send goes, for its one debug line. */
+    internal enum class Rat2ControlTrigger(val label: String) {
+        BIRTH("birth"), AFTER_OPEN("after-open"), REFUSED_SEND("refused-send"), RESEND("resend"), STATUS("status"),
     }
 
     /**
-     * The v2 ratchet role for [contactId], or **null** to keep the
-     * legacy id-order rule.
-     *
-     * Reads the two durable, per-contact role inputs written at pairing
-     * ([drPeerRoleRuleV2Key] — the peer proved it runs v2; [drRoleOrderKey] — our
-     * immutable ordering against the peer's pairing contribution) and combines them
-     * with the pairing secret's parity bit. The result is a pure function of values
-     * fixed at pairing, so it is the SAME answer on every call — which is what makes
-     * a post-[onCorruptReinit] re-init land on the role it had before, and what stops
-     * a later `inbox` announce or an inbox rotation from moving it.
-     *
-     * Fails toward null on EVERY ambiguity — no marker, a marker that is not exactly
-     * `"1"`/`"0"`, an unreadable vault, a throwing `_meta` read. That direction is the
-     * brick-safe one and it is also the only CORRECT one: a role rule must AGREE with
-     * the peer, and a peer we have no v2 evidence from is using the id rule. Never
-     * refuses a send, never wipes anything, never surfaces to the user.
-     *
-     * Only consulted on a FRESH init (see [RatchetManager.loadOrInit]); an existing
-     * ratchet blob is its own authority and is never re-roled.
+     * After a RAT2 control send: one debug line (kind, trigger, outcome; never an
+     * identifier: [platformLog] reaches only the debug-build log and the Debug-mode log
+     * buffer), and for a landed key message, announce or hello the control fast poll.
      */
-    private fun ratchetSelfIsBobOverride(contactId: String, contact: ContactRecord): Boolean? = try {
-        if (databaseManager.getMeta(drPeerRoleRuleV2Key(contactId)) != "1") null
-        else when (databaseManager.getMeta(drRoleOrderKey(contactId))) {
-            "1" -> ratchetSelfIsBobFromRoleOrder(contact.sharedSecret, true)
-            "0" -> ratchetSelfIsBobFromRoleOrder(contact.sharedSecret, false)
-            else -> null
+    private fun noteRat2ControlSend(contactId: String, kind: Rat2ControlKind, trigger: Rat2ControlTrigger, ok: Boolean) {
+        platformLog(LOG_TAG, "rat2 control send: ${kind.label}, trigger ${trigger.label}, ${if (ok) "sent" else "not sent"}")
+        if (!ok || kind == Rat2ControlKind.NOTICE) return
+        val now = controlConvergenceClockMs()
+        // A bare arm: it opens the window (a new episode when it had lapsed) but never
+        // re-anchors a running one, so repeated key messages cannot hold it open.
+        armControlConvergence(progress = false)
+        if (kind == Rat2ControlKind.KEY || kind == Rat2ControlKind.ANNOUNCE) {
+            rat2Lock.withLock { if (rat2SettingUp.add(contactId)) rat2SetupEpisodeStartedAtMs = now }
         }
-    } catch (_: Exception) { null }
+    }
 
     /**
-     * Encrypt [envelopeJson] through the text ratchet and POST it, magic-tagged
-     * so the peer routes it to its ratchet decoder. Tri-state:
-     *   true  → sent;  false → transport/cap failure (give up);
-     *   null  → ratchet NOT ready to send (responder before its first ratchet
-     *           receive) — caller falls back to a legacy envelope.
+     * True while a listed contact is still setting up, or an upgrade exchange is under way,
+     * and that episode is inside its bound.
      */
-    private fun sendOverTextRatchet(
-        contactId: String, contact: ContactRecord, envelopeJson: String, noPush: Boolean = false,
-        // Where to POST. null = our outbound TEXT inbox (the normal case). An
-        // inbox ANNOUNCE passes its control-inbox row so the wire lands on the
-        // control channel while still being sealed by the TEXT ratchet — the
-        // ratchet instance/role is always keyed on the text inbox pair.
-        postTo: InboxIdRecord? = null,
-        // Relay retention override for THIS append, identical in meaning to the
-        // static path's. Non-null only for the announce (the uniform control ttl);
-        // a text send passes null and emits the same URL it always has.
-        ttlSeconds: Long? = null,
-        // @see SendStatus — threaded so the group-inbox 404 fallback works on
-        // the ratchet path too (a dr-on pairing's group text takes THIS branch, so
-        // without it the fallback would only ever fire on legacy pairings).
-        status: SendStatus? = null,
-    ): Boolean? {
-        // The two text inbox ids are ROLE inputs for a fresh legacy init only. A v3
-        // contact never inits (its state was written at pairing), so it does not need
-        // them; the role it took is in the stored state.
-        val v3 = contact.ratchetBootstrapV3
-        val (myInbound, myOutbound) = textInboxIds(contactId) ?: (if (v3) "" to "" else return null)
-        val target = postTo ?: databaseManager.getInboxIdForContact(contactId, "outbound") ?: return (if (v3) false else null)
+    private fun rat2SetupKeepsFast(now: Long): Boolean = rat2Lock.withLock {
+        fun inside(listed: Boolean, startedAt: Long) =
+            listed && (now < startedAt || now - startedAt < CONTROL_FAST_EPISODE_MAX_MS)
+        inside(rat2SettingUp.isNotEmpty(), rat2SetupEpisodeStartedAtMs) ||
+            inside(upgradeExchange.isNotEmpty(), upgradeExchangeStartedAtMs)
+    }
+
+    /** [contactId] joins [upgradeExchange]; only its first join in a session starts an episode. */
+    private fun noteUpgradeExchange(contactId: String) {
+        val now = controlConvergenceClockMs()
+        rat2Lock.withLock { if (upgradeExchange.add(contactId)) upgradeExchangeStartedAtMs = now }
+    }
+
+    /**
+     * Per contact: a digest of the stored state the value was read from, and the value. A
+     * state write changes the stored value, so a stale entry is never returned (whoever
+     * wrote it: a send, a drain, a pairing, a move import); no write path has to invalidate.
+     * Contact ids (social-graph state): cleared by [scrubInMemory].
+     */
+    private val v3StateCache = HashMap<String, Pair<ByteArray, ContactV3State?>>()
+    private val v3StateCacheLock = SyncLock()
+
+    /**
+     * The screens' view of [contactId]'s 3.0 state ([ContactV3State]); null when it has no
+     * RAT2 state (an older contact, none yet, or a read that failed). Never throws.
+     *
+     * Cost: one vault meta read and a SHA-256 of the stored value (a few KB) on every call;
+     * the state is decoded only when the stored value changed since the last call for that
+     * contact. Takes no ratchet lock (it reads what is committed), so it never waits on a
+     * drain or a send. Call it off the main thread (it reads the vault).
+     *
+     * [ContactV3State.settingUp] is set here, not in the cached value: it also reads the lost
+     * latch (one more meta read), and a lost contact is never "setting up".
+     */
+    fun contactV3State(contactId: String): ContactV3State? {
+        val value = contactV3StateFromStoredState(contactId) ?: return null
+        if (value.ready || value.waiting) return value
+        val lost = try { databaseManager.getMeta(drLostKey(contactId)) != null } catch (_: Exception) { true }
+        return if (lost) value else value.copy(settingUp = true)
+    }
+
+    private fun contactV3StateFromStoredState(contactId: String): ContactV3State? {
+        val stored = try {
+            databaseManager.getMeta(VaultRatchetStore.stateKey(contactId, RATCHET_TEXT_CHANNEL))
+        } catch (_: Exception) { null }
+        if (stored.isNullOrEmpty()) {
+            v3StateCacheLock.withLock { v3StateCache.remove(contactId) }
+            return null
+        }
+        val storedBytes = stored.encodeToByteArray()
+        val digest = try { sha256(storedBytes) } finally { storedBytes.secureWipe() }
+        v3StateCacheLock.withLock {
+            v3StateCache[contactId]?.let { (d, v) -> if (constantTimeEquals(d, digest)) return v }
+        }
+        var blob: ByteArray? = null
+        var live: DoubleRatchet? = null
+        val value = try {
+            val b = decodeBase64(stored)
+            blob = b
+            if (b.isEmpty()) null
+            else if (b[0] != DoubleRatchet.SER_VERSION_RAT2) waitingForUpgradeOrNull(contactId)
+            else DoubleRatchet.deserialize(b).also { live = it }.rat2Status()?.let { ContactV3State.of(it) }
+        } catch (_: Exception) {
+            null
+        } finally {
+            live?.wipe()
+            blob?.secureWipe()
+        }
+        v3StateCacheLock.withLock { v3StateCache[contactId] = digest to value }
+        return value
+    }
+
+    /**
+     * A v3 contact whose stored state is not RAT2 yet (its upgrade has not run, or could
+     * not run in this session): shown as waiting, birth "upgrade" (build spec 14). An older
+     * (pre-v3) contact answers null: it is not upgraded, it is removed.
+     */
+    private fun waitingForUpgradeOrNull(contactId: String): ContactV3State? {
+        val v3 = try {
+            databaseManager.getContact(contactId)?.let { r -> r.sharedSecret.secureWipe(); r.ratchetBootstrapV3 }
+        } catch (_: Exception) { null }
+        return if (v3 == true) ContactV3State(ContactV3State.BIRTH_UPGRADE, ready = false, marked = false, waiting = true) else null
+    }
+
+    /** Where the after-drain key message is sent. Test seam, like [ackLauncher]:
+     *  production runs it on an IO coroutine, never on the drain's thread. */
+    internal var rat2KeyLauncher: (() -> Unit) -> Unit = { work -> ackScope.launch { work() } }
+
+    /** The clock of the readiness key message's rate limit. Test seam. */
+    internal var rat2NowMs: () -> Long = { currentTimeMillis() }
+
+    /** POSTs one sealed RAT2 [wire] (whole: the magic is part of its header). */
+    private fun postRat2Wire(
+        contactId: String, target: InboxIdRecord, writeCap: String, wire: ByteArray,
+        noPush: Boolean, ttlSeconds: Long?, status: SendStatus?,
+        control: Pair<Rat2ControlKind, Rat2ControlTrigger>? = null,
+    ): Boolean {
+        val url = validatedInboxUrl(target.inboxId, ttlSeconds = ttlSeconds)
+        val posted = postWithTransientRetry(url, wire, sendHeaders(writeCap, noPush),
+            Chan.entries.firstOrNull { it.outDir == target.direction }?.logLabel ?: "text")
+        if (posted?.code == 404) status?.inboxGone = true
+        notePeerInboxAnswer(contactId, target.inboxId, posted)
+        if (posted == null) status?.transportFailed = true
+        val ok = posted?.isSuccess == true
+        // An accepted append proves this outbound inbox alive (see [noteInboxProvenLive]).
+        if (ok) noteInboxProvenLive(target)
+        control?.let { (kind, trigger) -> noteRat2ControlSend(contactId, kind, trigger, ok) }
+        return ok
+    }
+
+    /** Seals one message on the contact's RAT2 state and posts it. Caller holds [sendOrderLock]. */
+    private fun sendOverRat2(
+        contactId: String, envelopeJson: String, messageClass: Rat2MessageClass, noPush: Boolean,
+        postTo: InboxIdRecord?, ttlSeconds: Long?, status: SendStatus?, announceFields: String?,
+        statusNotice: Boolean = false,
+    ): Boolean {
+        val target = postTo ?: databaseManager.getInboxIdForContact(contactId, "outbound") ?: return false
         val writeCap = target.cap
-        if (writeCap.isNullOrEmpty() || !capValidForHeader(writeCap)) {
+        if (writeCap.isNullOrEmpty() || !capValidForHeader(writeCap) || !isValidInboxId(target.inboxId)) {
             platformLogWarn(LOG_TAG, "ratchet send: outbound writeCap invalid")
             return false
         }
-        val wire = try {
-            withPaddedText(envelopeJson) { padded ->
-                ratchetManager.tryEncrypt(
-                    contactId, RATCHET_TEXT_CHANNEL, contact.sharedSecret,
-                    myInbound, myOutbound, padded,
-                    // null ⇒ the id-order rule, byte-identical to before.
-                    selfIsBobOverride = ratchetSelfIsBobOverride(contactId, contact),
-                    // v3: never initialise; a missing / unreadable / corrupt state throws
-                    // (caught right below ⇒ the send fails, nothing written).
-                    noFreshInit = v3,
-                )
-            }
+        val outcome = try {
+            ratchetManager.tryEncryptRat2(contactId, RATCHET_TEXT_CHANNEL, messageClass, envelopeJson)
         } catch (e: Exception) {
             platformLogError(LOG_TAG, "ratchet encrypt failed: ${e::class.simpleName}")
             return false
         }
-        // No sending chain yet (responder pre-bootstrap) → let the caller send
-        // legacy instead; the peer auto-detects the format.
-        if (wire == null) return null
-        val url = validatedInboxUrl(target.inboxId, ttlSeconds = ttlSeconds)
-        // Idempotent transient retry, SAME as the static path: the wire was
-        // produced ONCE (the ratchet already advanced + persisted its chain), so
-        // re-POSTing the same bytes is replay-safe — the receiver drops a replayed
-        // ratchet header. Without this, a single Tor drop after the advance loses
-        // the plaintext permanently.
-        val posted = postWithTransientRetry(url, RATCHET_WIRE_MAGIC + wire, sendHeaders(writeCap, noPush),
-            Chan.entries.firstOrNull { it.outDir == target.direction }?.logLabel ?: "text")
-        if (posted?.code == 404) status?.inboxGone = true
-        // Durable send-404 evidence, exactly as on the static path. Bookkeeping only:
-        // the chain advance above stands either way.
-        notePeerInboxAnswer(contactId, target.inboxId, posted)
-        // Transport-class failure: the chain has advanced (the peer will see one
-        // skipped key); the user's manual Retry is a FRESH encrypt.
-        if (posted == null) status?.transportFailed = true
-        return posted?.isSuccess == true
-    }
-
-    // --- Legacy fallback: bounded, visible, and finally REFUSED ---------------
-    //
-    // The responder's pre-bootstrap fallthrough above is a real bootstrap cost, but
-    // it was uncapped, uncounted and silent, so a relay that selectively drops the
-    // initiator's ratchet blobs could hold one whole direction on the static
-    // (no-forward-secrecy) envelope indefinitely and nothing anywhere would notice.
-    // It is now observable, and the other half of the same picture is covered too —
-    // the both-ALICE collision, which produces NO fallback at all — and turns a
-    // sustained, permanent downgrade into a loud, recoverable refusal:
-    //
-    //   dr-legacyfb/{id}    our sends falling back  (both-Bob   detector)
-    //   dr-rat-unacked/{id} their receives with no ratchet (both-Alice detector)
-    //   dr-refused/{id}     the latch either of them arms at its threshold
-    //
-    // Both counters are CONSECUTIVE: one inbound ratchet blob that decrypts clears
-    // both and the latch, on either channel, with no user action. Nothing here ever
-    // touches `dr/{id}/text` — a refusal blocks sends, it must not wipe or re-init a
-    // working ratchet.
-
-    /**
-     * Consecutive legacy sends made on a `dr-on` contact whose ratchet had no sending
-     * chain. 0 in the healthy steady state. Never throws — it crosses the Swift bridge
-     * and a vault read can fail transiently; an unreadable counter reads as 0 (a
-     * false "not stalled" only omits a warning, while a false "stalled" would tell a
-     * user their channel is degraded when it is not).
-     */
-    fun ratchetFallbackCount(contactId: String): Int = try {
-        databaseManager.getMeta(drLegacyFallbackKey(contactId))?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-    } catch (_: Exception) { 0 }
-
-    /**
-     * True once [ratchetFallbackCount] has reached [RATCHET_FALLBACK_STALL_THRESHOLD]
-     * — "forward secrecy has not engaged with this contact". Consumed since cd55cf44 by
-     * the `fs_stalled_notice` row in the 1:1 conversation screen on both platforms
-     * (refreshed on open and after every send).
-     *
-     * This threshold ALSO arms [ratchetRefused], which is the gate.
-     * The two readers stay separate on purpose: this one describes the CHANNEL ("no
-     * forward secrecy"), which is also true at counts the refusal deliberately tolerates
-     * on the way up, while [ratchetRefused] describes what this device will now REFUSE
-     * to do about it.
-     */
-    fun forwardSecrecyStalled(contactId: String): Boolean =
-        ratchetFallbackCount(contactId) >= RATCHET_FALLBACK_STALL_THRESHOLD
-
-    /** Records one legacy fallback; warns exactly once, on the crossing, and arms the
-     *  refusal from the threshold onward (see [drLegacyFallbackKey]). */
-    private fun noteRatchetFallbackToLegacy(contactId: String) {
-        val cur = ratchetFallbackCount(contactId)
-        val next = if (cur >= RATCHET_FALLBACK_COUNT_CAP) cur else cur + 1
-        putMetaBestEffort(drLegacyFallbackKey(contactId), next.toString())
-        if (next == RATCHET_FALLBACK_STALL_THRESHOLD) {
-            // Counts only — never an identifier, not even a truncated one.
-            platformLogWarn(
-                LOG_TAG,
-                "forward secrecy has NOT engaged for one contact — " +
-                    "$next consecutive legacy sends with no ratchet sending chain",
-            )
+        return when (outcome) {
+            is Rat2SendOutcome.Sealed -> {
+                val control = when {
+                    messageClass == Rat2MessageClass.ANNOUNCE -> Rat2ControlKind.ANNOUNCE to
+                        (rat2Lock.withLock { rat2AnnounceTriggerNext.remove(contactId) } ?: Rat2ControlTrigger.BIRTH)
+                    statusNotice -> Rat2ControlKind.NOTICE to Rat2ControlTrigger.STATUS
+                    else -> null
+                }
+                val ok = postRat2Wire(contactId, target, writeCap, outcome.wire, noPush, ttlSeconds, status, control)
+                if (messageClass == Rat2MessageClass.ANNOUNCE && announceFields != null && ok) {
+                    rat2Lock.withLock {
+                        if (outcome.chainWasContentReady) rat2AnnounceToConfirm.remove(contactId)
+                        else rat2AnnounceToConfirm[contactId] = announceFields to RAT2_ANNOUNCE_CONFIRM_TRIES
+                    }
+                }
+                ok
+            }
+            Rat2SendOutcome.NotContentReady -> {
+                if (messageClass == Rat2MessageClass.ANNOUNCE) rat2Lock.withLock { rat2AnnounceTriggerNext.remove(contactId) }
+                if (statusNotice) {
+                    // A status notice before readiness is skipped quietly: no key message and no
+                    // announce go because of it (the setup is driven by the drains and the user's
+                    // own sends, so nothing crosses in the same round).
+                    platformLog(LOG_TAG, "status notice skipped: the secure channel is still being set up")
+                    return false
+                }
+                // Counts only, no identifier.
+                platformLogWarn(LOG_TAG, "send not made yet: the secure channel is still being set up — a key message goes first")
+                sendRat2KeyForReadinessLocked(contactId)
+                false
+            }
+            Rat2SendOutcome.TooLarge -> { platformLogWarn(LOG_TAG, "message too large to send"); false }
+            else -> { platformLogWarn(LOG_TAG, "ratchet send: the RAT2 state refused to seal"); false }
         }
-        // `>=`, not `==`: a failed latch write (transient vault error) re-arms on the
-        // next fallback instead of leaving the contact permanently un-refused.
-        if (next >= RATCHET_FALLBACK_STALL_THRESHOLD) armRatchetRefusal(contactId)
     }
 
-    /** Clears the counter after a ratchet send lands. Gated on a read so the steady
-     *  state (no marker) costs one vault lookup and zero writes.
-     *
-     *  Deliberately does NOT clear [drRefusedKey]: a landed ratchet SEND proves only
-     *  that WE hold a sending chain, which is already true in the both-Alice collision
-     *  where every one of those sends fails the peer's AEAD. Only an inbound ratchet
-     *  blob that DECRYPTS proves the two roles are compatible — see
-     *  [noteInboundRatchetProven]. */
-    private fun noteRatchetSendLanded(contactId: String) {
-        // Best effort: a stale count only over-warns.
-        deleteMetaIfPresentBestEffort(drLegacyFallbackKey(contactId))
+    /**
+     * Seals and POSTs one KEY message (zero fill, bucket-sized) to the peer's control inbox (else its text
+     * inbox) with X-No-Push. Caller holds [sendOrderLock]. [keepUncommittedAdvance]: an
+     * app-initiated key message never discards a screen's uncommitted advance (it is
+     * owed again after the commit). Never throws.
+     */
+    private fun sendRat2KeyLocked(contactId: String, keepUncommittedAdvance: Boolean, trigger: Rat2ControlTrigger): Boolean = try {
+        // Never on an unmarked upgraded state (build spec 13.4): only its kept hello goes
+        // until the peer's first RAT2 message marks it. An unreadable status sends nothing.
+        val unmarkedOrUnknown = ratchetManager.rat2Status(contactId, RATCHET_TEXT_CHANNEL)?.first?.unmarked != false
+        if (acksClosed || moveFrozen("send") || unmarkedOrUnknown) false else {
+            val ctl = databaseManager.getInboxIdForContact(contactId, DIR_OUTBOUND_CTL)
+            val target = ctl ?: databaseManager.getInboxIdForContact(contactId, "outbound")
+            val cap = target?.cap
+            if (target == null || cap.isNullOrEmpty() || !capValidForHeader(cap) || !isValidInboxId(target.inboxId)) false
+            else {
+                val outcome = ratchetManager.tryEncryptRat2(
+                    contactId, RATCHET_TEXT_CHANNEL, Rat2MessageClass.KEY, null, keepUncommittedAdvance,
+                )
+                if (outcome !is Rat2SendOutcome.Sealed) false
+                else postRat2Wire(
+                    contactId, target, cap, outcome.wire, noPush = true,
+                    ttlSeconds = if (ctl != null) CONTROL_APPEND_TTL_SECONDS else null, status = null,
+                    control = Rat2ControlKind.KEY to trigger,
+                )
+            }
+        }
+    } catch (e: Exception) {
+        platformLogWarn(LOG_TAG, "ratchet: key message failed: ${e::class.simpleName}")
+        false
     }
 
-    // --- The both-Alice detector + the refusal ---------------------------------
+    /**
+     * POSTs the hello an upgraded, unmarked state keeps (build spec 3.4 rule 1, 13.4 a): the
+     * SAME stored bytes, to the peer's control inbox (else its text inbox), with X-No-Push,
+     * at most once per session. Nothing is sealed and nothing is written. A peer still on
+     * 2.0 acknowledges and drops it; a duplicate at a 3.0 peer is refused before any
+     * crypto. Caller holds [sendOrderLock]. Never throws.
+     */
+    private fun postUpgradeHelloLocked(contactId: String) {
+        try {
+            if (acksClosed || moveFrozen("send")) return
+            if (rat2Lock.withLock { contactId in upgradeHelloPosted }) return
+            val hello = ratchetManager.storedUnmarkedHello(contactId, RATCHET_TEXT_CHANNEL) ?: return
+            try {
+                val ctl = databaseManager.getInboxIdForContact(contactId, DIR_OUTBOUND_CTL)
+                val target = ctl ?: databaseManager.getInboxIdForContact(contactId, "outbound")
+                val cap = target?.cap
+                if (target == null || cap.isNullOrEmpty() || !capValidForHeader(cap) || !isValidInboxId(target.inboxId)) return
+                val ok = postRat2Wire(
+                    contactId, target, cap, hello, noPush = true,
+                    ttlSeconds = if (ctl != null) CONTROL_APPEND_TTL_SECONDS else null, status = null,
+                    // The same kept bytes every session until the peer answers: always a resend of the upgrade's hello.
+                    control = Rat2ControlKind.HELLO to Rat2ControlTrigger.RESEND,
+                )
+                if (ok) {
+                    rat2Lock.withLock { upgradeHelloPosted.add(contactId) }
+                    // The answer is a key message on our control inbox: poll fast for it.
+                    noteUpgradeExchange(contactId)
+                }
+            } finally {
+                hello.secureWipe()
+            }
+        } catch (e: Exception) {
+            platformLogWarn(LOG_TAG, "ratchet: upgrade hello failed: ${e::class.simpleName}")
+        }
+    }
 
     /**
-     * Consecutive inbound TEXT drains that carried blobs but no decryptable ratchet
-     * blob, while this device had already sent [RATCHET_SENDS_BEFORE_UNACKED_EVIDENCE]
-     * unanswered ratchet blobs. 0 in the healthy steady state, and 0 whenever the value
-     * is missing or unreadable — the same fail direction as [ratchetFallbackCount]
-     * (absence is never evidence). Crosses the Swift bridge; never throws.
+     * A content send refused for readiness: one KEY message, rate-limited per contact.
+     * When this side still holds an announce sealed on a chain that was not ready, the
+     * announce goes again instead (after the lock, see [resendHeldRat2AnnounceIfAsked]):
+     * it steps the peer the same way, and a peer that scanned only this side's
+     * secret-only code cannot answer anything until it has the address (a lost first
+     * announce would otherwise stall the pairing). Caller holds [sendOrderLock].
      */
-    fun ratchetUnackedCount(contactId: String): Int = try {
-        databaseManager.getMeta(drRatUnackedKey(contactId))?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-    } catch (_: Exception) { 0 }
+    private fun sendRat2KeyForReadinessLocked(contactId: String) {
+        val now = rat2NowMs()
+        val (due, announceHeld) = rat2Lock.withLock {
+            val last = rat2ReadinessKeyAt[contactId]
+            if (last != null && now >= last && now - last < RAT2_READINESS_KEY_MIN_INTERVAL_MS) false to false
+            else {
+                rat2ReadinessKeyAt[contactId] = now
+                val held = rat2AnnounceToConfirm.containsKey(contactId)
+                if (held) rat2AnnounceResendAsked.add(contactId)
+                true to held
+            }
+        }
+        if (due && !announceHeld) sendRat2KeyLocked(contactId, keepUncommittedAdvance = false, trigger = Rat2ControlTrigger.REFUSED_SEND)
+    }
+
+    /** Sends the held announce once when [sendRat2KeyForReadinessLocked] asked for it. Never under [sendOrderLock]. Never throws. */
+    private fun resendHeldRat2AnnounceIfAsked(contactId: String) {
+        try {
+            val fields = rat2Lock.withLock {
+                if (!rat2AnnounceResendAsked.remove(contactId)) null else rat2AnnounceToConfirm[contactId]?.first
+            } ?: return
+            rat2Lock.withLock { rat2AnnounceTriggerNext[contactId] = Rat2ControlTrigger.REFUSED_SEND }
+            sendEnvelope(
+                contactId, "", fields, chan = Chan.CTL, noPush = true,
+                ttlSeconds = CONTROL_APPEND_TTL_SECONDS, announce = true,
+            )
+        } catch (e: Exception) {
+            platformLogWarn(LOG_TAG, "ratchet: held announce failed: ${e::class.simpleName}")
+        }
+    }
 
     /**
-     * True when the secure channel with [contactId] has provably failed to establish
-     * and this device therefore REFUSES to send its text on the static envelope —
-     * "re-pair this contact". Read by the conversation UI on both
-     * platforms, beside [forwardSecrecyStalled], with the same access pattern.
-     *
-     * The durable latch is the authority and the send gate reads only that (one vault
-     * lookup); this reader additionally reports the evidence itself, so a latch write
-     * that failed transiently still surfaces. Never throws, and fails toward NOT
-     * refused on an unreadable vault: a false "refused" would tell a user to re-pair a
-     * healthy contact, and a false "fine" costs at most one more legacy send, which is
-     * the level the pairing is already running at.
-     *
-     * Cleared by the first inbound ratchet blob that decrypts, and by a re-pair
-     * (`deleteContact` purges [drRefusedKey] with the rest of the per-contact set).
+     * After a drain of a v3 contact (and after a screen drain's commit): if its STORED
+     * state is RAT2 and owes something — a key message, the opening key message of a
+     * fresh pairing, or the second announce — the work is launched on [rat2KeyLauncher].
+     * A cheap probe when nothing is owed. Never throws.
      */
-    fun ratchetRefused(contactId: String): Boolean = try {
-        refusalLatched(contactId) ||
-            ratchetFallbackCount(contactId) >= RATCHET_FALLBACK_STALL_THRESHOLD ||
-            ratchetUnackedCount(contactId) >= RATCHET_UNACKED_REFUSE_THRESHOLD
-    } catch (_: Exception) { false }
+    private fun afterRat2Drain(contactId: String) {
+        if (acksClosed) return
+        try {
+            val (status, openingDue) = ratchetManager.rat2Status(contactId, RATCHET_TEXT_CHANNEL) ?: return
+            // Ready: it no longer keeps the control poll fast.
+            val ready = status.sendChainContentReady && !status.unmarked
+            if (ready) rat2Lock.withLock { rat2SettingUp.remove(contactId); upgradeExchange.remove(contactId) }
+            // An upgraded state the peer's first RAT2 message (its hello) has just marked: the
+            // key messages still to come are worth the fast poll, on this side too.
+            else if (status.birth == Rat2Birth.UPGRADE && !status.unmarked) noteUpgradeExchange(contactId)
+            val confirmDue = status.sendChainContentReady && rat2Lock.withLock { rat2AnnounceToConfirm.containsKey(contactId) }
+            // Upgrade in place: the kept hello is posted once per session while unmarked,
+            // and dropped from the state once marked.
+            val helloDue = status.hasStoredHello &&
+                (!status.unmarked || rat2Lock.withLock { contactId !in upgradeHelloPosted })
+            if (!status.pendingKeyMessage && !openingDue && !confirmDue && !helloDue) return
+            rat2KeyLauncher { serviceRat2Obligations(contactId) }
+        } catch (e: Exception) {
+            platformLogWarn(LOG_TAG, "ratchet: after-drain key check failed: ${e::class.simpleName}")
+        }
+    }
+
+    /**
+     * Called by the control sweep ([GroupManager.pollAllControls]) after its drains: every
+     * upgraded, unmarked contact whose hello this session has not posted gets it posted
+     * now, without waiting for a drain of that contact. The sweep peeks before it drains,
+     * so an empty control inbox is never drained, and the text inbox is drained only by an
+     * open conversation: with nothing waiting on either side, no drain would ever come and
+     * neither side's hello would go (both phones updated, contact list open: "waiting"
+     * for good). Nothing is drained here. A contact found owing nothing is not looked at
+     * again this session; one whose post failed is tried again at the next sweep (the
+     * post itself is once per session, [postUpgradeHelloLocked]). Never throws.
+     */
+    internal fun serviceOwedUpgradeHellos(contactIds: List<String>) {
+        if (acksClosed) return
+        for (contactId in contactIds) {
+            try {
+                if (rat2Lock.withLock { contactId in upgradeHelloPosted || contactId in upgradeHelloNotOwed }) continue
+                // Null: not a RAT2 state (an older contact, a state of another form) or none.
+                val status = ratchetManager.rat2Status(contactId, RATCHET_TEXT_CHANNEL)?.first
+                if (status == null || !status.unmarked || !status.hasStoredHello) {
+                    rat2Lock.withLock { upgradeHelloNotOwed.add(contactId) }
+                    continue
+                }
+                rat2KeyLauncher { serviceRat2Obligations(contactId) }
+            } catch (e: Exception) {
+                platformLogWarn(LOG_TAG, "ratchet: owed hello check failed: ${e::class.simpleName}")
+            }
+        }
+    }
+
+    /** The work [afterRat2Drain] launches. Re-checks the state under the send lock, so two
+     *  drains that both saw a key owed send it once. Never throws. */
+    private fun serviceRat2Obligations(contactId: String) {
+        try {
+            if (acksClosed) return
+            var announceFields: String? = null
+            sendOrderLock(contactId).withLock {
+                val (status, openingDue) = ratchetManager.rat2Status(contactId, RATCHET_TEXT_CHANNEL) ?: return
+                if (status.hasStoredHello) {
+                    if (status.unmarked) postUpgradeHelloLocked(contactId)
+                    // Marked: the peer answered on RAT2, so the kept bytes are never needed again.
+                    else if (ratchetManager.dropHelloOfMarkedState(contactId, RATCHET_TEXT_CHANNEL)) {
+                        platformLog(LOG_TAG, "ratchet: upgrade answered — the kept hello is dropped")
+                    }
+                }
+                if (status.pendingKeyMessage || openingDue) {
+                    sendRat2KeyLocked(
+                        contactId, keepUncommittedAdvance = true,
+                        trigger = if (openingDue) Rat2ControlTrigger.BIRTH else Rat2ControlTrigger.AFTER_OPEN,
+                    )
+                }
+                if (status.sendChainContentReady) {
+                    announceFields = rat2Lock.withLock {
+                        val entry = rat2AnnounceToConfirm[contactId] ?: return@withLock null
+                        if (entry.second <= 1) rat2AnnounceToConfirm.remove(contactId)
+                        else rat2AnnounceToConfirm[contactId] = entry.first to (entry.second - 1)
+                        entry.first
+                    }
+                }
+            }
+            // Outside the lock: [sendEnvelope] takes it. A success on the ready chain
+            // removes the entry ([sendOverRat2]).
+            announceFields?.let { fields ->
+                rat2Lock.withLock { rat2AnnounceTriggerNext[contactId] = Rat2ControlTrigger.RESEND }
+                sendEnvelope(
+                    contactId, "", fields, chan = Chan.CTL, noPush = true,
+                    ttlSeconds = CONTROL_APPEND_TTL_SECONDS, announce = true,
+                )
+            }
+        } catch (e: Exception) {
+            platformLogWarn(LOG_TAG, "ratchet: owed key work failed: ${e::class.simpleName}")
+        }
+    }
 
     // --- v3: "secure channel lost — pair again" (docs/ratchet-bootstrap-plan.md §3.5) ---
 
     /**
      * True when the one-time-bootstrap ("v3") secure channel with [contactId] is gone
      * and the contact must be paired again — on THIS phone (its stored ratchet state
-     * was proven corrupt) or on the PEER's (it told us). While true, text (1:1 and
-     * group fan-out through this pair), the inbox announce and the sealed control kinds
-     * to this contact FAIL instead of being sent; nothing falls back to the static
-     * envelope. Distinct from [ratchetRefused] (a legacy role collision that clears
-     * itself): this one is cleared only by deleting the contact (a re-pair).
+     * was proven corrupt) or on the PEER's (it told us). While true, text, the inbox
+     * announce and the sealed control kinds to this contact FAIL instead of being sent;
+     * nothing falls back to the static envelope. Cleared only by deleting the contact
+     * (a re-pair).
      *
-     * The platform surface for step B of the plan: render it beside
-     * [ratchetRefused], worded "secure channel lost — pair again". Never throws;
+     * The platform surface for step B of the plan, worded "secure channel lost — pair
+     * again". Never throws;
      * an unreadable vault answers false (it is a display hint — the send gate does
      * its own read).
      */
@@ -4980,10 +4483,9 @@ class MessageManager(
     } catch (_: Exception) { false }
 
     /** True when [contactId] was paired with the one-time ratchet bootstrap (the
-     *  contact-row flag). Never throws; an unreadable row answers false. Not the
-     *  source of the contact menu's "Current" / "Older pairing" label: that false-on-
-     *  error would show a current contact as older. The UIs project the flag from the
-     *  record they already loaded ([ContactPairing.kindOf]). */
+     *  contact-row flag). Never throws; an unreadable row answers false, so it is never
+     *  the input of the older-contact removal ([V3FirstUnlock.removeOlderContacts] reads
+     *  the record itself). */
     fun isRatchetBootstrapV3(contactId: String): Boolean = try {
         databaseManager.getContact(contactId)?.let { c -> c.sharedSecret.secureWipe(); c.ratchetBootstrapV3 } ?: false
     } catch (_: Exception) { false }
@@ -5001,6 +4503,24 @@ class MessageManager(
      *    and if OUR state is the corrupt one the send fails anyway at the state load.
      * Making iOS fail closed here would need a tri-state `_meta` read in VaultDatabase.
      */
+    /**
+     * This side lost its state and already sent the channel-lost notice, yet the contact
+     * still writes on RAT2 (a hello or any RAT2 message): it did not get the notice, or could
+     * not open it (it was still on 2.0, holding the old row secret). The notice is owed
+     * again, so the next control sweep sends it ([redriveChannelLostNotices]). Bound: once
+     * per contact per session (an unlock). Never throws.
+     */
+    private fun reoweChannelLostNoticeOnRat2(contactId: String, blobs: List<String>) {
+        try {
+            if (rat2Lock.withLock { contactId in channelLostReowed }) return
+            if (databaseManager.getMeta(drLostKey(contactId)) != DR_LOST_NOTICE_SENT) return
+            if (blobs.none { b -> try { isRat2Wire(decodeBase64(b)) } catch (_: Exception) { false } }) return
+            rat2Lock.withLock { channelLostReowed.add(contactId) }
+            putMetaBestEffort(drLostKey(contactId), DR_LOST_NOTICE_OWED)
+            platformLog(LOG_TAG, "channel-lost notice owed again: the contact still writes on the new ratchet")
+        } catch (_: Exception) { /* best effort: the next drain tries again */ }
+    }
+
     private fun channelLostBlocksSend(contactId: String): Boolean = try {
         databaseManager.getMeta(drLostKey(contactId)) != null
     } catch (_: Exception) { true }
@@ -5008,35 +4528,40 @@ class MessageManager(
     /**
      * Latches [drLostKey] with [value] if it is not set yet. Never overwrites: the
      * first cause wins (ours, or the peer's notice). Best effort — the corrupt state
-     * that caused it is still there, so the next operation latches again.
+     * that caused it is still there, so the next operation latches again. False only
+     * when a read or the write threw (the latch is not known to be there); a latch
+     * already set, or a contact that is gone, is true.
      */
-    private fun latchChannelLost(contactId: String, value: String) {
-        try {
-            if (databaseManager.getMeta(drLostKey(contactId)) != null) return
-            if (!contactExists(contactId)) return   // never resurrect a deleted contact's state
+    private fun latchChannelLost(contactId: String, value: String): Boolean {
+        return try {
+            if (databaseManager.getMeta(drLostKey(contactId)) != null) return true
+            if (!contactExists(contactId)) return true   // never resurrect a deleted contact's state
             databaseManager.putMeta(drLostKey(contactId), value)
             // Counts only — never an identifier.
             platformLogWarn(LOG_TAG, "secure channel lost for one contact (${if (value == DR_LOST_BY_PEER) "peer" else "local"}) — pair again")
-        } catch (_: Exception) { /* best effort — re-latched by the next operation */ }
+            true
+        } catch (_: Exception) { false /* best effort — re-latched by the next operation */ }
     }
 
     /**
      * Applies a received [CONTROL_KIND_CHANNEL_LOST] notice: the peer's v3 state is
      * gone, so nothing we send it on the ratchet can be read — show the same "pair
      * again" state here. Only for a v3 contact (a legacy pairing re-initialises on
-     * its own and has no such state). Never throws.
+     * its own and has no such state). Never throws. False when the contact read or the
+     * latch threw: the static drain then leaves the notice on the relay (not acked, the
+     * baseline not moved) so the next drain applies it.
      */
-    private fun applyChannelLostNotice(contactId: String) {
-        try {
-            val c = databaseManager.getContact(contactId) ?: return
+    private fun applyChannelLostNotice(contactId: String): Boolean {
+        return try {
+            val c = databaseManager.getContact(contactId) ?: return true
             val v3 = c.ratchetBootstrapV3
             c.sharedSecret.secureWipe()
             if (!v3) {
                 platformLogWarn(LOG_TAG, "drop: channel-lost notice for a non-v3 pairing")
-                return
+                return true
             }
             latchChannelLost(contactId, DR_LOST_BY_PEER)
-        } catch (_: Exception) { /* best effort */ }
+        } catch (_: Exception) { false }
     }
 
     /**
@@ -5093,11 +4618,17 @@ class MessageManager(
             val key = drKeyConfirmKey(contactId)
             val cur = databaseManager.getMeta(key)
             if (cur == KEY_CONFIRMED) return
-            if (decrypted.any { it != null }) {
+            // RAT2: a KEY message (or CONTENT from a not-ready chain) authenticated too.
+            if (decrypted.any { it != null } || report.decrypted.isNotEmpty()) {
                 databaseManager.putMeta(key, KEY_CONFIRMED)
                 return
             }
-            val refused = decrypted.indices.any { decrypted[it] == null && it !in report.deferred && it !in report.notProcessed }
+            // A RAT2 large-gap refusal is decided from the header alone (one forged header
+            // is enough), so it is no evidence about the pairing's keys (build spec 13.11).
+            val refused = decrypted.indices.any {
+                decrypted[it] == null && it !in report.deferred && it !in report.notProcessed &&
+                    report.rat2Refusals[it] != Rat2Refusal.LARGE_GAP_BEYOND_BUDGET
+            }
             if (refused && cur == null && contactExists(contactId)) {
                 databaseManager.putMeta(key, currentTimeMillis().toString())
             }
@@ -5144,189 +4675,8 @@ class MessageManager(
     fun pairingKeyConfirmationFailed(contactId: String): Boolean =
         pairingKeyConfirmationFailed(databaseManager, contactId)
 
-    /** The durable latch alone — the cheap read the send gate uses. Absent ⇒ false. */
-    private fun refusalLatched(contactId: String): Boolean = try {
-        databaseManager.getMeta(drRefusedKey(contactId)) == "1"
-    } catch (_: Exception) { false }
-
-    /** Arms the refusal latch once, idempotently, and logs the crossing exactly once. */
-    private fun armRatchetRefusal(contactId: String) {
-        try {
-            if (refusalLatched(contactId)) return
-            databaseManager.putMeta(drRefusedKey(contactId), "1")
-            // Counts only, no identifier: which of the two detectors fired, and at what
-            // count — enough to tell a both-Bob collision from a both-Alice one in a
-            // bug report without naming the conversation.
-            platformLogWarn(
-                LOG_TAG,
-                "ratchet role collision refused for one contact: " +
-                    "${ratchetFallbackCount(contactId)} consecutive legacy fallbacks, " +
-                    "${ratchetUnackedCount(contactId)} consecutive unacked receives",
-            )
-        } catch (_: Exception) { /* best effort — re-armed by the next piece of evidence */ }
-    }
-
-    /**
-     * POSITIVE evidence that the peer's ratchet is compatible with ours: at least one
-     * inbound blob on this drain decrypted through the ratchet. Clears BOTH detectors
-     * and the refusal, so a relay that stops dropping ratchet blobs — or a peer that
-     * re-pairs/recovers — restores the conversation with no user action.
-     *
-     * Accepted from EITHER channel (a ratchet-sealed announce decrypted on the control inbox
-     * advances the same text ratchet), unlike the increment below, which only counts
-     * the channel where a ratchet blob is actually expected. Every write is gated on a
-     * read, so the steady state (nothing set) costs three lookups and zero writes.
-     */
-    private fun noteInboundRatchetProven(contactId: String) {
-        try {
-            if (databaseManager.getMeta(drRatUnackedKey(contactId)) != null) {
-                databaseManager.deleteMeta(drRatUnackedKey(contactId))
-            }
-            if (databaseManager.getMeta(drLegacyFallbackKey(contactId)) != null) {
-                databaseManager.deleteMeta(drLegacyFallbackKey(contactId))
-            }
-            if (databaseManager.getMeta(drRefusedKey(contactId)) != null) {
-                databaseManager.deleteMeta(drRefusedKey(contactId))
-            }
-        } catch (_: Exception) { /* best effort — a stale count only over-warns */ }
-    }
-
-    /**
-     * One inbound TEXT drain that carried blobs and produced no decryptable ratchet
-     * blob. Counted ONLY when this device has already sent
-     * [RATCHET_SENDS_BEFORE_UNACKED_EVIDENCE] ratchet blobs since the peer's ratchet
-     * last provably answered (the ratchet's own send counter, which resets on every
-     * receiving DH step) — so a device with no sending chain, a contact that never
-     * ratcheted, and every honest one-directional burst are all structurally excluded.
-     *
-     * A blob we dropped for any reason (undecryptable ratchet wire, legacy blob dropped
-     * by the receive lock, replay, malformed) still counts as "the peer answered and the
-     * ratchet did not work": in the both-Alice collision the peer's blobs ARE ratchet
-     * wires that cannot decrypt, so requiring a cleanly-accepted legacy message here
-     * would make the detector blind to the very case it exists for. A hostile relay can
-     * serve junk to drive this counter, which is the trade-off stated plainly — and it
-     * gains nothing by it, since a device that still holds a sending chain is never
-     * blocked by the refusal, only told about it.
-     */
-    private fun noteRatchetUnackedReceive(contactId: String) {
-        try {
-            if (!ratchetSendOn(contactId)) return
-            if (!ratchetManager.hasSentAtLeast(
-                    contactId, RATCHET_TEXT_CHANNEL, RATCHET_SENDS_BEFORE_UNACKED_EVIDENCE,
-                )
-            ) return
-            val cur = ratchetUnackedCount(contactId)
-            val next = if (cur >= RATCHET_UNACKED_COUNT_CAP) cur else cur + 1
-            databaseManager.putMeta(drRatUnackedKey(contactId), next.toString())
-            if (next == RATCHET_UNACKED_REFUSE_THRESHOLD) {
-                // Counts only — never an identifier.
-                platformLogWarn(
-                    LOG_TAG,
-                    "ratchet blobs unanswered for one contact — $next consecutive inbound " +
-                        "drains with no decryptable ratchet blob",
-                )
-            }
-            if (next >= RATCHET_UNACKED_REFUSE_THRESHOLD) armRatchetRefusal(contactId)
-        } catch (_: Exception) { /* best effort — an uncounted drain only delays the signal */ }
-    }
-
-    /**
-     * Persist the peer's control-ratchet adverts. [cap] latches
-     * [drCtlCapKey]; [watermark] — already filtered by the caller to ratchet blobs
-     * decrypted past the bootstrap window — keeps the LOWEST value ever proven
-     * (each one is a true commitment, and the earliest is the tightest). Every write
-     * is gated on a read (steady state: two lookups, zero writes) and on the contact
-     * still existing (a delete during the poll's round trip must not resurrect
-     * satellite state). Best effort: a lost write only delays the gate it feeds.
-     */
-    private fun recordPeerCtlAdverts(
-        contactId: String, cap: Boolean, watermark: Long?, capStep: Int? = null, withdraw: Boolean = false,
-    ) {
-        if (!cap && watermark == null && !withdraw) return
-        try {
-            if (!contactExists(contactId)) return
-            if (withdraw) {
-                // (see the caller): the peer now runs a build without sealed control.
-                if (databaseManager.getMeta(drCtlCapKey(contactId)) != null ||
-                    databaseManager.getMeta(drCtlWatermarkKey(contactId)) != null
-                ) {
-                    databaseManager.deleteMeta(drCtlCapKey(contactId))
-                    databaseManager.deleteMeta(drCtlWatermarkKey(contactId))
-                    databaseManager.deleteMeta(drCtlCapStepKey(contactId))
-                    platformLogWarn(LOG_TAG, "sealed control withdrawn: the peer's build no longer advertises it")
-                }
-                return
-            }
-            if (capStep != null) {
-                val cur = peerCtlCapStep(contactId)
-                if (cur == null || capStep > cur) databaseManager.putMeta(drCtlCapStepKey(contactId), capStep.toString())
-            }
-            if (cap && databaseManager.getMeta(drCtlCapKey(contactId)) != "1") {
-                databaseManager.putMeta(drCtlCapKey(contactId), "1")
-            }
-            if (watermark != null && watermark >= 0L) {
-                val cur = peerCtlWatermark(contactId)
-                if (cur == null || watermark < cur) {
-                    databaseManager.putMeta(drCtlWatermarkKey(contactId), watermark.toString())
-                }
-            }
-        } catch (_: Exception) { /* best effort — see kdoc */ }
-    }
-
     /** The relay base URL this instance sends to right now (relay groups share it). */
     internal fun currentRelayBaseUrl(): String = relayBaseUrl
-
-    /**
-     * Arm the sticky text receive-lock (dr-rxlock) iff the
-     * ratchet has advanced past the sharedSecret-forgeable bootstrap window
-     * (DoubleRatchet.hasRatchetedPastBootstrap → >= 2 receiving DH steps). Called on
-     * EVERY text poll so the lock arms as soon as local state is past-bootstrap —
-     * a hostile relay cannot keep the receiver un-armed by delivering one genuine
-     * ratchet blob then suppressing the rest — while a single forged bootstrap
-     * message (which drives only ONE receiving DH step) never arms it. The
-     * getMeta check keeps the common (already-armed) case cheap; the ratchet-state
-     * load only runs while a contact is un-armed.
-     *
-     * Known limitations:
-     *  - dhRecvSteps reaches 2 only if the peer sends AGAIN with a new key, so
-     *    a mostly one-directional / peer-went-silent pairing stalls at 1 forever and
-     *    NEVER arms — legacy static-key blobs stay accepted there. This is the price
-     *    of the 2-step gate; it is NOT strictly stronger than the old
-     *    single-decrypt arming, just harder to trip maliciously.
-     *  - Even at 2 steps, arming is forgeable under sharedSecret + write-cap +
-     *    header observation (see drRecvLockKey). This is best-effort downgrade
-     *    protection, not an unforgeability guarantee.
-     */
-    private fun maybeArmRecvLock(contactId: String, armedFrom: Chan = Chan.MAIN) {
-        if (databaseManager.getMeta(drRecvLockKey(contactId)) == "1") return
-        if (!ratchetManager.hasRatchetedPastBootstrap(contactId, RATCHET_TEXT_CHANNEL)) return
-        // A TEXT drain that arms the lock read it at its start, so its own
-        // legacy blobs were still accepted — the lock's one-poll grace. A CONTROL drain that
-        // arms it gives the text channels no such drain, so the grace is recorded
-        // explicitly FIRST (never a lock without its grace) and consumed by the next
-        // drain of each text channel.
-        if (!armedFrom.isText) {
-            try {
-                databaseManager.putMeta(drRecvLockGraceKey(contactId), "${Chan.MAIN.tag},${Chan.GRP.tag}")
-            } catch (_: Exception) { return }   // no grace recorded ⇒ do not arm from here
-        }
-        putMetaBestEffort(drRecvLockKey(contactId), "1")
-    }
-
-    /** Is [chan]'s one-drain grace still owed? Unreadable ⇒ no grace
-     *  (the pre-fix behaviour; the lock itself is the security property). */
-    private fun graceOwed(contactId: String, chan: Chan): Boolean = try {
-        databaseManager.getMeta(drRecvLockGraceKey(contactId))?.split(',')?.contains(chan.tag) == true
-    } catch (_: Exception) { false }
-
-    private fun consumeGrace(contactId: String, chan: Chan) {
-        try {
-            val left = (databaseManager.getMeta(drRecvLockGraceKey(contactId)) ?: return)
-                .split(',').filter { it.isNotEmpty() && it != chan.tag }
-            if (left.isEmpty()) databaseManager.deleteMeta(drRecvLockGraceKey(contactId))
-            else databaseManager.putMeta(drRecvLockGraceKey(contactId), left.joinToString(","))
-        } catch (_: Exception) { /* best effort — a stale grace costs one more legacy drain */ }
-    }
 
     // --- Deferred sealed control -----------------------------------------------
     // The wire is ratchet ciphertext only — no key material; the ratchet state that
@@ -5334,7 +4684,7 @@ class MessageManager(
 
     /** One deferred sealed-control wire: when it was first deferred, how long it may
      *  stay deferred, and the ratchet ciphertext itself. */
-    private class DeferredCtl(val stampMs: Long, val maxAgeMs: Long, val wire: ByteArray)
+    internal class DeferredCtl(val stampMs: Long, val maxAgeMs: Long, val wire: ByteArray)
 
     // Stored as `<stampMs>:<maxAgeMs>:<base64 wire>` entries joined by ',' (none of
     // the separators is in the base64 alphabet).
@@ -5387,13 +4737,7 @@ class MessageManager(
     private fun storeDeferredCtl(contactId: String, entries: List<DeferredCtl>) {
         try {
             if (!contactExists(contactId)) return   // never resurrect
-            val kept = ArrayList<DeferredCtl>()
-            var bytes = 0
-            for (e in entries.sortedByDescending { it.stampMs }) {
-                if (kept.size >= MAX_DEFERRED_CTL_STORED || bytes + e.wire.size > MAX_DEFERRED_CTL_BYTES) break
-                kept.add(e); bytes += e.wire.size
-            }
-            kept.reverse()
+            val kept = deferralsToKeep(entries)
             if (kept.size < entries.size) {
                 platformLogWarn(LOG_TAG, "sealed control: deferral store full — ${entries.size - kept.size} oldest blob(s) dropped")
             }
@@ -5407,9 +4751,8 @@ class MessageManager(
         }
     }
 
-    /** Undrained blobs waiting in [contactId]'s TEXT + GROUP inboxes, by
-     *  non-destructive peek; null = unknown (any peek failed). A pairing with no group
-     *  row counts that inbox as 0 without a request. */
+    /** Undrained blobs waiting in [contactId]'s TEXT inbox, by non-destructive peek;
+     *  null = unknown (the peek failed). */
     private fun peekUndrainedTextCount(contactId: String): Int? {
         val now = currentTimeMillis()
         sealedControlCatchUpLock.withLock {
@@ -5429,47 +4772,25 @@ class MessageManager(
     }
 
     private fun peekUndrainedTextCountUncached(contactId: String): Int? {
-        val text = try { peekInbox(contactId) } catch (_: Exception) { null } ?: return null
-        val hasGrp = try {
-            databaseManager.getInboxIdForContact(contactId, DIR_INBOUND_GRP) != null
-        } catch (_: Exception) { return null }
-        val grp = if (!hasGrp) 0 else (try { peekGroupInboxPending(contactId) } catch (_: Exception) { null } ?: return null)
-        return text + grp
+        return try { peekInbox(contactId) } catch (_: Exception) { null }
     }
-
-    /** The newest receiving-step ordinal at which an advert-bearing
-     *  envelope was decrypted in order; null = never (or unreadable). */
-    private fun peerCtlCapStep(contactId: String): Int? = try {
-        databaseManager.getMeta(drCtlCapStepKey(contactId))?.toIntOrNull()?.takeIf { it >= 0 }
-    } catch (_: Exception) { null }
 
     /** Decode magic-stripped ratchet wire blobs into displayable messages,
      *  advancing/persisting the ratchet per blob. Tampered / replayed /
      *  undecryptable blobs drop. */
     private fun receiveOverTextRatchet(
         contactId: String, contact: ContactRecord, wires: List<ByteArray>,
-        // WHICH inbox these wires were drained from. All three channels ride the one
-        // text ratchet, so the chain cannot tell them apart — this is what applies
-        // the per-inbox routing rules:
-        //   CTL       — the inbox announce and the integrity-critical control
-        //     kinds ([isRatchetSealedControlKind]) legitimately ride the control
-        //     inbox sealed; anything else is a relay splice.
-        //   GRP       — a group TEXT and nothing else: no control kind, and a "g".
+        // WHICH inbox these wires were drained from. Both channels ride the one
+        // ratchet, so the chain cannot tell them apart — this is what applies the
+        // per-inbox routing rules:
+        //   CTL       — the inbox announce, the referral handshake, the relay-group kinds
+        //     and the status notices legitimately ride the control inbox; anything else
+        //     is a relay splice.
         // A dropped blob still consumed its ratchet message key, which is the same
         // outcome as the relay having dropped it.
         chan: Chan = Chan.MAIN,
-        // Invoked once if ANY wire in this drain decrypted through the
-        // ratchet — the positive evidence that the two roles are compatible. A local
-        // callback rather than a field, so the text and control polls (different
-        // coroutines) can never see each other's result.
+        // Invoked once if ANY wire in this drain authenticated.
         onRatchetDecrypted: () -> Unit = {},
-        // Every ratchet envelope that decrypted AND parsed, before any routing
-        // drop — the peer's [CTL_RATCHET_CAP_FIELD] / [CTL_RATCHET_WATERMARK_FIELD]
-        // adverts are facts about the PEER, true whatever this blob carried.
-        // The second argument says where the wire sat in the peer's chain history
-        // (opened from a skipped key? which receiving step?) — what the sealed-control
-        // downgrade signal needs to tell a NEWER cap-less envelope from a stale one.
-        onEnvelope: (Envelope, RatchetManager.WireOrigin?) -> Unit = { _, _ -> },
         // Defer (never decrypt) wires that would destroy undrained text
         // keys — see [RatchetManager.decryptBatch]. Their indices land in [report].
         deferDamaging: Boolean = false,
@@ -5478,39 +4799,10 @@ class MessageManager(
         // (see [RatchetManager.decryptBatch]); [drainGroup] is its drain group — an
         // opaque identity token for one screen poll, unrelated to group messaging.
         drainGroup: Any? = null,
+        // The drain's one large-gap allowance (see [RatchetManager.decryptBatch]).
+        largeGap: LargeGapAllowance? = null,
     ): List<ReceivedMessage> {
         val batchReport = report ?: RatchetManager.DecryptBatchReport()
-        // Receive-side id relaxation, v3 only (docs/ratchet-bootstrap-plan.md §3.5
-        // "First announce"): the ids are role inputs for a fresh LEGACY init. A v3
-        // contact never inits, so the pending side of a secret-only scan (no outbound
-        // text row yet) can still decrypt the peer's ratchet-sealed announce — but only
-        // when a stored state exists: decryptBatch(noFreshInit) refuses otherwise.
-        val v3 = contact.ratchetBootstrapV3
-        val (myInbound, myOutbound) = textInboxIds(contactId) ?: (if (v3) "" to "" else null) ?: run {
-            // No role inputs, so nothing is decrypted. Under the retrieve lease what
-            // happens to these wires is decided here:
-            //  - the contact row is GONE (deleted while this drain was in flight): the
-            //    wires are left REJECTED, i.e. acked — nothing will ever drain this
-            //    inbox again (a drain needs the contact row) and the delete path
-            //    destroys the inbox on the relay anyway;
-            //  - otherwise (the contact is there, or the read threw): a missing TEXT
-            //    row is not proof the mail is dead — a secret-only pairing still
-            //    waiting for the peer's inbox announce, or an iOS read of a vault that
-            //    is not answering (the bridge returns no rows on a SQLite error) — so
-            //    every wire is NOT_PROCESSED: not acked, the relay hands it back after
-            //    the lease. Bounded: by the blob's relay TTL, and only while this
-            //    contact is still being drained.
-            val contactGone = try { !contactExists(contactId) } catch (_: Exception) { false }
-            if (!contactGone) batchReport.notProcessed.addAll(wires.indices)
-            if (wires.isNotEmpty()) {
-                platformLogWarn(
-                    LOG_TAG,
-                    if (contactGone) "ratchet drain: no text inbox ids, contact gone — discarding ${wires.size} blob(s)"
-                    else "ratchet drain: no text inbox ids — ${wires.size} blob(s) left for the next drain",
-                )
-            }
-            return emptyList()
-        }
         val out = mutableListOf<ReceivedMessage>()
         // UI id ("dr-{n}", see [receiveDedupeId]): ratchet messages have no sender
         // counter, so n comes from the process-wide RAM [RatchetReceiveIds] — never
@@ -5524,20 +4816,16 @@ class MessageManager(
         // (tamper / replay / malformed / too short) come back as null, in order.
         val decrypted = try {
             ratchetManager.decryptBatch(
-                contactId, RATCHET_TEXT_CHANNEL, contact.sharedSecret, myInbound, myOutbound, wires,
-                // Same resolved role as the send path — a receive that
-                // happens to be the first ratchet op for this contact must init into the
-                // role the pairing fixed, not the one the current outbound row implies.
-                selfIsBobOverride = ratchetSelfIsBobOverride(contactId, contact),
+                contactId, RATCHET_TEXT_CHANNEL, wires,
                 deferDamaging = deferDamaging,
                 report = batchReport,
                 maxDeferrableWireBytes = MAX_DEFERRABLE_CTL_WIRE_BYTES,
                 persist = drainGroup == null,
                 drainGroup = drainGroup,
-                noFreshInit = v3,
+                largeGap = largeGap,
             )
         } catch (e: RatchetStateUnavailableException) {
-            // v3 only: the state is absent / unreadable (retry next drain) or proven
+            // The state is absent / unreadable (retry next drain) or proven
             // corrupt (`dr-lost` latched by the RatchetManager hook). Nothing was
             // decrypted and nothing written; every wire is left NOT_PROCESSED so the
             // relay keeps it — no message is acked away on a state we could not read.
@@ -5553,7 +4841,7 @@ class MessageManager(
         // v3 key confirmation (docs/ratchet-bootstrap-plan.md §4.1): the first ratchet
         // wire that decrypts proves both sides derived the same bootstrap; until then,
         // the first one that does NOT is stamped. See [pairingKeyConfirmationFailed].
-        if (v3) noteKeyConfirmation(contactId, decrypted, batchReport)
+        noteKeyConfirmation(contactId, decrypted, batchReport)
         // (2026-09-11) A ratchet blob that fails to decrypt used to vanish
         // with NO log line anywhere — the only COMPLETELY silent drop left on the
         // receive path, and the reason `cross:move-i2i`'s "the relay delivered it,
@@ -5569,7 +4857,9 @@ class MessageManager(
         // BEFORE the envelope/routing checks below, which drop perfectly valid ratchet
         // blobs (a non-announce blob on the control inbox, an unknown control kind)
         // whose decryption is exactly the evidence we need.
-        if (decrypted.any { it != null }) onRatchetDecrypted()
+        // RAT2: a KEY message (and CONTENT from a not-ready chain) authenticated with no
+        // payload for the caller; [DecryptBatchReport.decrypted] has every such wire.
+        if (decrypted.any { it != null } || batchReport.decrypted.isNotEmpty()) onRatchetDecrypted()
         // A DEFERRED wire is not a drop — it is kept in the vault and retried.
         val deferredIdx = batchReport.deferred.keys
         if (deferredIdx.isNotEmpty()) {
@@ -5579,7 +4869,9 @@ class MessageManager(
         // held behind an uncommitted screen advance) is not a drop — the relay hands
         // it back because it is not acked.
         val notProcessedIdx = batchReport.notProcessed
-        val droppedWires = decrypted.indices.count { decrypted[it] == null && it !in deferredIdx && it !in notProcessedIdx }
+        val droppedWires = decrypted.indices.count {
+            decrypted[it] == null && it !in deferredIdx && it !in notProcessedIdx && it !in batchReport.decrypted
+        }
         if (droppedWires > 0) {
             // A duplicate shortly after an ack that was never confirmed is the relay
             // RE-DELIVERING (lease expired before the ack landed), not a replay —
@@ -5589,8 +4881,13 @@ class MessageManager(
             platformLogWarn(
                 LOG_TAG,
                 "ratchet drop: $droppedWires of ${wires.size} blob(s) on the ${chan.logLabel} inbox " +
-                    "failed to decrypt ($why)${describeUndecryptableWires(wires, decrypted, notProcessedIdx)}",
+                    "failed to decrypt ($why)${describeRefusedRat2Wires(wires, batchReport)}",
             )
+        }
+        if (batchReport.rat2Refusals.values.any { it == Rat2Refusal.LARGE_GAP_BEYOND_BUDGET }) {
+            // Decided from the header alone (one forged header is enough): the contact
+            // shows as waiting, never "pair again" (build spec 13.11).
+            platformLogWarn(LOG_TAG, "ratchet: a message beyond the large-gap budget was dropped — waiting, not lost")
         }
         // K-06: one at a time, each array zeroed as it is read, and the rest too if anything throws.
         forEachOpenedText(decrypted) { wireIndex, envelopeText ->
@@ -5604,36 +4901,37 @@ class MessageManager(
             if (env == null) {
                 platformLogWarn(LOG_TAG, "ratchet drop: envelope did not parse"); return@forEachOpenedText
             }
-            onEnvelope(env, batchReport.decrypted[wireIndex])
             if (env.groupId != null && !isValidGroupId(env.groupId)) {
                 platformLogWarn(LOG_TAG, "ratchet drop: malformed group id"); return@forEachOpenedText
             }
             if (env.controlKind != null && env.controlKind.length > MAX_CONTROL_KIND_CHARS) {
                 platformLogWarn(LOG_TAG, "ratchet drop: malformed control kind"); return@forEachOpenedText
             }
-            // The GROUP inbox carries group TEXT and nothing else — checked BEFORE
-            // the announce branch below, so a routing-rewriting announce can never be
-            // applied off the group inbox (the same rule the control inbox applies in
-            // reverse). Mirrors the static path's guard in [legacyDropReason].
-            if (chan == Chan.GRP && (env.controlKind != null || env.groupId == null)) {
-                platformLogWarn(LOG_TAG, "ratchet drop: non-group-text blob on the group inbox"); return@forEachOpenedText
+            val isAnnounce = env.controlKind == CONTROL_KIND_INBOX && env.groupId == null
+            // The class is sealed inside the AEAD: an announce must come as ANNOUNCE and
+            // nothing else may (an ANNOUNCE may ride a first chain; content may not).
+            val cls = batchReport.rat2Class[wireIndex]
+            if (isAnnounce != (cls == Rat2MessageClass.ANNOUNCE)) {
+                platformLogWarn(LOG_TAG, "ratchet drop: message class does not match its content"); return@forEachOpenedText
             }
-            // A direct inbox announce can also ride the (established) ratchet —
-            // and MUST, once the peer's receive lock is armed.
-            if (env.controlKind == CONTROL_KIND_INBOX && env.groupId == null) {
-                applyInboxAnnounce(contactId, env.controlBody); return@forEachOpenedText
+            if (isAnnounce) {
+                applyRat2Announce(contactId, env.controlBody, provisional = wireIndex in batchReport.rat2NotReadyChain)
+                return@forEachOpenedText
             }
-            // Besides the announce, the control inbox now legitimately carries
-            // the integrity-critical control kinds sealed by the ratchet — the referral
-            // handshake and group membership control. Anything else (a bare text, a
-            // chatty kind, an unknown kind) is still a relay splice and is dropped.
-            // The allowlist is the SAME predicate the sender seals by, so the two can
-            // never drift. Surfaced exactly like their legacy copies, with no UI id:
-            // control items never reach a conversation list, so they take no
+            // Besides the announce, the control inbox carries the referral handshake, the
+            // relay-group kinds and the status notices. Anything else (a bare text, an old
+            // group kind, an unknown kind) is a relay splice and is dropped. Surfaced with
+            // no UI id: control items never reach a conversation list, so they take no
             // [RatchetReceiveIds] number.
             if (chan == Chan.CTL) {
-                if (!isRatchetSealedControlKind(env.controlKind, groupScoped = env.groupId != null)) {
+                val notice = env.groupId == null && isRat2StatusNoticeKind(env.controlKind)
+                if (!isRatchetSealedControlKind(env.controlKind, groupScoped = env.groupId != null) && !notice) {
                     platformLogWarn(LOG_TAG, "ratchet drop: unsealable ratchet blob on the control inbox"); return@forEachOpenedText
+                }
+                if (notice) {
+                    if (env.controlKind == CONTROL_KIND_SCREENSHOT) noteScreenshotNotice(contactId, env.timestamp)
+                    else applyMaximumAnnouncement(contactId, env.controlBody)
+                    return@forEachOpenedText
                 }
                 out.add(env.toReceived())
                 return@forEachOpenedText
@@ -5675,39 +4973,43 @@ class MessageManager(
     }
 
     /**
-     * `" [pn=..,n=..]"` for each wire `RatchetManager.decryptBatch` refused,
-     * appended to the drop warning above. Header-only and best effort — it re-parses the CLEARTEXT
-     * 40-byte header the wire already carries (never the ciphertext, never a key),
-     * and an unparseable one is reported as such rather than thrown. Runs only on
-     * the drop path, so the healthy poll pays nothing.
+     * The RAT2 form of [describeUndecryptableWires]: `" [pn=..,n=..,REASON]"` per refused
+     * wire. pn / n travel in the clear in the header; the reason is the core's refusal.
+     * No key material, no inbox id, no plaintext.
      */
-    private fun describeUndecryptableWires(wires: List<ByteArray>, decrypted: List<ByteArray?>, skip: Set<Int> = emptySet()): String {
+    private fun describeRefusedRat2Wires(wires: List<ByteArray>, report: RatchetManager.DecryptBatchReport): String {
         val sb = StringBuilder()
         for (i in wires.indices) {
-            if (i >= decrypted.size || decrypted[i] != null || i in skip) continue
-            val header = try { decodeRatchetWire(wires[i]).header } catch (_: Exception) { null }
+            if (i in report.decrypted || i in report.deferred || i in report.notProcessed) continue
+            val header = Rat2Message.decodeWire(wires[i])?.header
+            val why = report.rat2Refusals[i]?.name ?: "MALFORMED"
             if (header == null) sb.append(" [unparseable header]")
-            else sb.append(" [pn=${header.pn},n=${header.n}]")
+            else sb.append(" [pn=${header.pn},n=${header.n},$why]")
         }
         return sb.toString()
     }
 
     /**
-     * Promote a ratchet-capable contact (intent marker set) to SEND-ratchet
-     * (dr-on) once BOTH text inboxes exist AND we've received ≥1 message from
-     * the peer (dr-rxseen). Gating on rxseen keeps the FIRST exchange on the
-     * legacy envelope — the unavoidable bootstrap cost — and guarantees both
-     * devices are fully paired before either starts sending ratchet, so they
-     * converge without a mid-pairing format split. Idempotent; safe to call from
-     * the poll loop. No-ops for any contact that never paired under this build.
+     * Applies an announce of a RAT2 contact (build spec 13.11). From a content-ready chain
+     * it is applied and the address is recorded as confirmed. From a first chain
+     * ([provisional]) it is applied only while no confirmed address exists — someone who
+     * filmed both codes and has a quantum computer could forge one there — and a failed
+     * read of the marker drops it (fail closed). The read is [VaultDatabase.getMetaOrThrow]:
+     * on iOS a plain [VaultDatabase.getMeta] answers null for a failed read, which would
+     * look like "no confirmed address". Never throws.
      */
-    private fun enableRatchetIfReady(contactId: String) {
-        if (databaseManager.getMeta(drOnKey(contactId)) == "1") return        // already on
-        if (databaseManager.getMeta(drIntentKey(contactId)) != "1") return    // not ratchet-capable
-        if (databaseManager.getMeta(drRxSeenKey(contactId)) != "1") return    // peer not confirmed yet
-        if (textInboxIds(contactId) == null) return                          // inbox pair incomplete
-        try { databaseManager.putMeta(drOnKey(contactId), "1") } catch (_: Exception) { return }
-        platformLog(LOG_TAG, "ratchet enabled for a contact")
+    private fun applyRat2Announce(contactId: String, body: String?, provisional: Boolean) {
+        val key = drAnnounceConfirmedKey(contactId)
+        if (provisional) {
+            val confirmed = try { databaseManager.getMetaOrThrow(key) == "1" } catch (_: Exception) { true }
+            if (confirmed) {
+                platformLogWarn(LOG_TAG, "inbox announce from a first chain dropped: the address is already confirmed")
+                return
+            }
+            applyInboxAnnounce(contactId, body)
+            return
+        }
+        if (applyInboxAnnounce(contactId, body)) putMetaBestEffort(key, "1")
     }
 
     private fun pollChannel(contactId: String, chan: Chan, acks: AckBatch? = null): List<ReceivedMessage> {
@@ -5839,46 +5141,28 @@ class MessageManager(
         internal val token: String?,
         internal val freeIds: List<String>,
         internal val ratchetIds: List<String>,
-        internal val legacyIds: List<String>,
         internal val ratchetTicket: RatchetManager.PendingTicket?,
         internal val ratchetBase: RatchetManager.PendingTicket?,
-        /** The legacy baseline to persist at commit (null = nothing advanced). */
-        internal val legacyBaseline: Long?,
-        internal val legacyEpoch: String,
-        internal val consumeGrace: Boolean,
         internal val createdAtMs: Long,
     ) {
         // Guarded by MessageManager.pendingLock.
         internal var settled = false
         internal var leaseReleased = false
-        internal var legacyDiscarded = false
     }
 
-    /**
-     * `contactId|chanTag → the pending part whose legacy baseline is not yet
-     * persisted`. The strict-monotonic counter cannot accept a lower counter once a
-     * higher one is persisted, so while a screen drain's legacy advance is
-     * uncommitted, no OTHER drain of that channel may persist past it (see
-     * [legacyPendingBlocks]). In-RAM contact ids: emptied by [scrubInMemory].
-     * PROCESS-wide, not per instance: a Tor restart rebuilds MessageManager without
-     * a scrub while the vault (and its baselines) stays the same, so an old
-     * instance's uncommitted screen drain must still hold the new instance's drains.
-     */
-    private val pendingLegacy: MutableMap<String, PendingPart> get() = PendingLegacyRegistry.map
-
-    /** Guards [pendingLegacy], every [PendingPart] flag, and is the scrub FENCE for
-     *  commit-time vault writes (held across the legacy persist; never across I/O). */
-    private val pendingLock: SyncLock get() = PendingLegacyRegistry.lock
+    /** Guards every [PendingPart] flag, and is the scrub FENCE for a commit racing a
+     *  lock / wipe (never held across I/O). */
+    private val pendingLock: SyncLock get() = PendingPartLock.lock
 
     /** Set by [scrubInMemory]: no ack is launched or sent and no commit writes after it. */
     @Volatile
     private var acksClosed = false
 
-    /** The receive session this manager belongs to ([TextLeaseLedger.sessionEpoch]),
-     *  captured at construction: once a lock / wipe has ended that session, this
-     *  manager writes neither the lease ledger nor the uncommitted-legacy registry —
-     *  also when nobody scrubbed it (Android drops it unscrubbed on Tor Failed/Idle). */
-    private val receiveEpoch: Long = TextLeaseLedger.sessionEpoch()
+    /** The receive session this manager belongs to ([ReceiveSession.epoch]), captured
+     *  at construction: once a lock / wipe has ended that session, this manager writes
+     *  nothing of a drain — also when nobody scrubbed it (Android drops it unscrubbed on
+     *  Tor Failed/Idle). */
+    private val receiveEpoch: Long = ReceiveSession.epoch()
 
     private val ackJob = SupervisorJob()
     private val ackScope = CoroutineScope(ackJob + ioDispatcher)
@@ -5892,10 +5176,8 @@ class MessageManager(
     private val ackUnconfirmed = mutableMapOf<String, Long>()
     private val ackUnconfirmedLock = SyncLock()
 
-    // One key per (contact, channel), with TWO roles: the lost-ack re-delivery label
-    // ([ackUnconfirmed]) and the uncommitted-legacy registry slot
-    // ([PendingLegacyRegistry]). Both must agree, or a held legacy drain releases the
-    // wrong slot. ([AckItem.labelKey] carries the label role only.)
+    // One key per (contact, channel): the lost-ack re-delivery label ([ackUnconfirmed],
+    // [AckItem.labelKey]).
     private fun drainChannelKey(contactId: String, chan: Chan) = "$contactId|${chan.tag}"
 
     /** Was an ack for this channel recently sent and never confirmed? Then a
@@ -5995,49 +5277,10 @@ class MessageManager(
         }
         if (result.code == 200) {
             ackUnconfirmedLock.withLock { for (item in chunk) ackUnconfirmed.remove(item.labelKey) }
-            // The relay deleted the listed ids and released the rest of each token.
-            for (item in chunk) TextLeaseLedger.settled(item.token)
             platformLog(LOG_TAG, "retrieve-ack: ${chunk.size} inbox(es), $ids blob(s) deleted")
         } else {
             platformLogWarn(LOG_TAG, "retrieve-ack: ${chunk.size} inbox(es) not acked (code=${result.code}) — the lease will expire and the blobs come back")
         }
-    }
-
-    /**
-     * The legacy half of the pending rule: may this drain process its LEGACY blobs
-     * on [key] now? An uncommitted pending legacy advance on the same channel blocks
-     * it — a persisting drain waits (its legacy blobs are NOT_PROCESSED and come
-     * back), a screen drain of ANOTHER group (the previous poll was abandoned)
-     * discards the stale one (releasing its lease, so its blobs return at once) and
-     * still waits one round, because the stale blobs and its own must meet in ONE
-     * sorted drain or the strict-monotonic check would drop the lower counters.
-     * An entry older than [RatchetManager.PENDING_ADVANCE_MAX_AGE_MS] is discarded
-     * first (an abandoned poll nobody released).
-     */
-    private fun legacyPendingBlocks(key: String, drainGroup: Any?): Boolean {
-        var release: PendingPart? = null
-        val blocked = pendingLock.withLock {
-            val e = pendingLegacy[key] ?: return@withLock false
-            val now = currentTimeMillis()
-            val expired = now < e.createdAtMs || now - e.createdAtMs >= RatchetManager.PENDING_ADVANCE_MAX_AGE_MS
-            when {
-                expired -> {
-                    pendingLegacy.remove(key); e.legacyDiscarded = true; release = e
-                    false
-                }
-                drainGroup == null -> true
-                e.drainGroup === drainGroup -> false
-                else -> {
-                    pendingLegacy.remove(key); e.legacyDiscarded = true; release = e
-                    true
-                }
-            }
-        }
-        release?.let {
-            platformLogWarn(LOG_TAG, "retrieve-ack: a stale uncommitted legacy drain was discarded — its blobs come back")
-            releaseLease(it)
-        }
-        return blocked
     }
 
     /** Releases [part]'s lease once (ack deleting only its unconditionally-processed
@@ -6059,26 +5302,10 @@ class MessageManager(
         val ratchetOk = part.ratchetTicket?.let { ratchetManager.commitPending(it) }
             ?: part.ratchetBase?.let { ratchetManager.isCommitted(it) }
             ?: true
-        // The legacy persist runs UNDER pendingLock, which [scrubInMemory] also takes:
-        // a commit racing a lock/wipe either writes before the scrub returns or not
-        // at all — never into a torn-down session.
-        val legacyOk = pendingLock.withLock {
-            if (acksClosed) return@withLock false
-            val baseline = part.legacyBaseline
-            val ok = if (baseline == null) true else {
-                if (part.legacyDiscarded) false else {
-                    val k = drainChannelKey(part.contactId, part.chan)
-                    if (pendingLegacy[k] === part) pendingLegacy.remove(k)
-                    persistLegacyBaseline(part.contactId, part.chan, part.legacyEpoch, baseline)
-                }
-            }
-            if (ok && part.consumeGrace) consumeGrace(part.contactId, part.chan)
-            ok
-        }
         val token = part.token ?: return null
-        val ids = part.freeIds + (if (ratchetOk) part.ratchetIds else emptyList()) + (if (legacyOk) part.legacyIds else emptyList())
-        if (!ratchetOk || !legacyOk) {
-            platformLogWarn(LOG_TAG, "retrieve-ack: a screen drain committed partially — ${(if (ratchetOk) 0 else part.ratchetIds.size) + (if (legacyOk) 0 else part.legacyIds.size)} blob(s) left for re-delivery")
+        val ids = part.freeIds + (if (ratchetOk) part.ratchetIds else emptyList())
+        if (!ratchetOk) {
+            platformLogWarn(LOG_TAG, "retrieve-ack: a screen drain committed partially — ${part.ratchetIds.size} blob(s) left for re-delivery")
         }
         return AckItem(part.inboxId, part.readCap, token, ids, drainChannelKey(part.contactId, part.chan))
     }
@@ -6091,6 +5318,8 @@ class MessageManager(
             }
         }
         sendAcks(acks)
+        // RAT2: a committed screen drain may have left a key message owed.
+        for (contactId in parts.filter { it.ratchetTicket != null }.map { it.contactId }.distinct()) afterRat2Drain(contactId)
     }
 
     /** [PendingDrain.abandon]: discard the uncommitted advances, persist nothing,
@@ -6101,9 +5330,6 @@ class MessageManager(
                 val first = pendingLock.withLock {
                     if (part.settled) false else {
                         part.settled = true
-                        val k = drainChannelKey(part.contactId, part.chan)
-                        if (pendingLegacy[k] === part) pendingLegacy.remove(k)
-                        part.legacyDiscarded = true
                         true
                     }
                 }
@@ -6118,11 +5344,11 @@ class MessageManager(
 
     /**
      * Retrieve-ack: a conversation SCREEN's poll of one text-bearing inbox
-     * ([Chan.MAIN] or [Chan.GRP]) — decrypted, NOT persisted, NOT acked. Show
+     * ([Chan.MAIN]) — decrypted, NOT persisted, NOT acked. Show
      * [PendingDrain.messages], then call [PendingDrain.commit]. Blocking I/O —
-     * background dispatcher only. [group] ties several inbox drains of ONE screen
-     * poll together (a contact's text inbox then its group inbox share one ratchet
-     * chain; the second builds on the first's uncommitted advance).
+     * background dispatcher only. [drainGroup] ties several inbox drains of ONE screen
+     * poll together (they share one ratchet chain; a later one builds on the earlier
+     * one's uncommitted advance).
      */
     internal fun pollChannelPending(contactId: String, chan: Chan, drainGroup: Any = Any()): PendingDrain<ReceivedMessage> {
         require(chan.isText) { "only text-bearing inboxes have a screen" }
@@ -6137,17 +5363,8 @@ class MessageManager(
         return finishDrainCore(prepared, fetchDrain(prepared), drainGroup = drainGroup)
     }
 
-    /** Pending (screen) twin of [finishDrain] for the group fan-out's concurrent GETs. */
-    internal fun finishDrainPending(p: PreparedDrain, fetched: HttpResult?, drainGroup: Any): DrainOutcome {
-        require(p.chan.isText) { "only text-bearing inboxes have a screen" }
-        return finishDrainCore(p, fetched, drainGroup = drainGroup)
-    }
-
     /** Retrieve-ack: the 1:1 screen's TEXT inbox, uncommitted (see [pollChannelPending]). */
     fun pollMessagesPending(contactId: String): PendingDrain<ReceivedMessage> = pollChannelPending(contactId, Chan.MAIN)
-
-    /** Retrieve-ack: this contact's GROUP inbox, uncommitted (see [pollChannelPending]). */
-    fun pollGroupInboxPending(contactId: String): PendingDrain<ReceivedMessage> = pollChannelPending(contactId, Chan.GRP)
 
     /**
      * GROUP-FANOUT (2026-10-06): [pollChannel] split at its single HTTP GET, so a
@@ -6168,16 +5385,7 @@ class MessageManager(
         internal val url: String,
         internal val headers: Map<String, String>,
     ) {
-        /** TEXT inbox only: the [TextLeaseLedger] in-flight mark [fetchDrain] takes
-         *  BEFORE its GET; resolved by [finishDrainCore]. */
-        @Volatile internal var leaseMark: TextLeaseLedger.Mark? = null
     }
-
-    /** The TEXT inbox's [prepareDrain] (GroupManager has no [Chan]). */
-    internal fun prepareTextDrain(contactId: String): PreparedDrain? = prepareDrain(contactId, Chan.MAIN)
-
-    /** The GROUP inbox's [prepareDrain]. */
-    internal fun prepareGroupInboxDrain(contactId: String): PreparedDrain? = prepareDrain(contactId, Chan.GRP)
 
     /** Serial pre-GET stage of [pollChannel]; null = nothing to fetch this cycle. */
     internal fun prepareDrain(contactId: String, chan: Chan): PreparedDrain? {
@@ -6196,14 +5404,10 @@ class MessageManager(
         // hand it off wipes it here.
         var handedOff = false
         try {
-            // Flip SEND activation (dr-on) on the text poll tick once the contact is
-            // ratchet-capable, both inboxes exist, and we've already heard from the
-            // peer — so the very next send on this contact goes ratchet.
-            if (chan.isText) enableRatchetIfReady(contactId)
             // Self-heal: finish any INTERRUPTED read-cap rotation for THIS channel
             // before its inbox row is read below, so the poll uses the reconciled cap.
             // Gated on a cheap `_meta` lookup, so the steady state costs one vault read
-            // and ZERO network calls. Runs on every channel, so all three inboxes heal.
+            // and ZERO network calls. Runs on every channel, so both inboxes heal.
             // Never on the send path (a send must not block on a probe).
             maybeReconcileReadCap(contactId, chan.inDir)
             val inboxRecord = databaseManager.getInboxIdForContact(contactId, chan.inDir)
@@ -6254,11 +5458,7 @@ class MessageManager(
         // A request still queued when its session ended is not made: the answer would be
         // dropped ([finishDrainCoreHoldingSecret]), while the relay would hide the blobs under a
         // lease (or, without leases, delete them) from the next session.
-        if (acksClosed || !TextLeaseLedger.isCurrentSession(receiveEpoch)) return null
-        // BEFORE the GET: the relay starts the lease when it SERVES the request, so a
-        // concurrent unread sweep must see this fetch as a possible lease from now on
-        // (TextLeaseLedger; resolved in [finishDrainCore]). Never from a closed instance.
-        if (p.chan == Chan.MAIN && !acksClosed) p.leaseMark = TextLeaseLedger.beginFetch(p.contactId, receiveEpoch)
+        if (acksClosed || !ReceiveSession.isCurrent(receiveEpoch)) return null
         return try {
             httpClient.get(p.url, headers = p.headers)
         } catch (e: Exception) {
@@ -6289,8 +5489,9 @@ class MessageManager(
      * relay that did not lease (no token: it already deleted at fetch) gets the
      * pending part committed INLINE — exactly today's semantics.
      */
-    private fun finishDrainCore(p: PreparedDrain, fetched: HttpResult?, drainGroup: Any?): DrainOutcome =
-        try {
+    private fun finishDrainCore(p: PreparedDrain, fetched: HttpResult?, drainGroup: Any?): DrainOutcome {
+        val v3 = p.contact.ratchetBootstrapV3
+        val out = try {
             finishDrainCoreHoldingSecret(p, fetched, drainGroup)
         } finally {
             // [PreparedDrain.contact] is a FRESH decode ([prepareDrain]) used only by this
@@ -6299,24 +5500,22 @@ class MessageManager(
             // secret is wiped instead of waiting for GC (~1 Hz per open conversation).
             p.contact.sharedSecret.secureWipe()
         }
+        // RAT2: what this drain left owed (a key message, a fresh pairing's opening key
+        // message, the second announce). Only after a drain the relay answered; a screen
+        // drain's own advance is seen after its commit ([commitPendingParts]).
+        if (v3 && fetched != null && fetched.isSuccess && !acksClosed && ReceiveSession.isCurrent(receiveEpoch)) {
+            afterRat2Drain(p.contactId)
+        }
+        return out
+    }
 
     private fun finishDrainCoreHoldingSecret(p: PreparedDrain, fetched: HttpResult?, drainGroup: Any?): DrainOutcome {
-        // TextLeaseLedger: how this fetch ended for the in-flight mark. A clean "nothing
-        // leased" answer clears it, blobs under a lease become that lease, and an answer
-        // never seen or not readable stays a possible lease (bounded there).
-        val mark = p.leaseMark
-        val result = fetched ?: run {
-            mark?.let { TextLeaseLedger.resolveUnseen(it) }
-            return DrainOutcome.EMPTY
-        }
+        val result = fetched ?: return DrainOutcome.EMPTY
         // The session that asked has ended (lock / wipe) while the GET was out: nothing is
         // decrypted, written or acked. The relay hands the blobs back once the lease has run
         // out. Needed above all on iOS, where a closed vault answers "no rows" instead of
         // throwing and the older envelope's key is already in this drain's hands.
-        if (acksClosed || !TextLeaseLedger.isCurrentSession(receiveEpoch)) {
-            mark?.let { TextLeaseLedger.resolveUnseen(it) }
-            return DrainOutcome.EMPTY
-        }
+        if (acksClosed || !ReceiveSession.isCurrent(receiveEpoch)) return DrainOutcome.EMPTY
         val contactId = p.contactId
         val chan = p.chan
         val contact = p.contact
@@ -6336,14 +5535,6 @@ class MessageManager(
         // the streak per channel: an attacker who rotates a victim's read
         // cap out from under them would otherwise silently kill text delivery
         // with NO UI signal (the message channel previously never flagged).
-        if (!result.isSuccess || result.body == null) {
-            mark?.let {
-                // A real HTTP status that is not 2xx (404, 429, 5xx…) served nothing; a
-                // transport failure (no status) or a 2xx without a body was never seen.
-                if (!result.isSuccess && result.code in 100..599) TextLeaseLedger.resolveClean(it)
-                else TextLeaseLedger.resolveUnseen(it)
-            }
-        }
         if (result.code == 404) {
             noteRelay404(contactId, chan)
             return DrainOutcome.EMPTY
@@ -6368,25 +5559,10 @@ class MessageManager(
         } catch (_: Exception) {
             platformLogWarn(LOG_TAG, "poll: unparseable blobs array in a 2xx response — drain yielded no messages")
             // Nothing to ack by id: the lease (if any) expires and the relay retries.
-            mark?.let { TextLeaseLedger.resolveUnseen(it) }
             return DrainOutcome.EMPTY
         }
         // Retrieve-ack: the lease token + per-blob ids (untrusted, validated).
         val lease = parseLease(result.body, blobs.size)
-        // A lease of ours on a TEXT inbox hides its blobs from /peek until it ends;
-        // the legacy compensator's heal must not trust a 0 meanwhile (TextLeaseLedger).
-        // The ledger ignores a mark from before a session end (its epoch), so a drain in
-        // flight across a lock or wipe cannot write it back.
-        if (mark != null) {
-            when {
-                blobs.isEmpty() -> TextLeaseLedger.resolveClean(mark)
-                lease != null -> TextLeaseLedger.resolveLeased(mark, lease.token)
-                // No token at all: a relay that predates the lease deleted at fetch.
-                // A token we refused (malformed): the relay may hold a lease we cannot see.
-                firstStringFieldAnywhere(result.body, "token").isNullOrEmpty() -> TextLeaseLedger.resolveClean(mark)
-                else -> TextLeaseLedger.resolveUnseen(mark)
-            }
-        }
         // PENDING mode only for the text-bearing inboxes; a CTL drain is always a
         // background drain.
         val pendingMode = drainGroup != null && chan.isText
@@ -6408,211 +5584,66 @@ class MessageManager(
             blobs
         }
 
-        // Self-describing split (text channel): a ratchet blob carries the wire
-        // magic and is decoded through the Double Ratchet; everything else goes
-        // to the legacy AES-GCM/epoch/counter decoder below. Routing PER BLOB
-        // (not by our own dr-on flag) makes a mid-transition poll lossless — a
-        // peer that has/hasn't flipped yet can send either format and we still
-        // read it. Base64 is decoded once here.
-        // Once we've decrypted a ratchet blob from this peer (sticky
-        // dr-rxlock), a non-magic legacy TEXT blob is a downgrade/forgery — an
-        // attacker with a stolen sharedSecret can mint a valid static-key blob but
-        // not a ratchet blob — so DROP it. Read the lock at the START of the poll
-        // and set it AFTER (below), which gives a natural one-poll grace for
-        // pre-flip legacy blobs still queued at the relay. Control is not
-        // ratcheted EXCEPT for the inbox announce: a ratchet-magic blob on
-        // the control inbox is decoded through the text ratchet, and a LEGACY
-        // announce is dropped once the lock is armed (announceLocked, below).
-        // v3 (docs/ratchet-bootstrap-plan.md §3.5 "Lock at birth"): armed from the
-        // pairing, read off the CONTACT ROW — so a `_meta` read error (null on iOS) can
-        // never let legacy text from a v3 peer through. Sound because the v3 bootstrap
-        // is not forgeable from the stored secret.
+        // Split by wire format (3.0). A RAT2 blob goes to the ratchet when the contact's
+        // stored state is RAT2. A RAT1 blob is acknowledged and dropped, always (also on an
+        // unreadable state): nothing opens it, nothing is latched. A static blob is read
+        // only on the CONTROL inbox of a v3 contact, and only a group-less channel-lost
+        // notice survives that read ([legacyDropReason]); on a text inbox, or from an older
+        // contact, it is acknowledged and dropped unopened.
         val v3 = contact.ratchetBootstrapV3
-        val lockArmed = v3 || databaseManager.getMeta(drRecvLockKey(contactId)) == "1"
-        // Both TEXT channels are covered: a legacy static-key blob on the GROUP
-        // inbox after the lock is armed is the same downgrade/forgery as one on the
-        // text inbox (a stolen sharedSecret mints either), and by then the peer's
-        // own group texts ride the same ratchet.
-        // When the lock was armed by a CONTROL drain, the text channels
-        // never got the one-poll grace (the arming drain is what normally provides
-        // it: the lock is read at its start). [drRecvLockGraceKey] lists the text
-        // channels still owed that one drain; this drain consumes its own tag below.
-        // A v3 lock never owes a grace: the grace is only written when a CONTROL drain
-        // arms the lock, which never happens for v3 (armed at birth).
-        val textGrace = chan.isText && lockArmed && !v3 && graceOwed(contactId, chan)
-        val recvLocked = chan.isText && lockArmed && !textGrace
-        val announceLocked = lockArmed
-        // The referral downgrade probe (docs/ratchet-bootstrap-plan.md §4.2): for a v3
-        // contact born through the REFERRAL commit, the static TEXT blobs the birth lock
-        // drops on the MESSAGE inbox are kept aside (still REJECTED, never surfaced) so
-        // [referralPeerProvablyLegacy] can check them below.
-        val probeReferralDowngrade = v3 && chan == Chan.MAIN && isReferralBorn(contact)
-        val split = splitDrainBlobs(cappedBlobs, recvLocked, ledger, keepLockDropped = probeReferralDowngrade)
-        // Retrieve-ack, legacy half of the pending rule ([legacyPendingBlocks]):
-        // decided BEFORE any legacy work. Held ⇒ every legacy blob of this drain is
-        // NOT_PROCESSED and comes back on the next drain together with the held ones.
-        val legacyKey = drainChannelKey(contactId, chan)
-        val legacyHeld = split.legacyBlobs.isNotEmpty() && legacyPendingBlocks(legacyKey, pendingDrainGroup)
-        if (legacyHeld) {
-            platformLogWarn(LOG_TAG, "poll: ${split.legacyBlobs.size} legacy blob(s) left for the next drain (an uncommitted screen drain holds this channel)")
-        }
+        // A CORRUPT state goes down the path of the blobs that came (a RAT2 blob → the RAT2
+        // path), so the decrypt's load proves it corrupt and latches the contact lost.
+        val ratchetKind = if (v3) ratchetManager.storedStateKind(contactId, RATCHET_TEXT_CHANNEL).let { k ->
+            if (k != RatchetManager.StateKind.CORRUPT) k
+            else if (cappedBlobs.any { b -> try { isRat2Wire(decodeBase64(b)) } catch (_: Exception) { false } }) RatchetManager.StateKind.RAT2
+            else RatchetManager.StateKind.OTHER
+        } else null
+        val split = splitDrainBlobs(cappedBlobs, chan, v3, ratchetKind, ledger)
+        if (v3 && cappedBlobs.isNotEmpty()) reoweChannelLostNoticeOnRat2(contactId, cappedBlobs)
 
-        val adverts = PeerAdvertsSeen()
-        val half = drainRatchetHalf(contactId, contact, chan, split, ledger, adverts, pendingDrainGroup)
-        // The both-Alice detector. A decryptable ratchet blob (either
-        // channel) clears both counters and any refusal; a TEXT drain that carried
-        // blobs and produced none is one consecutive piece of evidence — but only once
-        // this device has ratchet blobs of its own outstanding (see
-        // [noteRatchetUnackedReceive]). Zero blobs is NOT evidence: an empty inbox says
-        // nothing about the peer's roles, and counting it would arm the refusal on an
-        // idle conversation.
-        // Retrieve-ack: a drain whose every blob was left for the next drain (held
-        // behind an uncommitted advance) looked at nothing — not evidence either.
-        val lookedAtAny = ledger.outcome.any { it != BlobOutcome.NOT_PROCESSED } || (split.legacyBlobs.isNotEmpty() && !legacyHeld)
-        afterRatchetHalf(contactId, chan, half, adverts, lockArmed, lookedAtAny, cappedNonEmpty = cappedBlobs.isNotEmpty(), v3 = v3)
-        // Retrieve-ack: a PENDING drain consumes the grace at commit (with the legacy
-        // baseline it protects) — consuming it now and losing the drain would drop
-        // the re-delivered legacy blobs under the lock.
-        val persistLegacyAtCommit = pendingMode && lease != null
-        if (textGrace && !persistLegacyAtCommit) consumeGrace(contactId, chan)
+        val half = drainRatchetHalf(contactId, contact, chan, split, ledger, pendingDrainGroup)
+        afterRatchetHalf(contactId, chan, half)
 
-        // Anti-replay state. The accepted counter is scoped to
-        // the current shared-secret epoch; a different stored epoch (re-pair
-        // with a new secret) resets the baseline so fresh low counters from
-        // the new epoch are not mistaken for replays.
+        // Anti-replay state for the static channel-lost notice. The accepted counter is
+        // scoped to the current shared-secret epoch; a different stored epoch (a new row
+        // secret) resets the baseline so fresh low counters are not mistaken for replays.
         val expectedEpoch = messageEpoch(contact.sharedSecret)
         val startCounter =
             if (contact.inboundEpoch == expectedEpoch) chan.inCounterOf(contact) else 0L
-        // The control-counter forward-jump cap, measured from the baseline this
-        // drain STARTED at (not the running one), so neither one blob nor a stack of
-        // them in a single drain can push the baseline more than
-        // [CTL_COUNTER_MAX_FORWARD_JUMP] ahead. CONTROL inbox only: the text inboxes
-        // are receive-locked once the ratchet matures, and a 1:1 backlog has no comparable
-        // bound to size a cap from.
-        val ctlCeiling =
-            if (chan == Chan.CTL) ctlCounterCeiling(startCounter) else Long.MAX_VALUE
-        // Sealed-control receive lock, decided ONCE for the drain from persisted state: a LEGACY
-        // copy of an integrity-critical control kind is dropped iff this peer's ratchet
-        // is mature (`lockArmed`) AND it has proven over that ratchet that it seals
-        // those kinds, from the control counter it reported on. Null = no lock, which
-        // is the un-upgraded-peer / fresh / unreadable default and NEVER a drop.
-        // v3: a v3 peer seals every integrity-critical kind from birth, so a LEGACY copy
-        // of one can only be a forgery from the stored secret — the watermark is -1, i.e.
-        // every such copy (counters start at 1) is dropped without advancing.
-        val ctlSealWatermark: Long? =
-            if (chan == Chan.CTL && v3) -1L
-            else if (chan == Chan.CTL && lockArmed) peerCtlWatermark(contactId) else null
+        // The control-counter forward-jump cap, measured from the baseline this drain
+        // STARTED at (not the running one), so neither one blob nor a stack of them in a
+        // single drain can push the baseline more than [CTL_COUNTER_MAX_FORWARD_JUMP] ahead.
+        val ctlCeiling = ctlCounterCeiling(startCounter)
 
-        // First pass: decode/decrypt/unpad/parse every (legacy) blob and collect
-        // the valid, same-epoch envelopes. Legacy/no-counter and wrong-epoch
-        // envelopes are dropped here (order-independent). Ratchet blobs were
-        // already split off above.
-        // Has this peer ever sent a channel-tagged ("ch") blob? Once it has,
-        // we require the tag on every subsequent blob (see the check below).
-        // Fix the channel-tag decision for the WHOLE drain from
-        // persisted state up front. The relay controls arrival order, so flipping this
-        // mid-drain (and then dropping later untagged blobs) let a hostile — or merely
-        // unlucky — relay serve a peer's first tagged blob ahead of genuinely-legacy
-        // untagged ones and get those legit older messages dropped during the one-time
-        // upgrade. We accept both during the upgrade drain and persist the flag AFTER
-        // it, so the NEXT drain starts enforcing the tag.
-        val peerTagsChannelsAtStart = databaseManager.getMeta(channelTagSeenKey(contactId)) == "1"
-        // The same one-time-upgrade machinery, for the destination-inbox
-        // binding ("di"). Decided for the WHOLE drain up front (like the channel tag) so a
-        // hostile relay can't reorder a peer's first bound blob ahead of genuinely-legacy
-        // ones and get those legit older messages dropped during the upgrade drain.
-        val peerBindsInboxAtStart = databaseManager.getMeta(inboxBoundSeenKey(contactId)) == "1"
-        if (split.lockDroppedLegacy.isNotEmpty() && referralPeerProvablyLegacy(
-                contact, split.lockDroppedLegacy, startCounter,
-                LegacyDrainContext(chan, inboxId, expectedEpoch, peerTagsChannelsAtStart, peerBindsInboxAtStart),
-            )
-        ) {
-            // Counts only — never an identifier.
-            platformLogWarn(LOG_TAG, "v3 referral contact: authenticated static text from the peer — it finalized the old way")
-            latchChannelLost(contactId, DR_LOST_NOTICE_OWED)
-        }
         val firstPass = openLegacyBlobs(
-            contact, if (legacyHeld) emptyList() else split.legacyBlobs, split.legacyBlobIdx,
-            LegacyDrainContext(chan, inboxId, expectedEpoch, peerTagsChannelsAtStart, peerBindsInboxAtStart),
+            contact, split.legacyBlobs, split.legacyBlobIdx,
+            LegacyDrainContext(chan, inboxRecord.inboxId, expectedEpoch),
             ledger,
         )
-        if (firstPass.seen.ctlCapAdvert) recordPeerCtlAdverts(contactId, cap = true, watermark = null)
         // v3 key confirmation, the stripped-`ek` case (docs/ratchet-bootstrap-plan.md
         // §5.4): a static blob on the CONTROL inbox that this v3 row's keys cannot open,
         // while the pending side still waits for the announce. Records only — the blob
-        // stays REJECTED, nothing static is ever applied. See [noteUnopenedStaticWhilePending].
-        if (v3 && chan == Chan.CTL && firstPass.seen.unopenedStatic) noteUnopenedStaticWhilePending(contactId)
-        // The whole drain is decided — now persist the upgrade flag for FUTURE
-        // drains if we saw any channel tag this round (deferred from mid-drain above).
-        if (firstPass.seen.channelTag && !peerTagsChannelsAtStart) {
-            putMetaBestEffort(channelTagSeenKey(contactId), "1")
-        }
-        // Same deferred persist for the inbox-binding upgrade — the NEXT
-        // drain then starts REQUIRING "di" on every blob from this now-known-binding peer.
-        if (firstPass.seen.inboxBind && !peerBindsInboxAtStart) {
-            putMetaBestEffort(inboxBoundSeenKey(contactId), "1")
-        }
+        // stays REJECTED. See [noteUnopenedStaticWhilePending].
+        if (firstPass.seen.unopenedStatic) noteUnopenedStaticWhilePending(contactId)
 
-        val legacy = applySortedLegacy(
-            contactId, contact, chan, firstPass.candidates, startCounter, ctlCeiling, ctlSealWatermark, announceLocked, ledger,
-        )
+        val legacy = applySortedLegacy(contactId, chan, firstPass.candidates, startCounter, ctlCeiling, ledger)
         val ratchetMessages = half.messages
-        val messages = legacy.messages
 
-        // Persist the advanced replay baseline (and the current epoch) so it
-        // survives restarts and the next poll rejects re-served blobs.
-        // NOTE: an epoch flip here (re-pair) resets EVERY channel's baseline
-        // implicitly — the other channels' counters stay at their old values but
-        // are re-scoped to the new epoch. Counters only ever grow per epoch on
-        // the sender side, so the worst case is over-rejection right after a
-        // re-pair, never replay acceptance.
-        // Retrieve-ack: a PENDING drain (leased) persists it at commit instead.
-        if (legacy.advanced && !persistLegacyAtCommit) {
-            if (!persistLegacyBaseline(contactId, chan, expectedEpoch, legacy.lastCounter)) {
-                // If we can't persist the advanced replay baseline, the
-                // next poll would re-accept these counters, so a hostile relay
-                // re-serving the same blobs could replay them. By design
-                // (detection+rejection, not recovery) drop this batch rather
-                // than deliver messages we can no longer protect against
-                // replay. Retrieve-ack: the dropped legacy blobs are NOT acked
-                // any more, so the relay re-delivers them and the next drain
-                // (vault writable again) accepts them — no longer a loss.
-                // Drop the LEGACY batch (re-servable → replay
-                // risk without a persisted baseline), but NOT the ratchet messages
-                // already decoded above — their chains have already advanced, so the
-                // plaintext is unrecoverable if we discard it here, and a ratchet blob
-                // carries its own one-shot replay protection (no baseline needed).
-                platformLogError(LOG_TAG, "persist replay state failed — dropping legacy batch to avoid replay, left for re-delivery (keeping ${ratchetMessages.size} ratchet msg)")
-                ledger.demoteLegacyToNotProcessed()
-                return buildDrainOutcome(
-                    p, ledger, blobs.size, lease, pendingMode, pendingDrainGroup, legacyKey, half.report, legacy,
-                    persistLegacyAtCommit, expectedEpoch, textGrace, ratchetMessages,
-                )
-            }
+        // Persist the advanced replay baseline (and the current epoch) so it survives
+        // restarts and the next poll rejects re-served blobs. Only the control inbox
+        // carries a static blob, and a control drain is always a background (persist-mode)
+        // drain. A failed persist leaves the notices un-acked (re-delivered, applied by a
+        // later drain that can protect them against replay); the ratchet messages already
+        // decoded are kept: their chains have advanced.
+        if (legacy.advanced && !persistLegacyBaseline(contactId, chan, expectedEpoch, legacy.lastCounter)) {
+            platformLogError(LOG_TAG, "persist replay state failed — static notices left for re-delivery (keeping ${ratchetMessages.size} ratchet msg)")
+            ledger.demoteLegacyToNotProcessed()
         }
 
-        // Any inbound TEXT (legacy or ratchet) proves the peer is paired and
-        // sending — record it so SEND activation (dr-on) can flip, and try the
-        // flip now so subsequent sends on this contact go ratchet promptly.
-        // Re-check the contact still exists — a delete during this
-        // poll's round-trip must not resurrect the dr-rxseen satellite flag (enableRatchet
-        // -IfReady is already inert once dr-intent is purged, but the putMeta was not).
-        if (chan.isText && (legacy.advanced || ratchetMessages.isNotEmpty()) &&
-            contactExists(contactId)) {
-            if (databaseManager.getMeta(drRxSeenKey(contactId)) != "1") {
-                putMetaBestEffort(drRxSeenKey(contactId), "1")
-            }
-            enableRatchetIfReady(contactId)
+        if (ratchetMessages.isNotEmpty()) {
+            platformLog(LOG_TAG, "received ${ratchetMessages.size} message(s) from the ${chan.logLabel} inbox")
         }
-
-        val all = if (ratchetMessages.isEmpty()) messages else ratchetMessages + messages
-        if (all.isNotEmpty()) {
-            platformLog(LOG_TAG, "received ${all.size} message(s) from the ${chan.logLabel} inbox")
-        }
-        return buildDrainOutcome(
-            p, ledger, blobs.size, lease, pendingMode, pendingDrainGroup, legacyKey, half.report, legacy,
-            persistLegacyAtCommit, expectedEpoch, textGrace, all,
-        )
+        return buildDrainOutcome(p, ledger, blobs.size, lease, pendingMode, pendingDrainGroup, half.report, ratchetMessages)
     }
 
     // --- The drain's units (finishDrainCoreHoldingSecret's phases, in call order) ---
@@ -6643,104 +5674,65 @@ class MessageManager(
         val ratchetWireBlob: List<Int>,   // ratchetWires[i] came from blob ratchetWireBlob[i]
         val legacyBlobs: List<String>,
         val legacyBlobIdx: List<Int>,     // same, for legacyBlobs
-        // Static blobs the receive lock dropped (REJECTED), kept ONLY when the caller
-        // asked ([keepLockDropped]) — the referral downgrade probe's input. Empty otherwise.
-        val lockDroppedLegacy: List<String> = emptyList(),
     )
 
-    private fun splitDrainBlobs(cappedBlobs: List<String>, recvLocked: Boolean, ledger: BlobLedger, keepLockDropped: Boolean = false): DrainSplit {
+    /**
+     * Sorts one drain's blobs (3.0):
+     *  - a RAT2 blob goes to the ratchet when [ratchetKind] is RAT2; with no readable state
+     *    (UNKNOWN) it is left for the next drain (not acknowledged); for an older contact or
+     *    an older-form state it is acknowledged and dropped;
+     *  - a RAT1 blob is acknowledged and dropped, whatever the state (nothing opens it);
+     *  - a static blob is kept for [openLegacyBlobs] only on the CONTROL inbox of a v3
+     *    contact (the channel-lost notice); anywhere else it is acknowledged and dropped
+     *    unopened.
+     * Nothing here changes any state. Log lines carry counts only.
+     */
+    private fun splitDrainBlobs(
+        cappedBlobs: List<String>, chan: Chan, v3: Boolean, ratchetKind: RatchetManager.StateKind?, ledger: BlobLedger,
+    ): DrainSplit {
         val ratchetWires = mutableListOf<ByteArray>()
-        val ratchetWireBlob = mutableListOf<Int>()   // ratchetWires[i] came from blob ratchetWireBlob[i]
+        val ratchetWireBlob = mutableListOf<Int>()
         val legacyBlobs = mutableListOf<String>()
-        val legacyBlobIdx = mutableListOf<Int>()     // same, for legacyBlobs
-        val lockDropped = mutableListOf<String>()
+        val legacyBlobIdx = mutableListOf<Int>()
+        var oldRatchetDropped = 0
+        var staticDropped = 0
+        var leftUnknown = 0
         for ((blobIdx, b64) in cappedBlobs.withIndex()) {
             val raw = try { decodeBase64(b64) } catch (_: Exception) {
                 // One malformed blob must not abort the whole poll.
                 ledger.outcome[blobIdx] = BlobOutcome.REJECTED
                 platformLogWarn(LOG_TAG, "poll: skipping malformed base64 blob"); continue
             }
-            if (isRatchetWire(raw)) {
-                ratchetWires.add(raw.copyOfRange(RATCHET_WIRE_MAGIC.size, raw.size))
-                ratchetWireBlob.add(blobIdx)
-            } else if (recvLocked) {
-                ledger.outcome[blobIdx] = BlobOutcome.REJECTED
-                platformLogWarn(LOG_TAG, "poll: dropping legacy text blob after ratchet lock (receive-lock downgrade guard)")
-                if (keepLockDropped) lockDropped.add(b64)
-            } else {
-                legacyBlobs.add(b64)
-                legacyBlobIdx.add(blobIdx)
+            when {
+                isRatchetWire(raw) -> {
+                    ledger.outcome[blobIdx] = BlobOutcome.REJECTED
+                    oldRatchetDropped += 1
+                }
+                isRat2Wire(raw) -> when (ratchetKind) {
+                    RatchetManager.StateKind.RAT2 -> {
+                        ratchetWires.add(raw)
+                        ratchetWireBlob.add(blobIdx)
+                    }
+                    RatchetManager.StateKind.UNKNOWN -> leftUnknown += 1   // NOT_PROCESSED: not acked
+                    else -> {
+                        ledger.outcome[blobIdx] = BlobOutcome.REJECTED
+                        oldRatchetDropped += 1
+                    }
+                }
+                v3 && chan == Chan.CTL -> {
+                    legacyBlobs.add(b64)
+                    legacyBlobIdx.add(blobIdx)
+                }
+                else -> {
+                    ledger.outcome[blobIdx] = BlobOutcome.REJECTED
+                    staticDropped += 1
+                }
             }
         }
-        return DrainSplit(ratchetWires, ratchetWireBlob, legacyBlobs, legacyBlobIdx, lockDropped)
-    }
-
-    /**
-     * True when [contact] was born through the REFERRAL commit: `vouchedByContactId` is
-     * written by that commit only (`ReferralManager.referredContactRecord`; the QR save
-     * never sets it), is never cleared, and travels with a device move. Read off the
-     * same contact row as the v3 flag — no `_meta` marker.
-     */
-    private fun isReferralBorn(contact: ContactRecord): Boolean = !contact.vouchedByContactId.isNullOrEmpty()
-
-    /**
-     * The referral downgrade proof (docs/ratchet-bootstrap-plan.md §4.2): one of
-     * [blobs] — static blobs the birth lock dropped on the MESSAGE inbox of a v3
-     * referral contact — is a TEXT envelope (no control kind) that authenticates under
-     * the row's stored secret (`ss_ref`) and passes every check the legacy drain applies:
-     * counter + epoch present, epoch current, `ch` / `di` per [legacyDropReason], and a
-     * counter above the persisted baseline [startCounter]. Both introducees store the
-     * same `ss_ref`, so this is positive evidence that the peer finalized this
-     * introduction LEGACY (its `bv` was stripped) — or that someone holds `ss_ref` (an
-     * opened vault of one of the two phones), the bound already accepted for a forged
-     * `chlost`. A QR-born v3 row stores `ss'`, which no honest legacy peer holds; the
-     * caller never asks for one anyway.
-     *
-     * Pure check: the plaintext is never surfaced, stored or notified; nothing is
-     * written here (the drain-upgrade marks go to a throwaway [LegacySeen]); the blobs
-     * stay REJECTED exactly as the lock decided. Never throws.
-     */
-    private fun referralPeerProvablyLegacy(
-        contact: ContactRecord, blobs: List<String>, startCounter: Long, ctx: LegacyDrainContext,
-    ): Boolean = try {
-        withStaticEnvelopeKey(contact.sharedSecret) { key, aad ->
-            blobs.any { b64 ->
-                val enc = try { decodeBase64(b64) } catch (_: Exception) { null }
-                if (enc == null || enc.size < AES_GCM_MIN_BLOB_BYTES) return@any false
-                val padded = try { aesGcmDecrypt(ciphertext = enc, key = key, associatedData = aad) } catch (_: Exception) { null }
-                    ?: return@any false
-                val env = try { openPaddedText(padded)?.let { parseEnvelope(it) } } catch (_: Exception) { null }
-                val counter = env?.counter
-                env != null && env.epoch != null && counter != null &&
-                    env.controlKind == null &&
-                    legacyDropReason(env, ctx, LegacySeen()) == null &&
-                    counter > startCounter
-            }
-        }
-    } catch (_: Exception) { false }
-
-    // The peer's adverts, as seen inside RATCHET envelopes this drain ([onEnvelope]
-    // is handed to every ratchet decrypt of the drain).
-    private class PeerAdvertsSeen {
-        var sawCtlCapAdvert = false
-        // The receiving-step ordinal of the newest IN-ORDER (not
-        // opened from a cached skipped key) envelope with / without the advert.
-        var newestCrStep: Int? = null
-        var newestCapLessStep: Int? = null
-        var lowestRatchetWatermark: Long? = null
-        val onEnvelope: (Envelope, RatchetManager.WireOrigin?) -> Unit = { env, origin ->
-            val inOrderStep = if (origin != null && !origin.fromSkippedKey) origin.receivingStep else null
-            if (env.ctlRatchetCap == "1") {
-                sawCtlCapAdvert = true
-                if (inOrderStep != null) newestCrStep = maxOf(newestCrStep ?: inOrderStep, inOrderStep)
-            } else if (inOrderStep != null) {
-                newestCapLessStep = maxOf(newestCapLessStep ?: inOrderStep, inOrderStep)
-            }
-            parseCtlWatermark(env.ctlRatchetWatermark)?.let { w ->
-                val cur = lowestRatchetWatermark
-                if (cur == null || w < cur) lowestRatchetWatermark = w
-            }
-        }
+        if (oldRatchetDropped > 0) platformLogWarn(LOG_TAG, "poll: $oldRatchetDropped ratchet blob(s) of an older form dropped")
+        if (staticDropped > 0) platformLogWarn(LOG_TAG, "poll: $staticDropped static blob(s) dropped unopened (only the channel-lost notice travels static)")
+        if (leftUnknown > 0) platformLogWarn(LOG_TAG, "poll: $leftUnknown ratchet blob(s) left for the next drain (ratchet state not readable)")
+        return DrainSplit(ratchetWires, ratchetWireBlob, legacyBlobs, legacyBlobIdx)
     }
 
     // The ratchet half of one drain: what it surfaced, the guarded batch's report,
@@ -6754,8 +5746,10 @@ class MessageManager(
 
     private fun drainRatchetHalf(
         contactId: String, contact: ContactRecord, chan: Chan, split: DrainSplit, ledger: BlobLedger,
-        adverts: PeerAdvertsSeen, pendingDrainGroup: Any?,
+        pendingDrainGroup: Any?,
     ): RatchetHalf {
+        // One large-gap allowance per contact per drain, shared by every decrypt below.
+        val largeGap = LargeGapAllowance()
         // Did any blob on this drain DECRYPT through the ratchet? Not
         // "was a ratchet blob present" — in the both-Alice role collision the peer's
         // blobs are ratchet wires that can never decrypt.
@@ -6789,7 +5783,7 @@ class MessageManager(
             if (forced.isNotEmpty()) receiveOverTextRatchet(
                 contactId, contact, forced.map { it.wire }, chan,
                 onRatchetDecrypted = { ratchetDecrypted = true },
-                onEnvelope = adverts.onEnvelope,
+                largeGap = largeGap,
                 report = forcedReport,
             ) else emptyList()
         forcedReport.notProcessed.forEach { j -> forced.getOrNull(j)?.let { keepStored.add(it) } }
@@ -6803,15 +5797,15 @@ class MessageManager(
             if (guardedWires.isNotEmpty()) receiveOverTextRatchet(
                 contactId, contact, guardedWires, chan,
                 onRatchetDecrypted = { ratchetDecrypted = true },
-                onEnvelope = adverts.onEnvelope,
+                largeGap = largeGap,
                 deferDamaging = chan == Chan.CTL,
                 report = report,
                 drainGroup = pendingDrainGroup,
             )
             else emptyList()
         // A deferral is only worth its delay if the keys it protects
-        // belong to texts still WAITING on the relay. Peek (never drain) the text and
-        // group inboxes: both positively empty ⇒ the cached keys are dead (a lost
+        // belong to texts still WAITING on the relay. Peek (never drain) the text
+        // inbox: positively empty ⇒ the cached keys are dead (a lost
         // send, an expired text) ⇒ decrypt now. Otherwise the force age is 24 h only
         // for a BACKLOG skip with unread texts positively present; everything else —
         // an old-chain flush, or an unknown peek — is held at most
@@ -6829,7 +5823,7 @@ class MessageManager(
                 lateMessages = receiveOverTextRatchet(
                     contactId, contact, lateIdx.map { guardedWires[it] }, chan,
                     onRatchetDecrypted = { ratchetDecrypted = true },
-                    onEnvelope = adverts.onEnvelope,
+                    largeGap = largeGap,
                     report = lateReport,
                 )
                 lateReport.notProcessed.forEach { j -> lateIdx.getOrNull(j)?.let { lateNotProcessed.add(it) } }
@@ -6874,62 +5868,14 @@ class MessageManager(
         return RatchetHalf(ratchetMessages, report, ratchetDecrypted, guardedWires.isNotEmpty())
     }
 
-    private fun afterRatchetHalf(
-        contactId: String, chan: Chan, half: RatchetHalf, adverts: PeerAdvertsSeen,
-        lockArmed: Boolean, lookedAtAny: Boolean, cappedNonEmpty: Boolean,
-        v3: Boolean = false,
-    ) {
-        if (half.decrypted) noteInboundRatchetProven(contactId)
-        // The both-Alice detector assumes the legacy bootstrap, where only the initiator
-        // can send at first. A v3 pairing's two roles come from one shared derivation
-        // and both send from birth, so "unanswered ratchet blobs" there means the two
-        // sides derived different keys (key confirmation, step B of the plan) or a
-        // relay serving junk — not a role collision, and its refusal would gate only a
-        // legacy fallthrough v3 never takes. Not counted for v3.
-        else if (!v3 && chan.isText && cappedNonEmpty && lookedAtAny) noteRatchetUnackedReceive(contactId)
-
-        // Arm the sticky receive-lock only once the ratchet is
-        // PAST the sharedSecret-forgeable bootstrap window, and re-evaluate on EVERY
-        // text poll (not just when a ratchet blob decrypted this round). See
-        // maybeArmRecvLock. Also re-evaluated on the control poll: an
-        // announce decrypted there advances the same text ratchet — and an arm from
-        // there owes the text channels the lock's grace drain.
-        // v3: the lock is armed at birth (contact row), never by this — a failed
-        // `_meta` read must not make it write a grace and re-arm.
-        if (!v3) maybeArmRecvLock(contactId, armedFrom = chan)
-
-        // What the peer advertised INSIDE ratchet blobs. The capability is
-        // honoured from any authenticated envelope (below too, for legacy ones). The
-        // watermark only when this peer's ratchet was ALREADY past its bootstrap
-        // window when the drain started (`lockArmed`): a bootstrap-window ratchet blob
-        // is forgeable from sharedSecret alone, and a forged watermark is
-        // precisely a lever to make us drop a genuinely old peer's legacy control.
-        // Under the same maturity rule, a ratchet envelope WITHOUT the advert
-        // (and none with it in this drain) is the peer running a build that predates
-        // sealed control — e.g. its vault was moved onto an older install during store skew —
-        // so both latches are withdrawn and the pairing reverts to legacy control.
-        // The withdrawal needs a cap-less envelope PROVABLY NEWER than
-        // the last advert-bearing one: decrypted in order (never from a cached skipped
-        // key — a relay can withhold a genuine pre-upgrade blob and serve it alone)
-        // on a receiving step strictly AFTER the newest advert-bearing in-order one we
-        // ever saw ([drCtlCapStepKey]). With no such record (the advert was only ever
-        // seen in legacy envelopes) nothing is provable and nothing is withdrawn.
-        val lastCrStep = listOfNotNull(peerCtlCapStep(contactId), adverts.newestCrStep).maxOrNull()
-        val capLessStep = adverts.newestCapLessStep
-        recordPeerCtlAdverts(
-            contactId,
-            cap = adverts.sawCtlCapAdvert,
-            watermark = if (lockArmed) adverts.lowestRatchetWatermark else null,
-            capStep = adverts.newestCrStep,
-            withdraw = lockArmed && capLessStep != null && lastCrStep != null && capLessStep > lastCrStep,
-        )
-        // Catch-up wake: only a TEXT drain whose decrypt left MORE
-        // skipped keys than it found can have stranded a sealed control blob's key;
-        // one that emptied the cache retires an earlier mark. A contact with
-        // deferred sealed control is marked after any text drain that decrypted, so
-        // the deferral is retried promptly. See [sealedControlCatchUp].
+    private fun afterRatchetHalf(contactId: String, chan: Chan, half: RatchetHalf) {
+        // Catch-up wake: only a TEXT drain whose decrypt left MORE skipped keys than it
+        // found can have stranded a sealed control blob's key; one that emptied the cache
+        // retires an earlier mark. A contact with deferred sealed control is marked after
+        // any text drain that decrypted, so the deferral is retried promptly. See
+        // [sealedControlCatchUp].
         if (chan.isText && half.hasGuardedWires) {
-            if (half.report.skippedAfter > half.report.skippedBefore && peerCtlRatchetCapable(contactId)) {
+            if (half.report.skippedAfter > half.report.skippedBefore) {
                 noteSealedControlCatchUp(contactId)
             } else if (half.report.skippedAfter == 0) {
                 clearSealedControlCatchUp(contactId)
@@ -6945,21 +5891,11 @@ class MessageManager(
         }
     }
 
-    // What the legacy first pass checks every envelope against — all decided from
-    // persisted state BEFORE the drain (see the call site).
-    private class LegacyDrainContext(
-        val chan: Chan,
-        val inboxId: String,
-        val expectedEpoch: String,
-        val peerTagsChannelsAtStart: Boolean,
-        val peerBindsInboxAtStart: Boolean,
-    )
+    // What the static first pass checks every envelope against, decided before the drain.
+    private class LegacyDrainContext(val chan: Chan, val inboxId: String, val expectedEpoch: String)
 
-    // What the first pass SAW this drain (persisted after it, never mid-drain).
+    // What the first pass SAW this drain.
     private class LegacySeen {
-        var channelTag = false
-        var inboxBind = false
-        var ctlCapAdvert = false
         // A static blob of plausible size that this row's static key did not open.
         var unopenedStatic = false
     }
@@ -6967,8 +5903,9 @@ class MessageManager(
     private class LegacyFirstPass(val candidates: MutableList<Pair<Envelope, Int>>, val seen: LegacySeen)
 
     // The static-envelope key + AAD for [sharedSecret], wiped when [block] returns or
-    // throws (parity with DoubleRatchet, which wipes every key). Shared by the drain's
-    // first pass and the legacy send.
+    // throws (parity with DoubleRatchet, which wipes every key). Used by the drain's
+    // first pass; the channel-lost notice's send derives the same key and AAD inline in
+    // [sendEnvelopeSerialized] (after its counter persist) and wipes them in its own finally.
     private inline fun <T> withStaticEnvelopeKey(sharedSecret: ByteArray, block: (key: ByteArray, aad: ByteArray) -> T): T {
         val encryptionKey = sha256(sharedSecret)
         val aeadContext = sha256WithLabel(encryptionKey, "message-aead".encodeToByteArray())
@@ -6980,16 +5917,15 @@ class MessageManager(
         }
     }
 
-    // First pass: decode/decrypt/unpad/parse every (legacy) blob and collect the
-    // valid, same-epoch envelopes (see the call site).
+    // First pass: decode/decrypt/unpad/parse every static blob of a control drain and
+    // collect the channel-lost notices that pass [legacyDropReason] (see the call site).
     private fun openLegacyBlobs(
         contact: ContactRecord, legacyBlobs: List<String>, legacyBlobIdx: List<Int>,
         ctx: LegacyDrainContext, ledger: BlobLedger,
     ): LegacyFirstPass {
         val legacyCandidates = mutableListOf<Pair<Envelope, Int>>()   // (envelope, blob index)
         val seen = LegacySeen()
-        // Derive the static message key here and secureWipe it right
-        // after the decrypt loop (parity with DoubleRatchet, which wipes every key).
+        if (legacyBlobs.isEmpty()) return LegacyFirstPass(legacyCandidates, seen)
         withStaticEnvelopeKey(contact.sharedSecret) { encryptionKey, aeadContext ->
             for ((legacyIdx, base64Blob) in legacyBlobs.withIndex()) {
                 // Retrieve-ack: every early `continue` below is a final refusal (acked);
@@ -6999,298 +5935,116 @@ class MessageManager(
                 val encryptedBytes = try {
                     decodeBase64(base64Blob)
                 } catch (_: Exception) {
-                    // One malformed base64 blob from a hostile/buggy relay
-                    // must not abort the whole poll and silently drop every later
-                    // legitimate message.
                     platformLogWarn(LOG_TAG, "poll: skipping malformed base64 blob")
                     continue
                 }
-
                 if (encryptedBytes.size < AES_GCM_MIN_BLOB_BYTES) {
                     platformLogWarn(LOG_TAG, "poll: skipping 1 blob shorter than 28 bytes")
                     continue
                 }
-
                 val paddedBytes = try {
-                    aesGcmDecrypt(
-                        ciphertext = encryptedBytes,
-                        key = encryptionKey,
-                        associatedData = aeadContext
-                    )
+                    aesGcmDecrypt(ciphertext = encryptedBytes, key = encryptionKey, associatedData = aeadContext)
                 } catch (e: Exception) {
                     platformLogError(LOG_TAG, "decrypt failed: ${e::class.simpleName}")
                     seen.unopenedStatic = true
                     continue
                 }
-
                 val envelopeText = openPaddedText(paddedBytes)   // zeroes [paddedBytes], K-06
                 if (envelopeText == null) {
                     platformLogWarn(LOG_TAG, "Padding validation failed for received blob")
                     continue
                 }
-
                 val env = parseEnvelope(envelopeText)
-
-                // Hard policy (2026-05-17): a message
-                // without a valid counter+epoch — a legacy/plaintext envelope or
-                // one a hostile relay stripped to the old form — is dropped. No
-                // downgrade path.
+                // Hard policy (2026-05-17): a message without a valid counter+epoch — a
+                // legacy/plaintext envelope or one a hostile relay stripped to the old
+                // form — is dropped. No downgrade path.
                 if (env == null || env.epoch == null || env.counter == null) {
                     platformLogWarn(LOG_TAG, "drop: no anti-replay counter")
                     continue
                 }
-                val drop = legacyDropReason(env, ctx, seen)
+                val drop = legacyDropReason(env, ctx)
                 if (drop != null) {
                     platformLogWarn(LOG_TAG, drop)
                     continue
                 }
-                // The peer accepts sealed control on its control inbox. Honoured from
-                // a static-key envelope on purpose: it only changes how WE send, toward the
-                // ratchet, and a peer that has not engaged its ratchet can say it no other way.
-                if (env.ctlRatchetCap == "1") seen.ctlCapAdvert = true
                 legacyCandidates.add(env to blobIdx)
             }
         }
         return LegacyFirstPass(legacyCandidates, seen)
     }
 
-    // The per-envelope checks of the legacy first pass, in order: null = keep, else
-    // the exact drop line. Marks what it [seen] on the way (a later check may still
-    // drop the blob — the mark stays, exactly as before).
-    private fun legacyDropReason(env: Envelope, ctx: LegacyDrainContext, seen: LegacySeen): String? {
-        // Wrong key-epoch: a blob from a previous shared secret being
-        // replayed. (A blob from a different contact already fails AEAD.)
-        if (env.epoch != ctx.expectedEpoch) {
-            return "drop: stale epoch"
+    // The per-envelope checks of the static first pass, in order: null = keep, else the
+    // exact drop line. 3.0: a static envelope is accepted only as the group-less
+    // channel-lost notice, sealed for THIS inbox: `ch` and `di` must both be present and
+    // equal the inbox that was polled (no tag is optional any more: every 3.0 sender seals
+    // both). Everything else (a text, an announce, any other control kind) is dropped and
+    // acknowledged, with no state change.
+    private fun legacyDropReason(env: Envelope, ctx: LegacyDrainContext): String? {
+        // Wrong key-epoch: a blob from a previous row secret being replayed. (A blob from
+        // a different contact already fails AEAD.)
+        if (env.epoch != ctx.expectedEpoch) return "drop: stale epoch"
+        if (env.controlKind != CONTROL_KIND_CHANNEL_LOST || env.groupId != null) {
+            return "drop: static envelope that is not the channel-lost notice"
         }
-        // Channel binding: the sender seals which inbox-channel
-        // this blob was for ("m" main / "c" control / "g" group) inside the AEAD.
-        val expectedChannel = ctx.chan.tag
-        if (env.channel != null) {
-            // Tagged: it must match the inbox we actually polled, else a relay
-            // cross-spliced an authentic blob between the pairing's inboxes
-            // (independent counter spaces would let it pass the replay check).
-            if (env.channel != expectedChannel) {
-                return "drop: channel ${env.channel} != $expectedChannel (cross-channel splice)"
-            }
-            // First tag seen from this peer → mark tag-capable, but DEFER the persist
-            // to after the drain so it can't retroactively drop legacy untagged
-            // blobs served later in THIS same drain.
-            seen.channelTag = true
-        } else if (ctx.peerTagsChannelsAtStart) {
-            // Untagged blob from a peer we KNOW tags its channels: a relay
-            // downgrade / cross-splice / replay of a pre-tag blob. Drop. This
-            // closes the residual splice for tag-capable peers; a genuinely
-            // legacy peer never sets the marker, so it stays accepted.
-            return "drop: missing channel tag from a channel-tagging peer"
-        }
-        // Destination-inbox binding. The sender sealed the inbox it
-        // POSTed to ("di") inside the AEAD; it must equal the inbox we polled, else the
-        // relay cross-spliced an authentic blob between this pairing's inboxes — e.g.
-        // reflected our OWN outbound blob onto our inbound inbox, which passes the
-        // replay check because the two directions keep separate counter baselines.
-        // Distinguishes DIRECTION within a channel, which "ch" cannot.
-        if (env.destInbox != null) {
-            if (env.destInbox != ctx.inboxId) {
-                return "drop: di != polled inbox (cross-inbox reflection/splice)"
-            }
-            seen.inboxBind = true
-        } else if (ctx.peerBindsInboxAtStart) {
-            // di-less blob from a peer we KNOW binds its inbox: a relay downgrade, or a
-            // reflected pre-binding blob. Drop (a genuinely legacy peer never binds, so
-            // it never sets the marker and stays accepted).
-            return "drop: missing inbox binding from a binding-capable peer"
-        }
-        // Malformed group routing fields — drop the whole message rather
-        // than mis-route it. (A well-formed 1:1 message has none of these.)
-        if (env.groupId != null && !isValidGroupId(env.groupId)) {
-            return "drop: malformed group id"
-        }
-        if (env.controlKind != null) {
-            if (env.controlKind.length > MAX_CONTROL_KIND_CHARS) {
-                return "drop: malformed control kind"
-            }
-            // DIRECT (group-less) control is allowlisted: the inbox announce
-            // plus [isKnownDirectControlKind]. Anything else is unknown — drop,
-            // never surface as a text bubble. This is also the forward-compat
-            // rule: a kind this build predates is dropped silently here.
-            if (env.groupId == null &&
-                env.controlKind != CONTROL_KIND_INBOX &&
-                !isKnownDirectControlKind(env.controlKind)) {
-                return "drop: unknown direct control"
-            }
-        }
-        // A bare TEXT envelope — one with no
-        // control kind — has no legitimate reason to arrive on the CONTROL
-        // inbox. The control inbox carries ONLY k/b control messages
-        // (env.controlKind != null): sendGroupText routes group TEXT over a TEXT
-        // channel ([Chan.MAIN] or [Chan.GRP]), and only
-        // sendGroupControl/sendDirectControl/sendInboxAnnounce select
-        // [Chan.CTL] — every one of them always writes "k". Accepting a bare text here
-        // fed an unbounded RAM buffer (GroupManager.pendingDirect via
-        // bufferAll = true on the background control sweep) with no conversation
-        // ever open to drain it — see [MAX_PENDING_CONTENT_PER_KEY]. The ratchet
-        // receive path is already gated for this
-        // (receiveOverTextRatchet with Chan.CTL only accepts the announce and the
-        // sealed control kinds, never a bare text); this closes the legacy fallback.
-        //
-        // (2026-09-16) The original guard also required
-        // `env.groupId == null`, so a GROUP-TAGGED bare text ({"g":…} with no
-        // "k") sailed straight through — the comment above already asserted the
-        // invariant this now actually enforces. That was the delivery vector for
-        // the unresolved-sender buffer flood: a removed member posting
-        // group-tagged, control-kind-less blobs onto the victim's CONTROL inbox
-        // reached GroupManager.acceptGroupText on the BACKGROUND sweep, with no
-        // conversation open, and parked them.
-        if (ctx.chan == Chan.CTL && env.controlKind == null) {
-            return "drop: bare text on control inbox"
-        }
-        // The GROUP inbox's mirror of that guard, and its own sibling. Nothing
-        // legitimate produces either shape: `sendGroupText` is the ONLY sender
-        // that ever selects [Chan.GRP], and it always writes "g" and never "k".
-        //   • no "g"  ⇒ a 1:1 text (or a spliced blob) parked where the receiver
-        //     would route it to the group layer with no group to route it to;
-        //   • a "k"   ⇒ group CONTROL, which stays on the control inbox — the
-        //     buffer-flood vector, mirrored.
-        // The TEXT inbox is deliberately UNCHANGED and still accepts a
-        // group-tagged blob: dropping it there would lose every group message
-        // from a legacy peer and every one sent during the backfill window.
-        if (ctx.chan == Chan.GRP && (env.controlKind != null || env.groupId == null)) {
-            return "drop: non-group-text blob on the group inbox"
-        }
+        // Channel binding: the sender seals which inbox-channel this blob was for inside
+        // the AEAD. Each of the pairing's inboxes keeps an independent counter space, so a
+        // relay moving an authentic blob between them would otherwise pass the replay check.
+        if (env.channel != ctx.chan.tag) return "drop: missing or wrong channel tag (cross-channel splice)"
+        // Destination-inbox binding: distinguishes DIRECTION within a channel, which `ch`
+        // cannot — a relay reflecting our OWN outbound blob onto our inbound inbox passes
+        // the replay check because the two directions keep separate counter baselines.
+        if (env.destInbox != ctx.inboxId) return "drop: missing or wrong destination inbox (reflection/splice)"
         return null
     }
 
-    // The legacy envelopes the sorted, strict-monotonic apply accepted: surfaced
-    // messages, the running baseline and whether it moved.
-    private class LegacyApplied(val messages: List<ReceivedMessage>, val lastCounter: Long, val advanced: Boolean)
+    // The static envelopes the sorted, strict-monotonic apply accepted: the running
+    // baseline and whether it moved.
+    private class LegacyApplied(val lastCounter: Long, val advanced: Boolean)
 
     private fun applySortedLegacy(
-        contactId: String, contact: ContactRecord, chan: Chan, legacyCandidates: MutableList<Pair<Envelope, Int>>,
-        startCounter: Long, ctlCeiling: Long, ctlSealWatermark: Long?, announceLocked: Boolean, ledger: BlobLedger,
+        contactId: String, chan: Chan, legacyCandidates: MutableList<Pair<Envelope, Int>>,
+        startCounter: Long, ctlCeiling: Long, ledger: BlobLedger,
     ): LegacyApplied {
-        val messages = mutableListOf<ReceivedMessage>()
         var lastCounter = startCounter
         var advanced = false
-        // Sort by counter BEFORE the strict-monotonic check. The relay controls
-        // blob ORDER within a drain, so applying the monotonic rule in arrival
-        // order would let a hostile relay permanently suppress a message by
-        // serving a higher counter before a lower one (the lower then looks
-        // like a replay and is dropped). Sorting recovers any in-drain reorder
-        // while still rejecting genuine replays/duplicates and cross-poll
-        // reorder-old (counter <= the persisted baseline).
+        // Sort by counter BEFORE the strict-monotonic check. The relay controls blob ORDER
+        // within a drain, so applying the monotonic rule in arrival order would let a
+        // hostile relay suppress a notice by serving a higher counter first. Sorting still
+        // rejects genuine replays/duplicates and cross-poll reorder-old (counter <= the
+        // persisted baseline).
         legacyCandidates.sortBy { it.first.counter ?: 0L }
-
         for ((env, blobIdx) in legacyCandidates) {
             val counter = env.counter ?: continue
             // Strict monotonic: replay / reordered-old / duplicate.
             if (counter <= lastCounter) {
                 // Retrieve-ack: right after an ack that was never confirmed, this is the
-                // relay RE-DELIVERING (lease expired before the ack landed), not a
-                // replay. Same blob either way, same drop; the label keeps a real
-                // replay distinguishable in a debug log.
+                // relay RE-DELIVERING (lease expired before the ack landed), not a replay.
                 val why = if (likelyRedelivery(contactId, chan)) "re-delivery after a lost ack" else "replay/dup"
                 platformLogWarn(LOG_TAG, "drop: counter $counter <= seen $lastCounter ($why)")
                 continue
             }
-            // Forward-jump cap (CONTROL inbox). Dropped WITHOUT advancing, so a
-            // forged far-future counter costs the genuine traffic nothing. The pending
-            // list is sorted, so everything after this one is above the ceiling too.
+            // Forward-jump cap. Dropped WITHOUT advancing, so a forged far-future counter
+            // costs the genuine traffic nothing. The list is sorted, so everything after this
+            // one is above the ceiling too.
             if (counter > ctlCeiling) {
                 platformLogWarn(LOG_TAG, "drop: control counter jumped past the forward cap")
                 continue
             }
-            // Sealed-control receive lock: a static-key copy of an integrity-critical control
-            // kind above the peer's ratchet-proven commitment can only be a forgery
-            // from a stolen sharedSecret (the real peer seals those on the ratchet from
-            // that counter on). Dropped WITHOUT advancing the counter, mirroring the
-            // announce lock below and the text receive lock, so the genuine stream behind it
-            // is untouched. A copy at or below the commitment is a genuine pre-commit
-            // blob still queued on the relay and is accepted.
-            if (ctlSealWatermark != null && counter > ctlSealWatermark &&
-                isRatchetSealedControlKind(env.controlKind, groupScoped = env.groupId != null)
-            ) {
-                platformLogWarn(LOG_TAG, "poll: dropping legacy integrity control after the peer's ratchet commitment (sealed-control watermark)")
-                continue
+            // The channel-lost notice (the peer's state is gone — pair again): applied to the
+            // vault (only for a v3 contact), never surfaced; the counter advances. An apply
+            // that failed leaves this notice and every higher one un-acked with the baseline
+            // where it is, so the next drain retries them in order.
+            if (!applyChannelLostNotice(contactId)) {
+                platformLogWarn(LOG_TAG, "channel-lost notice not applied — left for re-delivery")
+                val at = legacyCandidates.indexOfFirst { it.second == blobIdx }
+                for (i in at until legacyCandidates.size) ledger.outcome[legacyCandidates[i].second] = BlobOutcome.NOT_PROCESSED
+                break
             }
-            // Relay-group control is never sent on the static envelope by any build
-            // (sendEnvelopeSerialized refuses it), so a static-key copy can only be a
-            // forgery from a stolen sharedSecret: dropped unconditionally, WITHOUT
-            // advancing the counter (same shape as the watermark drop above).
-            if (env.groupId != null && env.controlKind in GROUP_V2_CONTROL_KINDS) {
-                platformLogWarn(LOG_TAG, "poll: dropping relay-group control on the static envelope")
-                continue
-            }
-            // Direct inbox announce: apply to the vault, never surface as a
-            // message. Applied only AFTER the anti-replay check above, so a
-            // replayed announce can't resurrect a rotated-away inbox. The
-            // counter still advances (below) — control messages consume
-            // counter space like any other.
-            if (env.controlKind == CONTROL_KIND_INBOX && env.groupId == null) {
-                // Once this peer's text ratchet is past its
-                // bootstrap window (dr-rxlock armed), a STATIC-key announce can only
-                // be a post-compromise forgery — a vault image yields sharedSecret +
-                // our control write cap, which is everything a legacy announce needs.
-                // The real peer sends announces over the ratchet from dr-on onward.
-                // Dropped WITHOUT advancing the counter (mirrors the text receive lock).
-                if (announceLocked) {
-                    platformLogWarn(LOG_TAG, "poll: dropping legacy inbox announce after ratchet lock (receive-lock downgrade guard)")
-                    continue
-                }
-                applyInboxAnnounce(contact.contactId, env.controlBody)
-                lastCounter = counter
-                advanced = true
-                ledger.acceptLegacy(blobIdx)
-                continue
-            }
-            // 1:1 screenshot notice: park it for the conversation layer, never
-            // surface it as a message. Deliberately here — AFTER the
-            // strict-monotonic check — so a relay re-serving the blob cannot make
-            // the notice fire twice; and the counter advances like any other
-            // control message, so the notice consumes counter space as its
-            // siblings do. `env.timestamp` (the sender's minute-rounded capture
-            // time, already inside the AEAD) rides along for display only.
-            if (env.controlKind == CONTROL_KIND_SCREENSHOT && env.groupId == null) {
-                noteScreenshotNotice(contact.contactId, env.timestamp)
-                lastCounter = counter
-                advanced = true
-                ledger.acceptLegacy(blobIdx)
-                continue
-            }
-            // 1:1 Maximum-shield announcement: same placement and same counter/ack
-            // treatment as the screenshot notice (after the strict-monotonic check, so a
-            // re-served blob applies once); applied to the vault, never surfaced.
-            if (env.controlKind == CONTROL_KIND_PLEVEL && env.groupId == null) {
-                applyMaximumAnnouncement(contact.contactId, env.controlBody)
-                lastCounter = counter
-                advanced = true
-                ledger.acceptLegacy(blobIdx)
-                continue
-            }
-            // v3 "channel lost" notice (the peer's state is gone — pair again): same
-            // placement and counter/ack treatment as the notices above; applied to the
-            // vault, never surfaced. Ignored for a non-v3 pairing.
-            if (env.controlKind == CONTROL_KIND_CHANNEL_LOST && env.groupId == null) {
-                applyChannelLostNotice(contact.contactId)
-                lastCounter = counter
-                advanced = true
-                ledger.acceptLegacy(blobIdx)
-                continue
-            }
-            // A forward jump means earlier messages were dropped (relay or
-            // transit). Flag only once we have a baseline in this epoch.
-            val gap = lastCounter > 0 && counter > lastCounter + 1
-            messages.add(
-                env.toReceived(
-                    counter = counter, sequenceGap = gap, dedupeId = receiveDedupeId(ratchet = false, counter = counter),
-                    blobKey = legacyBlobKey(chan, env.epoch ?: "", counter),
-                )
-            )
             lastCounter = counter
             advanced = true
             ledger.acceptLegacy(blobIdx)
         }
-        return LegacyApplied(messages, lastCounter, advanced)
+        return LegacyApplied(lastCounter, advanced)
     }
 
     // Retrieve-ack: what the drain hands back — the persist-mode ack, or the
@@ -7299,9 +6053,7 @@ class MessageManager(
     // it has made durable.
     private fun buildDrainOutcome(
         p: PreparedDrain, ledger: BlobLedger, blobCount: Int, lease: Lease?, pendingMode: Boolean,
-        pendingDrainGroup: Any?, legacyKey: String, report: RatchetManager.DecryptBatchReport,
-        legacy: LegacyApplied, persistLegacyAtCommit: Boolean, expectedEpoch: String, textGrace: Boolean,
-        msgs: List<ReceivedMessage>,
+        pendingDrainGroup: Any?, report: RatchetManager.DecryptBatchReport, msgs: List<ReceivedMessage>,
     ): DrainOutcome {
         val contactId = p.contactId
         val chan = p.chan
@@ -7327,16 +6079,14 @@ class MessageManager(
         // batch we cannot settle would only loop it; the lease expires instead.
         val ackToken = lease?.token?.takeIf { ids != null }
         if (!pendingMode) {
-            val ack = ackToken?.let { AckItem(inboxId, readCap, it, free + rIds + lIds, legacyKey) }
+            val ack = ackToken?.let { AckItem(inboxId, readCap, it, free + rIds + lIds, drainChannelKey(contactId, chan)) }
             return DrainOutcome(msgs, ack, null)
         }
         val part = PendingPart(
             contactId, chan, checkNotNull(pendingDrainGroup) { "pending mode without a drain group" }, inboxId, readCap, token = ackToken,
-            freeIds = free, ratchetIds = rIds, legacyIds = lIds,
+            // A static blob is never accepted in a screen (text-inbox) drain.
+            freeIds = free + lIds, ratchetIds = rIds,
             ratchetTicket = report.pendingTicket, ratchetBase = report.baseTicket,
-            legacyBaseline = if (legacy.advanced && persistLegacyAtCommit) legacy.lastCounter else null,
-            legacyEpoch = expectedEpoch,
-            consumeGrace = textGrace && persistLegacyAtCommit,
             createdAtMs = currentTimeMillis(),
         )
         if (lease == null) {
@@ -7348,19 +6098,6 @@ class MessageManager(
         } else {
             // Rules 2/4/5 discarding this advance release its lease at once.
             part.ratchetTicket?.onDiscarded = { releaseLease(part) }
-            if (part.legacyBaseline != null) pendingLock.withLock {
-                // A manager whose receive session has ended (a lock / wipe landed while
-                // this drain was in flight — on Android possibly a manager nobody
-                // scrubbed) registers nothing, and its part is settled + discarded
-                // exactly as [endProcessReceiveSession] would have done: a late commit
-                // writes no baseline and sends no ack (the lease expires and the next
-                // session re-receives). The session end bumps the epoch BEFORE it clears
-                // this registry under [pendingLock], so an insert that passed this check
-                // is cleared by it.
-                if (acksClosed || !TextLeaseLedger.isCurrentSession(receiveEpoch)) {
-                    part.legacyDiscarded = true; part.settled = true
-                } else pendingLegacy[legacyKey] = part
-            }
         }
         return DrainOutcome(msgs, null, part)
     }
@@ -7424,7 +6161,7 @@ class MessageManager(
      * THIRD party's inbox id, so ownership is checked separately. Shape-checks mirror
      * the QR-parse rules — a malformed announce is dropped whole.
      */
-    private fun applyInboxAnnounce(contactId: String, body: String?) {
+    private fun applyInboxAnnounce(contactId: String, body: String?): Boolean {
         // If the contact was DELETED (e.g. during a long poll
         // round-trip), do NOT re-create its capability-bearing inbox_ids rows — that
         // resurrects relay-routing metadata (inboxId + WRITE-capability) for a contact
@@ -7432,21 +6169,19 @@ class MessageManager(
         // the contact row; this guards its satellite inbox rows).
         if (!contactExists(contactId)) {
             platformLogWarn(LOG_TAG, "inbox announce for gone contact — skipping (not resurrecting)")
-            return
+            return false
         }
         val raw = body ?: run {
             platformLogWarn(LOG_TAG, "inbox announce without body dropped")
-            return
+            return false
         }
         fun field(key: String) = firstStringFieldAnywhere(raw, key)
         // Every pair is OPTIONAL, both-or-neither and shape-checked; at least ONE
-        // complete pair is required. `ib`/`wc` became optional deliberately and it is
-        // mandatory rather than cosmetic: our own inbound WRITE cap is never
-        // persisted (it is held in RAM at pairing only), so a LATER announce — the
-        // group-inbox backfill, the 404 re-mint — physically cannot re-state
-        // `wc`. It CAN state `gwc`, which comes straight out of the mint it just
-        // performed, so a group-only announce carries `{"gib","gwc","rv"}` and
-        // nothing else. A malformed pair still drops the WHOLE announce.
+        // complete pair is required. A malformed pair drops the WHOLE announce.
+        // `gib`/`gwc` (the 2.0 group inbox, also sent by earlier 3.0 development
+        // builds) are NOT read at all: present, absent or malformed, they are ignored
+        // and nothing is stored from them. An announce carrying only them has no
+        // complete pair and is dropped.
         var malformedPair = false
         fun pair(idKey: String, capKey: String, what: String): Pair<String, String>? {
             val id = field(idKey)
@@ -7461,11 +6196,10 @@ class MessageManager(
         }
         val textPair = pair("ib", "wc", "text")
         val ctlPair = pair("cib", "cwc", "ctl")
-        val grpPair = pair("gib", "gwc", "grp")
-        if (malformedPair) return
-        if (textPair == null && ctlPair == null && grpPair == null) {
+        if (malformedPair) return false
+        if (textPair == null && ctlPair == null) {
             platformLogWarn(LOG_TAG, "inbox announce with no complete pair dropped")
-            return
+            return false
         }
         // An announce declares the PEER's inbox ids, which become
         // OUR outbound (send-to) targets — but `inbox_ids` is keyed by inboxId, so accepting
@@ -7476,14 +6210,9 @@ class MessageManager(
         // reflected our own announce back at us → a self-echo DoS) and any row belonging to
         // ANOTHER contact (an authenticated peer eclipsing a third party's route). An unknown
         // id, and a re-announce by its rightful owner, both stay accepted.
-        // `gib` joins the SAME batch, which is what keeps `ib == gib` (and a `gib`
-        // naming a third party's inbox, or one of our own inbound inboxes reflected
-        // back at us) rejected as ONE unit with nothing written — exactly as `ib ==
-        // cib` already is.
         val claims = buildList {
             textPair?.let { (ib, _) -> add(InboxClaim(ib, contactId, "outbound")) }
             ctlPair?.let { (cib, _) -> add(InboxClaim(cib, contactId, DIR_OUTBOUND_CTL)) }
-            grpPair?.let { (gib, _) -> add(InboxClaim(gib, contactId, DIR_OUTBOUND_GRP)) }
         }
         try {
             val now = currentTimeMillis()
@@ -7492,7 +6221,6 @@ class MessageManager(
             // makes the ownership gate below atomic with the writes it guards: the control
             // and message channels poll on different coroutines, so a check made OUTSIDE the
             // transaction could be raced by a concurrent announce claiming the same id.
-            // enableRatchetIfReady does its own writes and stays OUTSIDE (no nesting).
             databaseManager.withTransaction {
                 firstUnavailableInboxClaim(databaseManager, claims)?.let { throw InboxInUseException() }
                 fun upsert(direction: String, id: String, cap: String) {
@@ -7509,31 +6237,21 @@ class MessageManager(
                 }
                 textPair?.let { (ib, wc) -> upsert("outbound", ib, wc) }
                 ctlPair?.let { (cib, cwc) -> upsert(DIR_OUTBOUND_CTL, cib, cwc) }
-                grpPair?.let { (gib, gwc) -> upsert(DIR_OUTBOUND_GRP, gib, gwc) }
             }
             platformLog(LOG_TAG, "in-band announce applied")
-            // An announce is the peer's own authenticated, replay-checked
-            // message, so an `rv:2` in it is evidence the peer runs the v2 role rule.
-            // Recorded AFTER the transaction committed (a dropped/refused announce is
-            // not evidence of anything) and strictly BEFORE enableRatchetIfReady, which
-            // is the call that can flip `dr-on` and make the very next send the FIRST
-            // ratchet op — i.e. the one that freezes the role. Absent ⇒ id rule.
-            if (field(ROLE_RULE_FIELD) == ROLE_RULE_V2) notePeerRoleRuleV2(databaseManager, contactId)
-            // The responder learns its outbound text inbox here — now both text
-            // inboxes exist, so a ratchet-capable pairing can flip ratchet-ON and
-            // (if we're the initiator) bootstrap. No-op for legacy contacts.
-            enableRatchetIfReady(contactId)
+            return true
         } catch (_: InboxInUseException) {
             // Silent drop, no UI: the announce is authenticated but names an id we
             // cannot give it. Nothing was written (the throw is the first statement
             // in the transaction, and it rolls back regardless).
             platformLogWarn(LOG_TAG, "inbox announce names an inbox already owned elsewhere — dropped")
-            return
+            return false
         } catch (e: Exception) {
             // Fail open-ish: the peer re-announces on no channel… it cannot.
             // A lost announce persist means the contact stays pending; the
             // user-visible state is honest ("waiting for their inbox").
             platformLogError(LOG_TAG, "inbox announce persist failed: ${e::class.simpleName}")
+            return false
         }
     }
 
@@ -7636,6 +6354,57 @@ class MessageManager(
      * action off a screen a frozen phone never shows, and the local delete that
      * gates it is a vault write, not a relay one.
      */
+    /**
+     * Runs the relay deletes [deleteContactAndPurgeRelay] queued while no transport was up
+     * ([RelayPurgeQueue], build spec 11.3): at most [RelayPurgeQueue.PER_SWEEP] per call, an
+     * entry leaves the list once the relay answered (deleted, or already gone) or its lifetime
+     * ended. Rides the control sweep. Never throws; returns how many inboxes were settled.
+     */
+    fun runQueuedRelayPurges(nowMs: Long = currentTimeMillis()): Int {
+        if (acksClosed || moveFrozen("relay purge")) return 0
+        var settled = 0
+        try {
+            val keys = databaseManager.metaKeysOrNull()?.filter { it.startsWith(RelayPurgeQueue.PREFIX) } ?: return 0
+            var tried = 0
+            for (k in keys.secureShuffled()) {
+                if (tried >= RelayPurgeQueue.PER_SWEEP) break
+                val v = try { databaseManager.getMeta(k) } catch (_: Exception) { null } ?: continue
+                val inboxId = k.removePrefix(RelayPurgeQueue.PREFIX)
+                val expiresAt = v.substringBefore('|').toLongOrNull()
+                // One capability, or up to three when the relay may hold any of them (a rotation left pending).
+                val caps = v.substringAfter('|', "").split('|')
+                if (expiresAt == null || nowMs >= expiresAt || !isValidInboxId(inboxId) || caps.size > 3 || caps.any { !capValidForHeader(it) }) {
+                    deleteMetaBestEffort(k)
+                    continue
+                }
+                if (tried > 0) sleepMillis(jitterMs(RELAY_REQUEST_JITTER_BASE_MS, RELAY_REQUEST_JITTER_SPREAD_MS))
+                tried++
+                // A 404 may be a wrong capability: the next one is tried. No answer stops (kept for the next sweep).
+                var code: Int? = null
+                for (cap in caps) { code = deleteInboxCode(inboxId, cap); if (code != 404) break }
+                if (code != null && (code in 200..299 || code == 404)) {
+                    deleteMetaBestEffort(k)
+                    settled++
+                }
+            }
+        } catch (e: Exception) {
+            platformLogWarn(LOG_TAG, "queued relay purge failed: ${e::class.simpleName}")
+        }
+        if (settled > 0) platformLog(LOG_TAG, "queued relay purge: $settled inbox(es) settled")
+        return settled
+    }
+
+    /** The relay's answer code to a DELETE of [inboxId], or null when there was none (or the input was malformed). */
+    private fun deleteInboxCode(inboxId: String, readCap: String): Int? {
+        if (!isValidInboxId(inboxId) || !capValidForHeader(readCap)) return null
+        return try {
+            httpClient.delete(validatedInboxUrl(inboxId), mapOf(READ_CAP_HEADER to readCap)).code
+        } catch (e: Exception) {
+            platformLogWarn(LOG_TAG, "deleteInbox threw: ${e::class.simpleName}")
+            null
+        }
+    }
+
     fun deleteInbox(inboxId: String, readCap: String): Boolean {
         if (!isValidInboxId(inboxId) || !capValidForHeader(readCap)) {
             platformLogWarn(LOG_TAG, "deleteInbox: malformed inbox/cap — refused")
@@ -8247,19 +7016,14 @@ class MessageManager(
          *  own outbound blob onto our inbound inbox). Null on legacy/pre-binding
          *  senders — enforcement is gated on [inboxBoundSeenKey], mirroring "ch". */
         val destInbox: String? = null,
-        /** The peer's [CTL_RATCHET_CAP_FIELD] advert, verbatim (null = absent). */
-        val ctlRatchetCap: String? = null,
-        /** The peer's [CTL_RATCHET_WATERMARK_FIELD], verbatim (null = absent).
-         *  Only ever HONOURED off a ratchet-decrypted envelope; see [parseCtlWatermark]. */
-        val ctlRatchetWatermark: String? = null,
     )
 
     /**
      * Parses the JSON envelope `{"e":"<epoch>","c":<n>,"t":<ms>,"m":"<text>"}`
      * plus the optional group fields `"g"` (groupId), `"h"` (membership hash),
      * `"k"`/`"b"` (control kind + escaped-JSON-string body), and the bindings /
-     * adverts `"ch"` (channel tag), `"di"` (destination inbox), `"cr"`/`"crw"`
-     * (control-ratchet cap + watermark).
+     * `"ch"` (channel tag) and `"di"` (destination inbox). The `"cr"`/`"crw"` adverts a
+     * sender still writes are not read.
      * Returns null for anything that is not a brace-delimited envelope (a
      * legacy plaintext message) — the caller drops those (hard
      * policy). [Envelope.epoch]/[Envelope.counter] are null if the field is
@@ -8306,8 +7070,6 @@ class MessageManager(
                 controlKind = str("k"), controlBody = str("b"),
                 channel = str("ch"),
                 destInbox = str("di"),
-                ctlRatchetCap = str(CTL_RATCHET_CAP_FIELD),
-                ctlRatchetWatermark = str(CTL_RATCHET_WATERMARK_FIELD),
             )
         } catch (_: Exception) {
             null
@@ -8329,7 +7091,7 @@ class MessageManager(
     companion object {
         /**
          * Session end for the PROCESS-wide receive state no single instance owns:
-         * [TextLeaseLedger] (contact ids + lease tokens) and the uncommitted-legacy
+         * the [ReceiveSession] epoch and the uncommitted-legacy
          * registry (each part: contact id, inbox id, read capability, lease token).
          * [scrubInMemory] clears both too, but only for a manager that still exists —
          * Android drops it WITHOUT a scrub when Tor goes Failed/Idle, and the lock / wipe that follows then has no
@@ -8340,20 +7102,11 @@ class MessageManager(
          * and discarded, so a late commit from a stale screen writes nothing. RAM
          * only, no I/O, never throws.
          */
-        /** Test seam: how many uncommitted legacy drains the process registry holds. */
-        internal fun pendingLegacyCountForTest(): Int = PendingLegacyRegistry.lock.withLock { PendingLegacyRegistry.map.size }
-
         fun endProcessReceiveSession() {
-            try { TextLeaseLedger.scrub() } catch (_: Exception) {}
+            try { ReceiveSession.end() } catch (_: Exception) {}
             // The unread-dot read stamps and the back-to-list wake die with the session too.
             try { ReadStamps.clear() } catch (_: Exception) {}
             try { UnreadSweepWake.clear() } catch (_: Exception) {}
-            try {
-                PendingLegacyRegistry.lock.withLock {
-                    for (part in PendingLegacyRegistry.map.values) { part.legacyDiscarded = true; part.settled = true }
-                    PendingLegacyRegistry.map.clear()
-                }
-            } catch (_: Exception) {}
         }
 
         // Relay reachability probe: fresh onion streams can miss rendezvous under
@@ -8745,6 +7498,11 @@ class MessageManager(
          *  public because both platforms render it in `(NEWNYM n/max, warm)`. */
         const val WARM_NEWNYM_MAX_PER_RUN = 2
 
+        /** The first warm fire while a pairing is under way: two timeouts spanning 18 s (a user
+         *  is watching the handshake; the caps are unchanged). */
+        internal const val WARM_NEWNYM_PAIRING_MIN_TIMEOUTS = 2
+        internal const val WARM_NEWNYM_PAIRING_MIN_DARK_MS = 18_000L
+
         /** Warm fires per rolling [WARM_NEWNYM_WINDOW_MS] across ALL dark runs —
          *  the long-session budget (see ANONYMITY COST above): three full dark
          *  runs an hour, then only the heavy ladders until the window slides. */
@@ -8767,6 +7525,12 @@ class MessageManager(
          * @param firesThisRun / [firesInWindow] the two budgets; a negative
          *   (corrupt) counter fails closed, like the other NEWNYM gates.
          *
+         * @param pairingUnderWay a contact is setting up (a RAT2 handshake this session sent a
+         *   key message or announce for, not ready yet) or the Add-contact screen is waiting on
+         *   the peer: the FIRST fire of a run then needs only [WARM_NEWNYM_PAIRING_MIN_TIMEOUTS]
+         *   timeouts spanning [WARM_NEWNYM_PAIRING_MIN_DARK_MS]. The per-run and per-window caps
+         *   and the repeat rule are the same.
+         *
          * Pure; unit-tested in WarmNewnymRungTest.
          */
         internal fun shouldFireWarmNewnym(
@@ -8776,12 +7540,16 @@ class MessageManager(
             msSinceLastFireThisRun: Long,
             firesThisRun: Int,
             firesInWindow: Int,
+            pairingUnderWay: Boolean = false,
         ): Boolean {
             if (!warmTransport) return false
             if (firesThisRun !in 0 until WARM_NEWNYM_MAX_PER_RUN) return false
             if (firesInWindow !in 0 until WARM_NEWNYM_MAX_PER_WINDOW) return false
             return if (firesThisRun == 0) {
-                consecutiveFullBudgetTimeouts >= WARM_NEWNYM_MIN_TIMEOUTS &&
+                if (pairingUnderWay) {
+                    consecutiveFullBudgetTimeouts >= WARM_NEWNYM_PAIRING_MIN_TIMEOUTS &&
+                        darkForMs >= WARM_NEWNYM_PAIRING_MIN_DARK_MS
+                } else consecutiveFullBudgetTimeouts >= WARM_NEWNYM_MIN_TIMEOUTS &&
                     darkForMs >= WARM_NEWNYM_MIN_DARK_MS
             } else {
                 consecutiveFullBudgetTimeouts >= WARM_NEWNYM_REPEAT_MIN_TIMEOUTS &&
@@ -8969,11 +7737,35 @@ class MessageManager(
          *  legacy blob starts with a random 12-byte IV, so a false match is 2^-32. */
         internal val RATCHET_WIRE_MAGIC = byteArrayOf('R'.code.toByte(), 'A'.code.toByte(), 'T'.code.toByte(), '1'.code.toByte())
 
-        // `_meta` markers. dr-intent: paired under this build (ratchet-capable).
-        // dr-rxseen: we've received ≥1 message from the peer (both sides paired).
-        // dr-on: SEND ratchet — flips only when intent + both inboxes + rxseen,
-        // so the first exchange stays legacy (the unavoidable bootstrap cost) and
-        // the two devices converge without a mid-pairing format split.
+        /** True iff [blob] starts with the RAT2 magic (build spec 3.1). The magic is part of
+         *  the RAT2 header and of its AAD, so a RAT2 wire is posted and opened WHOLE. */
+        internal fun isRat2Wire(blob: ByteArray): Boolean =
+            blob.size >= Rat2Header.MAGIC.size && Rat2Header.MAGIC.indices.all { blob[it] == Rat2Header.MAGIC[it] }
+
+        /**
+         * A RAT2 contact's inbox address is CONFIRMED: it came from the peer's code shown
+         * in person (written at the pairing), or from an announce that opened on a
+         * content-ready chain. Absent: the address (if any) came from an announce on a
+         * first chain, which someone who filmed both codes and has a quantum computer
+         * could forge (build spec 13.11), so it is provisional and a later first-chain
+         * announce may still replace it; a confirmed one it may not. "1" or absent. In
+         * [ratchetMetaKeysForContact] and `MoveMetaPolicy`.
+         */
+        internal fun drAnnounceConfirmedKey(contactId: String) = "dr-annc/$contactId"
+
+        /** At most one key message per contact in this window for a content send refused for
+         *  readiness (the send loop retries three times within seconds). RAM only. */
+        internal const val RAT2_READINESS_KEY_MIN_INTERVAL_MS = 20_000L
+
+        /** How many drains may try the second announce (on a content-ready chain) before it is given up. */
+        internal const val RAT2_ANNOUNCE_CONFIRM_TRIES = 5
+
+
+        // `_meta` markers of 2.0. None of them is written or read by 3.0 (dr-intent and
+        // dr-on were written at every birth until slice 4, with no reader). They stay in
+        // [ratchetMetaKeysForContact] and [retiredRatchetMetaKeysForContact] so leftovers
+        // go. The same holds for drRecvLockKey, drCtlCapKey, drRoleOrderKey and
+        // drPeerRoleRuleV2Key below: their KDoc describes 2.0.
         internal fun drOnKey(contactId: String) = "dr-on/$contactId"
         internal fun drIntentKey(contactId: String) = "dr-intent/$contactId"
         internal fun drRxSeenKey(contactId: String) = "dr-rxseen/$contactId"
@@ -9011,91 +7803,13 @@ class MessageManager(
         // this as "unforgeable" — it is best-effort downgrade protection.
         internal fun drRecvLockKey(contactId: String) = "dr-rxlock/$contactId"
 
-        /**
-         * Count of CONSECUTIVE legacy (static-envelope) sends
-         * made while this contact is `dr-on` but the ratchet had no sending chain —
-         * i.e. the responder-bootstrap fallthrough in [sendEnvelopeSerialized]. Reset
-         * (deleted) by the first ratchet send that actually lands.
-         *
-         * WHY IT EXISTS. That fallthrough is silent and was uncapped: a relay that
-         * drops the initiator's ratchet blobs (they are self-identifying — a constant
-         * 4-byte magic — and the responder role is computable from the two inbox ids)
-         * pins the responder's whole outbound direction on the NO-forward-secrecy
-         * static key, archives it, and decrypts it later from one vault open. The
-         * receive-side dr-rxlock cannot help: arming it needs the very ratchet traffic
-         * being dropped. So the fallthrough is now COUNTED and readable
-         * ([MessageManager.forwardSecrecyStalled]) rather than invisible.
-         *
-         * SIGNAL UNTIL THE THRESHOLD, THEN A GATE (2026-09-16). It was originally
-         * a pure signal because "refusing to send would hand that same relay a way
-         * to silence the conversation". That reasoning holds for a TRANSIENT drop and
-         * not for the state this counter reaches at
-         * [RATCHET_FALLBACK_STALL_THRESHOLD]: a peer-forced both-Bob role collision is
-         * permanent and self-reinforcing (neither side can ever produce a ratchet blob,
-         * so there is no recovery to wait for), and every send meanwhile is
-         * plaintext-equivalent traffic the user believes is ratcheted. Crossing the
-         * threshold therefore arms [drRefusedKey] as well — a bounded, loud, fully
-         * recoverable refusal (one inbound ratchet blob or a re-pair clears it) in
-         * exchange for availability under a hostile relay, which could already
-         * blackhole the inbox outright.
-         *
-         * Holds no key material, but it is per-contact, so it is in
-         * [ratchetMetaKeysForContact].
-         */
+        /** A 2.0 per-contact marker, no longer written (3.0). Kept in [ratchetMetaKeysForContact] so a delete removes a leftover. */
         internal fun drLegacyFallbackKey(contactId: String) = "dr-legacyfb/$contactId"
 
-        /**
-         * Consecutive legacy fallbacks past which forward secrecy is treated as
-         * STALLED for a contact ([MessageManager.forwardSecrecyStalled]) and a warning
-         * is logged once. A healthy responder falls back a handful of times at most —
-         * only until its first ratchet receive — so 8 is well clear of the normal
-         * bootstrap while still catching a sustained downgrade quickly.
-         */
-        internal const val RATCHET_FALLBACK_STALL_THRESHOLD = 8
-
-        /** Ceiling for the stored fallback count, so a long stall can't grow the value
-         *  without bound (everything above the threshold means the same thing). */
-        private const val RATCHET_FALLBACK_COUNT_CAP = 9999
-
-        /**
-         * Count of CONSECUTIVE inbound TEXT drains that carried at least one blob and
-         * produced NO successfully-decrypted ratchet blob, while this device had
-         * already sent [RATCHET_SENDS_BEFORE_UNACKED_EVIDENCE] ratchet blobs the peer
-         * has never answered with a decryptable one of its own.
-         *
-         * WHY IT EXISTS. The ratchet role is a pure function of two inbox ids and the
-         * OUTBOUND one is whatever the peer declared, so a peer can force BOTH sides
-         * into the same role. [drLegacyFallbackKey] sees only the both-BOB collision
-         * (neither side ever holds a sending chain ⇒ every send falls through to the
-         * static envelope). In the both-ALICE collision both sides hold sending chains,
-         * `tryEncrypt` NEVER returns null, and that counter therefore stays 0 forever
-         * while every blob fails the peer's AEAD — a silent, permanent, bidirectional
-         * blackout. The only observable is on the RECEIVE side: we emit ratchet blobs
-         * and the peer keeps answering with something we cannot decrypt as one.
-         *
-         * Cleared (deleted) by the first inbound ratchet blob that DECRYPTS, on either
-         * channel — that is positive proof the two roles are compatible. Per-contact,
-         * so it is in [ratchetMetaKeysForContact] and in `MoveMetaPolicy`.
-         */
+        /** A 2.0 per-contact marker, no longer written (3.0). Kept in [ratchetMetaKeysForContact] so a delete removes a leftover. */
         internal fun drRatUnackedKey(contactId: String) = "dr-rat-unacked/$contactId"
 
-        /**
-         * The durable per-contact REFUSAL latch ("1" = refused). Armed
-         * when either detector crosses its threshold ([drLegacyFallbackKey] ≥
-         * [RATCHET_FALLBACK_STALL_THRESHOLD], the both-Bob case, or [drRatUnackedKey] ≥
-         * [RATCHET_UNACKED_REFUSE_THRESHOLD], the both-Alice case). While it is set,
-         * 1:1 and group TEXT for that contact is NOT sent on the static envelope — the
-         * send fails visibly instead ([MessageManager.ratchetRefused] tells the UI why).
-         *
-         * Absent means NOT refused: this is a fail-open marker by construction, so a
-         * fresh, legacy or unreadable vault never refuses anything. It is cleared the
-         * moment an inbound ratchet blob decrypts, so a relay that stops dropping
-         * restores the conversation with no user action, and a re-pair clears it by
-         * construction (it is in [ratchetMetaKeysForContact]).
-         *
-         * It NEVER touches `dr/{id}/text`: a refusal blocks SENDS, it must not wipe or
-         * re-init a working ratchet.
-         */
+        /** A 2.0 per-contact marker, no longer written (3.0). Kept in [ratchetMetaKeysForContact] so a delete removes a leftover. */
         internal fun drRefusedKey(contactId: String) = "dr-refused/$contactId"
 
         /**
@@ -9149,30 +7863,6 @@ class MessageManager(
         internal const val DR_LOST_NOTICE_OWED = "1"
         internal const val DR_LOST_NOTICE_SENT = "2"
         internal const val DR_LOST_BY_PEER = "p"
-
-        // The `_meta` latches a corrupt-state text-ratchet re-init clears, in this
-        // order (the `onCorruptReinit` hook of [ratchetManager]). NEVER [drIntentKey]:
-        // it is set only at pairing, so deleting it would revert the contact to the
-        // static envelope until a manual re-pair.
-        internal fun ratchetReinitResetKeys(contactId: String): List<String> = listOf(
-            drRecvLockKey(contactId),
-            // The text channels' one-drain grace belongs to the lock being cleared.
-            // Left behind, a later re-arm from a TEXT drain (which records no grace)
-            // would inherit it and accept one extra legacy drain per text channel.
-            drRecvLockGraceKey(contactId),
-            // The fresh ratchet restarts its receiving-step ordinal at 0, so the
-            // old downgrade-proof step would silence detection until it was passed.
-            drCtlCapStepKey(contactId),
-            drOnKey(contactId),
-            drRxSeenKey(contactId),
-            // BOTH downgrade counters, not just one: `dr-legacyfb` left at the threshold
-            // keeps ratchetRefused()/forwardSecrecyStalled() true across the re-init and
-            // re-arms the latch on the very first fallback after dr-on comes back,
-            // instead of re-earning it within 8 sends.
-            drLegacyFallbackKey(contactId),
-            drRatUnackedKey(contactId),
-            drRefusedKey(contactId),
-        )
 
         // --- (2026-10-21) integrity-critical CONTROL kinds ride the ratchet ---
         //
@@ -9232,20 +7922,10 @@ class MessageManager(
          */
         internal fun drCtlCapKey(contactId: String) = "dr-rxseen-ctlcap/$contactId"
 
-        /**
-         * The LOWEST [CTL_RATCHET_WATERMARK_FIELD] the peer has sent us inside a ratchet
-         * blob decrypted while [drRecvLockKey] was already armed (decimal). RECEIVE-side
-         * evidence. Absent ⇒ no lock (the un-upgraded-peer / bootstrap default — never
-         * a drop). Under the `dr-rxlock` prefix so it travels with a move; in
-         * [ratchetMetaKeysForContact].
-         */
+        /** A 2.0 per-contact marker, no longer written (3.0). Kept in [ratchetMetaKeysForContact] so a delete removes a leftover. */
         internal fun drCtlWatermarkKey(contactId: String) = "dr-rxlock-ctlwm/$contactId"
 
-        /**
-         * The text channels (`"m"`, `"g"` tags, comma-separated) still owed
-         * the receive lock's one-drain grace because it was armed by a CONTROL drain.
-         * Under the `dr-rxlock` prefix (travels with a move); in [ratchetMetaKeysForContact].
-         */
+        /** A 2.0 per-contact marker, no longer written (3.0). Kept in [ratchetMetaKeysForContact] so a delete removes a leftover. */
         internal fun drRecvLockGraceKey(contactId: String) = "dr-rxlock-grace/$contactId"
 
         /**
@@ -9281,13 +7961,32 @@ class MessageManager(
          *  deferral is held, so a held deferral does not re-peek every sweep. */
         internal const val UNDRAINED_PEEK_CACHE_MS = 3L * 60L * 1000L
 
-        /** Total deferred wire bytes stored per contact (≤ 64 KiB, so a
-         *  move bundle can never be pushed toward its size cap by deferrals). */
-        internal const val MAX_DEFERRED_CTL_BYTES = 64 * 1024
+        /** Total deferred wire bytes stored per contact: room for all
+         *  [MAX_DEFERRED_CTL_STORED] entries at the smallest RAT2 wire (4096 bytes; every RAT2
+         *  control is at least that). The 2.0 value (64 KiB) held only 16 of them, so the
+         *  oldest deferred invite / roster / referral was dropped early. A KEY message is
+         *  deferred like any other control: its class is inside the AEAD and every class
+         *  has the same wire length, so the deferral (decided BEFORE the open) cannot tell
+         *  it apart, and opening a KEY can damage the skipped keys of waiting texts just as
+         *  any other step does. Against the move bundle (~12 MB of plaintext): a full store
+         *  is ~175 KB of base64 per contact; stores fill only while texts wait and age out
+         *  within 24 h (mostly 10 min). */
+        internal const val MAX_DEFERRED_CTL_BYTES = 32 * 4096
 
-        /** Receiving-step ordinal of the newest advert-bearing envelope
-         *  decrypted in order — what makes a later cap-less one provably NEWER. Under
-         *  `dr-rxseen` (travels with a move); in [ratchetMetaKeysForContact]. */
+        /** The NEWEST of [entries] within [MAX_DEFERRED_CTL_STORED] entries and
+         *  [MAX_DEFERRED_CTL_BYTES] wire bytes, oldest first. */
+        internal fun deferralsToKeep(entries: List<DeferredCtl>): List<DeferredCtl> {
+            val kept = ArrayList<DeferredCtl>()
+            var bytes = 0
+            for (e in entries.sortedByDescending { it.stampMs }) {
+                if (kept.size >= MAX_DEFERRED_CTL_STORED || bytes + e.wire.size > MAX_DEFERRED_CTL_BYTES) break
+                kept.add(e); bytes += e.wire.size
+            }
+            kept.reverse()
+            return kept
+        }
+
+        /** A 2.0 per-contact marker, no longer written (3.0). Kept in [ratchetMetaKeysForContact] so a delete removes a leftover. */
         internal fun drCtlCapStepKey(contactId: String) = "dr-rxseen-ctlstep/$contactId"
 
         /** Deferred blobs retried under the guard per drain (newest kept); older ones
@@ -9297,49 +7996,36 @@ class MessageManager(
         /** Hard bound on stored deferred blobs per contact. */
         internal const val MAX_DEFERRED_CTL_STORED = 32
 
-        /** Group MEMBERSHIP kinds that ride the ratchet. `act`/`screenshot` do not. */
-        internal val RATCHET_SEALED_GROUP_CONTROL_KINDS: Set<String> = setOf(
-            GroupManager.KIND_INVITE, GroupManager.KIND_JOIN,
-            GroupManager.KIND_ROSTER, GroupManager.KIND_LEAVE,
-            // Relay groups (v2): sealed like the membership kinds, and stricter — see
-            // [GROUP_V2_CONTROL_KINDS].
-            GroupV2Manager.KIND_INVITE, GroupV2Manager.KIND_JOIN, GroupV2Manager.KIND_DECLINE,
-            GroupV2Manager.KIND_RENEW_KEY, GroupV2Manager.KIND_NEW_KEY,
-        )
-
         /**
-         * The relay-group (v2) control kinds (`g2inv` / `g2join` / `g2dec`, and since contract
-         * revision 7 the key-renewal pair `g2rk` / `g2key`, both sent without push). A subset of
-         * [RATCHET_SEALED_GROUP_CONTROL_KINDS] with one extra rule each way: never SENT
-         * on the static envelope (no sealed channel or no sending chain ⇒ the send fails), and
-         * a static-envelope copy is DROPPED on receive whatever the watermark says.
+         * The relay-group control kinds (`g2inv` / `g2join` / `g2dec`, the key-renewal pair
+         * `g2rk` / `g2key`, and the 3.0 hand-off pair), sealed on the ratchet like every
+         * contact-facing send but the channel-lost notice. The only group-scoped kinds a
+         * receiver takes from a contact; any other group-scoped control is dropped.
          */
         internal val GROUP_V2_CONTROL_KINDS: Set<String> = setOf(
             GroupV2Manager.KIND_INVITE, GroupV2Manager.KIND_JOIN, GroupV2Manager.KIND_DECLINE,
             GroupV2Manager.KIND_RENEW_KEY, GroupV2Manager.KIND_NEW_KEY,
+            // 3.0 group handoff (the values and their acknowledgement).
+            GroupV2Manager.KIND_HANDOFF_VALUES, GroupV2Manager.KIND_HANDOFF_ACK,
         )
 
         /**
-         * True for the integrity-critical control kinds. [groupScoped] is
-         * whether the envelope carries a `"g"`: the same kind string means different
-         * things in the two namespaces (`screenshot` exists in both and is chatty in
-         * both). [CONTROL_KIND_INBOX] is NOT here — it has its own, older rule.
+         * The status notices (spec 3.5 / 14.5): the 1:1 screenshot and protection-level
+         * notices. They ride the ratchet as CONTENT and are skipped quietly before
+         * readiness ([sendOverRat2]). Not the channel-lost notice, which stays static.
+         */
+        internal fun isRat2StatusNoticeKind(kind: String?): Boolean =
+            kind == CONTROL_KIND_SCREENSHOT || kind == CONTROL_KIND_PLEVEL
+
+        /**
+         * The control kinds the receiver takes off the CONTROL inbox besides the announce
+         * and the status notices: the referral handshake (direct) and the relay-group kinds
+         * (group-scoped). [groupScoped] is whether the envelope carries a `"g"`.
          */
         internal fun isRatchetSealedControlKind(kind: String?, groupScoped: Boolean): Boolean = when {
             kind == null -> false
-            groupScoped -> kind in RATCHET_SEALED_GROUP_CONTROL_KINDS
+            groupScoped -> kind in GROUP_V2_CONTROL_KINDS
             else -> kind in DIRECT_REFERRAL_KINDS
-        }
-
-        /**
-         * Strict decimal parse of a peer-supplied watermark: 1–18 ASCII digits only
-         * (never `toLongOrNull` on its own, which also accepts a sign and non-ASCII
-         * digits). Anything else is "no watermark" — the fail-open direction.
-         */
-        internal fun parseCtlWatermark(s: String?): Long? {
-            if (s == null || s.isEmpty() || s.length > 18) return null
-            for (ch in s) if (ch !in '0'..'9') return null
-            return s.toLongOrNull()
         }
 
         /**
@@ -9370,46 +8056,10 @@ class MessageManager(
         private const val MAX_SEALED_CONTROL_CATCH_UPS = 256
 
         /**
-         * Consecutive unacked inbound drains ([drRatUnackedKey]) past which the
-         * downgrade is REFUSED. Deliberately the same number as
-         * [RATCHET_FALLBACK_STALL_THRESHOLD] — and deliberately a separate constant,
-         * because the two detectors count different events (our sends falling back vs.
-         * the peer's receives never carrying a ratchet) and only one of them is also a
-         * UI "stalled" threshold.
-         *
-         * Why 8 and why CONSECUTIVE: a healthy pairing resets both counters on the
-         * first decryptable ratchet blob, so reaching 8 means 8 back-to-back rounds
-         * with no working ratchet in either direction. That is well clear of the
-         * ordinary bootstrap (a responder falls back only until its first ratchet
-         * receive) and of a transient relay drop, while still catching a permanent
-         * role collision inside one short conversation. Lowering it trades the refusal
-         * DoS window (a hostile relay can force a refusal, which it can already
-         * do more bluntly by blackholing the inbox) against exposure.
-         */
-        internal const val RATCHET_UNACKED_REFUSE_THRESHOLD = 8
-
-        /**
-         * How many ratchet blobs this device must have sent with no decryptable
-         * ratchet answer before an unacked inbound drain counts as EVIDENCE. Read off
-         * the ratchet's own sending counter, which resets on every receiving DH step —
-         * so it means "sent since the last time the peer's ratchet provably answered".
-         *
-         * 4 keeps the detector off every honest one-directional burst (send a few
-         * messages while the peer is asleep) and off the bootstrap entirely: a device
-         * with NO sending chain has sent 0, so the both-Bob collision can never arm
-         * this half — that case is [drLegacyFallbackKey]'s, by construction.
-         */
-        internal const val RATCHET_SENDS_BEFORE_UNACKED_EVIDENCE = 4
-
-        /** Ceiling for the stored unacked count — same rationale as
-         *  [RATCHET_FALLBACK_COUNT_CAP]: everything above the threshold means the same. */
-        private const val RATCHET_UNACKED_COUNT_CAP = 9999
-
-        /**
          * The IMMUTABLE order half of the v2 ratchet-role rule for one contact —
          * `"1"` iff OUR pairing contribution sorts before the peer's
          * ([ratchetRoleOrderBit]). Written ONCE, inside the same transaction that
-         * commits the contact (`PairingVault.savePairedContact` for the QR/paste
+         * commits the contact (`PairingVault.savePairedContactV3` for the QR/paste
          * flow, `ReferralManager.finalizeFromPeerAccept` for the X25519 flow), from
          * values that are fixed at pairing and can never change afterwards.
          *
@@ -9457,66 +8107,6 @@ class MessageManager(
         internal fun drPeerRoleRuleV2Key(contactId: String) = "dr-rolerv2/$contactId"
 
         /**
-         * Records the two role-rule inputs for a brand-new pairing.
-         * Call from INSIDE the pairing transaction, right beside
-         * [markRatchetCapable] — the role inputs and the contact they describe must
-         * commit together or not at all.
-         *
-         * [mine] / [peer] are the two 32-byte pairing-secret halves (QR/paste) or the
-         * two ephemeral X25519 PUBLIC keys (referral). Neither is stored; only the
-         * one-bit ordering derived from them is. Nothing at all is written when the
-         * two are identical (no ordering exists), which leaves the pairing on the
-         * id-order rule — the correct, agreeing answer there.
-         *
-         * The peer-version observation is written EITHER WAY — `"1"` or `"0"` — see
-         * [drPeerRoleRuleV2Key] for why the negative case is a latch and not simply an
-         * omission.
-         */
-        internal fun recordRatchetRoleInputs(
-            db: VaultDatabase,
-            contactId: String,
-            mine: ByteArray,
-            peer: ByteArray,
-            peerRunsRoleRuleV2: Boolean,
-        ) {
-            val order = ratchetRoleOrderBit(mine, peer) ?: return
-            db.putMeta(drRoleOrderKey(contactId), if (order) "1" else "0")
-            db.putMeta(drPeerRoleRuleV2Key(contactId), if (peerRunsRoleRuleV2) "1" else "0")
-        }
-
-        /**
-         * Records the peer's v2 marker seen AFTER pairing (the in-band
-         * `inbox` announce). Fills an ABSENT observation ONLY — it never overwrites the
-         * `"0"` a pairing recorded, because that `"0"` is a complete observation and
-         * upgrading it would split a mixed-version pairing's two devices onto different
-         * rules (see [drPeerRoleRuleV2Key]).
-         *
-         * Idempotent, gated on a read so the steady state costs one lookup and zero
-         * writes, and never throws — it runs inside the announce apply, which must not
-         * fail over a hint.
-         *
-         * It cannot re-role an established pairing either: [RatchetManager.loadOrInit]
-         * only consults the rule when NO ratchet blob exists, and the blob is persisted
-         * by the very first ratchet op.
-         *
-         * **Honest scope, so nobody later mistakes this for load-bearing:** in today's
-         * pairing topology it never changes an outcome. [recordRatchetRoleInputs]
-         * writes BOTH keys or neither, so the only pairings whose observation is absent
-         * predate the role binding — and those have no order bit, so the v2 rule cannot
-         * engage there whatever this records. It is kept because the design asks the
-         * announce to carry the marker and because it is the carrier a
-         * future flow would need if the order bit were ever written before the peer's
-         * version was known. Do not "simplify" it into an unconditional write: that is
-         * exactly the mixed-version hazard [drPeerRoleRuleV2Key] describes.
-         */
-        internal fun notePeerRoleRuleV2(db: VaultDatabase, contactId: String) {
-            try {
-                if (db.getMeta(drPeerRoleRuleV2Key(contactId)) != null) return
-                db.putMeta(drPeerRoleRuleV2Key(contactId), "1")
-            } catch (_: Exception) { /* best effort — absent just keeps the id rule */ }
-        }
-
-        /**
          * The DURABLE pending-rotation marker for one (contact, direction)
          * INBOUND inbox — `cap-pend/{contactId}/{direction}` holding the CANDIDATE
          * new read capability. It is written BEFORE the rotation PUT leaves the
@@ -9531,55 +8121,12 @@ class MessageManager(
             "cap-pend/$contactId/$direction"
 
         /**
-         * The DURABLE throttle on the GROUP-inbox backfill for one contact —
-         * `grp-ann/{contactId}` holding `"<attempts>|<lastMs>"`.
-         *
-         * Every pairing made before the third inbox existed has no group inbox, so
-         * the backfill is what converges them — and it MINTS (a 20-bit PoW grind +
-         * a relay inbox) and ANNOUNCES (a control append). Unbounded, that is a
-         * periodic Tor beacon on a permanently inert contact, which is exactly what
-         * GroupManager's unresolved-member fast-window bound exists to prevent; so:
-         * at most one attempt per
-         * [GROUP_BACKFILL_MIN_INTERVAL_MS], at most [GROUP_BACKFILL_MAX_ATTEMPTS]
-         * ever.
-         *
-         * Deliberately spelled `grp-ann/` with a HYPHEN: the `grp_` prefix already
-         * in [MoveMetaPolicy] is the GROUP-manager namespace and must not swallow a
-         * per-CONTACT key by accident. The key is per contact, so it is in
-         * [ratchetMetaKeysForContact] (a re-pair re-arms the budget with the new
-         * contact) and, because it is a BOUND rather than a cache, in
-         * `MoveMetaPolicy.allowedPrefixes` — see the note there.
-         */
-        internal fun groupBackfillKey(contactId: String) = "grp-ann/$contactId"
-
-        /**
-         * The backfill's two bounds. 24 h apart and at most four attempts, so
-         * a pairing whose peer never upgrades costs four appends over four days and
-         * then nothing, forever — a permanent, silent fallback to the legacy route:
-         * degraded, never broken.
-         *
-         * **Re-armed by a re-pair (the key dies with the contact) and by
-         * CONVERGENCE (the pairing actually gaining its group rows clears it —
-         * but only once the record is [GROUP_BACKFILL_MIN_INTERVAL_MS] old, see
-         * [maybeBackfillGroupInbox]), and by nothing else.** The design sketch also
-         * offered "a new membership event", which is NOT implemented and must not
-         * be: a membership event is peer-triggerable (any roster from the admin),
-         * so re-arming on one would let a co-member drive one PoW mint per contact
-         * per interval indefinitely. The attempt cap is what turns the interval
-         * from a rate into a bound — and the 24 h floor on the convergence clear
-         * is what keeps the RELAY (which controls 404-vs-200 for our own inbox)
-         * from re-arming the self-heal path faster than once a day.
-         */
-        internal const val GROUP_BACKFILL_MIN_INTERVAL_MS = 24L * 60 * 60 * 1000
-        internal const val GROUP_BACKFILL_MAX_ATTEMPTS = 4
-
-        /**
          * The inbound directions whose READ capability THIS device owns. The read
          * cap is the inbox OWNER capability (drain / `DELETE /inbox/{id}` / rotate
-         * BOTH caps / push register), and the CONTROL and GROUP inboxes' are exactly
-         * as powerful as the text inbox's — so anything that rotates or destroys one
-         * must cover all three. Single-sourced here for
-         * [MessageManager.resetRelayAccess] and [deleteContactAndPurgeRelay].
+         * BOTH caps / push register), and the CONTROL inbox's is exactly as powerful
+         * as the text inbox's — so anything that rotates or destroys one must cover
+         * both. Single-sourced here for [MessageManager.resetRelayAccess] and
+         * [deleteContactAndPurgeRelay].
          *
          * Adding a direction here does FOUR things at once, and every one of them is
          * mandatory: the `cap-pend/{id}/{direction}` marker joins
@@ -9587,39 +8134,28 @@ class MessageManager(
          * `DELETE /inbox/{id}` on a contact delete covers it
          * ([deleteContactAndPurgeRelay]), "Reset relay access" rotates its read cap
          * ([MessageManager.resetRelayAccess]) and the device move's post-import D4
-         * rotation covers it (`MoveManager`). Leaving the group inbox out would make
-         * it the one drain/delete/rotate capability an imaged vault yields FOREVER.
+         * rotation covers it (`MoveManager`).
+         *
+         * The 2.0 group inbox ([DIR_INBOUND_GRP]) is NOT here any more: 3.0 never
+         * rotates, peeks, registers or drains it. A row an upgraded vault still holds
+         * is removed (with a queued relay delete) by [V3FirstUnlock], and until then
+         * the contact delete still covers it ([CONTACT_DELETE_READ_DIRECTIONS]).
          */
-        internal val OWNED_READ_DIRECTIONS = listOf("inbound", DIR_INBOUND_CTL, DIR_INBOUND_GRP)
+        internal val OWNED_READ_DIRECTIONS = listOf("inbound", DIR_INBOUND_CTL)
 
         /**
-         * The warning a v3 contact's failed ratchet send logs, per [sendOverTextRatchet]
-         * result: `false` = the send did not land (the relay refused the POST — e.g. a
-         * 404 from a peer who deleted us — the transport failed, or a local ratchet step
-         * failed and logged its own line); `null` = no sending chain. Neither is ever
-         * re-sent on the static envelope. Fixed phrases, never an identifier.
+         * The inbound directions a CONTACT DELETE relay-deletes and whose
+         * `cap-pend/` marker it purges: [OWNED_READ_DIRECTIONS] plus the 2.0 group inbox,
+         * so a contact deleted before the first unlock removed its group inbox (or on a
+         * vault where that clean-up could not run) still takes that relay inbox and
+         * marker with it.
          */
-        internal fun v3RatchetSendFailureLine(result: Boolean?): String = when (result) {
-            false -> "send failed: the ratchet send for a v3 contact did not land (relay refused it or transport failed) — not sent on the static envelope either"
-            else -> "send failed: no ratchet send for a v3 contact (never sent on the static envelope)"
-        }
+        internal val CONTACT_DELETE_READ_DIRECTIONS = OWNED_READ_DIRECTIONS + DIR_INBOUND_GRP
 
         /** True iff [blob] is a ratchet wire blob (carries [RATCHET_WIRE_MAGIC]). */
         internal fun isRatchetWire(blob: ByteArray): Boolean =
             blob.size >= RATCHET_WIRE_MAGIC.size &&
                 RATCHET_WIRE_MAGIC.indices.all { blob[it] == RATCHET_WIRE_MAGIC[it] }
-
-        /**
-         * Marks a freshly-paired contact ratchet-capable. Sets the intent marker
-         * (always) directly on the vault — independent of any live MessageManager,
-         * so it survives the pairing happening before Tor/messageManager exists.
-         * Actual SEND activation (dr-on) is deferred to the poll loop once both
-         * inboxes exist and the first inbound message confirms the peer is paired.
-         * Call from the platform add-contact flow right after the contact persists.
-         */
-        fun markRatchetCapable(db: VaultDatabase, contactId: String) {
-            try { db.putMeta(drIntentKey(contactId), "1") } catch (_: Throwable) { /* best effort */ }
-        }
 
         /**
          * How many total ATTEMPTS [mintInbox] makes at the whole handshake in the
@@ -9657,7 +8193,7 @@ class MessageManager(
          * and finishes in a few seconds over a healthy Tor circuit. On a cold/
          * half-open circuit the POST otherwise blocks the full 60s before the
          * transient-retry loop ([MAX_MINT_TRANSIENT_ATTEMPTS]) can re-fire — and
-         * the iOS UI mints the set sequentially ([mintInboxPair]), so three inboxes
+         * the iOS UI mints the set sequentially ([mintInboxPair]), so two inboxes
          * × 5 retries × 60s dominated the "Setting up inbox…" wait and blew the
          * e2e budget (the cold-Tor mint hang). Cancelling at 25s frees Tor to
          * attach the next attempt's fresh stream to a different circuit far
@@ -9859,30 +8395,17 @@ class MessageManager(
 
         // Channel-binding tag. Sealed INSIDE the AEAD envelope, it
         // records which of a pairing's inboxes a static-envelope blob was sent
-        // for: "m" (main/text), "c" (control) or "g" (group text). The receiver
+        // for: "m" (main/text) or "c" (control). The receiver
         // drops a blob whose tag doesn't match the inbox it actually polled, so a
         // malicious relay cannot move an authentic blob from one inbox to another
         // (the channels keep INDEPENDENT counter spaces, so a cross-inbox splice
         // would otherwise pass the per-channel replay check → duplicate delivery
         // / misrouting). Tag is bound to the inbox ACTUALLY used (the RESOLVED
         // channel, not the requested one), since a pre-v7 peer with no control
-        // inbox legitimately carries control on the main inbox and a peer with no
-        // group inbox legitimately carries group text there.
+        // inbox legitimately carries control on the main inbox.
         // Legacy senders omit it → the check is skipped (graceful).
         const val CHANNEL_TAG_MAIN = "m"
         const val CHANNEL_TAG_CTL = "c"
-
-        /**
-         * Channel tag of the third pairwise inbox pair — GROUP text.
-         *
-         * `"g"` was free: `ch` only ever held `"m"` or `"c"`, and the receive check
-         * is an equality against the inbox we actually polled, so an old build can
-         * never see a `"g"` blob (it has no group inbox to poll) and a relay
-         * splicing a `"g"` blob onto the TEXT inbox is dropped by the rule that
-         * already exists. That drop is a genuine new hardening: it is exactly the
-         * move that would light a CONTACT unread dot for a group message.
-         */
-        const val CHANNEL_TAG_GRP = "g"
 
         // Direct (non-group) referral control kinds (referral.md). Relayed
         // through the introducer; carry only public keys + inbox offers, so the
@@ -9895,8 +8418,7 @@ class MessageManager(
         /**
          * Direct (non-group) EPHEMERAL notice: "I just took a screenshot of this
          * conversation". Body-less — the pairwise channel it decrypted on IS the
-         * attribution, exactly like the group [GroupManager.KIND_ACTIVITY] notice
-         * it mirrors. Rides the CONTROL channel (so it never lands in the text
+         * attribution. Rides the CONTROL channel (so it never lands in the text
          * inbox the background peek sweep counts) and is applied receive-side into
          * an in-RAM pending list; it is NEVER surfaced as a [ReceivedMessage], so a
          * UI that renders nothing for it cannot show an empty bubble.
@@ -9965,25 +8487,11 @@ class MessageManager(
         const val DIR_INBOUND_CTL  = "inbound-ctl"
 
         /**
-         * GROUP-text inbox directions — the THIRD pairwise pair, minted and
-         * announced exactly the way the v7 control pair is.
-         *
-         * [DIR_OUTBOUND_GRP] is the PEER's group inbox (where we POST their group
-         * texts, under the write cap they announced); [DIR_INBOUND_GRP] is OURS
-         * (where we poll/peek for theirs, under the read cap we minted).
-         *
-         * **The presence of the `outbound-grp` row IS the capability signal.**
-         * There is deliberately no version number on the wire: a peer that never
-         * announced a group inbox is, by construction, a peer whose group texts go
-         * to the TEXT inbox — today's behaviour, unchanged. Same rule
-         * [sendEnvelopeSerialized] has always used for the control pair.
-         *
-         * Why a separate inbox at all: `/peek` returns a bare count and every
-         * routing field (including the groupId) is sealed inside the AEAD, so "is
-         * this queued blob a group text?" was knowable only after a decrypt the
-         * unread sweep deliberately never performs. With the two kinds on DIFFERENT
-         * inboxes the contact dot is correct BY CONSTRUCTION, with no notice and no
-         * ordering dependency.
+         * The 2.0 GROUP-text inbox directions — the third pairwise pair, which 3.0 no
+         * longer mints, announces, stores, drains, peeks, rotates or registers.
+         * Kept ONLY so the clean-up can name old rows: the first unlock removes them
+         * ([V3FirstUnlock]), a move import drops them, and a contact delete relay-deletes
+         * our own one ([CONTACT_DELETE_READ_DIRECTIONS]). Never a send or drain target.
          */
         const val DIR_OUTBOUND_GRP = "outbound-grp"
         const val DIR_INBOUND_GRP  = "inbound-grp"
@@ -10014,10 +8522,8 @@ class MessageManager(
          *
          * Do not reintroduce a per-kind ttl. The cost of the uniform value is
          * retention, not confidentiality (the body is AEAD-sealed and padded), and
-         * the two staleness consequences are handled where they land:
-         * [GroupManager.MAX_ACTIVITY_NOTICE_AGE_MS] ignores an activity notice
-         * older than the text retention, and a screenshot notice expires on the
-         * RECEIVER's clock ([ScreenshotNoticeStore]).
+         * the staleness consequence is handled where it lands:
+         * a screenshot notice expires on the RECEIVER's clock ([ScreenshotNoticeStore]).
          */
         internal const val CONTROL_APPEND_TTL_SECONDS = RELAY_MAX_TTL_SECONDS
 
@@ -10136,6 +8642,22 @@ fun contactPairingFailed(vault: VaultDatabase, contactId: String): Boolean =
  * so the UI can drop the row instantly instead of sitting on a wedged circuit.
  * (iOS drops the row optimistically at the tap and passes nothing.)
  */
+/**
+ * The write-ahead list of relay deletes owed for contacts deleted while no transport was up
+ * (build spec 11.3). One vault key per inbox: `relay-purge/<inbox id>` = `<expiry ms>|<read
+ * capability>`, or up to three `|`-separated read capabilities when the relay may hold any of
+ * them (a relay-group read-capability rotation left pending: tried in order, the next one only
+ * after a 404). Vault-wide (it outlives the contact
+ * by design, so it is on no per-contact purge list), never moved, gone with the vault on a wipe, and each entry deleted once the
+ * relay answered or after [LIFETIME_MS].
+ */
+internal object RelayPurgeQueue {
+    const val PREFIX = "relay-purge/"
+    const val LIFETIME_MS = 7L * 24 * 60 * 60 * 1000
+    const val PER_SWEEP = 4
+    fun key(inboxId: String) = PREFIX + inboxId
+}
+
 fun deleteContactAndPurgeRelay(
     vault: VaultDatabase,
     messageManager: MessageManager?,
@@ -10143,13 +8665,28 @@ fun deleteContactAndPurgeRelay(
     onLocalDeleted: (() -> Unit)? = null,
 ): Boolean {
     val targets = mutableListOf<Pair<String, String>>()
-    for (direction in MessageManager.OWNED_READ_DIRECTIONS) {
+    for (direction in MessageManager.CONTACT_DELETE_READ_DIRECTIONS) {
         val rec = try {
             vault.getInboxIdForContact(contactId, direction)
         } catch (_: Exception) { null } ?: continue
         val cap = rec.cap
         if (!cap.isNullOrEmpty() && isValidInboxId(rec.inboxId) && isValidCapability(cap)) {
             targets.add(rec.inboxId to cap)
+        }
+    }
+    // 3.0 (build spec 11.3): with no transport (the older-pairing sweep at session start),
+    // the relay deletes are written ahead, BEFORE the local delete, and run by the control
+    // sweep once the transport is up ([MessageManager.runQueuedRelayPurges]). A failed write
+    // keeps the contact (the caller tries again later), so nothing is left unowed.
+    if (messageManager == null && targets.isNotEmpty() && V3FirstUnlock.hasStarted(vault)) {
+        try {
+            val expiresAt = currentTimeMillis() + RelayPurgeQueue.LIFETIME_MS
+            vault.withTransaction {
+                for ((inboxId, cap) in targets) vault.putMeta(RelayPurgeQueue.key(inboxId), "$expiresAt|$cap")
+            }
+        } catch (e: Exception) {
+            platformLogWarn(LOG_TAG, "relay purge not queued — contact kept: ${e::class.simpleName}")
+            return false
         }
     }
     try {

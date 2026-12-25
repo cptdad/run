@@ -1,22 +1,32 @@
 import SwiftUI
 import UIKit
+@preconcurrency import shared
 
 // ---------------------------------------------------------------------------
-// ScreenshotProtection — covers the AUTOMATED capture paths and warns on a
-// manual screenshot.
+// ScreenshotProtection — keeps the app's content out of screenshots and
+// recordings, and covers the remaining capture paths.
 //
-// What actually works (and what does NOT), so callers don't over-promise:
+// What it does, so callers don't over-promise:
+//   • Screenshot block (store builds): every app window's layer is moved under
+//     the content layer of a UITextField whose isSecureTextEntry is true. iOS
+//     leaves that layer, and everything under it, out of screenshots and
+//     screen recordings, so a manual screenshot (side button + volume up)
+//     comes out without the app's content. Only public API is used: a
+//     public view's `subviews`, and CALayer's `superlayer` / `sublayers` /
+//     `addSublayer`. Nothing in the view hierarchy moves, so touches,
+//     VoiceOver, accessibility identifiers, layout and presentations are as
+//     before; only where the window's layer is drawn from changes.
+//     Release builds always try it; debug builds only with the launch
+//     argument --test-screenshot-block (the e2e suites take and compare
+//     screenshots, which the block would blank).
+//   • If the text field or the window does not have the shape the code
+//     expects (a future iOS), nothing is moved, the app stays as it is, and
+//     `blocksScreenshots` is false: the screenshot is then only DETECTED, as
+//     before — a warning to the user and the notice to the contact.
 //   • Screen recording / AirPlay mirroring → an opaque black cover while
-//     UIScreen.isCaptured (robust).
+//     UIScreen.isCaptured (kept as a second layer of defence).
 //   • App-switcher snapshot → an opaque cover added synchronously on
-//     willResignActive (robust).
-//   • A MANUAL hardware screenshot (power+volume) → iOS exposes NO API to
-//     block it. The 1×1 isSecureTextEntry field below is a best-effort nudge
-//     that only redacts content composited INTO the field's own layer — window
-//     content is not, so it does NOT hide a still screenshot. We keep it
-//     (harmless, may help on some future capture path) but do NOT rely on it,
-//     and instead DETECT the screenshot and warn the user (the shared About
-//     copy is worded accordingly — see AboutContent screenPrivacyBody).
+//     willResignActive (kept as a second layer of defence).
 //
 // Usage: Call ScreenshotProtection.shared.enable() on app launch.
 // ---------------------------------------------------------------------------
@@ -24,15 +34,51 @@ import UIKit
 final class ScreenshotProtection {
     static let shared = ScreenshotProtection()
 
-    private var secureField: UITextField?
+    private var enabled = false
     private var captureCover: UIView?
     private var snapshotCover: UIView?
     private var screenshotWarning: UIView?
 
+    /// Decided once in enable(): this build wants the block, and a secure text
+    /// field on this iOS has the shape the block relies on.
+    private var blockWanted = false
+    /// One app window whose layer has been moved under a secure text field.
+    private struct BlockedWindow {
+        weak var window: UIWindow?
+        /// Kept alive here: it owns the content layer the window's layer now sits in.
+        let field: UITextField
+        let canvasLayer: CALayer
+        /// Keeps the field the size of the window when it rotates or resizes.
+        let sizeObservation: NSKeyValueObservation
+    }
+    private var blockedWindows: [ObjectIdentifier: BlockedWindow] = [:]
+    /// Set when moving a window's layer did not go as expected; the block then
+    /// stays off for the rest of the process (see blocksScreenshots).
+    private var blockFailed = false
+
     private init() {}
 
+    /// THE one answer the rest of the app reads: true while every visible app
+    /// window is under a secure text field, so a screenshot or a recording
+    /// taken now comes out without the app's content. Checked live (the layer
+    /// chain is walked each time), so if UIKit ever put a window's layer back
+    /// this is false at once and the screenshot warning and the notice to the
+    /// contact work as before. Main thread only.
+    var blocksScreenshots: Bool {
+        guard blockWanted, !blockFailed else { return false }
+        let windows = appWindows()
+        guard !windows.isEmpty else { return false }
+        // The app's own keys sit in the keyboard window. While they are on screen and
+        // not under a secure field the picture shows their layout, so the block does
+        // not count: the warning and the notice stay. Keys not on screen change nothing
+        // (typed text is not in that view).
+        if let keys = ownKeysContainer, keys.window != nil, !isOwnKeysBlockIntact() { return false }
+        return windows.allSatisfy { isBlockIntact(on: $0) }
+    }
+
     func enable() {
-        guard secureField == nil else { return }
+        guard !enabled else { return }
+        enabled = true
 
         #if DEBUG
         // DEBUG-only escape hatch: a build launched with --disable-capture-protection
@@ -47,9 +93,35 @@ final class ScreenshotProtection {
         }
         #endif
 
-        // Screen-recording / AirPlay defense: the
-        // isSecureTextEntry trick is weaker than Android FLAG_SECURE and only
-        // affects some capture paths. Explicitly observe active capture
+        // The screenshot block: decided once, here, before any window exists.
+        // A release build always wants it and has no way to turn it off. A debug
+        // build leaves it off (the e2e suites take and compare screenshots) unless
+        // launched with --test-screenshot-block, so a test can prove it.
+        #if DEBUG
+        let buildWantsBlock = ProcessInfo.processInfo.arguments.contains("--test-screenshot-block")
+        #else
+        let buildWantsBlock = true
+        #endif
+        blockWanted = buildWantsBlock && Self.secureFieldHasExpectedShape()
+        if buildWantsBlock && !blockWanted {
+            LogBuffer.shared.append(level: "W", tag: "Screen",
+                message: "screenshot block not tried: the secure text field has an unexpected shape; screenshots are detected only")
+        }
+
+        // Every window that becomes visible (the first one, and a new one after
+        // the scene is torn down and connected again) gets the block. Only the
+        // app's own normal-level windows are touched; the keyboard's windows sit
+        // at higher levels and are left as they are.
+        NotificationCenter.default.addObserver(
+            forName: UIWindow.didBecomeVisibleNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let window = note.object as? UIWindow else { return }
+            self?.applyBlock(to: window)
+        }
+
+        // Screen-recording / AirPlay defense: kept alongside the screenshot block
+        // (which also leaves the app out of recordings) because the block can be
+        // off (debug builds, the fallback). Observe active capture
         // (UIScreen.isCaptured) and cover the window opaquely while recording or
         // mirroring is active. Block-based observer so this class needn't be
         // an NSObject.
@@ -70,7 +142,12 @@ final class ScreenshotProtection {
         ) { [weak self] _ in self?.showSnapshotCover() }
         NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.hideSnapshotCover() }
+        ) { [weak self] _ in
+            self?.hideSnapshotCover()
+            // Puts the block back on any window whose layer UIKit moved while the
+            // app was away (no-op when everything is still in place).
+            self?.applyBlockToAllWindows()
+        }
 
         // capturedDidChange only fires on a
         // TRANSITION, and the one-shot evaluation at the bottom of enable() runs against
@@ -91,37 +168,215 @@ final class ScreenshotProtection {
         // reaches `.active` during the silent wake itself).
         NotificationCenter.default.addObserver(
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.updateCaptureCover() }
+        ) { [weak self] _ in
+            self?.applyBlockToAllWindows()
+            self?.updateCaptureCover()
+        }
 
-        // Manual-screenshot DETECTION: iOS can't block a hardware
-        // screenshot, so warn the user that the captured image is unencrypted and
-        // in Photos. Fires after the screenshot is already taken (the only signal
-        // iOS provides); the honest About copy sets the expectation.
+        // Manual-screenshot DETECTION: iOS still posts this notification when the
+        // block is in place, but the picture it saved then holds none of the app's
+        // content, so the warning ("saved to Photos, NOT encrypted") would be
+        // wrong. It is shown only while the block is NOT in place (a debug build
+        // without --test-screenshot-block, or the fallback on an iOS whose text
+        // field looks different). Fires after the screenshot is already taken.
         NotificationCenter.default.addObserver(
             forName: UIApplication.userDidTakeScreenshotNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.showScreenshotWarning() }
+        ) { [weak self] _ in
+            guard let self, !self.blocksScreenshots else { return }
+            self.showScreenshotWarning()
+        }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             guard let self else { return }
-            if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-               let window = scene.windows.first {
-                let field = UITextField()
-                field.isSecureTextEntry = true
-                field.isUserInteractionEnabled = false
-                field.translatesAutoresizingMaskIntoConstraints = false
-
-                window.addSubview(field)
-                field.layer.zPosition = -1
-                NSLayoutConstraint.activate([
-                    field.widthAnchor.constraint(equalToConstant: 1),
-                    field.heightAnchor.constraint(equalToConstant: 1),
-                    field.centerXAnchor.constraint(equalTo: window.centerXAnchor),
-                    field.centerYAnchor.constraint(equalTo: window.centerYAnchor),
-                ])
-                self.secureField = field
+            // The first window may have become visible before the observer above
+            // was added; this catches it.
+            self.applyBlockToAllWindows()
+            if self.blockWanted, !self.blockFailed, !self.blocksScreenshots {
+                LogBuffer.shared.append(level: "W", tag: "Screen",
+                    message: "screenshot block not in place at start-up; screenshots are detected only")
             }
             self.updateCaptureCover()
         }
+    }
+
+    // MARK: - Screenshot block
+
+    /// The app's own visible windows on every connected scene. The keyboard and
+    /// other system windows sit above the normal level and are not included.
+    private func appWindows() -> [UIWindow] {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .filter { !$0.isHidden && $0.windowLevel == .normal }
+    }
+
+    /// True if [window]'s layer still sits in the content layer of its secure
+    /// text field, and that field still hangs in the window's old place.
+    private func isBlockIntact(on window: UIWindow) -> Bool {
+        guard let entry = blockedWindows[ObjectIdentifier(window)], entry.window === window else { return false }
+        return entry.field.isSecureTextEntry
+            && window.layer.superlayer === entry.canvasLayer
+            && entry.canvasLayer.superlayer === entry.field.layer
+            && entry.field.layer.superlayer != nil
+    }
+
+    /// A fresh secure text field must have its content view as its first
+    /// subview, with a visible, unclipped layer at the field's own origin. That
+    /// is the shape the block relies on; anything else (a future iOS) means the
+    /// block is not tried at all and the app keeps the detection and warning.
+    /// Only public API: `subviews` and the layer's own public properties.
+    private static func secureFieldHasExpectedShape() -> Bool {
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        field.isSecureTextEntry = true
+        field.layoutIfNeeded()
+        return contentLayer(of: field) != nil
+    }
+
+    /// The layer of [field]'s first subview, if it has the expected shape.
+    private static func contentLayer(of field: UITextField) -> CALayer? {
+        guard let canvas = field.subviews.first else { return nil }
+        let layer = canvas.layer
+        guard layer.superlayer === field.layer,
+              !canvas.isHidden, !layer.isHidden, layer.opacity == 1,
+              !layer.masksToBounds, layer.mask == nil,
+              layer.frame.origin == .zero,
+              CATransform3DIsIdentity(layer.transform),
+              CATransform3DIsIdentity(layer.sublayerTransform)
+        else { return nil }
+        return layer
+    }
+
+    private func applyBlockToAllWindows() {
+        for window in appWindows() { applyBlock(to: window) }
+    }
+
+    /// Moves [window]'s layer under the content layer of a new secure text field,
+    /// which takes the window layer's old place among its siblings. The view
+    /// hierarchy is not changed. Any check that fails leaves the window exactly as
+    /// it was and turns the block off for the process (fail soft: the app works
+    /// as before, with the screenshot detection and warning).
+    private func applyBlock(to window: UIWindow) {
+        guard blockWanted, !blockFailed,
+              !window.isHidden, window.windowLevel == .normal else { return }
+        if isBlockIntact(on: window) { return }
+
+        let windowLayer = window.layer
+        // A window whose layer UIKit moved back: drop the old, now empty field.
+        if let stale = blockedWindows.removeValue(forKey: ObjectIdentifier(window)) {
+            stale.sizeObservation.invalidate()
+            // Still inside the old field, but that field was taken out of the tree:
+            // where the window belongs is no longer known, so touch nothing more.
+            if windowLayer.superlayer === stale.canvasLayer {
+                return blockNotInPlace("the window layer was left in a detached field")
+            }
+            stale.field.layer.removeFromSuperlayer()
+        }
+        // Forget windows that are gone.
+        blockedWindows = blockedWindows.filter { $0.value.window != nil }
+
+        // Not placed yet: try again at the next chance (the start-up pass, the
+        // next activation). Until then blocksScreenshots is false.
+        guard let host = windowLayer.superlayer,
+              let index = host.sublayers?.firstIndex(where: { $0 === windowLayer })
+        else { return }
+        guard windowLayer.frame.origin == .zero else {
+            return blockNotInPlace("the window does not start at its host's origin")
+        }
+
+        let field = UITextField(frame: CGRect(origin: .zero, size: windowLayer.bounds.size))
+        field.isUserInteractionEnabled = false
+        field.isAccessibilityElement = false
+        field.accessibilityElementsHidden = true
+        field.isSecureTextEntry = true
+        field.layoutIfNeeded()
+        guard let canvasLayer = Self.contentLayer(of: field) else {
+            return blockNotInPlace("the secure text field has an unexpected shape")
+        }
+
+        let before = windowLayer.convert(windowLayer.bounds, to: host)
+        host.insertSublayer(field.layer, at: UInt32(index))
+        canvasLayer.addSublayer(windowLayer)
+        let after = windowLayer.convert(windowLayer.bounds, to: host)
+
+        guard after == before,
+              windowLayer.superlayer === canvasLayer,
+              field.layer.superlayer === host
+        else {
+            // Put the window layer back in its old place among its siblings.
+            field.layer.removeFromSuperlayer()
+            host.insertSublayer(windowLayer, at: UInt32(index))
+            return blockNotInPlace("the window moved when its layer was moved")
+        }
+
+        // The field (and with it the content layer) follows the window's size,
+        // so a rotation keeps the whole window inside it.
+        let observation = windowLayer.observe(\.bounds, options: [.new]) { [weak field] layer, _ in
+            let size = layer.bounds.size
+            DispatchQueue.main.async {
+                guard let field, field.bounds.size != size else { return }
+                field.frame = CGRect(origin: .zero, size: size)
+                field.layoutIfNeeded()
+            }
+        }
+        blockedWindows[ObjectIdentifier(window)] = BlockedWindow(
+            window: window, field: field, canvasLayer: canvasLayer, sizeObservation: observation
+        )
+    }
+
+    // MARK: - The app's own keys
+
+    /// The app's own on-screen keys (OwnKeysInput.swift) are an input view: the system
+    /// shows them in its keyboard window, which the window block above does not touch.
+    /// They are covered at the VIEW level: the input view holds a secure text field
+    /// (never first responder) and the keys' hosting view is a real subview of the
+    /// field's content view. The view tree and the layer tree agree, so nothing is
+    /// re-parented behind UIKit's back and showing the input view again, in a new
+    /// window or for another field, needs no repair. Only public API: `subviews`
+    /// and the layer's own public properties.
+    private weak var ownKeysContainer: UIView?
+    private weak var ownKeysField: UITextField?
+    private weak var ownKeysContent: UIView?
+
+    /// The content view of [field] made secure, for the keys to be placed in; nil when
+    /// the block is not wanted or has failed, or the field's shape is not the expected
+    /// one (then the keys are shown normally and `blocksScreenshots` is false while
+    /// they are on screen).
+    func secureCanvas(for field: UITextField) -> UIView? {
+        guard blockWanted, !blockFailed else { return nil }
+        field.isSecureTextEntry = true
+        field.layoutIfNeeded()
+        guard Self.contentLayer(of: field) != nil,
+              let canvas = field.subviews.first, canvas.layer.delegate === canvas
+        else {
+            LogBuffer.shared.append(level: "W", tag: "Screen",
+                message: "own keys not covered (the secure text field has an unexpected shape); a screenshot with the keys up is detected only")
+            return nil
+        }
+        return canvas
+    }
+
+    /// Tells the block where the keys are, covered or not. Called once when they are built.
+    func registerOwnKeys(container: UIView, field: UITextField, content: UIView) {
+        ownKeysContainer = container
+        ownKeysField = field
+        ownKeysContent = content
+    }
+
+    /// True while the keys' view sits inside the content view of a secure field that is
+    /// in the input view.
+    private func isOwnKeysBlockIntact() -> Bool {
+        guard let container = ownKeysContainer, let field = ownKeysField, let content = ownKeysContent,
+              field.isSecureTextEntry, field.superview === container,
+              let canvas = field.subviews.first, canvas.layer.superlayer === field.layer,
+              content.superview === canvas
+        else { return false }
+        return true
+    }
+
+    private func blockNotInPlace(_ why: String) {
+        blockFailed = true
+        LogBuffer.shared.append(level: "W", tag: "Screen",
+            message: "screenshot block not in place (\(why)); screenshots are detected only")
     }
 
     private func keyWindow() -> UIWindow? {

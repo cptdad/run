@@ -85,7 +85,7 @@ internal open class InboxQueueRelay(
     fun forget(inboxId: String) = lock.withLock { queues.remove(inboxId); Unit }
 
     override fun post(url: String, body: ByteArray, contentType: String, headers: Map<String, String>, timeoutSeconds: Int): HttpResult {
-        val ratchet = MessageManager.isRatchetWire(body)
+        val ratchet = MessageManager.isRat2Wire(body)
         lock.withLock {
             postLog.add(body.copyOf())
             if (ratchet) ratchetSeen = true

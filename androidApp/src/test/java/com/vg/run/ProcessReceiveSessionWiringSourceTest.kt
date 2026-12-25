@@ -7,8 +7,8 @@ import org.junit.Test
 import java.io.File
 
 /**
- * The PROCESS-wide receive state (`TextLeaseLedger` — contact ids + lease tokens —
- * and the uncommitted-legacy registry — contact id, inbox id, read capability,
+ * The PROCESS-wide receive state (the `ReceiveSession` epoch and the
+ * uncommitted-legacy registry — contact id, inbox id, read capability,
  * lease token per part) is ended at lock and at wipe UNCONDITIONALLY on both
  * platforms, through `MessageManager.endProcessReceiveSession()`.
  *
@@ -75,14 +75,13 @@ class ProcessReceiveSessionWiringSourceTest {
     }
 
     @Test
-    fun theManagerScrub_stillEndsTheLedger_andAClosedManagerTakesNoMark() {
+    fun theManagerScrub_stillEndsTheReceiveSession_andAnEndedSessionFetchesNothing() {
         val scrub = messageManager.functionBody("fun scrubInMemory() {")
-        assertTrue(scrub.contains("TextLeaseLedger.scrub()"))
+        assertTrue(scrub.contains("ReceiveSession.end()"))
         val fetch = messageManager.functionBody("internal fun fetchDrain(p: PreparedDrain): HttpResult? {")
-        assertTrue("the in-flight mark is gated on the instance not being closed",
-            fetch.contains("if (p.chan == Chan.MAIN && !acksClosed) p.leaseMark = TextLeaseLedger.beginFetch(p.contactId, receiveEpoch)"))
-        assertTrue("…and taken BEFORE the GET",
-            fetch.indexOf("TextLeaseLedger.beginFetch") < fetch.indexOf("httpClient.get("))
+        val gate = "if (acksClosed || !ReceiveSession.isCurrent(receiveEpoch)) return null"
+        assertTrue("a closed manager or an ended session fetches nothing", fetch.contains(gate))
+        assertTrue("…checked BEFORE the GET", fetch.indexOf(gate) < fetch.indexOf("httpClient.get("))
     }
 
     // -----------------------------------------------------------------------

@@ -45,7 +45,7 @@ class RetrieveAckTest {
     @Test
     fun everyDrainLeases_andAcksExactlyTheBlobsItProcessed_rejectedOnesIncluded() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = false)
+        val h = LaHarness()
         assertTrue(h.bobMgr.sendMessage(LA, "x"))
         h.relay.deliver(LA_IN_A, ByteArray(10))                   // malformed: processed, refused
         assertTrue(h.bobMgr.sendMessage(LA, "y"))
@@ -62,10 +62,14 @@ class RetrieveAckTest {
     @Test
     fun theRatchetCutoffTail_isNotAcked_andTheNextDrainDeliversIt() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = true)
-        val magic = MessageManager.RATCHET_WIRE_MAGIC
+        val h = LaHarness()
+        // Junk the ratchet must pay for: copies of a real wire with a broken tag (its
+        // header is valid, so each costs a decrypt attempt). The real one is withheld.
+        assertTrue(h.bobMgr.sendMessage(LA, "lure"))
+        val lure = h.relay.blobsOf(LA_IN_A).single()
+        h.relay.withhold(LA_IN_A, h.relay.idsOf(LA_IN_A).single())
         repeat(RatchetManager.MAX_CONSECUTIVE_FAILURES_PER_BATCH) {
-            h.relay.deliver(LA_IN_A, magic + ByteArray(40) + generateSecureRandom(48))
+            h.relay.deliver(LA_IN_A, lure.copyOf().also { b -> b[b.size - 1] = (b[b.size - 1].toInt() xor 1).toByte() })
         }
         val junk = h.relay.idsOf(LA_IN_A)
         assertTrue(h.bobMgr.sendMessage(LA, "behind the junk"))
@@ -80,7 +84,7 @@ class RetrieveAckTest {
     @Test
     fun blobsBeyondThePerPollCap_areNotAcked_andComeBack() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = false)
+        val h = LaHarness()
         repeat(MessageManager.MAX_BLOBS_PER_POLL + 2) { h.relay.deliver(LA_IN_A, ByteArray(5)) }
         val ids = h.relay.idsOf(LA_IN_A)
         h.aliceMgr.pollMessages(LA)
@@ -92,9 +96,9 @@ class RetrieveAckTest {
     @Test
     fun aDeferredSealedControlWire_isAcked_andKeptInTheVault() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = true)
+        val h = LaHarness()
         repeat(DoubleRatchet.MAX_SKIPPED_STORE + 2) { assertTrue(h.bobMgr.sendMessage(LA, "u$it")) }
-        assertTrue(h.bobMgr.sendGroupControl(LA, LA_GID, GroupManager.KIND_ROSTER, LA_ROSTER, LA_HASH, noPush = true))
+        assertTrue(h.bobMgr.sendGroupControl(LA, LA_GID, GroupV2Manager.KIND_NEW_KEY, LA_ROSTER, LA_HASH, noPush = true))
         assertTrue(h.aliceMgr.pollControlMessages(LA).isEmpty(), "precondition: deferred behind the backlog")
         assertNotNull(h.alice.getMeta(MessageManager.drCtlDeferredKey(LA)))
         assertEquals(0, h.relay.total(LA_CTL_A), "DEFERRED is processed: the relay copy is acked")
@@ -105,7 +109,7 @@ class RetrieveAckTest {
     @Test
     fun aScreenDrainThatIsNeverCommitted_persistsNothing_acksNothing_andTheMessageComesBack_ratchet() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = true)
+        val h = LaHarness()
         assertTrue(h.bobMgr.sendMessage(LA, "seen or not"))
         val state = h.ratchetState()
         val pd = h.aliceMgr.pollMessagesPending(LA)
@@ -122,7 +126,7 @@ class RetrieveAckTest {
     @Test
     fun aScreenDrainThatIsNeverCommitted_persistsNothing_andTheMessageComesBack_legacy() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = false)
+        val h = LaHarness()
         assertTrue(h.bobMgr.sendMessage(LA, "legacy"))
         val baseline = h.textBaseline()
         val pd = h.aliceMgr.pollMessagesPending(LA)
@@ -136,7 +140,7 @@ class RetrieveAckTest {
     @Test
     fun commit_persistsThenAcks_andIsIdempotent() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = true)
+        val h = LaHarness()
         assertTrue(h.bobMgr.sendMessage(LA, "on screen"))
         val state = h.ratchetState()
         val pd = h.aliceMgr.pollMessagesPending(LA)
@@ -150,21 +154,9 @@ class RetrieveAckTest {
     }
 
     @Test
-    fun commit_legacy_persistsTheBaseline() {
-        if (!aeadUp()) return
-        val h = LaHarness(ratchet = false)
-        assertTrue(h.bobMgr.sendMessage(LA, "one"))
-        val pd = h.aliceMgr.pollMessagesPending(LA)
-        val before = h.textBaseline()
-        pd.commit()
-        assertTrue(h.textBaseline() > before)
-        assertEquals(0, h.relay.total(LA_IN_A))
-    }
-
-    @Test
     fun abandon_releasesTheLeaseAtOnce_andTheNextPollShowsTheMessage() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = true)
+        val h = LaHarness()
         assertTrue(h.bobMgr.sendMessage(LA, "left mid-poll"))
         val pd = h.aliceMgr.pollMessagesPending(LA)
         pd.abandon()
@@ -178,7 +170,7 @@ class RetrieveAckTest {
     @Test
     fun aNewerScreenPoll_overAnUncommittedOne_losesNothing_ratchet() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = true)
+        val h = LaHarness()
         assertTrue(h.bobMgr.sendMessage(LA, "r1"))
         val stale = h.aliceMgr.pollMessagesPending(LA)       // the screen left mid-poll; never shown
         assertEquals(listOf("r1"), stale.messages.map { it.text })
@@ -194,41 +186,24 @@ class RetrieveAckTest {
     }
 
     @Test
-    fun aNewerScreenPoll_overAnUncommittedOne_losesNothing_legacy() {
-        if (!aeadUp()) return
-        val h = LaHarness(ratchet = false)
-        assertTrue(h.bobMgr.sendMessage(LA, "L1"))
-        val stale = h.aliceMgr.pollMessagesPending(LA)
-        assertEquals(listOf("L1"), stale.messages.map { it.text })
-        assertTrue(h.bobMgr.sendMessage(LA, "L2"))
-        val p2 = h.aliceMgr.pollMessagesPending(LA)
-        assertTrue(p2.messages.isEmpty(), "held one round so both counters meet in ONE sorted drain")
-        p2.commit()
-        val p3 = h.aliceMgr.pollMessagesPending(LA)
-        assertEquals(listOf("L1", "L2"), p3.messages.map { it.text })
-        p3.commit()
-        assertEquals(0, h.relay.total(LA_IN_A))
-    }
-
-    @Test
     fun aControlSweepWhileAScreenHoldsAnUncommittedAdvance_leavesItsSealedControlForLater() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = true)
+        val h = LaHarness()
         assertTrue(h.bobMgr.sendMessage(LA, "t"))
-        assertTrue(h.bobMgr.sendGroupControl(LA, LA_GID, GroupManager.KIND_ROSTER, LA_ROSTER, LA_HASH, noPush = true))
+        assertTrue(h.bobMgr.sendGroupControl(LA, LA_GID, GroupV2Manager.KIND_NEW_KEY, LA_ROSTER, LA_HASH, noPush = true))
         val pd = h.aliceMgr.pollMessagesPending(LA)
         assertEquals(listOf("t"), pd.messages.map { it.text })
         assertTrue(h.aliceMgr.pollControlMessages(LA).isEmpty(), "rule 3: no ratchet work over an unshown advance")
         assertEquals(1, h.relay.visible(LA_CTL_A), "the sealed roster was left on the relay (not acked)")
         pd.commit()
-        assertEquals(listOf(GroupManager.KIND_ROSTER), h.aliceMgr.pollControlMessages(LA).map { it.controlKind })
+        assertEquals(listOf(GroupV2Manager.KIND_NEW_KEY), h.aliceMgr.pollControlMessages(LA).map { it.controlKind })
         assertEquals(0, h.relay.total(LA_CTL_A))
     }
 
     @Test
     fun aSendWhileAScreenDrainIsUncommitted_discardsIt_andTheMessageComesBack() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = true)
+        val h = LaHarness()
         assertTrue(h.bobMgr.sendMessage(LA, "racing the reply"))
         val pd = h.aliceMgr.pollMessagesPending(LA)
         assertTrue(h.aliceMgr.sendMessage(LA, "reply"))      // rule 4
@@ -242,7 +217,7 @@ class RetrieveAckTest {
     @Test
     fun aRedeliveryAfterALostAck_isDropped_andLabelled_legacy() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = false)
+        val h = LaHarness()
         assertTrue(h.bobMgr.sendMessage(LA, "once"))
         h.relay.failAcks = true
         assertEquals(listOf("once"), h.aliceMgr.pollMessages(LA).map { it.text })
@@ -259,7 +234,7 @@ class RetrieveAckTest {
     @Test
     fun aRedeliveryAfterALostAck_isDropped_andLabelled_ratchet() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = true)
+        val h = LaHarness()
         assertTrue(h.bobMgr.sendMessage(LA, "once"))
         h.relay.failAcks = true
         assertEquals(listOf("once"), h.aliceMgr.pollMessages(LA).map { it.text })
@@ -275,13 +250,13 @@ class RetrieveAckTest {
     @Test
     fun anOldRelayThatIgnoresTheLease_keepsTodaysSemantics() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = false)
+        val h = LaHarness()
         h.relay.leasing = false
         assertTrue(h.bobMgr.sendMessage(LA, "deleted at fetch"))
-        val before = h.textBaseline()
+        val before = h.ratchetState()
         val pd = h.aliceMgr.pollMessagesPending(LA)
         assertEquals(listOf("deleted at fetch"), pd.messages.map { it.text })
-        assertTrue(h.textBaseline() > before, "nothing to wait for: committed inline, exactly as before")
+        assertTrue(h.ratchetState() != before, "nothing to wait for: committed inline, exactly as before")
         pd.commit()
         assertTrue(h.relay.ackPosts.isEmpty(), "no lease, no ack")
     }
@@ -289,7 +264,7 @@ class RetrieveAckTest {
     @Test
     fun noIdentifierInAnyRetrieveAckLogLine() {
         if (!aeadUp()) return
-        val h = LaHarness(ratchet = true)
+        val h = LaHarness()
         laWithLogs {
             assertTrue(h.bobMgr.sendMessage(LA, "m"))
             h.relay.failAcks = true
@@ -338,35 +313,31 @@ class RetrieveAckTest {
     }
 }
 
-/** The group fan-out and the control sweep send ONE ack batch for every inbox they drained. */
-class RetrieveAckGroupTest {
+/** The 1:1 screen poll is uncommitted: an abandoned drain brings everything back. */
+class RetrieveAckDirectScreenTest {
 
     private fun inbox(tag: String) = ("la$tag".padEnd(32, 'A')).take(32)
 
-    private inner class Group(val peers: List<String>) {
+    private inner class Peers(val peers: List<String>) {
         val relay = LeasingRelay()
         val bVault = InMemoryVault()
         val bMgr = MessageManager(bVault, "http://relay.test", relay).syncAcks()
         val bGm = GroupManager(bVault) { bMgr }
-        val gid = GroupManager.newGroupId()
         val txtToB = peers.associateWith { inbox("${it}tb") }
         val senders = peers.associateWith { InMemoryVault().let { v -> v to MessageManager(v, "http://relay.test", relay).syncAcks() } }
 
         init {
-            val me = "00000000000000b0"
-            bVault.insertGroup(GroupRecord(gid, "crew", 1, adminMemberId = me, myMemberId = me, createdAt = 0L))
-            bVault.insertGroupMember(GroupMemberRecord(gid, me, contactId = null, addedAt = 0L))
-            peers.forEachIndexed { i, peer ->
+            peers.forEach { peer ->
                 val secret = generateSecureRandom(32)
                 val toPeer = inbox("${peer}ta")
                 bVault.insertContact(ContactRecord(peer, secret, 1, peer.uppercase(), 0L))
                 bVault.insertInboxId(InboxIdRecord(txtToB.getValue(peer), peer, 1L, Long.MAX_VALUE, "inbound", LA_RCAP))
                 bVault.insertInboxId(InboxIdRecord(toPeer, peer, 1L, Long.MAX_VALUE, "outbound", LA_RCAP))
-                bVault.insertGroupMember(GroupMemberRecord(gid, "00000000000000a$i", contactId = peer, addedAt = 0L))
                 val sv = senders.getValue(peer).first
                 sv.insertContact(ContactRecord("b", secret, 1, "B", 0L))
                 sv.insertInboxId(InboxIdRecord(txtToB.getValue(peer), "b", 1L, Long.MAX_VALUE, "outbound", LA_RCAP))
                 sv.insertInboxId(InboxIdRecord(toPeer, "b", 1L, Long.MAX_VALUE, "inbound", LA_RCAP))
+                Rat2Births.adoptReady(sv, bVault, "b", peer)
             }
         }
 
@@ -374,34 +345,9 @@ class RetrieveAckGroupTest {
     }
 
     @Test
-    fun theGroupFanOut_acksEveryMemberInbox_inOneBatch() {
-        if (!aeadUp()) return
-        val g = Group(listOf("p1", "p2"))
-        g.send("p1", "one"); g.send("p2", "two")
-        assertEquals(setOf("one", "two"), g.bGm.pollGroup(g.gid).map { it.text }.toSet())
-        assertEquals(1, g.relay.ackPosts.size, "one POST /ack for the whole fan-out")
-        assertEquals(g.txtToB.values.toSet(), g.relay.ackPosts.single().map { it.inboxId }.toSet())
-        assertTrue(g.txtToB.values.all { g.relay.total(it) == 0 })
-    }
-
-    @Test
-    fun theGroupScreenPoll_isUncommittedUntilShown_thenOneBatch() {
-        if (!aeadUp()) return
-        val g = Group(listOf("p1", "p2"))
-        g.send("p1", "one"); g.send("p2", "two")
-        val pd = g.bGm.pollGroupPending(g.gid)
-        assertEquals(setOf("one", "two"), pd.messages.map { it.text }.toSet())
-        assertTrue(g.relay.ackPosts.isEmpty(), "nothing acked before the screen shows it")
-        pd.commit()
-        assertEquals(1, g.relay.ackPosts.size)
-        assertEquals(g.txtToB.values.toSet(), g.relay.ackPosts.single().map { it.inboxId }.toSet())
-        assertTrue(g.txtToB.values.all { g.relay.total(it) == 0 })
-    }
-
-    @Test
     fun theOneToOneScreenPoll_abandoned_bringsEverythingBack() {
         if (!aeadUp()) return
-        val g = Group(listOf("p1"))
+        val g = Peers(listOf("p1"))
         g.send("p1", "dm")
         val pd = g.bGm.pollDirectPending("p1")
         assertEquals(listOf("dm"), pd.messages.map { it.text })

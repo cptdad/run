@@ -35,7 +35,7 @@ class MoveRotationBoundaryTest {
     @Test
     fun anImportOfMoreThan256OwnedInboxes_commitsEveryObligation_noneTruncated() = runTest {
         val source = MoveFakeVault()
-        val owned = seedMoveContacts(source, 300)         // 900 owned inboxes
+        val owned = seedMoveContacts(source, 300)         // 600 owned inboxes
         val (handle, chunks) = sealForRotationTest(VaultSnapshotIo.export(source))
         val target = RollbackMoveVault()
         val transport = RotationTestTransport(chunks)     // every rotation unconfirmed
@@ -43,8 +43,8 @@ class MoveRotationBoundaryTest {
         val result = rotationTestManager(target, transport).importFromHandle(handle) {}
 
         assertTrue(result is MoveImportResult.Success, "$result")
-        assertEquals(900, owned.size)
-        assertEquals(owned.toSet(), listedRotations(target).toSet(), "all 900 obligations are durable — no 256 cap")
+        assertEquals(600, owned.size)
+        assertEquals(owned.toSet(), listedRotations(target).toSet(), "all 600 obligations are durable — no 256 cap")
         assertTrue(listedRotations(target).none { it.startsWith("O") }, "outbound rows are never ours to rotate")
     }
 
@@ -135,16 +135,15 @@ class MoveRotationBoundaryTest {
         val owned = seedMoveContacts(source, 1)
         val mi = rotId('M', 900)
         val ci = rotId('N', 900)
-        val gi = rotId('P', 900)
         // As production stores it: the minted inboxes live ONLY inside `ref_p`
         // until the introduction finalizes; there is no inbox row for them yet.
-        source.putMeta("ref_p:intro-1", pendingReferralRecord(mi, ci, gi))
+        source.putMeta("ref_p:intro-1", pendingReferralRecord(mi, ci))
         val (handle, chunks) = sealForRotationTest(VaultSnapshotIo.export(source))
         val target = RollbackMoveVault()
 
         val result = rotationTestManager(target, RotationTestTransport(chunks)).importFromHandle(handle) {}
         assertTrue(result is MoveImportResult.Success, "$result")
-        assertTrue(listedRotations(target).containsAll(listOf(mi, ci, gi)), "referral-minted inboxes are owed: ${listedRotations(target)}")
+        assertTrue(listedRotations(target).containsAll(listOf(mi, ci)), "referral-minted inboxes are owed: ${listedRotations(target)}")
         assertTrue(listedRotations(target).containsAll(owned))
 
         val relay = CapRotatingRelay().apply { adoptCapsFrom(target) }
@@ -152,8 +151,8 @@ class MoveRotationBoundaryTest {
 
         // While the introduction is pending: owned inboxes rotate, the minted ones wait.
         repeat(5) { retryPendingMoveRotations(target, mm) }
-        assertTrue(relay.puts.none { it == mi || it == ci || it == gi }, "never rotated before finalize")
-        assertEquals(setOf(mi, ci, gi), listedRotations(target).toSet(), "kept (deferred), not dropped")
+        assertTrue(relay.puts.none { it == mi || it == ci }, "never rotated before finalize")
+        assertEquals(setOf(mi, ci), listedRotations(target).toSet(), "kept (deferred), not dropped")
 
         // Finalize, as ReferralManager does in one transaction: the rows appear with
         // the record's caps (which the old phone's copy also holds) and `ref_p` goes.
@@ -161,13 +160,12 @@ class MoveRotationBoundaryTest {
             target.insertContact(ContactRecord("contact-ref", ByteArray(32) { 5 }, 1, "Bee", 10L))
             target.insertInboxId(InboxIdRecord(mi, "contact-ref", 30L, 40L, "inbound", rotCap(mi)))
             target.insertInboxId(InboxIdRecord(ci, "contact-ref", 30L, 40L, MessageManager.DIR_INBOUND_CTL, rotCap(ci)))
-            target.insertInboxId(InboxIdRecord(gi, "contact-ref", 30L, 40L, MessageManager.DIR_INBOUND_GRP, rotCap(gi)))
             target.deleteMeta("ref_p:intro-1")
         }
         relay.adoptCapsFrom(target)
 
         repeat(5) { retryPendingMoveRotations(target, mm) }
-        for (id in listOf(mi, ci, gi)) {
+        for (id in listOf(mi, ci)) {
             assertNotEquals(rotCap(id), target.getInboxId(id)?.cap, "rotated after finalize: $id")
             assertEquals(relay.caps[id], target.getInboxId(id)?.cap)
         }

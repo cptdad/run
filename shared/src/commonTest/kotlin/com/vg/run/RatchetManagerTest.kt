@@ -11,7 +11,8 @@ import kotlin.test.assertTrue
 // RatchetManager end-to-end: two simulated devices, each with its own store,
 // exchanging wire blobs through a trivial "relay" (just passing bytes). Every
 // op goes load→mutate→persist, so this also exercises the persistence path the
-// live vault will use. No device, no SQLCipher, no Tor.
+// live vault will use. No device, no SQLCipher, no Tor. The two states are a RAT2
+// QR pairing already content-ready both ways (the manager never creates a state).
 // ---------------------------------------------------------------------------
 class RatchetManagerTest {
 
@@ -46,26 +47,41 @@ class RatchetManagerTest {
         }
     }
 
-    // A pairing, with ids chosen so device A is the INITIATOR (Alice) and device
-    // B the responder (Bob): role = (myInbound < myOutbound) ⇒ Bob, so Alice needs
-    // myInbound > myOutbound. A reads "bbb", writes to B's "aaa"; B is the mirror.
-    private val secret = generateSecureRandom(32)
-    private val aIn = "bbb"; private val aOut = "aaa"   // A: "bbb" > "aaa" ⇒ Alice (initiator)
-    private val bIn = "aaa"; private val bOut = "bbb"   // B: "aaa" < "bbb" ⇒ Bob (responder)
     private val CH = "text"
     private val CID = "contact-1"
 
-    private fun mgr() = RatchetManager(MapStore())
+    // Each test takes the two sides of one fresh content-ready pairing: the first manager
+    // built gets side A, the second side B (then a new pairing starts).
+    private var pairStates: ArrayDeque<ByteArray> = ArrayDeque()
+    private fun nextState(channel: String = CH, store: RatchetStore): RatchetStore {
+        if (pairStates.isEmpty()) {
+            val p = Rat2Fixture.qr()
+            val net = Rat2Net(p.alice, p.bob)
+            net.pass(p.alice, Rat2MessageClass.ANNOUNCE)
+            net.settle()
+            check(net.contentReadyBothWays())
+            pairStates.addLast(p.alice.serialize()); pairStates.addLast(p.bob.serialize())
+        }
+        store.save(CID, channel, pairStates.removeFirst())
+        return store
+    }
+    private fun mgr() = RatchetManager(nextState(store = MapStore()))
+    private fun mgrOn(store: RatchetStore) = RatchetManager(nextState(store = store))
     private fun bytes(s: String) = s.encodeToByteArray()
-    private fun str(b: ByteArray) = b.decodeToString()
+    private fun str(b: ByteArray) = unpadMessage(b).decodeToString()
 
-    private fun aEnc(m: RatchetManager, s: String) = m.tryEncrypt(CID, CH, secret, aIn, aOut, bytes(s))
-    private fun aDec(m: RatchetManager, w: ByteArray) = m.decrypt(CID, CH, secret, aIn, aOut, w)
-    private fun bEnc(m: RatchetManager, s: String) = m.tryEncrypt(CID, CH, secret, bIn, bOut, bytes(s))
-    private fun bDec(m: RatchetManager, w: ByteArray) = m.decrypt(CID, CH, secret, bIn, bOut, w)
+    private fun enc(m: RatchetManager, s: String, channel: String = CH): ByteArray? =
+        (m.tryEncryptRat2(CID, channel, Rat2MessageClass.CONTENT, s) as? Rat2SendOutcome.Sealed)?.wire
+    private fun dec(m: RatchetManager, w: ByteArray, channel: String = CH): ByteArray =
+        m.decryptBatch(CID, channel, listOf(w)).single() ?: throw RatchetException("refused")
+    private fun aEnc(m: RatchetManager, s: String) = enc(m, s)
+    private fun aDec(m: RatchetManager, w: ByteArray) = dec(m, w)
+    private fun bEnc(m: RatchetManager, s: String) = enc(m, s)
+    private fun bDec(m: RatchetManager, w: ByteArray) = dec(m, w)
 
     @Test
     fun aliceBootstrapThenFullDuplex_survivesPersistencePerOp() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         // Alice auto-sends the pairing bootstrap; Bob receives → now bootstrapped.
         val boot = aEnc(a, "::bootstrap::"); assertNotNull(boot)
@@ -80,25 +96,8 @@ class RatchetManagerTest {
     }
 
     @Test
-    fun bobSendsFirst_isBufferedUntilBootstrap() {
-        val a = mgr(); val b = mgr()
-        // Bob (responder) tries to send before receiving anything → not ready.
-        assertNull(bEnc(b, "early"), "responder must report not-ready before bootstrap")
-        assertTrue(!b.isBootstrapped(CID, CH, secret, bIn, bOut))
-        assertTrue(a.isBootstrapped(CID, CH, secret, aIn, aOut), "initiator is always ready")
-
-        // Alice bootstraps the channel; Bob receives it.
-        val boot = aEnc(a, "hi")!!
-        assertEquals("hi", str(bDec(b, boot)))
-
-        // Now Bob's buffered message goes through.
-        assertTrue(b.isBootstrapped(CID, CH, secret, bIn, bOut))
-        val bw = bEnc(b, "early")!!
-        assertEquals("early", str(aDec(a, bw)))
-    }
-
-    @Test
     fun outOfOrderDelivery_throughTheManager() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         val m0 = aEnc(a, "m0")!!
@@ -112,19 +111,24 @@ class RatchetManagerTest {
 
     @Test
     fun textAndControlChannelsAreIndependentRatchets() {
-        val a = mgr(); val b = mgr()
+        if (!mlKemUp()) return
+        val sa = MapStore(); val sb = MapStore()
+        nextState("text", sa); nextState("text", sb); nextState("ctl", sa); nextState("ctl", sb)
+        val a = mgrOn(sa); val b = mgrOn(sb)
         // Same contact, two channels → two independent ratchet states in the store.
-        val tBoot = a.tryEncrypt(CID, "text", secret, aIn, aOut, bytes("t"))!!
-        val cBoot = a.tryEncrypt(CID, "ctl", secret, aIn, aOut, bytes("c"))!!
-        assertEquals("t", str(b.decrypt(CID, "text", secret, bIn, bOut, tBoot)))
-        assertEquals("c", str(b.decrypt(CID, "ctl", secret, bIn, bOut, cBoot)))
+        val tBoot = enc(a, "t", "text")!!
+        val cBoot = enc(a, "c", "ctl")!!
+        assertEquals("t", str(dec(b, tBoot, "text")))
+        assertEquals("c", str(dec(b, cBoot, "ctl")))
+        assertFailsWith<RatchetException>("a wire of one channel never opens on the other") { dec(b, enc(a, "x", "text")!!, "ctl") }
         // Continued independent traffic on each.
-        val t1 = a.tryEncrypt(CID, "text", secret, aIn, aOut, bytes("t1"))!!
-        assertEquals("t1", str(b.decrypt(CID, "text", secret, bIn, bOut, t1)))
+        val t1 = enc(a, "t1", "text")!!
+        assertEquals("t1", str(dec(b, t1, "text")))
     }
 
     @Test
     fun tamperedWireBlobIsRejected() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         val w = aEnc(a, "secret")!!
@@ -134,6 +138,7 @@ class RatchetManagerTest {
 
     @Test
     fun forwardSecrecy_replayedBlobCannotReopen_throughTheManager() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         val w0 = aEnc(a, "w0")!!; val w1 = aEnc(a, "w1")!!
@@ -150,10 +155,11 @@ class RatchetManagerTest {
 
     @Test
     fun decryptBatch_decryptsWholeSequence_andPersistsForLaterOps() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!
         val wires = listOf(boot) + (0 until 5).map { aEnc(a, "m$it")!! }
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, wires)
+        val results = b.decryptBatch(CID, CH, wires)
         assertEquals(listOf("boot", "m0", "m1", "m2", "m3", "m4"), results.map { str(it!!) })
         // State was persisted once at the end: Bob can now send + a further Alice
         // message still decrypts through the store round-trip.
@@ -163,6 +169,7 @@ class RatchetManagerTest {
 
     @Test
     fun decryptBatch_forgedBlob_isDropped_andDoesNotCorruptLaterRealBlobs() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         val m0 = aEnc(a, "m0")!!
@@ -170,7 +177,7 @@ class RatchetManagerTest {
         // A forged blob carrying m1's header but a corrupted tag: decrypt advances the
         // receiving chain (skip/derive) BEFORE the AEAD rejects it. Without rollback that
         // mutation would consume m1's chain key and the real m1 would then be lost.
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, listOf(m0, corrupt(m1), m1))
+        val results = b.decryptBatch(CID, CH, listOf(m0, corrupt(m1), m1))
         assertEquals("m0", str(results[0]!!))
         assertNull(results[1], "forged blob must be dropped")
         assertEquals("m1", str(results[2]!!), "real m1 survives the forgery — the snapshot rollback worked")
@@ -178,11 +185,12 @@ class RatchetManagerTest {
 
     @Test
     fun decryptBatch_allForged_dropsAll_andAdvancesNothing() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         val m0 = aEnc(a, "m0")!!
         val forged = (0 until 8).map { corrupt(m0) }
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, forged)
+        val results = b.decryptBatch(CID, CH, forged)
         assertTrue(results.all { it == null }, "every forged blob dropped")
         // Nothing was persisted: the genuine m0 still decrypts afterward.
         assertEquals("m0", str(bDec(b, m0)))
@@ -190,10 +198,11 @@ class RatchetManagerTest {
 
     @Test
     fun decryptBatch_toleratesMalformedAndTooShortWires() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         val m0 = aEnc(a, "m0")!!
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut,
+        val results = b.decryptBatch(CID, CH,
             listOf(ByteArray(3), bytes("garbage-not-a-wire"), m0))
         assertNull(results[0]); assertNull(results[1])
         assertEquals("m0", str(results[2]!!))
@@ -206,13 +215,14 @@ class RatchetManagerTest {
     // them still decrypts and nothing is reported not-processed.
     @Test
     fun decryptBatch_malformedWire_isNeutralForTheCutoff() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         val m0 = aEnc(a, "m0")!!
         val wires = List(RatchetManager.MAX_CONSECUTIVE_FAILURES_PER_BATCH - 1) { corrupt(m0) } +
             listOf(ByteArray(3), m0)
         val report = RatchetManager.DecryptBatchReport()
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, wires, report = report)
+        val results = b.decryptBatch(CID, CH, wires, report = report)
         assertEquals("m0", str(results.last()!!), "a neutral malformed wire must not trip the cutoff")
         assertTrue(report.notProcessed.isEmpty(), "nothing is past a cutoff: ${report.notProcessed}")
     }
@@ -221,14 +231,15 @@ class RatchetManagerTest {
     // decrypted, and not at all when nothing did.
     @Test
     fun decryptBatch_persistMode_savesExactlyOnce_iffSomethingAdvanced() {
+        if (!mlKemUp()) return
         val sb = SpyStore()
-        val a = mgr(); val b = RatchetManager(sb)
-        b.decrypt(CID, CH, secret, bIn, bOut, aEnc(a, "boot")!!)
+        val a = mgr(); val b = mgrOn(sb)
+        dec(b, aEnc(a, "boot")!!)
         val m0 = aEnc(a, "m0")!!; val m1 = aEnc(a, "m1")!!
         val before = sb.saves
-        b.decryptBatch(CID, CH, secret, bIn, bOut, listOf(corrupt(m0), corrupt(m1)))
+        b.decryptBatch(CID, CH, listOf(corrupt(m0), corrupt(m1)))
         assertEquals(before, sb.saves, "an all-refused drain persists nothing")
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, listOf(m0, m1))
+        val results = b.decryptBatch(CID, CH, listOf(m0, m1))
         assertEquals(listOf("m0", "m1"), results.map { str(it!!) })
         assertEquals(before + 1, sb.saves, "one save for the whole drain")
     }
@@ -238,24 +249,25 @@ class RatchetManagerTest {
     // uncommitted head still commits afterwards.
     @Test
     fun decryptBatch_rule3_persistingDrainOverAnUncommittedAdvance_touchesNothing_andTheHeadStillCommits() {
+        if (!mlKemUp()) return
         val sb = SpyStore()
-        val a = mgr(); val b = RatchetManager(sb)
-        b.decrypt(CID, CH, secret, bIn, bOut, aEnc(a, "boot")!!)
+        val a = mgr(); val b = mgrOn(sb)
+        dec(b, aEnc(a, "boot")!!)
         val m0 = aEnc(a, "m0")!!; val m1 = aEnc(a, "m1")!!
         val screen = RatchetManager.DecryptBatchReport()
-        val shown = b.decryptBatch(CID, CH, secret, bIn, bOut, listOf(m0), report = screen, persist = false, drainGroup = Any())
+        val shown = b.decryptBatch(CID, CH, listOf(m0), report = screen, persist = false, drainGroup = Any())
         assertEquals("m0", str(shown.single()!!))
         val head = screen.pendingTicket
         assertTrue(head != null, "precondition: the screen drain holds an uncommitted advance")
         val loads = sb.loadedBlobs.size; val saves = sb.saves
         val sweep = RatchetManager.DecryptBatchReport()
-        val blocked = b.decryptBatch(CID, CH, secret, bIn, bOut, listOf(m1), report = sweep)
+        val blocked = b.decryptBatch(CID, CH, listOf(m1), report = sweep)
         assertTrue(blocked.all { it == null })
         assertEquals(setOf(0), sweep.notProcessed.toSet(), "rule 3: every wire is left for the next drain")
         assertEquals(loads, sb.loadedBlobs.size, "rule 3 loads nothing")
         assertEquals(saves, sb.saves, "rule 3 writes nothing")
         assertTrue(b.commitPending(head!!), "the uncommitted head still commits")
-        assertEquals("m1", str(b.decryptBatch(CID, CH, secret, bIn, bOut, listOf(m1)).single()!!))
+        assertEquals("m1", str(b.decryptBatch(CID, CH, listOf(m1)).single()!!))
     }
 
     // --- Loaded ratchet-state blob is zeroized -----
@@ -266,15 +278,16 @@ class RatchetManagerTest {
      *  subsequent ops load the persisted state → that transient copy must be wiped.) */
     @Test
     fun everyLoadedRatchetStateBlobIsZeroed_acrossEncryptAndDecrypt() {
+        if (!mlKemUp()) return
         val sa = SpyStore(); val sb = SpyStore()
-        val a = RatchetManager(sa); val b = RatchetManager(sb)
-        val boot = a.tryEncrypt(CID, CH, secret, aIn, aOut, bytes("boot"))!!
-        b.decrypt(CID, CH, secret, bIn, bOut, boot)
+        val a = mgrOn(sa); val b = mgrOn(sb)
+        val boot = enc(a, "boot")!!
+        dec(b, boot)
         repeat(3) { i ->
-            val aw = a.tryEncrypt(CID, CH, secret, aIn, aOut, bytes("a$i"))!!  // Alice loads
-            assertEquals("a$i", str(b.decrypt(CID, CH, secret, bIn, bOut, aw)))  // Bob loads
-            val bw = b.tryEncrypt(CID, CH, secret, bIn, bOut, bytes("b$i"))!!  // Bob loads
-            assertEquals("b$i", str(a.decrypt(CID, CH, secret, aIn, aOut, bw)))  // Alice loads
+            val aw = enc(a, "a$i")!!  // Alice loads
+            assertEquals("a$i", str(dec(b, aw)))  // Bob loads
+            val bw = enc(b, "b$i")!!  // Bob loads
+            assertEquals("b$i", str(dec(a, bw)))  // Alice loads
         }
         val all = sa.loadedBlobs + sb.loadedBlobs
         assertTrue(all.isNotEmpty(), "ops after the first must have loaded persisted state")
@@ -286,13 +299,14 @@ class RatchetManagerTest {
      *  blob must also be zeroized when the batch returns. */
     @Test
     fun decryptBatch_zeroesLoadedRatchetStateBlob() {
+        if (!mlKemUp()) return
         val sb = SpyStore()
-        val a = mgr(); val b = RatchetManager(sb)
+        val a = mgr(); val b = mgrOn(sb)
         val boot = aEnc(a, "boot")!!
-        b.decrypt(CID, CH, secret, bIn, bOut, boot)   // Bob inits + persists (load returns null)
-        sb.loadedBlobs.clear()                         // ignore the init op — it did not load
+        dec(b, boot)
+        sb.loadedBlobs.clear()
         val wires = (0 until 4).map { aEnc(a, "m$it")!! }
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, wires)
+        val results = b.decryptBatch(CID, CH, wires)
         assertEquals(listOf("m0", "m1", "m2", "m3"), results.map { str(it!!) })
         assertTrue(sb.loadedBlobs.isNotEmpty(), "decryptBatch must have loaded persisted state")
         assertTrue(sb.loadedBlobs.all { blob -> blob.all { it == 0.toByte() } },
@@ -304,8 +318,7 @@ class RatchetManagerTest {
     // Every ratchet op deserializes a DoubleRatchet, mutates it, persists it and
     // drops it. Before the wipe the dropped object kept the root key, the DH private
     // key, both chain keys and up to MAX_SKIPPED_STORE skipped message keys live in
-    // freed heap — and hasRatchetedPastBootstrap runs on EVERY non-control poll
-    // (~1 Hz with a conversation open), so one session scattered hundreds of copies.
+    // freed heap, so one session scattered hundreds of copies.
     // The fix wipes at the drop sites, in a `finally` that runs strictly AFTER the
     // persist. These tests lock BOTH halves: that wipe() really covers every secret
     // field, and that it can never run before the persist.
@@ -348,14 +361,15 @@ class RatchetManagerTest {
      *  is discarded anyway). Proven through serialize(), which reads the real fields. */
     @Test
     fun doubleRatchetWipe_zeroesEverySecretField() {
-        val a = DoubleRatchet.initAsAlice(secret)
-        val b = DoubleRatchet.initAsBob(secret)
-        // Deliver only Alice's SECOND message: Bob performs a DH step (→ remote pub +
-        // both chains) and caches a skipped key for the undelivered first, so every
-        // secret field is populated before the wipe.
-        a.encrypt(bytes("m0"))
-        val m1 = a.encrypt(bytes("m1"))
-        b.decrypt(m1.header, m1.ciphertext)
+        if (!mlKemUp()) return
+        val p = Rat2Fixture.qr()
+        val net = Rat2Net(p.alice, p.bob)
+        net.pass(p.alice, Rat2MessageClass.ANNOUNCE); net.settle()
+        val a = p.alice; val b = p.bob
+        // Deliver only Alice's SECOND message: Bob caches a skipped key for the
+        // undelivered first, so every secret field is populated before the wipe.
+        net.send(a, Rat2MessageClass.CONTENT, "m0")
+        net.deliver(b, net.send(a, Rat2MessageClass.CONTENT, "m1"))
 
         val before = b.serialize()
         assertEquals(0x7, before[1].toInt() and 0xFF, "fixture must populate remote pub + both chains")
@@ -370,34 +384,30 @@ class RatchetManagerTest {
 
     /** Every RatchetManager op wipes the transient ratchet it built — but only AFTER
      *  persist(). A wipe-before-persist regression would serialize all-zero key material
-     *  into the store and break the very next op, so this drives all five ops (tryEncrypt,
-     *  decrypt, decryptBatch, isBootstrapped, hasRatchetedPastBootstrap) interleaved and
+     *  into the store and break the very next op, so this drives the send and the drain
+     *  interleaved and
      *  then checks the store directly: the persisted root key must be NON-zero, and a
      *  FRESH manager over the same store must continue the conversation. */
     @Test
     fun everyOpWipesItsRatchetOnlyAfterPersist_soPersistedStateStaysUsable() {
+        if (!mlKemUp()) return
         val sa = SpyStore(); val sb = SpyStore()
-        val a = RatchetManager(sa); val b = RatchetManager(sb)
+        val a = mgrOn(sa); val b = mgrOn(sb)
 
-        val boot = a.tryEncrypt(CID, CH, secret, aIn, aOut, bytes("boot"))!!
-        assertEquals("boot", str(b.decrypt(CID, CH, secret, bIn, bOut, boot)))
-        // The two pure probes now wipe the ratchet they load — neither may damage state.
-        assertTrue(a.isBootstrapped(CID, CH, secret, aIn, aOut))
-        assertTrue(b.isBootstrapped(CID, CH, secret, bIn, bOut))
-        b.hasRatchetedPastBootstrap(CID, CH)
+        val boot = enc(a, "boot")!!
+        assertEquals("boot", str(dec(b, boot)))
 
         repeat(3) { i ->
-            val aw = a.tryEncrypt(CID, CH, secret, aIn, aOut, bytes("a$i"))!!
-            assertEquals("a$i", str(b.decrypt(CID, CH, secret, bIn, bOut, aw)))
-            b.hasRatchetedPastBootstrap(CID, CH)          // the ~1 Hz poll probe
-            val bw = b.tryEncrypt(CID, CH, secret, bIn, bOut, bytes("b$i"))!!
-            assertEquals("b$i", str(a.decrypt(CID, CH, secret, aIn, aOut, bw)))
+            val aw = enc(a, "a$i")!!
+            assertEquals("a$i", str(dec(b, aw)))
+            val bw = enc(b, "b$i")!!
+            assertEquals("b$i", str(dec(a, bw)))
         }
         // The drain path persists once at the end of the batch; its wipe must follow.
-        val wires = (0 until 3).map { a.tryEncrypt(CID, CH, secret, aIn, aOut, bytes("d$it"))!! }
+        val wires = (0 until 3).map { enc(a, "d$it")!! }
         assertEquals(
             listOf("d0", "d1", "d2"),
-            b.decryptBatch(CID, CH, secret, bIn, bOut, wires).map { str(it!!) },
+            b.decryptBatch(CID, CH, wires).map { str(it!!) },
         )
 
         // Direct ordering proof: what actually reached the store still carries live key
@@ -406,34 +416,10 @@ class RatchetManagerTest {
         assertSecretKeysZeroed(sa.lastSaved!!, zeroed = false)
         // …and the at-rest state is genuinely usable from a brand-new manager instance.
         val b2 = RatchetManager(sb)
-        val later = a.tryEncrypt(CID, CH, secret, aIn, aOut, bytes("later"))!!
-        assertEquals("later", str(b2.decrypt(CID, CH, secret, bIn, bOut, later)))
+        val later = enc(a, "later")!!
+        assertEquals("later", str(dec(b2, later)))
         // Every transient blob the store handed out was zeroized (still holds).
         assertTrue((sa.loadedBlobs + sb.loadedBlobs).all { blob -> blob.all { it == 0.toByte() } })
-    }
-
-    /** hasRatchetedPastBootstrap is the hottest drop site (MessageManager.maybeArmRecvLock
-     *  calls it on every non-control poll). Hammer it: the answer must stay stable, the
-     *  persisted state must survive, and every blob it loaded must come back zeroized. */
-    @Test
-    fun hasRatchetedPastBootstrapProbe_isRepeatable_andLeavesStateIntact() {
-        val a = mgr(); val sb = SpyStore(); val b = RatchetManager(sb)
-        val boot = aEnc(a, "boot")!!
-        assertEquals("boot", str(b.decrypt(CID, CH, secret, bIn, bOut, boot)))
-        // One receiving DH step so far → still inside the bootstrap window.
-        repeat(20) { assertTrue(!b.hasRatchetedPastBootstrap(CID, CH)) }
-        // A second Alice→Bob DH step (Bob replies, Alice sends again) crosses the gate.
-        val bw = b.tryEncrypt(CID, CH, secret, bIn, bOut, bytes("reply"))!!
-        assertEquals("reply", str(aDec(a, bw)))
-        val a2 = aEnc(a, "again")!!
-        assertEquals("again", str(b.decrypt(CID, CH, secret, bIn, bOut, a2)))
-        repeat(50) { assertTrue(b.hasRatchetedPastBootstrap(CID, CH)) }
-        // The probe never persists, so the state must be byte-identical afterwards and
-        // the conversation must continue.
-        assertEquals("m", str(b.decrypt(CID, CH, secret, bIn, bOut, aEnc(a, "m")!!)))
-        assertTrue(sb.loadedBlobs.isNotEmpty())
-        assertTrue(sb.loadedBlobs.all { blob -> blob.all { it == 0.toByte() } },
-            "every blob the probe loaded must be zeroized")
     }
 
     // --- Skipped-key age-out through the manager -----
@@ -447,44 +433,46 @@ class RatchetManagerTest {
 
     /** A manager whose clock the test drives. */
     private fun clockedMgr(store: RatchetStore, now: () -> Long) =
-        RatchetManager(store).also { it.clockMs = now }
+        RatchetManager(nextState(store = store)).also { it.clockMs = now }
 
     @Test
     fun delayedBlobInsideTheWindow_stillDecrypts_throughTheStore() {
+        if (!mlKemUp()) return
         var now = T0
         val a = mgr(); val b = clockedMgr(MapStore()) { now }
         val boot = aEnc(a, "boot")!!
-        assertEquals("boot", str(b.decrypt(CID, CH, secret, bIn, bOut, boot)))
+        assertEquals("boot", str(dec(b, boot)))
         val m0 = aEnc(a, "m0")!!
         val m1 = aEnc(a, "m1")!!
-        assertEquals("m1", str(b.decrypt(CID, CH, secret, bIn, bOut, m1)))   // caches m0's key
+        assertEquals("m1", str(dec(b, m1)))   // caches m0's key
 
         // Ordinary Tor reordering, hours later but inside the window: no message lost.
         now = T0 + DoubleRatchet.SKIPPED_KEY_TTL_MS - 1
-        assertEquals("m0", str(b.decrypt(CID, CH, secret, bIn, bOut, m0)))
+        assertEquals("m0", str(dec(b, m0)))
     }
 
     @Test
     fun withheldBlobPastTheWindow_isNoLongerDecryptable_andTheChannelKeepsWorking() {
+        if (!mlKemUp()) return
         var now = T0
         val a = mgr(); val b = clockedMgr(MapStore()) { now }
         val boot = aEnc(a, "boot")!!
-        assertEquals("boot", str(b.decrypt(CID, CH, secret, bIn, bOut, boot)))
+        assertEquals("boot", str(dec(b, boot)))
         val m0 = aEnc(a, "m0")!!
         val m1 = aEnc(a, "m1")!!
-        assertEquals("m1", str(b.decrypt(CID, CH, secret, bIn, bOut, m1)))
+        assertEquals("m1", str(dec(b, m1)))
 
         // A relay that withheld m0 for a day gains nothing from a later vault seizure:
         // the cached key is gone (dropped + zeroed on the next load).
         now = T0 + DoubleRatchet.SKIPPED_KEY_TTL_MS
-        assertFailsWith<RatchetException> { b.decrypt(CID, CH, secret, bIn, bOut, m0) }
+        assertFailsWith<RatchetException> { dec(b, m0) }
         assertNull(
-            b.decryptBatch(CID, CH, secret, bIn, bOut, listOf(m0)).single(),
+            b.decryptBatch(CID, CH, listOf(m0)).single(),
             "the drain path must drop it too, not throw out of the batch",
         )
         // Expiry is never a brick: the live conversation continues in both directions.
-        assertEquals("m2", str(b.decrypt(CID, CH, secret, bIn, bOut, aEnc(a, "m2")!!)))
-        val reply = b.tryEncrypt(CID, CH, secret, bIn, bOut, bytes("reply"))!!
+        assertEquals("m2", str(dec(b, aEnc(a, "m2")!!)))
+        val reply = enc(b, "reply")!!
         assertEquals("reply", str(aDec(a, reply)))
     }
 
@@ -496,18 +484,19 @@ class RatchetManagerTest {
      */
     @Test
     fun expiredSkippedKeys_areWrittenOutOfTheSTORE_notJustDroppedFromRam() {
+        if (!mlKemUp()) return
         var now = T0
         val store = SpyStore()
         val a = mgr(); val b = clockedMgr(store) { now }
         val boot = aEnc(a, "boot")!!
-        assertEquals("boot", str(b.decrypt(CID, CH, secret, bIn, bOut, boot)))
+        assertEquals("boot", str(dec(b, boot)))
         aEnc(a, "m0")   // withheld by the relay → its key is cached
         val m1 = aEnc(a, "m1")!!
-        assertEquals("m1", str(b.decrypt(CID, CH, secret, bIn, bOut, m1)))
+        assertEquals("m1", str(dec(b, m1)))
         assertEquals(1, skippedCount(store.lastSaved!!), "precondition: one key cached at rest")
 
         now = T0 + DoubleRatchet.SKIPPED_KEY_TTL_MS
-        b.isBootstrapped(CID, CH, secret, bIn, bOut)   // any load-bearing op
+        b.decryptBatch(CID, CH, listOf(ByteArray(3)))   // any load-bearing op
         assertEquals(0, skippedCount(store.lastSaved!!),
             "an expired skipped key must be persisted AWAY, not just pruned in RAM")
     }
@@ -524,6 +513,7 @@ class RatchetManagerTest {
      *  paths can call it uniformly (parity with GroupManager/ReferralManager). */
     @Test
     fun scrubInMemory_isIdempotent_andDoesNotCorruptPersistedState() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!; assertEquals("boot", str(bDec(b, boot)))
         a.scrubInMemory(); a.scrubInMemory(); b.scrubInMemory()   // idempotent, both roles
@@ -539,19 +529,20 @@ class RatchetManagerTest {
      *  still decrypts the messages produced above (the store holds an independent copy). */
     @Test
     fun wipingLoadedBlob_doesNotCorruptPersistedState() {
+        if (!mlKemUp()) return
         val sa = SpyStore()
-        val a = RatchetManager(sa)
-        val boot = a.tryEncrypt(CID, CH, secret, aIn, aOut, bytes("boot"))!!
-        val w1 = a.tryEncrypt(CID, CH, secret, aIn, aOut, bytes("m1"))!!  // loads + wipes the blob
+        val a = mgrOn(sa)
+        val boot = enc(a, "boot")!!
+        val w1 = enc(a, "m1")!!  // loads + wipes the blob
         assertTrue(sa.loadedBlobs.isNotEmpty())
         val b = mgr()
-        assertEquals("boot", str(b.decrypt(CID, CH, secret, bIn, bOut, boot)))
-        assertEquals("m1", str(b.decrypt(CID, CH, secret, bIn, bOut, w1)))
+        assertEquals("boot", str(dec(b, boot)))
+        assertEquals("m1", str(dec(b, w1)))
     }
 
     // --- The drain is budgeted ----------------
     //
-    // A 72-byte RAT1 blob with a fresh random dhPub and n = MAX_SKIP used to buy
+    // A blob with a fresh random dhPub and n = MAX_SKIP used to buy
     // ~1024 HMAC + 2 ECDH + 1 keypair generation from an unauthenticated sender, and
     // decryptBatch rolled the state back after every rejection, so each of up to
     // MAX_BLOBS_PER_POLL blobs repeated the whole price under the process-wide lock.
@@ -559,12 +550,18 @@ class RatchetManagerTest {
     // that authenticates) and a consecutive-failure cutoff. The tests that matter
     // most are the ones proving honest traffic is untouched.
 
-    /** An attacker's wire blob: a fresh (never-seen) ratchet key forces a DH step. */
-    private fun forgedNewKeyWire(n: Int = 0, pn: Int = 0) =
-        RatchetHeader(generateSecureRandom(32), pn = pn, n = n).encode() + generateSecureRandom(28)
+    /** An attacker's wire blob: a fresh (never-seen) ratchet key and an encapsulation force a DH step. */
+    private fun forgedNewKeyWire(n: Int = 0, pn: Int = 0) = Rat2Message(
+        Rat2Header(
+            generateSecureRandom(32), generateSecureRandom(ML_KEM_768_ENCAPSULATION_KEY_BYTES),
+            generateSecureRandom(ML_KEM_768_CIPHERTEXT_BYTES), pn = pn, n = n,
+        ),
+        generateSecureRandom(64),
+    ).encodeWire()
 
     @Test
     fun decryptBatch_honestBacklogOfSixHundred_decryptsEveryMessage() {
+        if (!mlKemUp()) return
         // A week offline, then one drain. Nothing here fails, so neither bound can
         // engage: the cutoff counter never leaves 0 and every charge is refunded.
         val a = mgr(); val b = mgr()
@@ -572,7 +569,7 @@ class RatchetManagerTest {
         b.workBudgetFactory = { budget }
         val boot = aEnc(a, "boot")!!
         val wires = listOf(boot) + (0 until 599).map { aEnc(a, "m$it")!! }
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, wires)
+        val results = b.decryptBatch(CID, CH, wires)
         assertEquals(600, results.size)
         assertEquals(600, results.count { it != null }, "a legitimate backlog must decrypt in full")
         assertEquals("boot", str(results.first()!!))
@@ -586,6 +583,7 @@ class RatchetManagerTest {
 
     @Test
     fun decryptBatch_sixHundredMessagesAcrossSixtyDhSteps_allDecrypt() {
+        if (!mlKemUp()) return
         // The same 600 messages, but spread over 60 direction changes — i.e. 60
         // receiving DH ratchet steps, one per drain. (One per drain is not a test
         // artefact: the peer's ratchet key only changes when the peer RECEIVES from
@@ -601,7 +599,7 @@ class RatchetManagerTest {
             // NEW ratchet key and Bob's drain below contains a DH step.
             assertEquals("r$r", str(aDec(a, bEnc(b, "r$r")!!)))
             val wires = (0 until 10).map { aEnc(a, "m$r-$it")!! }
-            val results = b.decryptBatch(CID, CH, secret, bIn, bOut, wires)
+            val results = b.decryptBatch(CID, CH, wires)
             assertEquals(10, results.count { it != null }, "round $r must decrypt in full")
             assertEquals("m$r-9", str(results.last()!!))
             decrypted += results.count { it != null }
@@ -612,6 +610,7 @@ class RatchetManagerTest {
 
     @Test
     fun decryptBatch_outOfOrderHonestDrain_isUnaffectedByTheBudget() {
+        if (!mlKemUp()) return
         // Worst realistic Tor reordering: newest first, so the first blob legitimately
         // skips 99 message keys. Every blob still authenticates ⇒ nothing is charged.
         val a = mgr(); val b = mgr()
@@ -619,18 +618,19 @@ class RatchetManagerTest {
         b.workBudgetFactory = { budget }
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         val wires = (0 until 100).map { aEnc(a, "m$it")!! }
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, wires.reversed())
+        val results = b.decryptBatch(CID, CH, wires.reversed())
         assertEquals(100, results.count { it != null }, "reordering must not lose a message")
         assertEquals(0, budget.spentChainDerivations(), "a successful skip burst is refunded")
     }
 
     @Test
     fun decryptBatch_consecutiveFailureCutoff_stopsTheDrain_withoutDamagingState() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         val m0 = aEnc(a, "m0")!!
         val junk = (0 until RatchetManager.MAX_CONSECUTIVE_FAILURES_PER_BATCH).map { corrupt(m0) }
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, junk + listOf(m0))
+        val results = b.decryptBatch(CID, CH, junk + listOf(m0))
         assertEquals(junk.size + 1, results.size, "one entry per wire, always")
         assertTrue(results.all { it == null },
             "the drain stops at the cutoff: the blob behind it is reported undecryptable")
@@ -641,13 +641,14 @@ class RatchetManagerTest {
 
     @Test
     fun decryptBatch_aSuccessResetsTheCutoffCounter() {
+        if (!mlKemUp()) return
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         val m0 = aEnc(a, "m0")!!; val m1 = aEnc(a, "m1")!!
         val k = RatchetManager.MAX_CONSECUTIVE_FAILURES_PER_BATCH - 1
         val wires = (0 until k).map { corrupt(m0) } + listOf(m0) +
             (0 until k).map { corrupt(m1) } + listOf(m1)
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, wires)
+        val results = b.decryptBatch(CID, CH, wires)
         assertEquals("m0", str(results[k]!!))
         assertEquals("m1", str(results.last()!!),
             "a real blob resets the run, so junk in front of it never ends the drain")
@@ -656,6 +657,7 @@ class RatchetManagerTest {
 
     @Test
     fun decryptBatch_interleavedJunk_stopsPayingForDhSteps_whileRealBlobsStillDecrypt() {
+        if (!mlKemUp()) return
         // A hostile relay can interleave the peer's REAL blobs with junk, which resets
         // the cutoff on every real one. The aggregate budget is what bounds that case:
         // past the ceiling each further forgery is refused before any crypto runs.
@@ -663,13 +665,21 @@ class RatchetManagerTest {
         val budget = RatchetWorkBudget()
         b.workBudgetFactory = { budget }
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
+        // Forgeries the core must pay a DH step for: a real wire (never delivered) under a
+        // fresh ratchet key, so the header passes every check made without crypto (the peer's
+        // vouched kemPk, a real kemCt, no gap) and only the AEAD refuses it.
+        val lure = assertNotNull(Rat2Message.decodeWire(aEnc(a, "lure")!!))
+        fun forged() = Rat2Message(
+            Rat2Header(generateSecureRandom(32), lure.header.kemPk, lure.header.kemCt, lure.header.pn, lure.header.n),
+            lure.ciphertext,
+        ).encodeWire()
         val wires = mutableListOf<ByteArray>()
         val expected = mutableListOf<String>()
         repeat(20) { r ->
-            repeat(4) { wires.add(forgedNewKeyWire(n = DoubleRatchet.MAX_SKIP)) }
+            repeat(4) { wires.add(forged()) }
             wires.add(aEnc(a, "m$r")!!); expected.add("m$r")
         }
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, wires)
+        val results = b.decryptBatch(CID, CH, wires)
         assertEquals(expected, results.filterNotNull().map { str(it) },
             "every real blob must still decrypt with junk interleaved")
         assertEquals(RatchetWorkBudget.MAX_FAILED_DH_STEPS, budget.spentDhSteps(),
@@ -679,13 +689,14 @@ class RatchetManagerTest {
 
     @Test
     fun decryptBatch_junkFlood_isBoundedAndLeavesTheRatchetUsable() {
+        if (!mlKemUp()) return
         // The shape: MAX_BLOBS_PER_POLL-scale junk on the control/text inbox.
         val a = mgr(); val b = mgr()
         val budget = RatchetWorkBudget()
         b.workBudgetFactory = { budget }
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         val flood = (0 until 2048).map { forgedNewKeyWire(n = DoubleRatchet.MAX_SKIP, pn = DoubleRatchet.MAX_SKIP) }
-        val results = b.decryptBatch(CID, CH, secret, bIn, bOut, flood)
+        val results = b.decryptBatch(CID, CH, flood)
         assertEquals(2048, results.size)
         assertTrue(results.all { it == null }, "not one forgery may decrypt")
         assertTrue(budget.spentDhSteps() <= RatchetWorkBudget.MAX_FAILED_DH_STEPS,
@@ -698,14 +709,15 @@ class RatchetManagerTest {
 
     @Test
     fun decryptBatch_junkFlood_doesNotBlockTheNextHonestDrain() {
+        if (!mlKemUp()) return
         // The budget and the cutoff are strictly PER DRAIN — an attacker must not be
         // able to spend one drain's allowance and have the next drain inherit it.
         val a = mgr(); val b = mgr()
         val boot = aEnc(a, "boot")!!; bDec(b, boot)
         repeat(3) {
-            b.decryptBatch(CID, CH, secret, bIn, bOut, (0 until 50).map { forgedNewKeyWire() })
+            b.decryptBatch(CID, CH, (0 until 50).map { forgedNewKeyWire() })
             val wires = (0 until 20).map { aEnc(a, "x$it")!! }
-            assertEquals(20, b.decryptBatch(CID, CH, secret, bIn, bOut, wires).count { it != null })
+            assertEquals(20, b.decryptBatch(CID, CH, wires).count { it != null })
         }
     }
 

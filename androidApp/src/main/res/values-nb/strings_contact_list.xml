@@ -50,6 +50,11 @@
     <string name="referral_no_candidates">Ingen andre kontakter å introdusere.</string>
     <string name="referral_introduce_error">Ikke tilkoblet ennå – prøv igjen om et øyeblikk.</string>
     <string name="contact_list_referral_offer_row">Introduksjon: «%1$s»</string>
+    <string name="referral_sending">Sender introduksjonen… Hold Rún åpen til den er sendt.</string>
+    <string name="referral_sent">Introduksjonen er sendt. Begge må godkjenne før de blir kontakter.</string>
+    <string name="referral_sent_partly">Introduksjonen er startet. Rún sender resten neste gang du åpner appen.</string>
+    <string name="contact_list_referral_waiting_row">Introduksjon: «%1$s»</string>
+    <string name="contact_list_referral_waiting_hint">Venter på at vedkommende godkjenner</string>
     <string name="referral_offer_title">Kontaktforespørsel</string>
     <string name="referral_offer_message">%1$s vil introdusere deg for «%2$s». Godkjenn for å legge vedkommende til som kontakt.</string>
     <string name="referral_offer_message_group">%1$s har lagt til «%2$s» i gruppen «%3$s» og vil introdusere dere for hverandre. Godkjenn for å legge vedkommende til som kontakt.</string>
@@ -67,8 +72,8 @@
     <string name="contact_list_pending_row_hint">Trykk for å svare</string>
     <string name="contact_list_group_invite_joining">Blir med…</string>
     <string name="contact_list_group_invite_message">%1$s inviterte deg til gruppen «%2$s».</string>
-    <string name="contact_list_group_invite_mismatch">⚠️ %1$s inviterte deg til «%2$s», men denne gruppen hadde du tidligere under en ANNEN administrator. Bli bare med hvis du stoler på at %1$s styrer medlemslisten i gruppen.</string>
-    <string name="contact_list_group_invite_mismatch_with_prior">⚠️ %1$s inviterte deg til «%2$s», men denne gruppen hadde du tidligere under en ANNEN administrator (opprinnelig administrert av «%3$s»). Bli bare med hvis du stoler på at %1$s styrer medlemslisten i gruppen.</string>
+    <string name="contact_list_group_invite_read_first">Les først meldingene som fortsatt venter i denne gruppen, og bli deretter med igjen.</string>
+    <string name="contact_list_group_invite_failed">Kunne ikke bli med akkurat nå. Prøv igjen om litt.</string>
 
     <!-- Bekreftelse på sletting av kontakt (Android-ordlyd) -->
     <string name="contact_list_delete_confirm_title">Slette %1$s?</string>
@@ -124,17 +129,6 @@
     <string name="contact_list_reset_relay_in_progress">Nullstiller tilgangen til relayet…</string>
     <string name="contact_list_reset_relay_button">Nullstill relaytilgang</string>
     <string name="contact_list_delete_contact_button">Slett kontakt</string>
-    <string name="contact_list_pairing_label">Parkobling</string>
-    <string name="contact_list_pairing_older">Eldre parkobling</string>
-    <plurals name="contact_list_pairing_older_note_days">
-        <item quantity="one">Laget med en eldre versjon av Rún. Denne kontakten fjernes om %1$d dag hvis du ikke parkobler på nytt.</item>
-        <item quantity="other">Laget med en eldre versjon av Rún. Denne kontakten fjernes om %1$d dager hvis du ikke parkobler på nytt.</item>
-    </plurals>
-    <string name="contact_list_pairing_older_note_soon">Laget med en eldre versjon av Rún. Denne kontakten fjernes snart hvis du ikke parkobler på nytt.</string>
-    <string name="contact_list_pair_again_button">Slik parkobler du på nytt</string>
-    <string name="contact_list_pair_again_why">Kontakter med en eldre parkobling fjernes 30 dager etter at denne versjonen av Rún ble åpnet første gang, hvis du ikke parkobler på nytt.\n\nTrykk og hold på en kontakt for å se hvilken parkobling den bruker.\n\nMed en eldre parkobling kan noen som har tatt opp meldingene dine underveis og senere får tak i nøkkelen til denne parkoblingen – fra en av de to telefonene deres eller, hvis dere parkoblet ansikt til ansikt, fra et bilde av begge kodene – lese de første meldingene dere sendte hverandre (til dere begge hadde skrevet), og noen gruppemeldinger og introduksjonsmeldinger. Opptakene alene er ikke nok. Senere meldinger er beskyttet på samme måte som med en oppdatert parkobling.\n\nÅ parkoble på nytt beskytter bare meldingene som sendes etterpå.</string>
-    <string name="contact_list_pair_again_steps">1. Dere oppdaterer begge Rún.\n2. Møtes. Hver av dere trykker og holder på den andres kontakt og velger Parkoble på nytt.\n3. Skann hverandres koder, som da dere først parkoblet.\n4. Kontakten beholder navnet og minnenotatet og får nye nøkler. Sjekk at den ikke lenger viser «Eldre parkobling» i menyen sin, og at meldinger kommer fram begge veier.</string>
-    <string name="contact_list_pair_again_groups">Gruppene dere deler, forblir som de er. Der kan personen vises uten navn en stund; det kan ta mer enn en time.</string>
     <string name="contact_list_pair_again_action">Parkoble på nytt</string>
     <string name="contact_list_pair_again_confirm_title">Parkoble på nytt med %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Dere må være på samme sted, og begge velger Parkoble på nytt på den andres kontakt. Skann hverandres koder, som da dere først parkoblet.\n\nKontakten beholder navnet og minnenotatet og får nye nøkler. Gruppene dere deler, forblir som de er; der kan personen vises uten navn en stund, og det kan ta mer enn en time. Meldinger fra denne kontakten som du ikke har åpnet ennå, går tapt. Dette kan ikke angres.</string>
@@ -170,11 +164,6 @@
         <item quantity="one">%1$d kontakt må parkobles på nytt. Trykk for å legge den til igjen.</item>
         <item quantity="other">%1$d kontakter må parkobles på nytt. Trykk for å legge dem til igjen.</item>
     </plurals>
-    <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">Kontakter med en eldre parkobling fjernes om %1$d dag hvis du ikke parkobler på nytt.</item>
-        <item quantity="other">Kontakter med en eldre parkobling fjernes om %1$d dager hvis du ikke parkobler på nytt.</item>
-    </plurals>
-    <string name="contact_list_older_pairing_banner_soon">Kontakter med en eldre parkobling fjernes snart. Parkoble på nytt for å beholde dem.</string>
     <string name="contact_list_older_removed_title">Kontakter fjernet</string>
     <plurals name="contact_list_older_removed_body">
         <item quantity="one">%1$d kontakt med en eldre parkobling ble fjernet. Parkoble på nytt med vedkommende for å snakke med vedkommende.</item>

@@ -40,6 +40,16 @@ targets:
     sources:
       - iosApp
       - Tor
+      # Vendored C (synchronized folders in the pbxproj): Argon2 (vault KDF) and
+      # mlkem-native (ML-KEM-768). Their LICENSE / README-VENDOR.md / *.sha256 are
+      # not app resources, and mlkem's src/zetas.inc is only #included.
+      - Argon2
+      - path: MlKem
+        excludes:
+          - LICENSE
+          - README-VENDOR.md
+          - mlkem-src.sha256
+          - src/zetas.inc
     dependencies:
       - framework: Frameworks/tor.xcframework
         embed: true
@@ -61,6 +71,10 @@ targets:
         # Tor/libevent headers via -isystem so their upstream -Wdocumentation /
         # -Wquoted-include-in-framework-header warnings are suppressed without
         # disabling those checks for our own code.
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Argon2"
+          - "$(SRCROOT)/MlKem"
         SYSTEM_HEADER_SEARCH_PATHS:
           - "$(inherited)"
           - "$(SRCROOT)/Frameworks/tor.xcframework/ios-arm64/Tor.framework/Headers"
@@ -94,3 +108,37 @@ targets:
         outputFiles:
           - "$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)/shared.framework"
         basedOnDependencyAnalysis: false
+
+  # Run-hosted XCTest bundle: the production crypto bridges (AES-GCM, X25519, Argon2id,
+  # ML-KEM-768) against known-answer vectors. The ML-KEM fixtures are the Android JVM
+  # suite's files, referenced in place as the folder resource "mlkem".
+  RunCryptoTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - RunCryptoTests
+      - path: ../shared/src/androidUnitTest/resources/mlkem
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: Run
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vg.run.RunCryptoTests
+        DEVELOPMENT_TEAM: YOUR_TEAM_ID
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Run.app/Run"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        SWIFT_OBJC_BRIDGING_HEADER: "RunCryptoTests/RunCryptoTests-Bridging-Header.h"
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+          - "$(SRCROOT)/Frameworks"
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Argon2"
+          - "$(SRCROOT)/MlKem"
+        SYSTEM_HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Frameworks/tor.xcframework/ios-arm64/Tor.framework/Headers"

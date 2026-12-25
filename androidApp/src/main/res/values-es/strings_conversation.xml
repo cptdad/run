@@ -6,14 +6,6 @@
     <string name="conversation_pending_banner">Esperando el buzón de este contacto; podrás enviar en un momento.</string>
     <string name="conversation_alias_unknown">Desconocido</string>
     <string name="conversation_contact_fallback">Contacto</string>
-    <string name="conversation_fs_stalled_title">Forward secrecy aún no se ha activado</string>
-    <string name="conversation_fs_stalled_body">Los mensajes a este contacto siguen cifrados, pero todavía no cuentan con la protección adicional que mantiene a salvo los mensajes anteriores si una clave se expone más adelante. Esto suele resolverse en cuanto responda. Si persiste, vuelve a emparejarlo y elimina después el contacto antiguo.</string>
-    <string name="conversation_ratchet_refused_body">No se ha podido establecer un canal seguro con este contacto. Los mensajes no se están enviando. Vuelve a emparejarlo y elimina después este contacto.</string>
-    <plurals name="conversation_older_pairing_notice">
-        <item quantity="one">Emparejamiento antiguo: este contacto se eliminará dentro de %1$d día si no vuelves a emparejar.</item>
-        <item quantity="other">Emparejamiento antiguo: este contacto se eliminará dentro de %1$d días si no vuelves a emparejar.</item>
-    </plurals>
-    <string name="conversation_older_pairing_notice_soon">Emparejamiento antiguo: este contacto se eliminará pronto si no vuelves a emparejar.</string>
     <string name="conversation_secure_channel_lost_body">Se perdió el canal seguro con este contacto. Los mensajes no se están enviando. Vuelve a emparejarlo y elimina después este contacto.</string>
 
     <!-- iOS-only report/block sheet (Guideline 1.2) -->
@@ -25,8 +17,6 @@
 
     <!-- iOS-only manual-screenshot warning banner -->
     <string name="conversation_screenshot_warning_banner">⚠ Captura guardada en Fotos: esa imagen NO está cifrada y puede sincronizarse con iCloud.</string>
-    <string name="conversation_group_echo_label">Mensaje de grupo en %1$s</string>
-    <string name="conversation_group_echo_open">Abrir grupo</string>
     <string name="conversation_copy_warning_title">¿Copiar al portapapeles?</string>
     <string name="conversation_copy_warning_body">El portapapeles está fuera de Rún. Es posible que otras apps y tu teclado puedan leer el texto, y puede quedarse ahí después de que Rún se bloquee o se borre.</string>
     <string name="conversation_key_new_line">Nueva línea</string>

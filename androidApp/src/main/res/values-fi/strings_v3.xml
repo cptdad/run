@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="v3_pair_again_row_notice">Tee paritus uudelleen kasvokkain parhaan turvallisuuden vuoksi</string>
+    <string name="v3_pair_again_banner">Parhaan turvallisuuden vuoksi tee paritus tämän kontaktin kanssa uudelleen kasvokkain.</string>
+    <string name="v3_upgrade_waiting_row">Odottaa päivitystä</string>
+    <string name="v3_upgrade_waiting_banner">Tämä kontakti ei ole vielä päivittänyt Rún-sovellusta. Voit lähettää viestejä, kun hän on päivittänyt sen.</string>
+    <string name="v3_setting_up_banner">Suojattua kanavaa otetaan käyttöön. Voit lähettää hetken kuluttua.</string>
+    <string name="v3_removed_old_title">Aiemmat ryhmät poistettu</string>
+    <string name="v3_removed_old_message">Tämä Rún-versio käyttää uusia ryhmäavaimia. Aiemmat ryhmäsi ja niiden viestit poistettiin tästä puhelimesta. Luo ryhmät uudelleen ja kutsu jäsenet.</string>
+    <string name="v3_group_shut_out">Et voi enää lukea tai lähettää tässä ryhmässä. Pyydä ylläpitäjää kutsumaan sinut uudelleen.</string>
+    <string name="v3_group_invite_again">Kutsu uudelleen</string>
+    <string name="v3_group_invite_again_note">Ei voi enää lukea ryhmää</string>
+    <string name="v3_group_handoff_pending">Ylläpitäjyyttä siirretään: %1$s…</string>
+    <string name="v3_group_handoff_frozen">Jäseniä ei voi lisätä tai poistaa, ennen kuin siirto on valmis tai peruttu.</string>
+    <string name="v3_group_handoff_cancel">Peruuta siirto</string>
+    <string name="v3_group_handoff_cancel_title">Perutaanko siirto?</string>
+    <string name="v3_group_handoff_cancel_message">Pysyt tämän ryhmän ylläpitäjänä. Voit valita uuden ylläpitäjän myöhemmin uudelleen.</string>
+    <string name="v3_group_handoff_keep">Odota edelleen</string>
+    <string name="v3_group_handoff_cancel_too_late">Siirto on jo menossa läpi, eikä sitä voi enää perua.</string>
+    <string name="v3_first_unlock_progress">Yhteystietojasi päivitetään tätä versiota varten. Tämä voi kestää hetken.</string>
+</resources>

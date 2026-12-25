@@ -39,8 +39,8 @@ The adversaries considered, in order of priority:
 - **A compromised operating system** (a rooted or jailbroken phone with an attacker's code in it, a
   malicious keyboard, a hostile accessibility service). Such code sees what you see and type.
 - **A contact who leaks.** Anyone you message can photograph their screen, forward what you said, or
-  hand over their own phone. On iOS, Rún can tell you when the other person takes a screenshot, but
-  it cannot prevent it.
+  hand over their own phone. Screenshots inside Rún are blocked on both platforms (see below), which
+  does not stop a second camera pointed at the screen.
 - **Targeted malware on an unlocked phone**, or someone who watches you unlock it, or who forces you
   to.
 - **Push providers.** If you turn notifications on, Google, Apple or your UnifiedPush server learns
@@ -68,10 +68,11 @@ app keeps in memory, and for how long:
 - A message from another conversation can appear inside the chat you have open (a private message
   shown in a group, a message of another group shown in a group or in a private chat). By design it
   is shown there in full, on both platforms, and accessibility services can read it like any other
-  text on screen. When you take a screenshot on iOS, a notice therefore goes to the chat you have
-  open AND to every conversation whose message is in that chat's list (once each, best effort, never
-  retried), so the people in those conversations learn of the capture too. Android sends no notice;
-  its release builds block screenshots.
+  text on screen. Release builds block screenshots on both platforms, so no notice is sent. Only on
+  an iPhone where the block is not in place (a future iOS that treats secure text fields
+  differently; debug builds) a screenshot is detected instead: a notice then goes to the chat you
+  have open AND to every conversation whose message is in that chat's list (once each, best effort,
+  never retried), so the people in those conversations learn of the capture too.
 
 "Erased" means the app drops every reference to the text. What the app cannot control: copies the
 operating system keeps in memory it manages itself (text layout and drawing caches, the accessibility
@@ -198,8 +199,11 @@ that could come from an old install or an interrupted setup is repaired, never t
 to wipe. A temporarily unavailable keystore makes the app wait and try again.
 
 Other on-device measures: no cloud backup (backup is disabled); on Android, screenshots, screen
-recording and the app-switcher preview are blocked; on iOS the app-switcher preview and screen
-recording are covered.
+recording and the app-switcher preview are blocked; on iOS the app's windows are drawn under a
+secure text field's layer, which iOS leaves out of screenshots and recordings (measured on iOS 27
+with three capture paths; it rests on how iOS treats such fields, not on a documented promise, and
+the app falls back to detecting a screenshot and warning if the field ever looks different), and the
+app-switcher preview and screen recording are covered as a second layer.
 
 ## 3. Transport
 
@@ -230,198 +234,221 @@ loopback port while your proxy app is not running.
 
 ## 4. Messaging
 
+Since version 3.0, every text and every other message with content between two contacts is
+encrypted with **post-quantum encryption (ML-KEM-768 together with X25519)** inside a Double
+Ratchet, and there is no other way to send a message to a contact. The exceptions carry no text:
+the address announcement and the empty key messages that open a pairing, and the "secure channel
+lost" notice. What the encryption covers, and what it does not, is set out below and in section 8,
+"Post-quantum encryption: what it does not cover".
+
 ### Pairing
 
 Contacts are added **in person by QR code**. Each phone shows a code and scans the other's. Each
-side contributes 32 random bytes (its "half"), which never cross the network. The codes also carry
-the relay inbox addresses and the capabilities to write to them.
+code carries:
 
-How the keys of a new contact are made depends on the app version on **both** phones:
+- 32 random bytes from that phone (its "half"), shown in the clear;
+- the relay inbox addresses that phone made for this contact and the capabilities to write to
+  them, when the code is shown after the phone has made them; the first code, shown at once, does
+  not have them yet, and they follow in the address announcement;
+- a one-time X25519 public key made for this pairing only;
+- a hash (SHA-256) of that phone's first ML-KEM-768 public key. The key itself is not in the
+  code.
 
-- **Both phones run a version with the one-time key exchange.** Each code also carries a one-time
-  X25519 public key made for this pairing only. Each phone combines its own one-time private key
-  with the other phone's public key, and everything the conversation starts from (the pairing
-  secret the vault stores and the first ratchet keys) is derived from that result together with
-  the two halves. The one-time private keys are held only in the app's memory, are never written to
-  the vault, and are overwritten once the contact is saved or the pairing is abandoned (this
-  follows from the code; it has not been checked in a memory image). A picture of both codes
-  therefore gives neither the stored pairing secret nor any message key.
-- **Either phone runs an older version.** The pairing works exactly as before: the pairing secret is
-  SHA-256 of the two halves in a fixed order. Both halves are shown on screen in the clear, so a
-  camera that captures **both** codes during the pairing has the pairing secret without touching
-  either phone. Pair where the screens are not overlooked.
+Each phone combines its own one-time private key with the other phone's one-time public key, and
+everything the conversation starts from (the pairing secret the vault stores and the first ratchet
+keys) is derived from that result together with the two halves. The one-time private keys are held
+only in the app's memory, are never written to the vault, and are overwritten once the contact is
+saved or the pairing is abandoned (this follows from the code; it has not been checked in a memory
+image).
 
-**Contacts are not upgraded.** A contact keeps the construction it was made with for as long as it
-exists: every contact added before this change, and every contact added with a phone running an
-older version, stays on the older construction. Installing a newer version does not change this:
-the construction is stored in the contact's row in the vault, and nothing rewrites it. Each
-contact's menu (press and hold the contact) shows it: **Current** for the one-time key exchange,
-**Older pairing** for the older construction. While at least one contact uses an older pairing,
-the contact list shows a banner that can be closed. Closing it is one setting for the whole vault;
-a move to a new phone does not carry it and a wipe erases it. There is no marker on the list rows.
+The two ML-KEM public keys travel in the first messages after the scan. Each phone accepts the
+other's key only if it matches the hash in the code it scanned, so the key is vouched for by the
+code you saw in person. No text, invitation or introduction is sent until each phone has mixed into
+its keys both an ML-KEM secret it encapsulated to the other phone's checked key and one the other
+phone encapsulated to its own (section "The ratchet"). The app sends the few short key messages
+this needs by itself; a new pairing is normally ready after the address announcement and two or three key
+messages. If the two phones derived different keys, the add-contact screen says "Pairing didn't
+work" and nothing more is sent.
 
-What is weaker for an older pairing is narrow (details in the next two sections). Someone who has
-**both** recorded relay traffic **and** that pairing's secret (from an opened vault of either phone,
-from a move bundle together with its transfer code, or, for a contact paired in person, from a
-picture of both codes) can read the texts each side sent before it first received something from
-the other, the few texts the receiving side may send on the static envelope before its first
-ratchet message arrives (at most 8 in a row), the first ratchet chain, and the static pairing,
-introduction and group signals, and can forge those static signals. Recorded traffic alone opens
-nothing. Ratchet messages after a round trip in both directions are protected the same way for
-both kinds of contact.
+A code without the one-time key or without the ML-KEM hash comes from an older version (2.0 or
+earlier). 3.0 refuses it: no contact is saved and the screen asks the other person to update.
 
-**Pairing again** is the only way to move to the one-time key exchange, and it protects only the
-messages sent after it. It creates a **new** contact (a new name, no memory note, not marked as
-introduced); it does not convert the old one. The in-app guide gives this order: both phones
-update; pair again in person; check that the new contact shows Current and that messages get
-through both ways; then both delete the old contact. A cancelled or failed pairing therefore leaves
-the old contact working. Deleting the old contact also deletes its inboxes on the relay, so
-messages still waiting there are lost; read them first. Traffic recorded earlier stays readable to
-anyone who later gets the old pairing secret, which stays in the other phone's vault until that
-person deletes the old contact too. If the other phone runs a version without the exchange, the new
-contact is an older pairing again, and the add-contact screen says so.
+A contact you already have can also **introduce** two of their contacts remotely. The two
+introduced phones then exchange one-time X25519 public keys and ML-KEM-768 public keys through the
+introducer, and derive their first keys from them the same way. An introduction completes only when
+both sides carry both kinds of key; otherwise it ends with no contact on either phone. The
+introducer does not learn the resulting keys (short of breaking the X25519 exchange that passes
+through it), but could substitute its own keys and sit in the middle undetected. You trust an introduced contact exactly as far as you trust the person who introduced
+them. Introduced contacts are labelled as such and carry the notice "Pair again in person for the
+highest security", which goes away only when the two pair in person.
 
-**Groups after pairing again.** This applies to old-style groups. Relay groups (see "Groups"
-below) do not depend on the pairing once you are in them. In an old-style group, members are
-matched to contacts by tags derived from the pairing secret at the time they joined, and nothing
-re-sends those tags for an existing membership.
-So after pairing again and deleting the old contact, that person is no longer matched in the groups
-you already share, on either phone, until the group's admin removes them and adds them again; the
-guide asks for that. If that person was the admin, a new invitation from them to the same group can
-show the warning that the group has a different admin. This follows from the code; it has not been
-checked on devices.
+One difference from scanning: each introduced phone keeps its one-time X25519 private key and its
+ML-KEM key in the vault from the moment it accepts until the introduction completes on that phone,
+because the other side's answer can arrive much later. A copy of that vault taken in this window
+lets its holder complete the introduction in that phone's place, and, with recorded relay traffic,
+read the address announcement and key messages of the first exchange (no text is sent before the
+exchange is complete). This follows from the code; it has not been tested against a copied vault.
 
-A contact you already have can also **introduce** two of their contacts remotely. Then the two new
-contacts agree on a secret with ephemeral X25519 keys passed through the introducer. The introducer
-never learns the resulting secret. They could, however, substitute their own keys and sit in the
-middle undetected. You trust an introduced contact exactly as far as you trust the person who
-introduced them. Introduced contacts are labelled as such.
+### The ratchet
 
-When both introduced phones run a version with the one-time key exchange, the first ratchet keys
-are derived from that ephemeral exchange in the same way (introductions involving an older version
-keep the older construction). One difference from scanning: each introduced phone keeps its
-ephemeral private key in the vault from the moment it accepts until the introduction completes on
-that phone, because the other side's answer can arrive much later. A copy of that vault taken in
-this window, together with recorded relay traffic, can open the messages each side sends before it
-has heard back from the other. Once both phones have completed the introduction, nothing they store
-opens those messages. An introducer who removes the capability marker from one side's answer leaves
-the two contacts unable to talk to each other; the phone with the one-time exchange then shows
-"secure channel lost" once the other side sends a text. Removing it from both answers gives two
-contacts on the older construction, without a warning; that is within the trust you already place
-in the introducer.
+Every message to a contact rides the **RAT2 Double Ratchet**: texts, the address announcement,
+the introduction steps, relay-group invitations, joins and key messages, and the screenshot and
+protection-level notices. Its parts:
 
-### Double Ratchet on the text channel
+- **Key steps.** Whenever a phone answers on a new chain from the other phone, it makes a fresh
+  X25519 key pair and also encapsulates a fresh secret to the other phone's current ML-KEM-768
+  public key. Both the X25519 result and the ML-KEM secret go into the root key through one
+  HKDF-SHA256 step, which also binds both X25519 public keys and hashes of the ML-KEM public key
+  and ciphertext. A phone replaces its own ML-KEM key in the step right after it has used that key
+  to decapsulate. So every key step mixes in both a classical and a post-quantum secret, and an
+  attacker has to break both.
+- **Messages.** Message keys come from the chain key with HMAC-SHA256 and are used once; each
+  message is AES-256-GCM with the whole header as associated data. The header (the sender's
+  current X25519 public key, its current ML-KEM public key, the ML-KEM ciphertext of the step,
+  and two message counters) is not encrypted.
+- **A new peer ML-KEM key needs a voucher.** A phone believes the other phone's first ML-KEM key
+  only if it matches the pairing code's hash (scan), the key from the accept message
+  (introduction), or, for a contact upgraded from 2.0, the first one its messages show (below).
+  Every later key is believed only after this phone has encapsulated to the previous one.
+- **Content waits for both secrets.** Text and every other message with content are sent and
+  accepted only on a chain whose root has mixed an ML-KEM secret from each side. The first chains
+  of a pairing are keyed by X25519 and the code alone and carry only the address announcement and
+  key messages.
+- **What the state holds**, per contact, in the vault: the root key, the current sending and
+  receiving chain keys, the phone's current X25519 private key and ML-KEM private key (stored as
+  its 64-byte seed), the other phone's current public keys, message counters, up to 128 skipped
+  message keys for messages that arrived out of order, and how the contact was born (scan,
+  introduction or upgrade), which never changes for that state.
 
-Text messages use the **Double Ratchet** (the Signal algorithm: X25519, HKDF-SHA256, HMAC-SHA256,
-AES-256-GCM, header bound as associated data). Once ratchet messages have gone in both directions
-(see the next section for what comes before, which differs between new and older contacts),
-messages have **forward secrecy** (past message keys are deleted as the chain advances) and
-**post-compromise recovery** (a new key exchange the attacker did not see locks them out again).
-For a contact made with the one-time key exchange, both phones can send ratchet messages from the
-first message, and their keys are deleted as the chain advances from the start; a conversation in
-which only one side ever writes has that forward secrecy but no post-compromise recovery. Skipped keys for out-of-order
-messages expire after 24 hours; an expired key is deleted from the vault the next time that
-conversation is used or the app is unlocked, whichever comes first. In an old-style group,
-messages are sent separately to each member over that member's own pairwise channel; relay groups
-work differently (see "Groups" below).
+What this gives: past message keys are deleted as the chain moves on (**forward secrecy**), and
+a key step the attacker did not see locks them out again (**post-compromise recovery**). Because
+the ML-KEM secrets never appear on the wire, someone who records the traffic today and has a
+quantum computer later cannot follow the key steps. A conversation in which only one side ever
+writes has forward secrecy but no post-compromise recovery: the key steps need answers. Skipped
+keys expire after 24 hours; an expired key is deleted from the vault the next time that
+conversation is used or the app is unlocked, whichever comes first.
 
-### The static envelope: bootstrap and fallback
+**There is no fall-back.** If the ratchet cannot be used for a message (for example its stored
+state cannot be read at that moment), that send fails; nothing is sent another way, and the
+ratchet is never restarted from the pairing secret. If the stored state is proven damaged, the app
+marks the contact "secure channel lost", tells the other phone so it shows the same, and refuses to
+send until you pair again.
 
-Some messages use a **static envelope**: AES-256-GCM under a key derived from the stored pairing
-secret. This envelope has **no forward secrecy**. Anyone who later gets the pairing secret from an
-opened vault can decrypt every static-envelope message they recorded. What uses it depends on how
-the contact was made.
+### Contacts and groups from 2.0: the first unlock on 3.0
 
-**Contacts made with the one-time key exchange.** Texts (one-to-one and group), the inbox
-announcement at pairing, and the introduction and group-membership signals always use the ratchet,
-from the first message, on both phones. If the ratchet cannot be used for a message (for example its
-stored state cannot be read at that moment), that send fails; the message is never sent on the
-static envelope instead, and the ratchet is never restarted from the pairing
-secret. If the stored state is proven damaged, the app marks the contact "secure channel lost",
-tells the other phone so it shows the same, and refuses to send until you pair again (and then
-delete the old contact). Static-envelope texts and signals of those kinds that claim to come from such a contact
-are dropped. Only small notices still use the static envelope: group activity hints, screenshot
-notices, the "I use Maximum" notice and the "secure channel lost" notice. For these contacts the
-static key comes from the exchanged pairing secret, so it cannot be computed from a picture of the
-codes, but someone with an opened vault and recorded traffic can read those notices, and forge them.
+The first time a 3.0 app is unlocked, it does the following once, and repeats any step that was
+interrupted at the next unlock:
 
-**Contacts on the older construction** (made before this change, or with a phone running an older
-version). The ratchet cannot start until both sides have heard from each other. Until then, and for
-some control signals, messages use the static envelope:
+- **Contacts made without the one-time key exchange are removed** (paired before version 1.6.70,
+  or with a phone that ran an older version). Their ratchet started from a
+  pairing secret anyone with a picture of both codes could compute, so 3.0 does not keep them. They
+  are deleted like a manual delete, together with their inboxes on the relay, and a dialog says how
+  many were removed. Messages still waiting from them are lost; pair again in person to talk to
+  that person.
+- **Old groups are removed**: every group that was not a relay group in the new format (see
+  "Groups"), with its messages and keys. The relay deletes of this phone's own inboxes for them are
+  queued and sent once a connection is up. A dialog says so; the groups have to be created again.
+- **Every other contact is upgraded in place.** Its ratchet state gets an ML-KEM-768 key and is
+  marked as born by upgrade, for good; the stored pairing secret is replaced by a one-way
+  derivation of it; the per-contact group inbox and the bookkeeping 2.0 kept are deleted. The
+  phone then sends one first message on the old chain, carrying its new ML-KEM key. Until the
+  other phone runs 3.0 and answers, the contact shows "Waiting for update" and no text is sent.
+  After that, every key step mixes an ML-KEM secret. Such a contact carries the notice "Pair again
+  in person for the highest security" (why: section 8).
 
-- **Texts sent before you have received anything from the contact.** In a normal two-way
-  conversation this is the first few messages of a new pairing. In a conversation where only one
-  side ever writes, it stays this way for as long as it stays one-sided.
-- **The side that receives first**, until it gets its first ratchet message. If that side has sent
-  8 static-envelope texts in a row after the ratchet should have started, the app warns that
-  forward secrecy has not engaged and **refuses to send more texts** until a ratchet message
-  arrives or you re-pair.
-- **Control signals:** the one-time inbox announcement at pairing, group activity notices (the
-  "new group message" hint) and screenshot notices always use it. Referral and group-membership
-  signals (invite, join, roster, leave) move onto the ratchet once both phones support it and the
-  ratchet is running. Until then they use the static envelope too.
+After the first unlock, a message in a 2.0 form (a 2.0 ratchet message, a text in the old static
+envelope, a signal of an old group) is acknowledged and dropped without changing anything; an
+invitation to an old-format group is declined. A 2.0 phone cannot talk to a 3.0 phone.
 
-For these older contacts the **first ratchet chain is also started from the pairing secret**: the
-root key and the receiving side's first ratchet key are derived from it. So the ratchet messages
-the initiating side sends before it has received the other side's first ratchet message can be
-decrypted, like static-envelope messages, by anyone who recorded them and later gets the pairing
-secret, from an opened vault or, for a scanned contact, from a picture of both codes. Full forward
-secrecy and post-compromise recovery start once ratchet messages have gone in both directions.
-Contacts made with the one-time key exchange do not have this: their first ratchet keys cannot be
-derived from the stored pairing secret or from the codes. (Like any ratchet state, the receiving
-phone's current state opens messages sent to it that it has not processed yet; that is the
-in-transit exposure listed below.)
+Every request a 3.0 app makes carries a protocol header (`X-Proto: 3`). The relay has a switch
+its operator can turn on, after which it refuses requests without that header, that is, from 2.0
+apps. The switch is on the relay side; this document does not say whether it is on.
+
+**Pairing again** (both people in the same place, "Pair again" on each other's contact, then
+scan) gives a contact new keys from a pairing in person. The contact keeps its name and memory
+note, the notice goes away, and messages from it that you have not opened yet are lost.
+
+### The static envelope: only the "secure channel lost" notice
+
+One message does not use the ratchet: the notice that tells the other phone its secure channel is
+lost, because the state that would seal it is the thing that is gone. It is sealed with AES-256-GCM
+under a key derived from the stored pairing secret, which has **no forward secrecy**. It carries no
+content. It is sent only to the contact's control inbox, and the receiver opens a static envelope
+only there and only as this notice; anything else in that form is dropped. Someone who can compute
+the stored pairing secret can forge this notice and so make one contact show "secure channel lost"
+(section 8).
 
 **What a seized phone or a recorded relay can recover**, in short:
 
-- **Recorded relay traffic alone** opens nothing, for either kind of contact.
-- **Contact made with the one-time key exchange, phone opened later.** Messages that the receiving
-  phone has already received and processed cannot be decrypted from what remains in either phone's
-  vault. This is pinned by automated tests that run every key derivation in the code against
-  everything both simulated phones store; it is not a measurement on real devices, and whether old
-  copies survive in flash memory below the file system has not been examined. What an opened vault
-  does give: messages still in transit or not yet processed by the receiving phone, the ability to
-  impersonate you to that contact and the contact to you until the next exchange of replies, and the
-  small static-envelope notices listed above.
-- **Contact on the older construction, phone opened later** (or, for a scanned contact, a picture
-  of both codes): every static-envelope text and the first ratchet chain described above, plus the
-  same current-state exposure.
+- **Recorded relay traffic alone** opens nothing.
+- **Phone opened later.** Messages the receiving phone has already received and processed cannot be
+  decrypted from what remains in either phone's vault. This is pinned by automated tests that run
+  every key derivation in the code against everything both simulated phones store; it is not a
+  measurement on real devices, and whether old copies survive in flash memory below the file system
+  has not been examined. What an opened vault does give: messages still in transit or not yet
+  processed by the receiving phone, skipped keys not yet expired, the ability to impersonate you to
+  that contact and the contact to you until the next key step the attacker does not see, and the
+  ability to forge the "secure channel lost" notice.
+- **Traffic before 3.0** stays as open as it was: for a contact upgraded from 2.0, whoever filmed
+  both codes at the original pairing and has a quantum computer, or copied a phone before the
+  upgrade, can read what was sent after that point and before the first ML-KEM step.
 
 Messages without the replay fields described below are dropped, never accepted as a downgrade.
 
 ### Anti-replay and binding
 
-Every static envelope carries, inside the encryption, a per-contact **counter** and an **epoch**.
-The receiver accepts only strictly increasing counters. It also checks a **channel tag** and the
-**destination inbox**, so the relay cannot move a genuine message to another inbox or reflect your
-own message back at you. Ratchet messages are protected by the ratchet's own message numbering: each
-message key is used once.
+Ratchet messages are protected by the ratchet's own message numbering: each message key is used
+once, and a message the ratchet has already passed is dropped. The "secure channel lost" notice
+carries, inside the encryption, a per-contact **counter** and an **epoch**; the receiver accepts only
+strictly increasing counters, within a bounded jump. It also checks a **channel tag** and the
+**destination inbox**, so the relay cannot move a genuine notice to another inbox or reflect your
+own back at you.
 
 ### Padding and metadata
 
-Before encryption, every message is padded to a power-of-two size between 256 bytes and 128 KiB,
-filled with random bytes, so the relay sees size classes, not lengths. There are no read receipts,
-typing indicators or user identifiers. A send time rounded down to the minute travels inside the
-encryption.
+Before encryption, every ratchet message is padded with random bytes so that the whole upload is
+one of five sizes (powers of two from 4 KiB to 64 KiB); key messages are padded to the smallest
+size like a short text, so the relay cannot tell them apart by size. The "secure channel lost"
+notice is padded to a power-of-two size between 256 bytes and 128 KiB. The relay sees size
+classes, not lengths. There are no read receipts, typing indicators or user identifiers. A send
+time rounded down to the minute travels inside the encryption.
 
 ### Groups
 
-There are two kinds of group. A new group is a **relay group** when every contact you chose has an
-app version that supports it; otherwise it is an **old-style group**. A group keeps its kind for
-life.
+Every group is a **relay group**. Groups made before 3.0 were removed at the first unlock (above);
+3.0 reads only the current group format.
 
-- **Old-style groups** have no group object on the relay. Each message is sent separately to each
-  member over that member's pairwise channel, protected like a one-to-one message, and membership
-  changes travel as pairwise signals.
-- **Relay groups** have a group object on the relay: numbered member slots, each tied to one inbox
-  that member made for that group, and one encrypted member list written by the group's admin.
-  The member list holds the group name, each member's slot and a public key made for that
-  group only, and a fresh group secret for each version of the list. Each member gets the secret
-  wrapped under a key only the admin and that member can compute. Messages are encrypted under keys
-  that move forward with every message and come from that secret; each message carries one short
-  code per recipient that proves the sender to that recipient only (no signature, so no one can
-  prove to an outsider who wrote it). A message is one upload; the relay copies it to every other
-  member. Invitations travel over the pairwise ratchet.
+A relay group has a group object on the relay: numbered member slots, each tied to one inbox that
+member made for that group, and one encrypted member list written by the group's admin. The member
+list holds the group name, each member's slot and a public key made for that group only, and a
+fresh group secret for each version of the list. Messages are encrypted under keys that move
+forward with every message and come from that secret; each message carries one short code per
+recipient that proves the sender to that recipient only (no signature, so no one can prove to an
+outsider who wrote it). A message is one upload; the relay copies it to every other member.
+Invitations travel over the one-to-one ratchet.
+
+**Member key chains.** Each member gets the group secret wrapped under a key made from two parts:
+the X25519 key the admin and that member share for this group, and the current value of a one-way
+chain that belongs to that member's group key. The starting value of each chain is made by the
+member (or the creator) and handed to the admin inside their one-to-one ratchet; no phone keeps it
+in that form. When a version of the member list is installed, every phone steps the chain values it
+holds past that version, in the same write. After that, neither a member's nor the admin's stored
+state can rebuild the key that opened an earlier version, even with the X25519 keys broken.
+
+- **A member the admin holds no usable chain for is left out** of the next member list. That
+  member's app says it can no longer read or send in the group, and the admin sees "Invite again".
+- **Absent members are removed.** The admin's app removes a member it has not heard from for 30
+  days: no group message from that member opened and committed on the admin's phone, and no valid
+  answer to a key request. A message counts from at most 48 hours after its version was installed,
+  so old posts released late cannot keep a member in. The check runs only while the admin's app is
+  unlocked.
+- **Handing over the admin role.** The outgoing admin sends the chain values to the new admin over
+  their one-to-one ratchet and freezes the membership until the new admin acknowledges them; only
+  then is the hand-over member list published. The outgoing admin can cancel the hand-over, and it
+  lapses after 7 days without an acknowledgement.
+- **Keys are renewed**: the admin's app asks each member that is one of its contacts for a new
+  group key about once a week, and the member list is renewed when it changes and at least every 7 days while the admin's phone
+  is online. The admin's own group key is renewed too.
 
 What is weaker in a relay group, in short:
 
@@ -435,11 +462,13 @@ What is weaker in a relay group, in short:
   contacts, each member's app sends the others short codes made from secrets it shares with its
   contacts; from them the others learn no more than an upper limit, in steps of 16, on how many
   contacts it has.
-- There is no Double Ratchet inside a relay group. Each member's group key lasts for the whole
-  membership, so someone who opens one member's vault can, with the encrypted member lists (which
-  the relay keeps for up to 7 days after they are replaced, and which that vault's own access can
-  fetch), read group messages they recorded, including ones already read. Keys are renewed when the
-  member list changes and at least every 7 days while the admin's phone is online.
+- There is no Double Ratchet and no ML-KEM step inside a group. Within one version of the member
+  list, keys only move forward; someone who opens one member's vault reads that version's messages
+  the phone has not received yet, messages of replaced versions whose receiving keys the phone
+  still keeps (up to 48 hours, at most 32 versions), and can post as that member until it is
+  removed. Earlier versions stay closed (above).
+- Authentication inside a group is classical: the per-recipient codes rest on X25519. A member
+  with a quantum computer could make a message look as if another member wrote it.
 - When a member leaves, the relay stops delivering to them at once, but the others' key changes
   only with the admin's next member list. When a member is removed, the new list changes the key at
   once, but a dishonest relay can delay other members from learning of it.
@@ -475,7 +504,7 @@ app provider.
   lists are kept for up to **7 days**. A group that never got its first member list expires after
   **7 days**; otherwise a group is kept until **one year** after it was last used, or until it is
   dissolved. These records are written to disk on the same encrypted volume, in a file of their
-  own. Old-style groups leave no record on the relay.
+  own.
 - Diagnostics you chose to send (section 6).
 - An operational log (errors, counts, configuration) that is also forwarded to a log server run by
   the provider. No log line carries an inbox address, a capability, a push token or message data.
@@ -486,18 +515,18 @@ app provider.
 **What it can see anyway:** when inboxes are written and read, and which inboxes one Tor session
 touches. When the app connects, it asks for the pending counts of all your inboxes in one request,
 so the relay learns your full set of inbox addresses at once. It also sees size classes and timing.
-For an old-style group, the shape of a group send reveals that a group exists and roughly how large
-it is. For a relay group the relay knows this outright: the group, its slots and their inboxes, when
-the member list changes, and which slot posts when; the app also asks for the pending counts of all
-your relay-group inboxes together, in one request, on every unread check. Some request
-features show the kind of traffic: whether a message is allowed to wake the recipient, whether it is
-text or control, and whether it is a ratchet message. That last point also shows whether a new
-pairing used the one-time key exchange (its first control message is a ratchet message). If you enabled notifications, it can link your
-inboxes to a push token. It cannot see your IP address or any message content.
+For a relay group the relay knows the group, its slots and their inboxes, when the member list
+changes, and which slot posts when; the app also asks for the pending counts of all your
+relay-group inboxes together, in one request, on every unread check. Some request features show the
+kind of traffic: whether a message is allowed to wake the recipient, and whether it is text or
+control. The ratchet header is not encrypted, so the relay can also tell a ratchet message from the
+"secure channel lost" notice, and sees when a key step happens (a new public key appears in the
+header). If you enabled notifications, it can link your inboxes to a push token. It cannot see your
+IP address or any message content.
 
 **What a hostile relay can do:** drop, delay or withhold messages; show a message a second time
-once; push an older-construction contact into the "refuse to send" state by serving junk; make the
-add-contact screen of a new pairing show "Pairing didn't work" by serving junk before the genuine
+once; keep a contact upgraded from 2.0 in "Waiting for update" by withholding the other phone's
+first 3.0 message; make the add-contact screen of a new pairing show "Pairing didn't work" by serving junk before the genuine
 first message (the notice clears when that message arrives, and nothing is deleted unless you tap
 "Start again"); and choose when the app shows its "new version available" notice. In a relay group
 it can also deliver a message to only some members, stop members from posting by pretending the
@@ -569,16 +598,15 @@ These are open gaps and accepted trade-offs. Each line says what it means for yo
   whether the hardware-bound key is in use and whether a recovery code exists. A one-byte marker
   showing which wrapping scheme is used is also unencrypted.
 - **For each relay group you are in, the vault holds** its name, every member's group
-  key, your access to the group on the relay and, if you are the admin, the admin access. Leaving or
+  public key, your own group key and the current value of your key chain (as admin, every
+  member's chain value), your access to the group on the relay and, if you are the admin, the
+  admin access. Leaving or
   deleting a relay group removes all of it at once, even without a connection; if the relay could not
   be told yet, only the group's ID and your access to your slot and inbox stay until it has been
   (no name, no member, no key). A relay group you were removed from stays, keys included, until you
   delete it.
-- **Every old-style group you have left still has one note in the vault**: the group's random ID and who its
-  admin was (one of your contacts, or you). It lets the app warn you if someone else later invites
-  you back into the same group. Deleting that contact removes the reference to them; the group ID
-  stays. The note moves to a new phone with you and only a wipe erases it. Anyone who opens the vault
-  with your credential can read it, and the group ID is the same on every member's phone.
+- **Notes about groups you left before 3.0** (the group's ID and who its admin was) are deleted at
+  the first unlock on 3.0, with the old groups themselves. Relay groups keep no such note.
 - **On Android, Tor's data directory stays between launches**, so an image taken after first unlock
   shows the app has used Tor. Every wipe deletes it.
 - **On Android with UnifiedPush**, a settings file shows that push was configured and names the push
@@ -586,8 +614,11 @@ These are open gaps and accepted trade-offs. Each line says what it means for yo
   wipe.
 - **On iOS, some copies of key material in memory cannot be reliably erased**: copies made when
   data crosses between the Swift and Kotlin layers, copies inside Apple's CryptoKit during X25519
-  operations (ratchet steps and the one-time pairing key exchange), and two copies of the database
-  key that the database engine keeps while the vault is open. They live only in the running process.
+  operations (ratchet steps and the one-time pairing key exchange), register and compiler copies
+  inside the ML-KEM library, and two copies of the database key that the database engine keeps
+  while the vault is open. On Android, the ML-KEM library (BouncyCastle) keeps internal copies the
+  app cannot erase; they are left to the garbage collector. All of these live only in the running
+  process (see "Post-quantum encryption: what it does not cover" below).
 - **After you leave the app, the process may linger up to about three minutes** (not on Maximum)
   with the vault locked but freed memory from the session not yet cleared.
 - **On iOS, uninstalling may leave a few Keychain items** until you reinstall or reset the device.
@@ -624,55 +655,91 @@ These are open gaps and accepted trade-offs. Each line says what it means for yo
   logic does not fully handle. It needs a rare failure and precise timing, but the result can be
   loss of the vault.
 
-### Ratchet and pairing roles
+### Post-quantum encryption: what it does not cover
 
-- **Existing contacts keep the older construction for life** (section 4). Only contacts added after
-  this change, with both phones up to date, get the one-time key exchange. Pairing again, which
-  makes a new contact, is the only way to move, and it protects only later messages. Each contact's
-  menu shows which construction it uses; the list itself has no per-contact marker, only a banner
-  that can be closed. After pairing again, the person drops out of old-style groups you already
-  share until the group's admin removes and re-adds them.
-- **Static-envelope messages have no forward secrecy** (section 4). For older-construction contacts
-  this covers one-sided conversations, the bootstrap, the always-static control signals, and up to
-  8 refused-later sends. For contacts made with the one-time key exchange it covers only the small
-  notices listed in section 4.
-- **An opened vault lets someone impersonate you to your contacts until the next ratchet round
-  trip**, for every contact. The vault holds the pairing secrets, write capabilities and current
-  ratchet state. For older-construction contacts, forged static-envelope control signals are also
-  accepted until the ratchet is fully established; for contacts made with the one-time key exchange,
-  only the small static notices can be forged this way.
-- **Introductions keep the one-time private key in the vault for a while.** Until an introduction
-  completes on a phone, a copy of that phone's vault can open the first messages of the new
-  conversation (section 4). A scanned pairing never stores its one-time keys.
-- **A lost secure channel needs a new pairing.** For a contact made with the one-time key exchange,
-  damaged ratchet state is never repaired by restarting from the pairing secret. The contact shows
-  "secure channel lost" and stays unusable until it is removed and paired again. Someone holding an
-  opened vault image of either phone can also forge the notice that causes this, for that one
-  contact.
-- **A pairing whose one-time key was removed from one code does not work and may not say why.** If
-  someone substitutes or edits a displayed code (already a full man-in-the-middle, as with any
-  pairing), one phone can end up waiting for the other indefinitely instead of reporting a failure.
-- **The ratchet roles in older pairings can be chosen by the other side.** Pairings made with older
-  versions, or where either side runs an older version, decide which phone takes which ratchet role
-  by comparing inbox addresses, and the peer controls its own address. Newer pairings derive the
-  role from the pairing secrets, but a modified client can still pick its role in about two tries.
-  A role clash is detected and leads to the send refusal above, not to silent weakening. (For a
-  contact made with the one-time key exchange both roles come from one shared derivation; a
-  mismatch there means the two phones derived different keys; for a scanned pairing the add-contact
-  screen then reports "Pairing didn't work", an introduction has no such notice.)
-- **An introducer can strip the role information from an introduction** of older-construction
-  contacts, and the pair then falls back to the older rule instead of refusing.
-- **For older-construction contacts, the first ratchet steps prove possession of the pairing
-  secret, nothing more.** Someone who holds the pairing secret and a write capability can forge the
-  second step of the bootstrap.
+The ratchet mixes ML-KEM-768 into every key step (section 4). These are the limits of that, each
+with what an attacker needs and what they get.
+
+- **A contact upgraded from 2.0 rests, for its first ML-KEM key, on the old channel.** Its first
+  ML-KEM key is vouched for only by the 2.0 X25519 channel, not by a code you saw. *Needs:* while
+  the upgrade is open (from your first unlock on 3.0 until the other phone has updated and
+  answered), the ability to follow and forge the old channel: a current copy of either phone's
+  ratchet state, or the pictures of both codes from the original pairing, the recorded traffic
+  since then and a quantum computer at that time. *Gets:* they can put in a key of their own and
+  sit in the middle of that contact from then on, undetected. Traffic that is only recorded now
+  and attacked later with a quantum computer stays closed, because the ML-KEM secrets never
+  appear on the wire. Separately, traffic sent before the first ML-KEM step stays as open as it
+  was under 2.0 (section 4). Only pairing again in person removes this; such contacts carry the
+  notice "Pair again in person for the highest security".
+- **An introduced contact is only as safe as the introducer.** *Needs:* a dishonest introducer, or
+  control of the introducer's phone during the introduction. *Gets:* it can hand both sides its own
+  keys and read and change everything between them, undetected, until the two pair in person. Such
+  contacts carry the same notice.
+- **Someone who filmed both codes at pairing and has a quantum computer** can derive the first
+  chains of that pairing, which are keyed by X25519 and the codes alone. *Gets:* the address
+  announcement (inbox addresses and write capabilities), which they can read; where the
+  addresses were not in the scanned code, they can also forge it and so redirect where that phone
+  sends (addresses taken from a code shown in person cannot be replaced); they can break that
+  pairing so it has to be done again; and they can compute the stored pairing secret and so forge
+  the "secure channel lost" notice for that contact. All of this is a denial of service or a
+  redirection: no text is sent on those chains, and they cannot read or forge messages, because
+  every later chain needs an ML-KEM secret encapsulated to the key the code vouched for. The same
+  holds for a contact upgraded from 2.0 once its upgrade has finished; while the upgrade is open,
+  the first point of this list applies.
+- **A memory capture of an unlocked session** on a rooted or exploited phone yields the current
+  ratchet state of the contacts used in that session and copies of the states it replaced since
+  the unlock. On a rooted Android emulator (2026-12-23, at the Maximum and Secure levels) such a
+  capture found dozens of copies of the current state and, on Maximum, of the state it replaced,
+  while the vault was unlocked; after
+  the lock the process had ended within one to two seconds (Maximum), so there was nothing left
+  to capture. *Gets:* with traffic recorded during that session, the messages of that session.
+  On the other levels the process can stay up for the short, capped time described in section 3.
+  The iPhone was not measured; its process is not ended after a lock.
+- **Skipped message keys and deferred control messages stay in the vault for up to 24 hours**
+  (deferred ones mostly 10 minutes): keys for one-to-one messages that arrived out of order, and
+  control messages (group invitations, member lists, introduction steps) sealed under the ratchet
+  that the app set aside so that opening them would not destroy the keys of texts still waiting.
+  In groups, skipped keys and the receiving keys of replaced versions stay up to 48 hours.
+  *Needs:* the phone and your credential within that window. *Gets:* those messages.
+- **Library internals cannot be wiped by the app**: BouncyCastle's internal arrays on Android, and
+  Swift and compiler copies on iOS (see "Traces left on the device"). They live only in the running
+  process.
+- **Other parts stay classical**: the per-recipient codes in groups (above), Tor's own handshake,
+  the hardware-bound key of the Secure level (RSA-2048 or P-256), and the signatures the relay puts
+  on its notices and picture themes.
+
+### Ratchet and pairing
+
+- **An opened vault lets someone impersonate you to your contacts until the next key step they do
+  not see**, for every contact. The vault holds the pairing secrets, write capabilities and current
+  ratchet state.
+- **A conversation in which only one side writes does not heal.** Key steps need answers, so such a
+  conversation has forward secrecy but no post-compromise recovery.
+- **Introductions keep the one-time keys in the vault for a while.** Until an introduction
+  completes on a phone, a copy of that phone's vault can complete it in that phone's place and
+  read the first, text-free exchange (section 4). A scanned pairing never stores its one-time keys.
+- **A lost secure channel needs a new pairing.** Damaged ratchet state is never repaired by
+  restarting from the pairing secret. The contact shows "secure channel lost" and stays unusable
+  until you pair again. Someone holding an opened vault image of either phone, or able to compute
+  the pairing secret (above), can also forge the notice that causes this, for that one contact.
+- **A contact upgraded from 2.0 cannot be used until the other phone runs 3.0.** It shows "Waiting
+  for update" for as long as that takes; a person who never updates stays unreachable.
+- **Contacts and groups removed at the first unlock on 3.0 cannot be restored.** Their unopened
+  messages are gone; contacts have to be paired again in person and groups created again.
+- **A pairing whose code was edited may not say why it fails.** If someone substitutes or edits a
+  displayed code (already a full man-in-the-middle, as with any pairing), one phone can end up
+  waiting for the other instead of reporting a failure.
+- **The ratchet roles come from one shared derivation at pairing.** A modified client can act as the
+  wrong role; the two phones then derive different keys. For a scanned pairing the add-contact
+  screen reports "Pairing didn't work"; an introduction has no such notice.
 
 ### The relay and push
 
 - The relay sees the metadata listed in section 5, including your full set of inboxes at connect
   time and the size of your groups. For relay groups it holds the group itself: its slots, their
   inboxes, and when each slot posts.
-- Relay groups have weaker key renewal than one-to-one chats and their sender proof is per
-  recipient, not a signature (section 4, "Groups"). Anyone who can create inboxes can fill the
+- Relay groups have no ML-KEM step and no Double Ratchet inside the group, and their sender
+  proof is per recipient, not a signature (section 4, "Groups"). Anyone who can create inboxes can fill the
   relay's limits for groups; while they are full, no one can create a relay group or add a member to
 one, and members who were away can miss messages sent while the member list changed.
 - A hostile relay can deny service in the ways listed in section 5.

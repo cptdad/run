@@ -29,7 +29,7 @@ package com.vg.run
  * across a delete/re-pair. Every entry CALLS its key builder
  * ([VaultRatchetStore.stateKey], the `MessageManager.dr…Key` helpers) — never a
  * hand-copied string, so a renamed key cannot silently leak its old rows. One ratchet
- * chain per contact (all three inboxes ride the text chain), so `dr/{id}/text` is the
+ * chain per contact (both inboxes ride the text chain), so `dr/{id}/text` is the
  * only serialized-state key.
  *
  * The name is historical — it is no longer ratchet-only — but both `actual`s
@@ -47,12 +47,12 @@ package com.vg.run
 internal fun ratchetMetaKeysForContact(contactId: String): List<String> = listOf(
     VaultRatchetStore.stateKey(contactId, MessageManager.RATCHET_TEXT_CHANNEL),  // DoubleRatchet serialized state
     MessageManager.drRxCounterKey(contactId), // RETIRED receive count — no longer written; kept so a delete purges a legacy one
-    MessageManager.drOnKey(contactId),      // send-activation flag
-    MessageManager.drIntentKey(contactId),  // ratchet-capable flag
+    MessageManager.drOnKey(contactId),      // RETIRED send-activation flag (no longer written)
+    MessageManager.drIntentKey(contactId),  // RETIRED ratchet-capable flag (no longer written)
     MessageManager.drRxSeenKey(contactId),  // peer-confirmed flag
     MessageManager.channelTagSeenKey(contactId),  // channel-tag-seen flag
     MessageManager.inboxBoundSeenKey(contactId), // destination-inbox-bound flag
-    MessageManager.drRecvLockKey(contactId),// ratchet-receive lock
+    MessageManager.drRecvLockKey(contactId),// RETIRED ratchet-receive lock (no longer written)
     MessageManager.drLegacyFallbackKey(contactId), // consecutive-legacy-fallback count
     MessageManager.drRatUnackedKey(contactId), // consecutive-unacked-receive count
     MessageManager.drRefusedKey(contactId), // role-collision refusal latch — a
@@ -60,11 +60,15 @@ internal fun ratchetMetaKeysForContact(contactId: String): List<String> = listOf
     MessageManager.drLostKey(contactId),    // v3 "secure channel lost — pair again" latch;
     // a re-pair is the ONLY way out of it, so it must die with the contact
     MessageManager.drKeyConfirmKey(contactId), // v3 key confirmation (confirmed / first failure)
-    MessageManager.drRoleOrderKey(contactId),     // immutable role-order bit — a
+    MessageManager.drAnnounceConfirmedKey(contactId), // RAT2: the inbox address is confirmed —
+    // describes THIS pairing's peer; a re-paired contact must confirm its address again
+    V3FirstUnlock.rowMarkKey(contactId),          // 3.0: the row secret is the 3.0 one (build spec 13.5) —
+    // a re-pair writes a new row born marked; a stale mark over an old secret would skip its replacement
+    MessageManager.drRoleOrderKey(contactId),     // RETIRED role-order bit (the role lives in the state) — a
     // re-pair mints NEW pairing secrets, so the old ordering must not be inherited by the
     // new contact that reuses the id (and a stale one over a fresh secret would flip the role)
-    MessageManager.drPeerRoleRuleV2Key(contactId), // peer-runs-rule-v2 evidence
-    MessageManager.drCtlCapKey(contactId),        // peer seals integrity control on the ratchet (send gate)
+    MessageManager.drPeerRoleRuleV2Key(contactId), // RETIRED peer-runs-rule-v2 evidence (no longer written)
+    MessageManager.drCtlCapKey(contactId),        // RETIRED control-on-ratchet flag (no longer written)
     MessageManager.drRecvLockGraceKey(contactId), // text channels owed the lock's grace after a control-armed lock
     MessageManager.drCtlCapStepKey(contactId),    // step ordinal of the newest in-order advert (downgrade proof)
     MessageManager.drCtlDeferredKey(contactId),   // deferred sealed control wires — ratchet ciphertext
@@ -73,15 +77,11 @@ internal fun ratchetMetaKeysForContact(contactId: String): List<String> = listOf
     MaximumShieldPolicy.peerClaimKey(contactId),  // Maximum shield: this contact reported Maximum
     MaximumShieldPolicy.sentMarkerKey(contactId), // Maximum shield: last level announced to this contact — a
     // re-paired peer is a NEW device that has heard nothing, so the marker must not outlive the contact
-    MessageManager.groupBackfillKey(contactId),   // group-inbox backfill throttle — a
-    // re-pair is one of only two things that re-arm the budget (the other is the pairing
-    // actually converging), so it MUST die with the contact or a re-paired peer would
-    // inherit an exhausted budget and stay on the legacy group route forever
-    GroupUnreadMarkerStore.keyFor(contactId),     // persisted `gi` unread attribution — which
-    // groups this sender's still-pending group texts belong to; a re-paired peer is a new
-    // pairing with an empty group inbox, so it must not inherit dots. Per CONTACT, so it is
-    // here and not in GroupMetaKeys: a group delete DETACHES its units (GroupManager)
-    // instead, and the restore detaches any unit whose group is gone.
+    V3OldData.groupInboxBackfillKey(contactId),   // old group-inbox backfill throttle —
+    // nothing writes it on 3.0; V3FirstUnlock removes a leftover (it is retired, below),
+    // and this covers a contact deleted before that ran
+    V3OldData.unreadMarkerKey(contactId),     // old groups' persisted unread attribution —
+    // nothing writes it on 3.0; V3FirstUnlock removes leftovers, this covers a straggler.
     // DELIBERATELY NOT carried by a device move (MoveMetaPolicy.deniedPrefixes).
     PeerInboxGonePolicy.keyFor(contactId),        // send-404 evidence about this peer's inboxes —
     // a re-paired peer has NEW inboxes, and evidence that outlived the contact would
@@ -89,7 +89,48 @@ internal fun ratchetMetaKeysForContact(contactId: String): List<String> = listOf
     // The pending read-cap rotation markers, one per inbound inbox. Each holds
     // a LIVE capability candidate, so leaving one behind on delete would be a new
     // capability leak in the vault (exactly the residue class this list exists for).
-) + MessageManager.OWNED_READ_DIRECTIONS.map { MessageManager.capPendingKey(contactId, it) }
+    // CONTACT_DELETE_READ_DIRECTIONS = the owned directions plus the 2.0 group inbox,
+    // whose marker an upgraded vault may still hold.
+) + MessageManager.CONTACT_DELETE_READ_DIRECTIONS.map { MessageManager.capPendingKey(contactId, it) }
+
+/**
+ * The entries of [ratchetMetaKeysForContact] that 3.0 neither writes nor reads any more
+ * (each one checked for a remaining production writer or reader). Read the two lists
+ * together: an entry here MUST also be on the purge list, and a key 3.0 still writes or
+ * reads must NOT be here. (Since slice 4 a 3.0 birth no longer writes `dr-on`,
+ * `dr-intent`, `dr-rxlock`, `dr-roleord`, `dr-rolerv2` or `dr-rxseen-ctlcap`, which
+ * nothing read; they are retired here.)
+ *
+ * Several of them say something about the contact's past ("the channel was once refused",
+ * "it fell back to the static envelope N times"), so an upgraded 2.0 contact must not keep
+ * them: [V3FirstUnlock.run] deletes them for every contact it keeps, and a device-move
+ * import drops them from the bundle ([V3FirstUnlock.filterSnapshot]). A delete that fails
+ * there is not retried; the purge list still removes the key with the contact.
+ */
+internal fun retiredRatchetMetaKeysForContact(contactId: String): List<String> = listOf(
+    MessageManager.drRxCounterKey(contactId),      // 2.0 receive count
+    MessageManager.drRxSeenKey(contactId),         // 2.0 peer-confirmed flag
+    MessageManager.channelTagSeenKey(contactId),   // 2.0 channel-tag-seen flag
+    MessageManager.inboxBoundSeenKey(contactId),   // 2.0 destination-inbox-bound flag
+    MessageManager.drLegacyFallbackKey(contactId), // 2.0 consecutive static-fallback count
+    MessageManager.drRatUnackedKey(contactId),     // 2.0 consecutive-unacked-receive count
+    MessageManager.drRefusedKey(contactId),        // 2.0 role-collision refusal latch
+    MessageManager.drRecvLockGraceKey(contactId),  // 2.0 receive-lock grace
+    MessageManager.drCtlCapStepKey(contactId),     // 2.0 control-capability advert step
+    MessageManager.drCtlWatermarkKey(contactId),   // 2.0 control watermark
+    V3OldData.groupInboxBackfillKey(contactId),    // old group-inbox backfill throttle
+    V3OldData.unreadMarkerKey(contactId),          // old groups' unread attribution
+    MessageManager.capPendingKey(contactId, MessageManager.DIR_INBOUND_GRP), // 2.0 group inbox's pending
+    // read-cap rotation (holds a capability); 3.0 never rotates that inbox
+    // Written by every pairing before slice 4, read by nothing in 3.0 (the role is stored
+    // inside the RAT2 state; the upgrade reads only `dr/<id>/text`):
+    MessageManager.drOnKey(contactId),
+    MessageManager.drIntentKey(contactId),
+    MessageManager.drRecvLockKey(contactId),
+    MessageManager.drRoleOrderKey(contactId),
+    MessageManager.drPeerRoleRuleV2Key(contactId),
+    MessageManager.drCtlCapKey(contactId),
+)
 
 /**
  * The single source of truth for the GroupManager `_meta` key prefixes,
@@ -122,8 +163,10 @@ internal object GroupMetaKeys {
     /**
      * `grp_ctl_pend:<groupId>:<contactId>` — a durable
      * membership-control obligation (roster, leave, or an invite that never left) the
-     * control sweep redrives. Value per `MembershipControlRedrive.CtlObligation`; the
-     * roster and invite bodies are re-derived from live vault state at redrive time.
+     * old-group control sweep redrove. Nothing writes or reads it on 3.0: the first unlock
+     * deletes every one, whatever group it names (`V3FirstUnlock.removeFanOutObligations`,
+     * best effort), a 2.0 move bundle's are not imported (`V3FirstUnlock.filterSnapshot`),
+     * and this entry keeps the purge lists covering one a failed delete left.
      */
     const val CTL_PEND_PREFIX = "grp_ctl_pend:"
 }
@@ -167,18 +210,17 @@ internal fun isGroupMetaResidueForContact(key: String, contactId: String): Boole
         (key.startsWith(GroupMetaKeys.CTL_PEND_PREFIX) && key.endsWith(":" + contactId))
 
 /**
- * The admin-of-record tombstone (RÚN-06): key `group_admin:<groupId>`, value the
- * admin's local contactId, [GroupManager.SELF_ADMIN_MARKER] (this device ran it), or
- * [DELETED_ADMIN] (the contact it named has been deleted). Kept after a leave, a
- * removal and a contact delete (owner decision): it is the only thing that lets the
- * changed-administrator warning fire when a group the user already left comes back.
- * Travels with a device move (`MoveMetaPolicy`); erased only by a wipe.
- *
- * Read by exactly one place, `GroupManager.adminEclipseCheck`:
- * `mismatch = recorded != null && recorded != inviterContactId`.
+ * The admin-of-record tombstone of the removed fan-out groups (RÚN-06): key
+ * `group_admin:<groupId>`, value the admin's local contactId, [SELF_ADMIN] (a 2.0 phone
+ * ran it), or [DELETED_ADMIN] (the contact it named has been deleted). No 3.0 code
+ * writes or reads it; [V3FirstUnlock] deletes every one, and the contact delete still
+ * rewrites one naming the deleted contact so an imported 2.0 bundle names nobody.
  */
 internal object GroupAdminTombstone {
     const val PREFIX = "group_admin:"
+
+    /** The value a 2.0 phone wrote for a group it created itself (no inviting contact). */
+    const val SELF_ADMIN = "self"
 
     /**
      * Written over a record whose contact was deleted. Contact ids are never reused
@@ -194,7 +236,7 @@ internal object GroupAdminTombstone {
 
     /** True for the two values that name no contact. */
     fun isMarker(value: String): Boolean =
-        value == GroupManager.SELF_ADMIN_MARKER || value == DELETED_ADMIN
+        value == SELF_ADMIN || value == DELETED_ADMIN
 }
 
 /**

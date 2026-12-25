@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 // RatchetManager.sweepExpiredSkippedKeys must take EXPIRED skipped message keys out
 // of the STORE for a conversation that went quiet — with no ratchet operation —
 // and must otherwise leave the store alone: no write when nothing expired, no
-// fresh init for an absent blob, no corrupt-state callback for an undecodable one,
+// state created for an absent blob, no write over an undecodable one,
 // nothing under a live uncommitted advance.
 // ---------------------------------------------------------------------------
 class RatchetSkippedKeySweepTest {
@@ -36,10 +36,6 @@ class RatchetSkippedKeySweepTest {
         fun raw(contactId: String, channel: String): ByteArray? = m["$contactId/$channel"]?.copyOf()
     }
 
-    private val secret = generateSecureRandom(32)
-    // A = initiator (Alice): inbound "bbb" > outbound "aaa". B = responder (Bob).
-    private val aIn = "bbb"; private val aOut = "aaa"
-    private val bIn = "aaa"; private val bOut = "bbb"
     private val ch = "text"
     private val cid = "contact-1"
     private val t0 = 1_700_000_000_000L
@@ -47,8 +43,21 @@ class RatchetSkippedKeySweepTest {
 
     private var clock = t0
 
-    private fun bytes(s: String) = s.encodeToByteArray()
-    private fun str(b: ByteArray) = b.decodeToString()
+    /** The two sides of a RAT2 QR pairing, content-ready both ways, in their stores. */
+    private fun settledStores(): Pair<SpyStore, SpyStore> {
+        val p = Rat2Fixture.qr()
+        val net = Rat2Net(p.alice, p.bob)
+        net.pass(p.alice, Rat2MessageClass.ANNOUNCE)
+        net.settle()
+        check(net.contentReadyBothWays())
+        return SpyStore().also { it.save(cid, ch, p.alice.serialize()) } to SpyStore().also { it.save(cid, ch, p.bob.serialize()) }
+    }
+
+    private fun RatchetManager.send(s: String): ByteArray =
+        (tryEncryptRat2(cid, ch, Rat2MessageClass.CONTENT, s) as Rat2SendOutcome.Sealed).wire
+    /** One persisted drain of [w]; null = refused. */
+    private fun RatchetManager.open(w: ByteArray): String? =
+        decryptBatch(cid, ch, listOf(w)).single()?.let { unpadMessage(it).decodeToString() }
 
     /** How many skipped keys the STORED blob holds, read at [atMs] (≤ t0 so nothing is pruned by the read). */
     private fun storedSkipped(store: SpyStore, contactId: String = cid, atMs: Long = t0): Int {
@@ -63,19 +72,20 @@ class RatchetSkippedKeySweepTest {
      * Alice sends m0 and m1; the relay withholds m0, so Bob's committed state caches
      * one skipped key stamped at [t0]. Bob's manager runs on [clock].
      */
-    private fun quietConversationWithOneSkippedKey(onCorrupt: (String, String) -> Unit = { _, _ -> }): Fixture {
-        val alice = RatchetManager(SpyStore())
-        val bobStore = SpyStore()
-        val bob = RatchetManager(bobStore, onCorruptReinit = onCorrupt).also { it.clockMs = { clock } }
-        val m0 = alice.tryEncrypt(cid, ch, secret, aIn, aOut, bytes("m0"))!!
-        val m1 = alice.tryEncrypt(cid, ch, secret, aIn, aOut, bytes("m1"))!!
-        assertEquals("m1", str(bob.decrypt(cid, ch, secret, bIn, bOut, m1)))
+    private fun quietConversationWithOneSkippedKey(): Fixture {
+        val (aliceStore, bobStore) = settledStores()
+        val alice = RatchetManager(aliceStore)
+        val bob = RatchetManager(bobStore).also { it.clockMs = { clock } }
+        val m0 = alice.send("m0")
+        val m1 = alice.send("m1")
+        assertEquals("m1", bob.open(m1))
         assertEquals(1, storedSkipped(bobStore), "precondition: one skipped key at rest")
         return Fixture(alice, bob, bobStore, m0)
     }
 
     @Test
     fun expiredSkippedKey_isRemovedFromTheStore_withoutAnyRatchetOperation() {
+        if (!mlKemUp()) return
         val f = quietConversationWithOneSkippedKey()
         val savesBefore = f.bobStore.saves
         f.bobStore.loaded.clear()
@@ -91,16 +101,15 @@ class RatchetSkippedKeySweepTest {
         assertTrue(f.bobStore.loaded.all { b -> b.all { it == 0.toByte() } }, "every blob copy the sweep loaded is zeroed")
 
         // The withheld message is now undecryptable…
-        assertFailsWith<Exception> { f.bob.decrypt(cid, ch, secret, bIn, bOut, f.withheld) }
+        assertNull(f.bob.open(f.withheld))
         // …and the conversation itself carries on normally, both ways.
-        val m2 = f.alice.tryEncrypt(cid, ch, secret, aIn, aOut, bytes("m2"))!!
-        assertEquals("m2", str(f.bob.decrypt(cid, ch, secret, bIn, bOut, m2)))
-        val reply = f.bob.tryEncrypt(cid, ch, secret, bIn, bOut, bytes("reply"))!!
-        assertEquals("reply", str(f.alice.decrypt(cid, ch, secret, aIn, aOut, reply)))
+        assertEquals("m2", f.bob.open(f.alice.send("m2")))
+        assertEquals("reply", f.alice.open(f.bob.send("reply")))
     }
 
     @Test
     fun unexpiredSkippedKey_staysAndNothingIsWritten() {
+        if (!mlKemUp()) return
         val f = quietConversationWithOneSkippedKey()
         val before = f.bobStore.raw(cid, ch)!!
         val savesBefore = f.bobStore.saves
@@ -112,16 +121,16 @@ class RatchetSkippedKeySweepTest {
         assertEquals(savesBefore, f.bobStore.saves, "no persist when nothing expired")
         assertTrue(before.contentEquals(f.bobStore.raw(cid, ch)!!), "stored bytes unchanged")
         // The delayed message still opens — the cache did its job.
-        assertEquals("m0", str(f.bob.decrypt(cid, ch, secret, bIn, bOut, f.withheld)))
+        assertEquals("m0", f.bob.open(f.withheld))
     }
 
     @Test
     fun stateWithNoSkippedKeys_isNeverWritten() {
-        val alice = RatchetManager(SpyStore())
-        val bobStore = SpyStore()
+        if (!mlKemUp()) return
+        val (aliceStore, bobStore) = settledStores()
+        val alice = RatchetManager(aliceStore)
         val bob = RatchetManager(bobStore).also { it.clockMs = { clock } }
-        val m0 = alice.tryEncrypt(cid, ch, secret, aIn, aOut, bytes("m0"))!!
-        assertEquals("m0", str(bob.decrypt(cid, ch, secret, bIn, bOut, m0)))
+        assertEquals("m0", bob.open(alice.send("m0")))
         val before = bobStore.raw(cid, ch)!!
         val savesBefore = bobStore.saves
         clock = t0 + ttl * 30
@@ -133,20 +142,17 @@ class RatchetSkippedKeySweepTest {
     @Test
     fun absentBlob_isNeitherInitialisedNorWritten() {
         val store = SpyStore()
-        var callbacks = 0
-        val mgr = RatchetManager(store, onCorruptReinit = { _, _ -> callbacks++ })
+        val mgr = RatchetManager(store)
         val result = mgr.sweepExpiredSkippedKeys(listOf("never-paired-1", "never-paired-2"), ch)
         assertEquals(0, result.rewritten)
-        assertEquals(0, store.saves, "the sweep must never fresh-init a ratchet")
+        assertEquals(0, store.saves, "the sweep must never create a ratchet")
         assertNull(store.raw("never-paired-1", ch))
-        assertEquals(0, callbacks)
     }
 
     @Test
-    fun corruptBlob_isLeftUntouched_andTheCorruptStateCallbackNeverFires() {
+    fun corruptBlob_isLeftUntouched() {
         val store = SpyStore()
-        var callbacks = 0
-        val mgr = RatchetManager(store, onCorruptReinit = { _, _ -> callbacks++ })
+        val mgr = RatchetManager(store)
         val garbage = ByteArray(77) { 7 }   // version byte 7: rejected by deserialize
         store.m["$cid/$ch"] = garbage.copyOf()
         clock = t0 + ttl * 2
@@ -157,22 +163,22 @@ class RatchetSkippedKeySweepTest {
         assertEquals(0, result.rewritten)
         assertEquals(0, store.saves, "no write over an undecodable blob")
         assertTrue(garbage.contentEquals(store.raw(cid, ch)!!), "the stored bytes are exactly what they were")
-        assertEquals(0, callbacks, "onCorruptReinit (which clears dr-rxlock / dr-on) must not run from the sweep")
     }
 
     @Test
     fun pendingUncommittedAdvance_isSkipped_andTheLaterCommitStillSucceeds() {
+        if (!mlKemUp()) return
         val f = quietConversationWithOneSkippedKey()
-        val m2 = f.alice.tryEncrypt(cid, ch, secret, aIn, aOut, bytes("m2"))!!
+        val m2 = f.alice.send("m2")
 
         // A conversation screen decrypts m2 WITHOUT persisting, one millisecond
         // before the cached key's window closes.
         clock = t0 + ttl - 1
         val report = RatchetManager.DecryptBatchReport()
         val out = f.bob.decryptBatch(
-            cid, ch, secret, bIn, bOut, listOf(m2), report = report, persist = false, drainGroup = Any(),
+            cid, ch, listOf(m2), report = report, persist = false, drainGroup = Any(),
         )
-        assertEquals("m2", str(out.single()!!))
+        assertEquals("m2", unpadMessage(out.single()!!).decodeToString())
         val ticket = assertNotNull(report.pendingTicket)
         val before = f.bobStore.raw(cid, ch)!!
         val savesBefore = f.bobStore.saves
@@ -193,16 +199,22 @@ class RatchetSkippedKeySweepTest {
         // With the lineage gone, the next sweep takes the expired key out.
         assertEquals(1, f.bob.sweepExpiredSkippedKeys(listOf(cid), ch).rewritten)
         assertEquals(0, storedSkipped(f.bobStore))
-        val m3 = f.alice.tryEncrypt(cid, ch, secret, aIn, aOut, bytes("m3"))!!
-        assertEquals("m3", str(f.bob.decrypt(cid, ch, secret, bIn, bOut, m3)))
+        assertEquals("m3", f.bob.open(f.alice.send("m3")))
     }
 
     @Test
     fun legacyUnstampedSkippedKey_isMigratedSoItCanAgeOut() {
-        val f = quietConversationWithOneSkippedKey()
-        // The same state as written by the build before skipped-key stamps (SER_VERSION 2).
-        f.bobStore.m["$cid/$ch"] = downgradeToV2(f.bobStore.raw(cid, ch)!!)
-        assertEquals(2, f.bobStore.raw(cid, ch)!![0].toInt())
+        if (!x25519Up()) return
+        // A 2.0 state (test-side 2.0 engine) with one skipped key, as written by the build
+        // before skipped-key stamps (SER_VERSION 2).
+        val v3 = V3PairingFixture.pair()
+        val a = Rat1Sim(v3.alice.ratchet); val b = Rat1Sim(v3.bob.ratchet)
+        a.encrypt("m0".encodeToByteArray())
+        b.receive(a.encrypt("m1".encodeToByteArray()))
+        val bobStore = SpyStore()
+        val f = Fixture(RatchetManager(SpyStore()), RatchetManager(bobStore).also { it.clockMs = { clock } }, bobStore, ByteArray(0))
+        bobStore.m["$cid/$ch"] = downgradeToV2(b.state.serialize())
+        assertEquals(2, bobStore.raw(cid, ch)!![0].toInt())
 
         // A v2 entry is stamped "now" at every load, so without a write it would never
         // expire. The sweep migrates it (one write, v3, stamped at this sweep)…
@@ -223,6 +235,7 @@ class RatchetSkippedKeySweepTest {
 
     @Test
     fun oneContactFailing_doesNotStopTheOthers() {
+        if (!mlKemUp()) return
         val f = quietConversationWithOneSkippedKey()
         f.bobStore.throwOnLoadFor.add("broken")
         clock = t0 + ttl
@@ -234,6 +247,7 @@ class RatchetSkippedKeySweepTest {
 
     @Test
     fun shouldContinueFalse_stopsBeforeAnyWrite() {
+        if (!mlKemUp()) return
         val f = quietConversationWithOneSkippedKey()
         val savesBefore = f.bobStore.saves
         clock = t0 + ttl
@@ -246,6 +260,7 @@ class RatchetSkippedKeySweepTest {
 
     @Test
     fun sessionEndingBetweenLoadAndWrite_stopsBeforeTheWrite() {
+        if (!mlKemUp()) return
         // The first check (before the load) passes, the second (right before the write)
         // does not: the session ended while this contact was being swept. Nothing may be
         // written, and the stored state — expired key included — stays as it was.
@@ -264,6 +279,7 @@ class RatchetSkippedKeySweepTest {
 
     @Test
     fun storeMovedBetweenReadAndWrite_isNotOverwritten() {
+        if (!mlKemUp()) return
         // A second manager over the same vault (the transport-restart case) persisted in
         // between: the sweep's compare-and-swap must leave the newer state alone.
         val f = quietConversationWithOneSkippedKey()
@@ -286,12 +302,14 @@ class RatchetSkippedKeySweepTest {
         val vault = InMemoryVault()
         val now = currentTimeMillis()
         // Contact 1: a stored ratchet whose one skipped key was cached two days ago.
-        val alice = DoubleRatchet.initAsAlice(secret)
-        val bob = DoubleRatchet.initAsBob(secret, nowMs = { now - 2 * ttl })
-        alice.encrypt(bytes("withheld"))
-        val m1 = alice.encrypt(bytes("m1"))
-        assertEquals("m1", str(bob.decrypt(m1.header, m1.ciphertext)))
-        vault.insertContact(ContactRecord(contactId = "c1", sharedSecret = secret.copyOf(), trustLevel = 0, alias = "p", aliasLastRotated = 0))
+        if (!mlKemUp()) return
+        val (aliceStore, bobStore) = settledStores()
+        val alice0 = RatchetManager(aliceStore)
+        val bobMgr = RatchetManager(bobStore).also { it.clockMs = { now - 2 * ttl } }
+        alice0.send("withheld")
+        assertEquals("m1", bobMgr.open(alice0.send("m1")))
+        val bob = DoubleRatchet.deserialize(bobStore.raw(cid, ch)!!, nowMs = { now - 2 * ttl })
+        vault.insertContact(ContactRecord(contactId = "c1", sharedSecret = generateSecureRandom(32), trustLevel = 0, alias = "p", ratchetBootstrapV3 = true, aliasLastRotated = 0))
         vault.putMeta(VaultRatchetStore.stateKey("c1", MessageManager.RATCHET_TEXT_CHANNEL), encodeBase64(bob.serialize()))
         // Contact 2: paired, no ratchet state yet.
         vault.insertContact(ContactRecord(contactId = "c2", sharedSecret = generateSecureRandom(32), trustLevel = 0, alias = "q", aliasLastRotated = 0))

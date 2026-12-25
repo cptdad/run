@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Rún 3.0 contact and group states: the "pair again in person" notice (upgraded / introduced
+  contacts), the waiting-for-update state, the first-unlock "groups removed" dialog and the
+  group shut-out notice. DRAFT wording (owner approval pending; not yet translated).
+  Key prefix: v3_.
+-->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+
+    <string name="v3_pair_again_row_notice">Pair again in person for the highest security</string>
+    <string name="v3_pair_again_banner">For the highest security, pair again with this contact in person.</string>
+    <string name="v3_upgrade_waiting_row">Waiting for update</string>
+    <string name="v3_upgrade_waiting_banner">This contact has not updated Rún yet. You can send messages when they have updated.</string>
+    <string name="v3_setting_up_banner">Setting up the secure channel. You can send in a moment.</string>
+    <string name="v3_removed_old_title">Earlier groups removed</string>
+    <string name="v3_removed_old_message">This version of Rún uses new group keys. Your earlier groups and their messages were removed from this phone. Create the groups again and invite the members.</string>
+    <string name="v3_group_shut_out">You can no longer read or send in this group. Ask the admin to invite you again.</string>
+    <string name="v3_group_invite_again">Invite again</string>
+    <string name="v3_group_invite_again_note">Can no longer read the group</string>
+    <string name="v3_group_handoff_pending">Handing over admin to %1$s…</string>
+    <string name="v3_group_handoff_frozen">Members cannot be added or removed until the hand-over is finished or cancelled.</string>
+    <string name="v3_group_handoff_cancel">Cancel hand-over</string>
+    <string name="v3_group_handoff_cancel_title">Cancel the hand-over?</string>
+    <string name="v3_group_handoff_cancel_message">You stay the admin of this group. You can choose a new admin again later.</string>
+    <string name="v3_group_handoff_keep">Keep waiting</string>
+    <string name="v3_group_handoff_cancel_too_late">The hand-over is already going through and can no longer be cancelled.</string>
+    <string name="v3_first_unlock_progress">Updating your contacts for this version. This can take a moment.</string>
+
+</resources>

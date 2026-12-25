@@ -6,44 +6,27 @@ package com.vg.run
 // this whole layer is exercised end to end in commonTest with an in-memory
 // store, and the live wiring only has to supply a vault-backed RatchetStore.
 //
-// Bootstrap ordering (see DoubleRatchet): the primitive is asymmetric — the
-// role-assigned initiator ("Alice") can send immediately; the responder ("Bob")
-// has no sending chain until he has received once. What the LIVE wiring actually
-// does (do NOT overstate — there is no "Bob buffers until bootstrapped"
-// protocol):
-//   - [tryEncrypt] returns a ratchet envelope once a sending chain exists.
-//   - When Bob has NO sending chain yet, [tryEncrypt] returns null and the caller
-//     (the ratchet send helper in MessageManager) does NOT buffer/queue — it FALLS THROUGH to
-//     the LEGACY static AES-GCM envelope (peer auto-detects by wire format). So a
-//     responder's first pre-ratchet outbound ships WITHOUT forward secrecy;
-//     forward secrecy engages once the ratchet has received once (first-inbound-
-//     gated enablement + self-describing wire keep this legacy-interoperable).
-//   - That fallthrough is no longer silent OR unbounded in
-//     visibility — MessageManager counts consecutive fallbacks per contact
-//     (`dr-legacyfb/{id}`) and exposes forwardSecrecyStalled(), because a relay that
-//     drops the initiator's ratchet blobs can otherwise hold the responder on the
-//     static envelope forever.
-//   - Past that threshold it IS now a gate. A
-//     SUSTAINED fallthrough is no longer a bootstrap cost but a peer-forced role
-//     collision (or a relay pinning the downgrade), which is permanent and
-//     self-reinforcing — so MessageManager latches `dr-refused/{id}` and the legacy
-//     TEXT send fails instead of shipping plaintext-equivalent traffic the user
-//     believes is ratcheted. The same latch is armed by the opposite-direction
-//     detector `dr-rat-unacked/{id}` (both sides holding sending chains, so
-//     [tryEncrypt] never returns null and no fallback is ever counted). One inbound
-//     ratchet blob that DECRYPTS clears all of it. Nothing here ever wipes or
-//     re-inits the persisted ratchet: a refusal blocks sends only.
-//   - (2026-09-18) WHICH role a fresh init takes is no longer a
-//     function of the peer-supplied outbound inbox id whenever both sides are
-//     known to run rule v2 (`rv:2`). [loadOrInit] then takes the role the caller
-//     resolved from IMMUTABLE pairing inputs (the two secret halves / the two
-//     X25519 pubkeys, via ratchetSelfIsBobFromRoleOrder) instead of
-//     ratchetSelfIsBob's id comparison. Absent evidence ⇒ the id rule, unchanged.
-//     An already-persisted ratchet is NEVER re-roled: the blob is the role.
+// 3.0: every state is a RAT2 state born with the pairing on both sides (QR pairing,
+// introduction, or the in-place upgrade of a 2.0 state, [upgradeStoredState]). There
+// is no fresh init from the pairing secret and no fall-through to the static
+// envelope: a send that cannot seal on the ratchet fails, and a state that is absent
+// or does not decode is never re-created here. Older state versions are only READ,
+// by the upgrade and by a 2.0 move-bundle import.
 //
 // Every operation is load → mutate → persist under a lock, because a contact's
 // text and control channels poll on different coroutines and a 1:1 send can race
 // an inbound drain. State lives only in the (encrypted) store between calls.
+//
+// The lock belongs to ONE instance, and more than one instance can work on the same
+// vault: every transport (re)connect builds a new MessageManager with its own
+// RatchetManager, and the old one's drain or screen commit can still finish. So every
+// write here is a compare-and-swap against the exact stored state the operation loaded
+// ([RatchetStore.saveIfUnchanged], atomic in the vault). A write that loses fails the
+// operation instead of rolling the other instance's advance back: a send returns
+// [Rat2SendOutcome.Failed] and posts nothing, a persisting drain throws
+// [RatchetStateMovedException] and acks nothing (the blobs come back and open against
+// the newer state), a screen commit is discarded. Correctness never depends on the old
+// instance having been stopped.
 // ---------------------------------------------------------------------------
 
 // The log tag of every line this file writes.
@@ -52,7 +35,26 @@ private const val LOG_TAG = "RatchetManager"
 /** Per-(contact, channel) persistence for serialized ratchet state, backed by the vault. */
 internal interface RatchetStore {
     fun load(contactId: String, channel: String): ByteArray?
+    /** Plain write. Only for a write that cannot race a [RatchetManager]: a birth (a new
+     *  contact id) or the first-unlock upgrade, both inside a vault transaction. */
     fun save(contactId: String, channel: String, blob: ByteArray)
+
+    /**
+     * Compare-and-swap: writes [blob] only if the stored state is still the one whose SHA-256
+     * is [expectedFingerprint], read in the SAME atomic step; answers whether it wrote. An
+     * absent or unreadable stored state never matches. Every [RatchetManager] write goes
+     * through this, so two managers over one vault (a transport restart builds a new
+     * MessageManager and the old one's work can still finish) can never roll an advance back.
+     * The default is NOT atomic and serves only the single-threaded test stores; the vault
+     * store overrides it with [VaultDatabase.putMetaIf].
+     */
+    fun saveIfUnchanged(contactId: String, channel: String, expectedFingerprint: ByteArray, blob: ByteArray): Boolean {
+        val current = try { load(contactId, channel) } catch (_: Exception) { null } ?: return false
+        val same = try { sha256(current).contentEquals(expectedFingerprint) } finally { current.secureWipe() }
+        if (!same) return false
+        save(contactId, channel, blob)
+        return true
+    }
 }
 
 /**
@@ -84,6 +86,14 @@ internal class VaultRatchetStore(private val vault: VaultDatabase) : RatchetStor
     override fun save(contactId: String, channel: String, blob: ByteArray) {
         vault.putMeta(key(contactId, channel), encodeBase64(blob))
     }
+    override fun saveIfUnchanged(contactId: String, channel: String, expectedFingerprint: ByteArray, blob: ByteArray): Boolean =
+        vault.putMetaIf(key(contactId, channel), encodeBase64(blob)) { stored ->
+            if (stored == null) false else {
+                val current = try { decodeBase64(stored) } catch (_: Exception) { null }
+                if (current == null) false
+                else try { sha256(current).contentEquals(expectedFingerprint) } finally { current.secureWipe() }
+            }
+        }
 }
 
 /**
@@ -108,16 +118,141 @@ internal open class RatchetStateUnavailableException(message: String) : Exceptio
  */
 internal class RatchetStateLostException : RatchetStateUnavailableException("ratchet state lost (proven corrupt)")
 
+/**
+ * The stored state changed between this operation's load and its write (another
+ * [RatchetManager] over the same vault persisted first, see [RatchetStore.saveIfUnchanged]).
+ * Nothing was written; a drain leaves every blob for the next drain, which loads the newer
+ * state. Never latched.
+ */
+internal class RatchetStateMovedException : RatchetStateUnavailableException("ratchet state moved under this operation")
+
+/**
+ * The large-gap skip of an upgraded, not yet marked RAT2 state (build spec 13.4, rule 4)
+ * may run at most once per contact per drain. The drain makes one of these and hands it to
+ * every decrypt of that contact; [RatchetManager.decryptBatch] spends it only on a wire the
+ * core says takes the large-gap path ([DoubleRatchet.needsLargeGap]), whatever the outcome.
+ */
+internal class LargeGapAllowance {
+    var spent: Boolean = false
+}
+
+/** What [RatchetManager.upgradeStoredState] did for one contact. */
+internal enum class UpgradeOutcome {
+    /** The state is now an upgraded, unmarked RAT2 state holding its hello (written by the caller's transaction). */
+    UPGRADED,
+    /** Already RAT2 (upgraded earlier, or born on 3.0): nothing written. */
+    ALREADY,
+    /** No state is stored for this contact: it cannot be upgraded. */
+    ABSENT,
+    /** The stored state does not decode: it cannot be upgraded (the drain proves it lost). */
+    CORRUPT,
+    /** The read or the key generation failed: nothing written, tried again at the next unlock. */
+    RETRY,
+}
+
+/** What [RatchetManager.tryEncryptRat2] did. Only [Sealed] moved (and saved) the state. */
+internal sealed class Rat2SendOutcome {
+    /** [wire] is the whole relay body (the header starts with the RAT2 magic). */
+    class Sealed(val wire: ByteArray, val chainWasContentReady: Boolean) : Rat2SendOutcome()
+    /** The stored state is not a RAT2 state (a 2.0 state the first 3.0 unlock has not
+     *  upgraded yet): nothing is sealed and the send fails. There is no other path. */
+    object NotRat2 : Rat2SendOutcome()
+    /** CONTENT on a sending chain that is not content-ready yet. */
+    object NotContentReady : Rat2SendOutcome()
+    object NoSendingChain : Rat2SendOutcome()
+    /** A conversation screen holds an uncommitted advance, and the caller asked not to disturb it. */
+    object HeldByUncommittedAdvance : Rat2SendOutcome()
+    /** The padded message would not fit in the relay's blob limit. */
+    object TooLarge : Rat2SendOutcome()
+    /** Nothing usable was sealed; also when the stored state moved before the advance could
+     *  be written (the sealed wire is dropped, never posted, see [RatchetStore.saveIfUnchanged]). */
+    object Failed : Rat2SendOutcome()
+}
+
+/**
+ * Padding of a RAT2 message: the WHOLE relay body (header, IV, class byte, padded payload,
+ * tag) is a power of two from 4096 up to the relay's blob limit of 65 536 bytes. The header
+ * alone is 1 229 or 2 317 bytes, so the smallest RAT1 buckets would all collapse into one
+ * size class anyway; padding the whole body keeps every content and announce message in
+ * five sizes. The padded payload uses the usual format (4-byte length, text, random fill),
+ * so the receiver opens it with the same [openPaddedText] as a RAT1 one. A KEY message is
+ * empty by rule of the core and carries only fill ([keyFill]), so it has the same size as
+ * the smallest content message.
+ */
+/**
+ * Build spec 13.10: whether a RAT2 refusal leaves the blob on the relay (never acknowledged,
+ * retried on the next drain) instead of acknowledging and dropping it. Only the refusals
+ * that say nothing about the blob keep it: a spent work budget, a failing platform, and a
+ * large gap this drain could not allow (its one allowance was spent on another blob). Every
+ * other refusal is final for that blob. Exhaustive on purpose: a new refusal must be decided.
+ */
+internal fun rat2RefusalKeepsTheBlob(reason: Rat2Refusal): Boolean = when (reason) {
+    Rat2Refusal.WORK_BUDGET, Rat2Refusal.PLATFORM_FAILURE, Rat2Refusal.LARGE_GAP_NOT_ALLOWED -> true
+    Rat2Refusal.NOT_RAT2_STATE, Rat2Refusal.STEP_WITHOUT_KEM, Rat2Refusal.UNEXPECTED_KEM_CT,
+    Rat2Refusal.PEER_KEY_MISMATCH, Rat2Refusal.PEER_KEY_UNVOUCHED, Rat2Refusal.DUPLICATE_OR_EXPIRED,
+    Rat2Refusal.GAP_TOO_LARGE, Rat2Refusal.LARGE_GAP_BEYOND_BUDGET, Rat2Refusal.INVALID_PEER_KEY,
+    Rat2Refusal.AEAD_FAILED, Rat2Refusal.BAD_MESSAGE_CLASS -> false
+}
+
+internal object Rat2Padding {
+    const val MIN_WIRE_BYTES = 4096
+    /** The relay refuses a body above this (413). */
+    const val MAX_WIRE_BYTES = 65_536
+    /** IV 12 + tag 16 + the class byte inside the AEAD. */
+    private const val AEAD_AND_CLASS_BYTES = 12 + 16 + 1
+
+    /** The bucket the body of a message with [payloadBytes] of text lands in, or null if none fits. */
+    fun wireBytesFor(headerBytes: Int, payloadBytes: Int): Int? {
+        val needed = headerBytes.toLong() + AEAD_AND_CLASS_BYTES + 4 + payloadBytes
+        var bucket = MIN_WIRE_BYTES.toLong()
+        while (bucket < needed) bucket *= 2
+        return if (bucket > MAX_WIRE_BYTES) null else bucket.toInt()
+    }
+
+    /** The most text bytes a message can carry with a header of [headerBytes]. */
+    fun maxPayloadBytes(headerBytes: Int): Int = MAX_WIRE_BYTES - headerBytes - AEAD_AND_CLASS_BYTES - 4
+
+    /** The payload length (after the class byte) that makes a message carrying [contentBytes] fill its bucket exactly; null if none fits. */
+    private fun paddedPayloadBytes(headerBytes: Int, contentBytes: Int): Int? =
+        wireBytesFor(headerBytes, contentBytes)?.let { it - headerBytes - AEAD_AND_CLASS_BYTES }
+
+    /**
+     * A KEY message's payload: zero fill sized by the same rule as [pad] for no text, so a
+     * key message lands on the smallest bucket exactly like a short text or an announce and
+     * the two cannot drift apart. Null only if no bucket fits (cannot happen for a RAT2 header).
+     */
+    fun keyFill(headerBytes: Int): ByteArray? = paddedPayloadBytes(headerBytes, 0)?.let { ByteArray(it) }
+
+    /** The header length the next message of a state with [status] will have (kemCt present once this side's KEM half is done). */
+    fun headerBytesFor(status: Rat2Status): Int =
+        if (status.kemSelfMixed) Rat2Sizes.HEADER_WITH_CT else Rat2Sizes.HEADER_WITHOUT_CT
+
+    /** The payload of a [messageClass] message: [keyFill] for KEY, else [pad] of [text]. The one path every RAT2 send takes. */
+    fun payloadFor(messageClass: Rat2MessageClass, text: String?, headerBytes: Int): ByteArray? =
+        if (messageClass == Rat2MessageClass.KEY) keyFill(headerBytes) else pad(text ?: "", headerBytes)
+
+    /** [text] padded so the body fills its bucket exactly; null when it does not fit. The encoded text is wiped. */
+    fun pad(text: String, headerBytes: Int): ByteArray? {
+        val encoded = text.encodeToByteArray()
+        try {
+            val paddedLen = paddedPayloadBytes(headerBytes, encoded.size) ?: return null
+            // Before the text is copied: if the generator fails, no second copy exists.
+            val fill = generateSecureRandom(paddedLen - 4 - encoded.size)
+            val padded = ByteArray(paddedLen)
+            padded[0] = (encoded.size shr 24).toByte(); padded[1] = (encoded.size shr 16).toByte()
+            padded[2] = (encoded.size shr 8).toByte(); padded[3] = encoded.size.toByte()
+            encoded.copyInto(padded, 4)
+            fill.copyInto(padded, 4 + encoded.size)
+            return padded
+        } finally {
+            encoded.secureWipe()
+        }
+    }
+}
+
 internal class RatchetManager(
     private val store: RatchetStore,
-    // Invoked when a corrupt/undeserializable persisted ratchet is
-    // silently re-initialized. The caller clears the sticky dr-rxlock (+ dr-on) so
-    // the pair re-bootstraps via legacy — otherwise, with the lock armed, the poll
-    // path drops every legacy blob AND the re-inited (send-chainless) ratchet's
-    // output → a permanently dead conversation with no relay-404 re-pair signal.
-    // NEVER invoked for an operation called with `noFreshInit = true` (a v3 contact).
-    private val onCorruptReinit: (contactId: String, channel: String) -> Unit = { _, _ -> },
-    // Invoked, under [lock], when a `noFreshInit` operation PROVES the stored state
+    // Invoked, under [lock], when an operation PROVES the stored state
     // corrupt (see [RatchetStateLostException]). The caller latches `dr-lost`.
     // Nothing here is reset, re-initialised or deleted.
     private val onStateLost: (contactId: String, channel: String) -> Unit = { _, _ -> },
@@ -178,17 +313,16 @@ internal class RatchetManager(
      * do" from that. Originally the transient DoubleRatchet each op built was dropped
      * UNWIPED, leaving its root key, DH private key, both chain keys and up to
      * [DoubleRatchet.MAX_SKIPPED_STORE] skipped message keys as heap residue; and
-     * because [hasRatchetedPastBootstrap] runs on EVERY non-control poll (~1 Hz with
+     * because a read-only probe ran on EVERY non-control poll (~1 Hz with
      * a conversation open) a single session scattered hundreds of independent copies.
      * On the panic-wipe path — where the process is deliberately kept ALIVE on the
      * deniability screen — those were the only surviving copies of the chain keys
      * after the DB key was crypto-erased. The fix is at the DROP SITES, not here:
-     * every op ([tryEncrypt], [decrypt], [isBootstrapped], [decryptBatch],
-     * [hasRatchetedPastBootstrap]) now calls [DoubleRatchet.wipe] in a `finally`
+     * every op ([tryEncryptRat2], [decryptBatch] and the read-only probes) now calls [DoubleRatchet.wipe] in a `finally`
      * that runs strictly AFTER its `persist(...)` — wiping BEFORE the persist would
      * serialize zeroed keys into the vault and destroy the ratchet. Every reachable
      * byte array (loaded blob, serialized snapshot) is likewise fill(0)'d in the
-     * loadOrInit / persist / decryptBatch finally blocks.
+     * load / persist / decryptBatch finally blocks.
      *
      * So THIS method is genuinely a lock-fence: acquiring [lock] blocks until any
      * in-flight op has persisted AND wiped its transient ratchet, after which no
@@ -242,7 +376,7 @@ internal class RatchetManager(
     //     builds on or overwrites an uncommitted advance — every one of its wires is
     //     reported NOT_PROCESSED ([DecryptBatchReport.notProcessed]), the caller
     //     does not ack them, and the relay hands them back on the next sweep;
-    //  4. a SEND ([tryEncrypt]) / single [decrypt] DISCARDS the lineage first (it
+    //  4. a SEND ([tryEncryptRat2]) DISCARDS the lineage first (it
     //     must persist, and persisting on top of an unshown advance would commit it
     //     — a lost message); the discarded drain's blobs are released and
     //     re-delivered, so the worst case is a message shown twice, never lost;
@@ -250,8 +384,7 @@ internal class RatchetManager(
     //     next touch of that ratchet (an abandoned screen poll nobody released), well
     //     inside the relay's 60 s lease so the re-delivery meets the rolled-back
     //     state;
-    //  6. read-only probes ([hasRatchetedPastBootstrap], [hasSentAtLeast],
-    //     [isBootstrapped]) read the STORE — an uncommitted advance is invisible to
+    //  6. read-only probes ([rat2Status], [storedStateKind]) read the STORE — an uncommitted advance is invisible to
     //     them, which only ever delays a lock arming or a send-chain probe by one
     //     drain (the conservative direction).
     // The lock still never spans network I/O: release hooks only LAUNCH an async
@@ -357,17 +490,18 @@ internal class RatchetManager(
             ticket.state = PendingState.DISCARDED
             return@withLock false
         }
-        val current = try { storeFingerprint(ticket.contactId, ticket.channel) } catch (_: Exception) { null }
         val expected = ticket.storeFingerprint
-        if (current == null || expected == null || !current.contentEquals(expected)) {
-            platformLogWarn(LOG_TAG, "ratchet: the stored state moved under an uncommitted advance — discarded, re-delivery follows")
-            discardFromLocked(key, 0, hooks = null)   // the caller does not ack; the lease releases
-            return@withLock false
-        }
-        try {
-            store.save(ticket.contactId, ticket.channel, snap)
+        // The check and the write are ONE atomic step in the store: another instance's
+        // persist cannot land between them.
+        val wrote = try {
+            expected != null && store.saveIfUnchanged(ticket.contactId, ticket.channel, expected, snap)
         } catch (e: Exception) {
             platformLogWarn(LOG_TAG, "ratchet: commit of an uncommitted advance failed: ${e::class.simpleName}")
+            return@withLock false
+        }
+        if (!wrote) {
+            platformLogWarn(LOG_TAG, "ratchet: the stored state moved under an uncommitted advance — discarded, re-delivery follows")
+            discardFromLocked(key, 0, hooks = null)   // the caller does not ack; the lease releases
             return@withLock false
         }
         val committedFp = sha256(snap)
@@ -384,12 +518,6 @@ internal class RatchetManager(
         for (t in lineage) t.storeFingerprint = committedFp
         if (lineage.isEmpty()) pendingLineage.remove(key)
         true
-    }
-
-    /** SHA-256 of the persisted blob (null = none). The blob copy is zeroed. */
-    private fun storeFingerprint(contactId: String, channel: String): ByteArray? {
-        val blob = store.load(contactId, channel) ?: return null
-        return try { sha256(blob) } finally { blob.secureWipe() }
     }
 
     /** True once [ticket] is in the store (see [commitPending]); false while pending or discarded. */
@@ -431,8 +559,8 @@ internal class RatchetManager(
     // Skipped-key sweep (2026-11-15, plan G1).
     //
     // [DoubleRatchet.deserialize] ages out skipped message keys older than
-    // [DoubleRatchet.SKIPPED_KEY_TTL_MS], but only a load that goes through
-    // [loadOrInit] writes the pruned state back — and a conversation that goes
+    // [DoubleRatchet.SKIPPED_KEY_TTL_MS], but only a load on the send or receive path
+    // writes the pruned state back — and a conversation that goes
     // quiet is never loaded that way again, so its expired keys stayed in the vault
     // (the read-only probes prune in RAM only). The sweep below is the vault-side
     // half: once per unlocked session the platform calls it for every contact.
@@ -443,11 +571,9 @@ internal class RatchetManager(
     //    would change the store fingerprint, and [commitPending]'s compare-and-swap
     //    would then discard the screen's ticket (a needless re-delivery). Stale
     //    tickets are NOT expired here: the sweep fires no release hook.
-    //  - no stored blob ⇒ SKIP. Never [loadOrInit]: that would fresh-init a ratchet
-    //    from the pairing secret for a contact that has none.
-    //  - a blob that does not deserialize ⇒ SKIP, untouched. Never [onCorruptReinit]
-    //    (it would delete dr-rxlock / dr-on): the next real op decides, exactly as
-    //    before this sweep existed. No write, no wipe, no callback.
+    //  - no stored blob ⇒ SKIP. Nothing is ever created here.
+    //  - a blob that does not deserialize ⇒ SKIP, untouched: the next real op
+    //    decides. No write, no wipe, no callback.
     //  - deserialized ⇒ WRITE only if the load dropped something (expired or
     //    over-cap keys), or if the blob predates SER_VERSION 3 and still holds
     //    skipped keys (those are stamped "now" on every load, so they would never
@@ -533,17 +659,13 @@ internal class RatchetManager(
             val unstampedLegacy = blob[0] < DoubleRatchet.SER_VERSION && ratchet.skippedKeyCount() > 0
             if (!ratchet.droppedExpiredSkippedOnLoad() && !unstampedLegacy) return SweepOutcome.UNCHANGED
             // Re-check right before the write: the session may have ended while this
-            // contact was being decoded, and the stored bytes must still be the ones
-            // the pruned state was derived from (a second manager over the same vault
-            // — a transport restart — is not serialized by this lock).
+            // contact was being decoded. The write is a compare-and-swap against the
+            // bytes the pruned state was derived from (a second manager over the same
+            // vault — a transport restart — is not serialized by this lock).
             if (!shouldContinue()) return SweepOutcome.STOPPED
-            val again = try { store.load(contactId, channel) } catch (_: Exception) { null }
-                ?: return SweepOutcome.FAILED
-            val same = try { again.contentEquals(blob) } finally { again.secureWipe() }
-            if (!same) return SweepOutcome.UNCHANGED
             return try {
-                persist(contactId, channel, ratchet)
-                SweepOutcome.REWRITTEN
+                if (persistIfUnchanged(contactId, channel, ratchet, sha256(blob)) != null) SweepOutcome.REWRITTEN
+                else SweepOutcome.UNCHANGED
             } catch (_: Exception) {
                 SweepOutcome.FAILED
             }
@@ -562,148 +684,174 @@ internal class RatchetManager(
         discardFromLocked(key, 0, hooks)
     }
 
+    /** What the STORED state of a v3 contact is, read without decoding it. */
+    internal enum class StateKind { RAT2, OTHER, CORRUPT, UNKNOWN }
+
     /**
-     * True iff the persisted ratchet for [contactId]/[channel] has
-     * advanced past the sharedSecret-forgeable bootstrap window (>= 2 receiving DH
-     * steps). Returns false when there is no state or it is unreadable. Gates
-     * dr-rxlock arming so a single forged bootstrap message cannot trip the lock.
+     * RAT2 or not, from the format byte of the stored state (version 4 is written only for
+     * a state with the RAT2 fields). [StateKind.CORRUPT] when a state is PRESENT but not
+     * decodable at the storage layer: the caller must hand the blobs to the decrypt path,
+     * whose no-fresh-init load proves it corrupt and latches the contact lost (left
+     * unacknowledged instead, they would come back forever). [StateKind.UNKNOWN] when there
+     * is no state or the read failed otherwise: the caller must then neither open nor refuse
+     * a ratchet blob. Read only; never throws; the loaded copy is wiped.
      */
-    fun hasRatchetedPastBootstrap(contactId: String, channel: String): Boolean = lock.withLock {
-        val blob = store.load(contactId, channel) ?: return@withLock false
-        // The loaded blob is an independent plaintext
-        // duplicate of the persisted ratchet key material (root key, DH private key,
-        // cached skipped message keys) — deserialize only COPIES ranges out of it.
-        // Wipe the transient copy once we're done, on the success AND failure paths.
-        // The DESERIALIZED ratchet holds those same secrets in
-        // its own fields, and this probe is the HOTTEST drop site in the app —
-        // MessageManager.maybeArmRecvLock calls it on every non-control poll (~1 Hz
-        // while a conversation is open) — so dropping it unwiped scattered hundreds of
-        // copies per session. This path NEVER persists, so the wipe is unconditionally
-        // safe here (no serialize reads the object after it).
-        var live: DoubleRatchet? = null
-        try {
-            val ratchet = DoubleRatchet.deserialize(blob, nowMs = { clockMs() })
-            live = ratchet
-            ratchet.hasRatchetedPastBootstrap()
+    fun storedStateKind(contactId: String, channel: String): StateKind {
+        val blob = try {
+            store.load(contactId, channel)
+        } catch (e: RatchetStoreUndecodableException) {
+            e.raw.secureWipe()
+            return StateKind.CORRUPT
         } catch (_: Exception) {
-            false
-        } finally {
-            live?.wipe()
-            blob.secureWipe()
-        }
-    }
-
-    /**
-     * True iff the persisted ratchet for
-     * [contactId]/[channel] has sent at least [n] messages on its CURRENT sending
-     * chain, i.e. since the peer's ratchet last provably answered (a receiving DH step
-     * resets the counter). False when there is no state, no sending chain, or the state
-     * is unreadable — absence is never evidence, which is what keeps this from arming
-     * the refusal on a fresh or damaged vault.
-     *
-     * Read-only: it NEVER persists and never re-inits, so it cannot be the thing that
-     * freezes a role. Mirrors [hasRatchetedPastBootstrap] exactly, wipe discipline
-     * included (the deserialized state and the loaded blob both leave RAM here).
-     */
-    fun hasSentAtLeast(contactId: String, channel: String, n: Int): Boolean = lock.withLock {
-        val blob = store.load(contactId, channel) ?: return@withLock false
-        var live: DoubleRatchet? = null
-        try {
-            val ratchet = DoubleRatchet.deserialize(blob, nowMs = { clockMs() })
-            live = ratchet
-            ratchet.canSend() && ratchet.hasSentAtLeast(n)
-        } catch (_: Exception) {
-            false
-        } finally {
-            live?.wipe()
-            blob.secureWipe()
-        }
-    }
-
-    /**
-     * Encrypt [plaintext] for [contactId] on [channel], returning the relay wire
-     * blob — or null if this device is the responder and the ratchet is not yet
-     * bootstrapped (the caller falls through to the legacy envelope — see the header).
-     */
-    fun tryEncrypt(
-        contactId: String, channel: String, sharedSecret: ByteArray,
-        myInboundInboxId: String, myOutboundInboxId: String, plaintext: ByteArray,
-        selfIsBobOverride: Boolean? = null,
-        // A v3 contact (plan §3.5): never initialise a state that is not there —
-        // throws [RatchetStateUnavailableException] instead (see [loadOrInit]).
-        noFreshInit: Boolean = false,
-    ): ByteArray? {
-        val hooks = mutableListOf<() -> Unit>()
-        try {
-            return lock.withLock { tryEncryptLocked(contactId, channel, sharedSecret, myInboundInboxId, myOutboundInboxId, plaintext, selfIsBobOverride, noFreshInit, hooks) }
-        } finally {
-            runHooks(hooks)
-        }
-    }
-
-    private fun tryEncryptLocked(
-        contactId: String, channel: String, sharedSecret: ByteArray,
-        myInboundInboxId: String, myOutboundInboxId: String, plaintext: ByteArray,
-        selfIsBobOverride: Boolean?, noFreshInit: Boolean, hooks: MutableList<() -> Unit>,
-    ): ByteArray? {
-        // Retrieve-ack rule 4: a send persists, so it must never sit on top of an
-        // advance the screen has not shown yet.
-        discardForPersistLocked(contactId, channel, "send", hooks)
-        val ratchet = loadOrInit(contactId, channel, sharedSecret, myInboundInboxId, myOutboundInboxId, selfIsBobOverride, noFreshInit)
+            null
+        } ?: return StateKind.UNKNOWN
         return try {
-            val wire = ratchet.encrypt(plaintext).encodeWire()
-            persist(contactId, channel, ratchet)
-            wire
-        } catch (_: RatchetException) {
-            // Responder with no sending chain yet — not an error, just "not ready".
+            if (blob.isNotEmpty() && blob[0] == DoubleRatchet.SER_VERSION_RAT2) StateKind.RAT2 else StateKind.OTHER
+        } finally {
+            blob.secureWipe()
+        }
+    }
+
+    /**
+     * The RAT2 flags of the STORED state (rule 6: an uncommitted advance is not seen), plus
+     * whether this side should open a fresh pairing with a key message (see
+     * [DoubleRatchet.rat2OpeningKeyDue]). Null when there is no RAT2 state or it cannot be
+     * read. Read only; the transient state and the loaded copy are wiped.
+     */
+    fun rat2Status(contactId: String, channel: String): Pair<Rat2Status, Boolean>? = lock.withLock {
+        val blob = try { store.load(contactId, channel) } catch (_: Exception) { null } ?: return@withLock null
+        var live: DoubleRatchet? = null
+        try {
+            // Cheap exit for every other state: no decode at all.
+            if (blob.isEmpty() || blob[0] != DoubleRatchet.SER_VERSION_RAT2) return@withLock null
+            val ratchet = DoubleRatchet.deserialize(blob, nowMs = { clockMs() })
+            live = ratchet
+            ratchet.rat2Status()?.let { it to ratchet.rat2OpeningKeyDue() }
+        } catch (_: Exception) {
             null
         } finally {
-            // Zero this op's transient ratchet before dropping
-            // it, so its root/DH-private/chain/skipped keys leave RAM now instead of at
-            // GC. ORDER IS LOAD-BEARING: `finally` runs strictly AFTER the persist above
-            // — wiping first would serialize all-zero keys into the vault and destroy the
-            // ratchet. `wire` is an independent array (encodeWire copies the header's
-            // PUBLIC half + the ciphertext), so it survives the wipe intact.
-            ratchet.wipe()
+            live?.wipe()
+            blob.secureWipe()
         }
     }
 
-    /** Decrypt a relay [wireBlob]; advances and persists the ratchet. Throws on tamper/replay. */
-    fun decrypt(
-        contactId: String, channel: String, sharedSecret: ByteArray,
-        myInboundInboxId: String, myOutboundInboxId: String, wireBlob: ByteArray,
-        selfIsBobOverride: Boolean? = null,
-        noFreshInit: Boolean = false,
-    ): ByteArray {
+    /**
+     * The hello an upgraded, not yet marked state keeps (build spec 13.4 a), or null: when
+     * the state is marked, has none, is not RAT2, or cannot be read. The same bytes are
+     * POSTed again at every later session until the peer's first RAT2 message marks the
+     * state; nothing new is sealed for them, so no chain key is used up. Read only.
+     */
+    fun storedUnmarkedHello(contactId: String, channel: String): ByteArray? = lock.withLock {
+        val blob = try { store.load(contactId, channel) } catch (_: Exception) { null } ?: return@withLock null
+        var live: DoubleRatchet? = null
+        try {
+            if (blob.isEmpty() || blob[0] != DoubleRatchet.SER_VERSION_RAT2) return@withLock null
+            val ratchet = DoubleRatchet.deserialize(blob, nowMs = { clockMs() })
+            live = ratchet
+            val status = ratchet.rat2Status() ?: return@withLock null
+            if (!status.unmarked) null else ratchet.rat2Hello()
+        } catch (_: Exception) {
+            null
+        } finally {
+            live?.wipe()
+            blob.secureWipe()
+        }
+    }
+
+    /**
+     * Drops the kept hello of a state that is now MARKED (the peer has answered on RAT2),
+     * and saves. Nothing is done for an unmarked state, and nothing while a screen holds an
+     * uncommitted advance of this ratchet (the next drain tries again). True when the
+     * state holds no hello afterwards. Never throws.
+     */
+    fun dropHelloOfMarkedState(contactId: String, channel: String): Boolean = try {
+        lock.withLock {
+            if (pendingLineage[pendingKey(contactId, channel)] != null) return@withLock false
+            val loaded = loadExistingOrThrow(contactId, channel)
+            val ratchet = loaded.ratchet
+            try {
+                val status = ratchet.rat2Status() ?: return@withLock false
+                if (status.unmarked) return@withLock false
+                if (!status.hasStoredHello) return@withLock true
+                ratchet.clearRat2Hello()
+                // A lost race leaves the hello for the next drain to drop.
+                persistIfUnchanged(contactId, channel, ratchet, loaded.storeFingerprint) != null
+            } finally {
+                ratchet.wipe()
+            }
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Seals one RAT2 message of [messageClass] for a v3 contact whose stored state is RAT2,
+     * and persists the advance. [text] is the envelope for ANNOUNCE / CONTENT (padded here
+     * with [Rat2Padding]); ignored for KEY, whose payload is [Rat2Padding.keyFill].
+     *
+     * [keepUncommittedAdvance]: true for a message the app sends on its own (a key message, a
+     * second announce): when a conversation screen holds an uncommitted advance, nothing is
+     * sealed ([Rat2SendOutcome.HeldByUncommittedAdvance]) instead of discarding that advance
+     * (rule 4); the caller tries again after the commit. A user's send keeps rule 4.
+     *
+     * Never initialises a state: an absent or unreadable one throws
+     * [RatchetStateUnavailableException].
+     */
+    fun tryEncryptRat2(
+        contactId: String, channel: String, messageClass: Rat2MessageClass, text: String?,
+        keepUncommittedAdvance: Boolean = false,
+    ): Rat2SendOutcome {
         val hooks = mutableListOf<() -> Unit>()
         try {
-            return lock.withLock { decryptLocked(contactId, channel, sharedSecret, myInboundInboxId, myOutboundInboxId, wireBlob, selfIsBobOverride, noFreshInit, hooks) }
+            return lock.withLock {
+                val key = pendingKey(contactId, channel)
+                expirePendingLocked(key, hooks)
+                if (keepUncommittedAdvance && pendingLineage[key] != null) return@withLock Rat2SendOutcome.HeldByUncommittedAdvance
+                discardForPersistLocked(contactId, channel, "send", hooks)   // rule 4
+                val loaded = loadExistingOrThrow(contactId, channel)
+                val ratchet = loaded.ratchet
+                var payload: ByteArray? = null
+                try {
+                    val status = ratchet.rat2Status() ?: return@withLock Rat2SendOutcome.NotRat2
+                    // The next header carries a kemCt exactly when this side's KEM half of the
+                    // current chain is done (the state keeps the ciphertext for that chain).
+                    val headerBytes = Rat2Padding.headerBytesFor(status)
+                    payload = Rat2Padding.payloadFor(messageClass, text, headerBytes)
+                        ?: return@withLock if (messageClass == Rat2MessageClass.KEY) Rat2SendOutcome.Failed else Rat2SendOutcome.TooLarge
+                    when (val r = ratchet.encryptRat2(messageClass, payload)) {
+                        is Rat2EncryptResult.Sealed -> {
+                            val wire = r.message.encodeWire()
+                            // A padded message must land exactly on its bucket; a header of an
+                            // unexpected size would show the length. Not persisted then.
+                            if (r.message.header.encodedSize() != headerBytes) {
+                                platformLogError(LOG_TAG, "ratchet: RAT2 header size differs from the padding's — not sent")
+                                return@withLock Rat2SendOutcome.Failed
+                            }
+                            // Persist BEFORE the caller posts, and only over the exact state this
+                            // seal was made from: if another manager moved it meanwhile, this
+                            // wire used a message key that state may use again, so it is never
+                            // handed out (the send fails visibly; a retry seals afresh).
+                            if (persistIfUnchanged(contactId, channel, ratchet, loaded.storeFingerprint) == null) {
+                                platformLogWarn(LOG_TAG, "ratchet: the stored state moved during a send — nothing sent")
+                                return@withLock Rat2SendOutcome.Failed
+                            }
+                            Rat2SendOutcome.Sealed(wire, status.sendChainContentReady)
+                        }
+                        is Rat2EncryptResult.Refused -> when (r.reason) {
+                            Rat2SendRefusal.NOT_CONTENT_READY -> Rat2SendOutcome.NotContentReady
+                            Rat2SendRefusal.NO_SENDING_CHAIN -> Rat2SendOutcome.NoSendingChain
+                            Rat2SendRefusal.NOT_RAT2_STATE -> Rat2SendOutcome.NotRat2
+                            else -> Rat2SendOutcome.Failed
+                        }
+                    }
+                } finally {
+                    payload?.secureWipe()
+                    // After the persist above, never before.
+                    ratchet.wipe()
+                }
+            }
         } finally {
             runHooks(hooks)
-        }
-    }
-
-    private fun decryptLocked(
-        contactId: String, channel: String, sharedSecret: ByteArray,
-        myInboundInboxId: String, myOutboundInboxId: String, wireBlob: ByteArray,
-        selfIsBobOverride: Boolean?, noFreshInit: Boolean, hooks: MutableList<() -> Unit>,
-    ): ByteArray {
-        discardForPersistLocked(contactId, channel, "single decrypt", hooks)   // rule 4
-        val ratchet = loadOrInit(contactId, channel, sharedSecret, myInboundInboxId, myOutboundInboxId, selfIsBobOverride, noFreshInit)
-        return try {
-            val rm = decodeRatchetWire(wireBlob)
-            val plain = ratchet.decrypt(rm.header, rm.ciphertext)
-            try { persist(contactId, channel, ratchet) } catch (e: Throwable) {
-                plain.secureWipe()   // K-06: nobody gets it when the advance was not saved
-                throw e
-            }
-            plain
-        } finally {
-            // Same drop-site wipe as [tryEncrypt] — AFTER persist, never before.
-            // On the throw paths (tamper / replay / malformed wire) nothing was
-            // persisted and the mutated state is discarded exactly as before, now
-            // zeroed on the way out. `plain` is the AEAD output, not ratchet state.
-            ratchet.wipe()
         }
     }
 
@@ -732,6 +880,14 @@ internal class RatchetManager(
          *  drain group), or null when it decrypted from the store. Its rejections are
          *  only final once that base is committed. */
         var baseTicket: PendingTicket? = null
+        /** RAT2: the class of every wire that authenticated (also KEY and not-content-ready
+         *  ones, whose result is null). */
+        val rat2Class: MutableMap<Int, Rat2MessageClass> = mutableMapOf()
+        /** RAT2: wires that opened on a chain that is not content-ready (an ANNOUNCE there
+         *  is provisional; CONTENT there was dropped by the core). */
+        val rat2NotReadyChain: MutableSet<Int> = mutableSetOf()
+        /** RAT2: why each refused wire was refused. */
+        val rat2Refusals: MutableMap<Int, Rat2Refusal> = mutableMapOf()
     }
 
     /** Where a decrypted wire sat in the peer's chain history. */
@@ -787,9 +943,7 @@ internal class RatchetManager(
      * ratchet exactly once).
      */
     fun decryptBatch(
-        contactId: String, channel: String, sharedSecret: ByteArray,
-        myInboundInboxId: String, myOutboundInboxId: String, wires: List<ByteArray>,
-        selfIsBobOverride: Boolean? = null,
+        contactId: String, channel: String, wires: List<ByteArray>,
         // DEFER (never decrypt) a wire whose decrypt would destroy or refuse
         // something the receive path still needs — see
         // [DoubleRatchet.wouldDamageSkippedKeys]. Its index lands in
@@ -806,17 +960,15 @@ internal class RatchetManager(
         // identity of rules 1/2. True = today's behaviour, persisted before return.
         persist: Boolean = true,
         drainGroup: Any? = null,
-        // A v3 contact (plan §3.5): throws [RatchetStateUnavailableException] rather
-        // than initialising a missing / unreadable state (see [loadOrInit]).
-        noFreshInit: Boolean = false,
+        // The once-per-contact-per-drain large-gap allowance (build spec 13.4 rule 4).
+        largeGap: LargeGapAllowance? = null,
     ): List<ByteArray?> {
         require(persist || drainGroup != null) { "an uncommitted drain needs a drain group" }
         val hooks = mutableListOf<() -> Unit>()
         try {
             return lock.withLock {
                 decryptBatchLocked(
-                    contactId, channel, sharedSecret, myInboundInboxId, myOutboundInboxId, wires,
-                    selfIsBobOverride, deferDamaging, report, maxDeferrableWireBytes, persist, drainGroup, noFreshInit, hooks,
+                    contactId, channel, wires, deferDamaging, report, maxDeferrableWireBytes, persist, drainGroup, hooks, largeGap,
                 )
             }
         } finally {
@@ -825,11 +977,10 @@ internal class RatchetManager(
     }
 
     private fun decryptBatchLocked(
-        contactId: String, channel: String, sharedSecret: ByteArray,
-        myInboundInboxId: String, myOutboundInboxId: String, wires: List<ByteArray>,
-        selfIsBobOverride: Boolean?, deferDamaging: Boolean, report: DecryptBatchReport?,
-        maxDeferrableWireBytes: Int, persist: Boolean, drainGroup: Any?, noFreshInit: Boolean,
-        hooks: MutableList<() -> Unit>,
+        contactId: String, channel: String, wires: List<ByteArray>,
+        deferDamaging: Boolean, report: DecryptBatchReport?,
+        maxDeferrableWireBytes: Int, persist: Boolean, drainGroup: Any?,
+        hooks: MutableList<() -> Unit>, largeGap: LargeGapAllowance?,
     ): List<ByteArray?> {
         val key = pendingKey(contactId, channel)
         expirePendingLocked(key, hooks)                                   // rule 5
@@ -853,92 +1004,42 @@ internal class RatchetManager(
         report?.baseTicket = base
         val budget = workBudgetFactory()
         val baseSnapshot = base?.snapshot
-        var ratchet = (if (baseSnapshot != null) DoubleRatchet.deserialize(baseSnapshot, nowMs = { clockMs() })
-            else loadOrInit(contactId, channel, sharedSecret, myInboundInboxId, myOutboundInboxId, selfIsBobOverride, noFreshInit))
+        // Loaded from the store (not built on a screen's head): the fingerprint of the exact
+        // stored bytes this drain starts from, the compare-and-swap reference of its write.
+        val loaded = if (baseSnapshot != null) null else loadExistingOrThrow(contactId, channel)
+        val ratchet = (loaded?.ratchet ?: DoubleRatchet.deserialize(baseSnapshot!!, nowMs = { clockMs() }))
             .also { it.workBudget = budget }
+        if (!ratchet.isRat2()) {
+            // The caller split this drain for a RAT2 state. Only possible if the stored
+            // state is not one (it changed between the caller's probe and this load); leave
+            // everything for the next drain, which probes again.
+            ratchet.wipe()
+            if (wires.isNotEmpty()) platformLogWarn(LOG_TAG, "ratchet: ${wires.size} blob(s) left for the next drain (state kind changed)")
+            report?.notProcessed?.addAll(wires.indices)
+            return List(wires.size) { null }
+        }
         // The compare-and-swap reference for a new advance: inherited along a chain,
-        // else the store blob as loadOrInit left it (after any init / prune persist).
-        val storeFp: ByteArray? = if (persist) null
-            else base?.storeFingerprint?.copyOf() ?: try { storeFingerprint(contactId, channel) } catch (_: Exception) { null }
+        // else the store blob as the load read it (after any prune persist). Taken from
+        // the load itself, never from a second read, which could already see another
+        // manager's write and so let a later commit roll that write back.
+        val storeFp: ByteArray? = base?.storeFingerprint?.copyOf() ?: loaded?.storeFingerprint
         report?.skippedBefore = ratchet.skippedKeyCount()
-        var snapshot = ratchet.serialize()          // last-good state to roll back to
+        // A RAT2 decrypt is all-or-nothing in the core (working copy), so it needs no
+        // rollback snapshot.
         var advanced = false
-        var consecutiveFailures = 0
-        var cutoff = false
         val results = ArrayList<ByteArray?>(wires.size)
         try {
-            for (wire in wires) {
-                // Past the cutoff: no decode, no crypto — the remaining wires are
-                // reported as undecryptable, which is what the caller already does with
-                // every other drop (MessageManager logs the count + the cleartext
-                // header indices of each).
-                if (cutoff) { report?.notProcessed?.add(results.size); results.add(null); continue }
-                val rm = try {
-                    decodeRatchetWire(wire)
-                } catch (_: Exception) {
-                    // A malformed wire is deliberately NEUTRAL for the cutoff: it costs no
-                    // crypto at all (a length check + two copyOfRange), so it is not worth
-                    // spending any of the honest-traffic margin on.
-                    results.add(null); continue   // malformed / too short
-                }
-                // A pure header-vs-state check — no crypto, so neutral for the
-                // cutoff and the work budget, exactly like a malformed wire above.
-                if (deferDamaging && wire.size <= maxDeferrableWireBytes) {
-                    val damage = ratchet.wouldDamageSkippedKeys(rm.header)
-                    if (damage != DoubleRatchet.SkipDamage.NONE) {
-                        report?.deferred?.put(results.size, damage)
-                        results.add(null)
-                        continue
-                    }
-                }
-                val fromSkipped = ratchet.hasSkippedKeyFor(rm.header)
-                budget.beginAttempt()
-                val refusalsBefore = budget.refusals()
-                try {
-                    val index = results.size
-                    results.add(ratchet.decrypt(rm.header, rm.ciphertext))   // mutates `ratchet`
-                    report?.decrypted?.put(index, WireOrigin(fromSkipped, ratchet.receivingStepCount()))
-                    budget.refundAttempt()   // authenticated ⇒ this work was not wasted
-                    consecutiveFailures = 0
-                    advanced = true
-                    snapshot.secureWipe()
-                    snapshot = ratchet.serialize()   // re-checkpoint after a genuine message
-                } catch (_: Exception) {
-                    // Forged / replayed: `decrypt` already mutated `ratchet` (skip keys /
-                    // DH-ratchet) before the AEAD rejected it — roll back so the forgery
-                    // can't corrupt a later real blob's chain. `deserialize` is read-only
-                    // on `snapshot`, so repeated rollbacks reuse the same snapshot.
-                    //
-                    // The discarded poisoned `ratchet` holds a
-                    // freshly-generated DH private key + derived root/chain/skipped keys.
-                    // Zero them before dropping the reference so they leave RAM now, not at
-                    // GC (DoubleRatchet.wipe() added for exactly this discard path).
-                    ratchet.wipe()
-                    // The budget is a property of the DRAIN, so re-attach it to the
-                    // restored instance — otherwise every rollback would hand the attacker
-                    // a fresh allowance and the ceiling would be vacuous.
-                    ratchet = DoubleRatchet.deserialize(snapshot, nowMs = { clockMs() })
-                        .also { it.workBudget = budget }
-                    // Retrieve-ack: refused by the spent per-drain budget, not by the
-                    // AEAD — a fresh drain's budget may open it, so it is not acked.
-                    if (budget.refusals() > refusalsBefore) report?.notProcessed?.add(results.size)
-                    results.add(null)
-                    consecutiveFailures += 1
-                    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES_PER_BATCH) {
-                        cutoff = true
-                        // Counts only — no contact id, no inbox id, no header field.
-                        platformLogWarn(
-                            LOG_TAG,
-                            "ratchet drain cutoff after $consecutiveFailures consecutive failures " +
-                                "(${results.size} of ${wires.size} blobs processed; budget spent: " +
-                                "${budget.spentDhSteps()} DH, ${budget.spentChainDerivations()} derivations)",
-                        )
-                    }
-                }
-            }
+            advanced = decryptRat2Wires(ratchet, wires, results, report, budget, deferDamaging, maxDeferrableWireBytes, largeGap)
             if (advanced) {
                 if (persist) {
-                    persist(contactId, channel, ratchet)
+                    // Persist BEFORE the caller acks, and only over the state this drain
+                    // loaded. A lost race throws: nothing is acked, the blobs come back
+                    // and open against the newer state.
+                    val fp = storeFp ?: throw RatchetStateMovedException()
+                    if (persistIfUnchanged(contactId, channel, ratchet, fp) == null) {
+                        platformLogWarn(LOG_TAG, "ratchet: the stored state moved during a drain — ${wires.size} blob(s) left for the next drain")
+                        throw RatchetStateMovedException()
+                    }
                 } else {
                     // Retrieve-ack: the advance stays in RAM until [commitPending].
                     val ticket = PendingTicket(contactId, channel, drainGroup!!, ratchet.serialize(), clockMs(), storeFp)
@@ -953,119 +1054,100 @@ internal class RatchetManager(
             results.forEach { it?.secureWipe() }
             throw e
         } finally {
-            // Zero the FINAL live ratchet too — the rollback
-            // path above already wipes each poisoned one it discards, but the object
-            // the drain ends on was previously dropped unwiped. `ratchet` is a var, so
-            // this reads whatever instance is current (post-rollback included), and the
-            // `finally` runs strictly AFTER `if (advanced) persist(...)` — wiping before
-            // that would persist all-zero keys. The decrypted plaintexts in `results`
-            // are independent arrays and are unaffected.
+            // Zero the live ratchet. The `finally` runs strictly AFTER
+            // `if (advanced) persist(...)` — wiping before that would persist all-zero
+            // keys. The decrypted plaintexts in `results` are independent arrays.
             ratchet.wipe()
-            snapshot.secureWipe()
         }
         return results
     }
 
-    /** True once this device can send on [channel] (Alice always; Bob after first receive). */
-    fun isBootstrapped(
-        contactId: String, channel: String, sharedSecret: ByteArray,
-        myInboundInboxId: String, myOutboundInboxId: String,
-        selfIsBobOverride: Boolean? = null,
-        // v3: never initialises; a missing/unreadable state answers false (cannot
-        // send now) instead of throwing — this is a probe. With v3 BOTH roles can
-        // send from birth (Bob on the pre-chain), so a stored state answers true.
-        noFreshInit: Boolean = false,
-    ): Boolean = lock.withLock {
-        // Cheap probe: Alice has a sending chain from init; Bob only after his first
-        // receive — `canSend()` reports exactly that.
-        val ratchet = try {
-            loadOrInit(contactId, channel, sharedSecret, myInboundInboxId, myOutboundInboxId, selfIsBobOverride, noFreshInit)
-        } catch (e: RatchetStateUnavailableException) {
-            return@withLock false
-        }
-        try {
-            ratchet.canSend()
-        } finally {
-            // This probe never persists of its own accord (loadOrInit's fresh-init
-            // branch already persisted before returning), so the wipe is safe and, as
-            // everywhere else, runs after any persist rather than before it.
-            ratchet.wipe()
-        }
-    }
-
     /**
-     * The role for a FRESH init.
-     *
-     * [selfIsBobOverride] is the caller's already-resolved v2 answer (`parity XOR
-     * secret order` — see [ratchetSelfIsBobFromRoleOrder]), or null when this
-     * pairing has no proof the peer runs the v2 rule, in which case the legacy
-     * id-order rule is used UNCHANGED. Threaded per call rather than held as a
-     * field because this manager is deliberately stateless between calls and the
-     * answer is per-contact.
-     *
-     * Two things this does NOT change, both load-bearing:
-     *  - it is only ever consulted when NO state is persisted, so an existing
-     *    pairing's role is whatever its blob already says. No blob format change,
-     *    no migration, nothing to re-derive;
-     *  - a role a v2 pairing computes here is a pure function of values fixed at
-     *    pairing, so the re-init that follows [onCorruptReinit] lands on exactly
-     *    the same role — which the id-order rule cannot promise, because the
-     *    outbound row it reads is peer-supplied and mutable.
+     * The RAT2 loop of [decryptBatchLocked]; fills [results] (one entry per wire) and
+     * returns whether the state moved. Per wire:
+     *  - not a RAT2 wire ⇒ null (acknowledged, like any malformed blob);
+     *  - would destroy keys the text inbox still needs (control inbox only) ⇒ deferred;
+     *  - Opened ⇒ ANNOUNCE / CONTENT give their padded payload, KEY gives null; the class
+     *    and a not-content-ready chain are recorded in [report];
+     *  - NotContentReady ⇒ null, recorded as authenticated (acknowledged; the core used the key);
+     *  - Refused for [Rat2Refusal.WORK_BUDGET], [Rat2Refusal.PLATFORM_FAILURE] or
+     *    [Rat2Refusal.LARGE_GAP_NOT_ALLOWED] ⇒ not processed (left for the next drain);
+     *    any other refusal ⇒ null (acknowledged and dropped).
+     * The core never changes the state on a refusal, so there is nothing to roll back. The
+     * consecutive-failure cutoff and the work budget work as in the RAT1 loop.
      */
-    private fun loadOrInit(
-        contactId: String, channel: String, sharedSecret: ByteArray,
-        myInboundInboxId: String, myOutboundInboxId: String,
-        selfIsBobOverride: Boolean?,
-        noFreshInit: Boolean = false,
-    ): DoubleRatchet {
-        // v3 (docs/ratchet-bootstrap-plan.md §3.5): the state was written by the
-        // pairing transaction and is the ONLY state this pairing can ever have —
-        // a fresh init from `sharedSecret` would put text on keys the stored secret
-        // derives, and [onCorruptReinit] would delete dr-rxlock / dr-on. Neither
-        // ever runs here.
-        if (noFreshInit) return loadExistingOrThrow(contactId, channel)
-        store.load(contactId, channel)?.let { blob ->
-            try {
-                val loaded = DoubleRatchet.deserialize(blob, nowMs = { clockMs() })
-                // The load already dropped expired (and over-cap legacy) skipped
-                // keys from RAM — write the pruned state back NOW so they leave the
-                // VAULT too. Without this a pairing that goes silent after an expiry
-                // would keep the dead keys at rest until its next real message.
-                // Best-effort and non-fatal: a failed persist just retries next op, and
-                // it runs strictly before the caller's own persist/wipe ordering.
-                if (loaded.droppedExpiredSkippedOnLoad()) {
-                    try { persist(contactId, channel, loaded) } catch (_: Exception) {}
+    private fun decryptRat2Wires(
+        ratchet: DoubleRatchet, wires: List<ByteArray>, results: MutableList<ByteArray?>,
+        report: DecryptBatchReport?, budget: RatchetWorkBudget,
+        deferDamaging: Boolean, maxDeferrableWireBytes: Int, largeGap: LargeGapAllowance?,
+    ): Boolean {
+        var advanced = false
+        var consecutiveFailures = 0
+        var cutoff = false
+        for (wire in wires) {
+            val index = results.size
+            if (cutoff) { report?.notProcessed?.add(index); results.add(null); continue }
+            val m = Rat2Message.decodeWire(wire)
+            if (m == null) { results.add(null); continue }   // malformed: neutral for the cutoff
+            if (deferDamaging && wire.size <= maxDeferrableWireBytes) {
+                val damage = ratchet.wouldDamageSkippedKeysRat2(m.header)
+                if (damage != DoubleRatchet.SkipDamage.NONE) {
+                    report?.deferred?.put(index, damage)
+                    results.add(null)
+                    continue
                 }
-                return loaded
-            } catch (e: Exception) {
-                // Corrupt/truncated persisted ratchet state — a LOCAL disk anomaly
-                // (the vault is encrypted + authenticated, so this is never
-                // attacker-injected). Fail GRACEFULLY: fall through and re-init a
-                // fresh ratchet instead of crash-looping (an uncaught Kotlin
-                // exception SIGABRTs iOS). The self-describing wire + legacy
-                // fallback let the peer recover.
-                platformLogError(LOG_TAG, "corrupt ratchet state ($channel) — reinitializing: ${e::class.simpleName}")
-                // Let the caller clear the sticky dr-rxlock/dr-on so
-                // the re-inited pair re-bootstraps via legacy instead of the armed
-                // lock silently dropping every recoverable blob.
-                onCorruptReinit(contactId, channel)
-            } finally {
-                // The loaded blob is an independent
-                // plaintext duplicate of the persisted ratchet key material (root
-                // key, DH private key, cached skipped message keys) — deserialize
-                // only COPIES ranges out of it. Wipe the transient copy on BOTH the
-                // success (return above) and corrupt-reinit paths, matching persist().
-                // (VaultRatchetStore.load hands back a fresh decodeBase64 array, so
-                // this wipes our copy, never the at-rest ciphertext.)
-                blob.secureWipe()
+            }
+            val fromSkipped = ratchet.hasSkippedKeyForRat2(m.header)
+            // The allowance is spent only on a wire that takes the large-gap path, and then
+            // whatever the outcome (a forged header there costs the drain its allowance,
+            // which is the bound; the blob after it waits for the next drain).
+            val allowLarge = largeGap != null && !largeGap.spent && ratchet.needsLargeGap(m.header)
+            if (allowLarge) largeGap.spent = true
+            budget.beginAttempt()
+            when (val r = ratchet.decryptRat2(m, allowLargeGap = allowLarge)) {
+                is Rat2DecryptResult.Opened -> {
+                    budget.refundAttempt()
+                    consecutiveFailures = 0
+                    advanced = true
+                    report?.decrypted?.put(index, WireOrigin(r.fromSkippedKey || fromSkipped, ratchet.receivingStepCount()))
+                    report?.rat2Class?.put(index, r.messageClass)
+                    if (!r.chainContentReady) report?.rat2NotReadyChain?.add(index)
+                    if (r.messageClass == Rat2MessageClass.KEY) {
+                        r.payload.secureWipe()
+                        results.add(null)
+                    } else {
+                        results.add(r.payload)
+                    }
+                }
+                Rat2DecryptResult.NotContentReady -> {
+                    budget.refundAttempt()
+                    consecutiveFailures = 0
+                    advanced = true
+                    report?.decrypted?.put(index, WireOrigin(fromSkipped, ratchet.receivingStepCount()))
+                    report?.rat2Class?.put(index, Rat2MessageClass.CONTENT)
+                    report?.rat2NotReadyChain?.add(index)
+                    results.add(null)
+                }
+                is Rat2DecryptResult.Refused -> {
+                    report?.rat2Refusals?.put(index, r.reason)
+                    results.add(null)
+                    // Never acknowledged (left for the next drain): see [rat2RefusalKeepsTheBlob].
+                    if (rat2RefusalKeepsTheBlob(r.reason)) report?.notProcessed?.add(index)
+                    // A large-gap refusal is decided from the header with no crypto: neutral for the cutoff.
+                    if (r.reason != Rat2Refusal.LARGE_GAP_NOT_ALLOWED) consecutiveFailures += 1
+                    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES_PER_BATCH) {
+                        cutoff = true
+                        platformLogWarn(
+                            LOG_TAG,
+                            "ratchet drain cutoff after $consecutiveFailures consecutive failures " +
+                                "(${results.size} of ${wires.size} blobs processed; budget spent: " +
+                                "${budget.spentDhSteps()} DH, ${budget.spentChainDerivations()} derivations)",
+                        )
+                    }
+                }
             }
         }
-        val selfIsBob = selfIsBobOverride ?: ratchetSelfIsBob(myInboundInboxId, myOutboundInboxId)
-        val ratchet = if (selfIsBob)
-            DoubleRatchet.initAsBob(sharedSecret, nowMs = { clockMs() })
-        else DoubleRatchet.initAsAlice(sharedSecret, nowMs = { clockMs() })
-        persist(contactId, channel, ratchet)   // persist the fresh state so role is stable
-        return ratchet
+        return advanced
     }
 
     /**
@@ -1078,11 +1160,13 @@ internal class RatchetManager(
      *    reads return the SAME bytes, none of which deserialises, is the state proven
      *    corrupt: [onStateLost] runs and [RatchetStateLostException] is thrown. A read
      *    that fails, differs or comes back absent in between ⇒ unavailable (retry).
-     *  - deserialisable ⇒ returned, after the same expired-skipped-key write-back the
-     *    legacy path does.
+     *  - deserialisable ⇒ returned with the SHA-256 of the stored bytes it came from (the
+     *    compare-and-swap reference of the caller's write), after the expired-skipped-key
+     *    write-back (itself a compare-and-swap; when it wrote, the reference is the
+     *    written state).
      * Every loaded copy is wiped.
      */
-    private fun loadExistingOrThrow(contactId: String, channel: String): DoubleRatchet {
+    private fun loadExistingOrThrow(contactId: String, channel: String): LoadedState {
         // One read: the blob (decodable = true), or the raw stored bytes of a value that
         // is present but not decodable at the storage layer (decodable = false). Absent
         // or a read that threw ⇒ unavailable, never proof.
@@ -1099,16 +1183,20 @@ internal class RatchetManager(
         }
         val first = read()
         try {
-            val loaded = if (!first.decodable) null else try {
+            val readFp = if (first.decodable) sha256(first.bytes) else null
+            val loaded = if (readFp == null) null else try {
                 DoubleRatchet.deserialize(first.bytes, nowMs = { clockMs() })
             } catch (_: Exception) {
                 null
             }
-            if (loaded != null) {
+            if (loaded != null && readFp != null) {
+                var fp: ByteArray = readFp
                 if (loaded.droppedExpiredSkippedOnLoad()) {
-                    try { persist(contactId, channel, loaded) } catch (_: Exception) {}
+                    // Best effort; a lost race keeps the read reference, so the caller's own
+                    // write then loses too and nothing is rolled back.
+                    try { persistIfUnchanged(contactId, channel, loaded, readFp)?.let { fp = it } } catch (_: Exception) {}
                 }
-                return loaded
+                return LoadedState(loaded, fp)
             }
             // Present and undecodable — at the storage layer (not base64) or as a
             // ratchet blob. Proven only when every re-read returns the SAME kind of
@@ -1134,16 +1222,71 @@ internal class RatchetManager(
         }
     }
 
-    private fun persist(contactId: String, channel: String, ratchet: DoubleRatchet) {
+    /** A state loaded from the store, with the SHA-256 of the stored bytes it stands for. */
+    private class LoadedState(val ratchet: DoubleRatchet, val storeFingerprint: ByteArray)
+
+    /**
+     * Writes [ratchet] only if the store still holds the state whose SHA-256 is [expected]
+     * (one atomic step, [RatchetStore.saveIfUnchanged]). Answers the fingerprint of what it
+     * wrote, or null when the stored state moved (nothing written). A failed write throws.
+     */
+    private fun persistIfUnchanged(contactId: String, channel: String, ratchet: DoubleRatchet, expected: ByteArray): ByteArray? {
         val blob = ratchet.serialize()
         try {
-            store.save(contactId, channel, blob)
+            return if (store.saveIfUnchanged(contactId, channel, expected, blob)) sha256(blob) else null
         } finally {
             blob.secureWipe()
         }
     }
 
     internal companion object {
+
+        /**
+         * Upgrade in place (build spec 3.4 rule 1, 13.4 a): turns the stored v3 state of
+         * [contactId] into an upgraded, unmarked RAT2 state, seals ONE empty hello on its
+         * current sending chain and keeps the hello's wire bytes inside the state. The
+         * caller runs this inside the vault transaction that also writes the rest of the
+         * contact's upgrade, so the state, the chain advance and the hello land together
+         * or not at all. Nothing is posted here.
+         *
+         * Idempotent: an already-RAT2 state answers [UpgradeOutcome.ALREADY] and is not
+         * touched. Every transient copy of key material is wiped before returning.
+         */
+        fun upgradeStoredState(store: RatchetStore, contactId: String, channel: String, nowMs: () -> Long): UpgradeOutcome {
+            val blob = try {
+                store.load(contactId, channel)
+            } catch (e: RatchetStoreUndecodableException) {
+                e.raw.secureWipe()
+                return UpgradeOutcome.CORRUPT
+            } catch (_: Exception) {
+                return UpgradeOutcome.RETRY
+            } ?: return UpgradeOutcome.ABSENT
+            var ratchet: DoubleRatchet? = null
+            var payload: ByteArray? = null
+            try {
+                if (blob.isNotEmpty() && blob[0] == DoubleRatchet.SER_VERSION_RAT2) return UpgradeOutcome.ALREADY
+                val r = try { DoubleRatchet.deserialize(blob, nowMs = nowMs) } catch (_: Exception) { return UpgradeOutcome.CORRUPT }
+                ratchet = r
+                if (r.upgradeToRat2() !== Rat2BirthResult.Done) return UpgradeOutcome.RETRY
+                val status = r.rat2Status() ?: return UpgradeOutcome.RETRY
+                val headerBytes = Rat2Padding.headerBytesFor(status)
+                payload = Rat2Padding.keyFill(headerBytes) ?: return UpgradeOutcome.RETRY
+                val sealed = r.encryptRat2(Rat2MessageClass.KEY, payload) as? Rat2EncryptResult.Sealed
+                    ?: return UpgradeOutcome.RETRY
+                // The hello must land exactly on its padding bucket, as every RAT2 message does.
+                if (sealed.message.header.encodedSize() != headerBytes) return UpgradeOutcome.RETRY
+                val wire = sealed.message.encodeWire()
+                if (!r.storeRat2Hello(wire)) return UpgradeOutcome.RETRY
+                val out = r.serialize()
+                try { store.save(contactId, channel, out) } finally { out.secureWipe() }
+                return UpgradeOutcome.UPGRADED
+            } finally {
+                payload?.secureWipe()
+                ratchet?.wipe()
+                blob.secureWipe()
+            }
+        }
+
         /**
          * Consecutive rejected blobs that end a drain.
          *
@@ -1180,8 +1323,9 @@ internal class RatchetManager(
          */
         const val PENDING_ADVANCE_MAX_AGE_MS = 15_000L
 
-        /** Retrieve-ack rule 1 bound: one screen poll chains at most a text and a
-         *  group drain per contact, so a longer lineage is a bug — discard it. */
+        /** Retrieve-ack rule 1 bound: one screen poll chains the drains of ONE drain group
+         *  per contact (3.0: the text inbox only; 2.0 also chained the group inbox), so a
+         *  longer lineage is a bug — discard it. */
         const val MAX_PENDING_LINEAGE = 8
     }
 }

@@ -11,13 +11,29 @@ package com.vg.run
  * rows and vice versa, so [attachMessaging] gives two [MessageManager]s that talk over
  * one recording leasing relay.
  *
- * Models: staging (with or without the `bv` decision — [ReferralManager.simulatePreBootstrapV3BuildForTest]),
- * finalizing like a build before the older-pairing sunset (`preSunset`; this build refuses an
- * introduction without the one-time key exchange),
- * the verbatim relay, a relay that strips or rewrites one accept (pass a body).
+ * Models: the 3.0 staging (the one-time key exchange and the first ML-KEM key in every
+ * accept), an older app's accept ([OlderAccept]: the same body without `kp`, or without `kp`
+ * and `bv`, as the other side receives it), the verbatim relay, a relay that strips or
+ * rewrites one accept (pass a body).
  * Does NOT model: the introducer's own vault or its control sends (the accept bodies are
  * handed over directly), the PoW mint (the minted pairs are fixed).
  */
+/** How one side's accept reaches the other: as sent by 3.0, or as an older app would send it. */
+internal enum class OlderAccept {
+    NONE,
+    /** 2.0: the one-time key exchange (`bv`) but no ML-KEM key (`kp`). */
+    NO_KEM,
+    /** Before the one-time key exchange: neither `bv` nor `kp`. */
+    NO_BOOTSTRAP;
+
+    fun apply(body: String): String {
+        if (this == NONE) return body
+        var out = body.replace(Regex(",\"${ReferralManager.ACCEPT_KEM_FIELD}\":\"[^\"]*\""), "")
+        if (this == NO_BOOTSTRAP) out = out.replace(""","bv":"3"""", "")
+        return out
+    }
+}
+
 internal class ReferralSide(
     val name: String,
     val vault: VaultDatabase,
@@ -38,8 +54,6 @@ internal class ReferralSide(
     fun contact(): ContactRecord? = inner.contacts[cid]
     /** The `ref_p` record (holds the one-time private key) while it exists. */
     fun refP(): String? = inner.meta[ReferralMetaKeys.ACCEPT_PREFIX + introId]
-    /** Bob's v3 state at birth has no remote key (plan §3.2). */
-    fun isBobAtBirth(): Boolean = V3BootstrapOracle.parseState(stateBlob()!!).remote == null
 }
 
 internal class V3Referral(
@@ -63,18 +77,12 @@ internal class V3Referral(
         for (s in listOf(b, c)) s.mm = MessageManager(s.vault, "http://relay.test", relay).syncAcks()
     }
 
-    /** The side whose v3 state was born as Bob / as Alice (both must have finalized v3). */
-    val bob: ReferralSide get() = if (b.isBobAtBirth()) b else c
-    val alice: ReferralSide get() = if (b.isBobAtBirth()) c else b
-
     companion object {
         const val INTRODUCER = "alice"
         val IN_B = "R".repeat(32)      // B inbound text / C outbound text
         val CTL_B = "r".repeat(32)
         val IN_C = "S".repeat(32)      // C inbound text / B outbound text
         val CTL_C = "s".repeat(32)
-        val GRP_B = "G".repeat(32)
-        val GRP_C = "H".repeat(32)
         val READ_CAP = "C".repeat(43)
         val WRITE_CAP = "D".repeat(43)
 
@@ -82,12 +90,12 @@ internal class V3Referral(
         fun newIntroId(): String = "refv3-" + (seq++).toString() + "-" + bytesToHex(generateSecureRandom(4))
 
         /**
-         * Offers + both accepts staged; NOTHING relayed yet. [bLegacy]/[cLegacy] stage that
-         * side like a build without the one-time bootstrap (no `bv` anywhere).
+         * Offers + both accepts staged; NOTHING relayed yet. [olderB]/[olderC] make that side's
+         * accept look like an older app's when it reaches the other side.
          */
         fun stage(
-            bLegacy: Boolean = false,
-            cLegacy: Boolean = false,
+            olderB: OlderAccept = OlderAccept.NONE,
+            olderC: OlderAccept = OlderAccept.NONE,
             introId: String = newIntroId(),
             wrapB: (InMemoryVault) -> VaultDatabase = { V3TestVault(it) },
             wrapC: (InMemoryVault) -> VaultDatabase = { V3TestVault(it) },
@@ -97,48 +105,30 @@ internal class V3Referral(
             innerC: InMemoryVault = InMemoryVault(),
             // Inbox ids for this introduction (a second one into the same vaults needs fresh ids).
             ids: List<String> = listOf(IN_B, CTL_B, IN_C, CTL_C),
-            // Mint the optional GROUP inbox too (B: GRP_B, C: GRP_C).
-            withGrp: Boolean = false,
-            // Both sides finalize like a build before the older-pairing sunset (2026-12-09): an
-            // introduction without the one-time key exchange commits an OLDER contact instead
-            // of being refused. A [bLegacy]/[cLegacy] side always behaves so.
-            preSunset: Boolean = false,
         ): V3Referral {
-            fun side(name: String, legacy: Boolean, wrap: (InMemoryVault) -> VaultDatabase, ib: String, cib: String, inner: InMemoryVault, gib: String?): ReferralSide {
+            fun side(name: String, older: OlderAccept, wrap: (InMemoryVault) -> VaultDatabase, ib: String, cib: String, inner: InMemoryVault): ReferralSide {
                 inner.insertContact(ContactRecord(INTRODUCER, generateSecureRandom(32), 0, "Alice", 0L))
                 val vault = wrap(inner)
-                val rm = ReferralManager(vault, preSunset) { null }
-                rm.simulatePreBootstrapV3BuildForTest = legacy
+                val rm = ReferralManager(vault) { null }
                 rm.handleControl(INTRODUCER, MessageManager.CONTROL_KIND_REFERRAL_OFFER, referralOfferJson(introId, "Running Fox"))
                 val kp = x25519GenerateKeypair()
                 val leaked = kp.privateKey.copyOf()
                 val minted = MintedInboxPair(
                     MintedInbox(ib, READ_CAP, WRITE_CAP, Long.MAX_VALUE),
                     MintedInbox(cib, READ_CAP, WRITE_CAP, Long.MAX_VALUE),
-                    gib?.let { MintedInbox(it, READ_CAP, WRITE_CAP, Long.MAX_VALUE) },
                 )
                 val body = rm.registerAccepted(introId, rm.pendingOffers().single(), kp, minted)
-                return ReferralSide(name, vault, inner, rm, kp.publicKey.copyOf(), leaked, minted, body, introId)
+                return ReferralSide(name, vault, inner, rm, kp.publicKey.copyOf(), leaked, minted, older.apply(body), introId)
             }
             return V3Referral(
                 introId, relay,
-                side("B", bLegacy, wrapB, ids[0], ids[1], innerB, if (withGrp) GRP_B else null),
-                side("C", cLegacy, wrapC, ids[2], ids[3], innerC, if (withGrp) GRP_C else null),
+                side("B", olderB, wrapB, ids[0], ids[1], innerB),
+                side("C", olderC, wrapC, ids[2], ids[3], innerC),
             )
         }
 
         /** Staged and both accepts relayed verbatim: both sides finalized. */
-        fun pair(bLegacy: Boolean = false, cLegacy: Boolean = false, preSunset: Boolean = false): V3Referral =
-            stage(bLegacy, cLegacy, preSunset = preSunset).also { it.deliverToB(); it.deliverToC() }
-
-        /** A v3 referral in which side B took the given role (a coin flip per introduction). */
-        fun pairWithBAs(bob: Boolean): V3Referral {
-            repeat(128) {
-                val r = pair()
-                if (r.b.isBobAtBirth() == bob) return r
-            }
-            error("no referral with B as ${if (bob) "Bob" else "Alice"} in 128 tries")
-        }
+        fun pair(): V3Referral = stage().also { it.deliverToB(); it.deliverToC() }
     }
 }
 

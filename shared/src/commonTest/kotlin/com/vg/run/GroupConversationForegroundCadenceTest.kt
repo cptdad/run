@@ -14,16 +14,15 @@ import kotlin.test.assertTrue
  * sweep — waitForAdminAffordance 210 s, waitForGroupInfoMemberCount 81 s.
  *
  * Both platform loops compute, per cycle,
- * `received || hasUnresolvedMembers() || isGroupConversationForeground()` and pass
+ * `received || isGroupConversationForeground()` and pass
  * it as `convergingNow`; they sleep the delay in 1 s slices and ask
  * `controlPollIdleWaitShouldEnd(delay, fastWantedNow = isGroupConversationForeground())`
  * each slice. These tests pin the shared halves of that contract:
  *  (a) flag on ⇒ FAST, with the persistent window NOT armed (peek-before-drain stays on);
  *  (b) flag off ⇒ IDLE, and the flag ends with the screen (keys, scrub);
- *  (c) the flag never changes [GroupManager.hasUnresolvedMembers] (the join-window bound and the admin-handoff guard);
- *  (d) an IDLE sleep ends within one slice of the flag turning on; a FAST one is never cut.
+ *  (c) an IDLE sleep ends within one slice of the flag turning on; a FAST one is never cut.
  *
- * (d) is pinned at the PREDICATE the slice loop consults, plus a mirror of the
+ * (c) is pinned at the PREDICATE the slice loop consults, plus a mirror of the
  * loop below: the loops themselves are a `viewModelScope` coroutine
  * (RunViewModel.startControlPoll) and a Swift `Task` (AppState.startControlPoll),
  * neither of which is reachable from commonTest.
@@ -40,7 +39,7 @@ class GroupConversationForegroundCadenceTest {
 
     /** The exact per-cycle expression both platform loops evaluate. */
     private fun cycleConverging(received: Boolean, gm: GroupManager): Boolean =
-        received || gm.hasUnresolvedMembers() || gm.isGroupConversationForeground()
+        received || gm.isGroupConversationForeground()
 
     private fun memberId(seed: Int) = bytesToHex(ByteArray(8) { (seed + it).toByte() })
 
@@ -111,51 +110,7 @@ class GroupConversationForegroundCadenceTest {
         assertFalse(gm.isGroupConversationForeground())
     }
 
-    // ---- (c) never changes the join-window / handoff-guard outcome -----------------------------
-
-    @Test
-    fun flag_neverChangesHasUnresolvedMembers_sc2() {
-        val window = GroupManager.UNRESOLVED_MEMBER_FAST_WINDOW_MS
-        val self = memberId(1); val peer = memberId(2)
-        for (age in listOf(0L, window - 1, window, window * 3)) {
-            val v = InMemoryVault()
-            val gm = groupManager(v)
-            v.insertGroup(GroupRecord("g1", "crew", epoch = 1L, adminMemberId = peer, myMemberId = self, createdAt = 0L))
-            v.insertGroupMember(GroupMemberRecord("g1", self, contactId = null, addedAt = clock))
-            v.insertGroupMember(GroupMemberRecord("g1", peer, contactId = null, addedAt = clock - age)) // unresolved
-            val off = gm.hasUnresolvedMembers()
-            gm.setGroupConversationForeground("conv:g1", open = true)
-            val on = gm.hasUnresolvedMembers()
-            assertEquals(off, on, "the group-join outcome at age=$age must not depend on the screen")
-            assertEquals(age < window, on, "the group-join bound itself is unchanged at age=$age")
-        }
-    }
-
-    @Test
-    fun flag_neverChangesHasUnresolvedMembers_sc3() {
-        val window = GroupManager.UNRESOLVED_MEMBER_FAST_WINDOW_MS
-        val self = memberId(1); val added = memberId(2)
-        for (age in listOf(0L, window - 1, window, window * 3)) {
-            val v = InMemoryVault()
-            val gm = groupManager(v)
-            // We are ADMIN; a member added by contact whose join has not landed (no tags).
-            v.insertGroup(GroupRecord("g1", "crew", epoch = 1L, adminMemberId = self, myMemberId = self, createdAt = 0L))
-            v.insertGroupMember(GroupMemberRecord("g1", self, contactId = null, addedAt = clock))
-            v.insertGroupMember(GroupMemberRecord("g1", added, contactId = "M", addedAt = clock - age, tags = ""))
-            val off = gm.hasUnresolvedMembers()
-            gm.setGroupConversationForeground("conv:g1", open = true)
-            gm.setGroupConversationForeground("info:g1", open = true)
-            val on = gm.hasUnresolvedMembers()
-            assertEquals(off, on, "the handoff outcome at age=$age must not depend on the screen")
-            assertEquals(age < window, on, "the handoff bound itself is unchanged at age=$age")
-        }
-        // No groups at all: the flag still cannot manufacture an unresolved member.
-        val gm = groupManager()
-        gm.setGroupConversationForeground("conv:g1", open = true)
-        assertFalse(gm.hasUnresolvedMembers())
-    }
-
-    // ---- (d) the sliced idle sleep wakes within one slice ----------------------
+    // ---- (c) the sliced idle sleep wakes within one slice ----------------------
 
     @Test
     fun idleWait_endsWhenTheFlagTurnsOn_fastWaitIsNeverCut() {

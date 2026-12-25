@@ -18,8 +18,15 @@ package com.vg.run
 // ---------------------------------------------------------------------------
 
 internal object GroupV2Wire {
-    /** Format byte of the roster header, the message blob and its associated data (3.1, 3.2). */
+    /** Format byte of the message blob and its associated data (3.2). */
     const val FMT: Int = 1
+    /**
+     * Format byte of the roster HEADER of a "format 8" group (Rún 3.0, docs/build-spec-3.0.md
+     * section 4 / 13.6 / 14.3), the only roster format written or read: every wrap is sealed under
+     * the member's one-way chain ([GroupV3Chain]), label "RG3W". The header is in the body's and
+     * every wrap's associated data; a roster with another header byte (2.0's format 1) is refused.
+     */
+    const val ROSTER_FMT_V3: Int = 8
     /**
      * Format byte of the roster BODY. 2 since contract revision 5 (6.1): a member entry is
      * `slot | pub`, no nickname. A body with format 1 (the nickname layout) is rejected.
@@ -88,7 +95,6 @@ internal object GroupV2Wire {
     val MAGIC_ROSTER: ByteArray = "RG2R".encodeToByteArray()
     val MAGIC_MESSAGE: ByteArray = "RG2M".encodeToByteArray()
     val LABEL_BODY: ByteArray = "RG2B".encodeToByteArray()
-    val LABEL_WRAP: ByteArray = "RG2W".encodeToByteArray()
     val LABEL_ADMIN_CAP: ByteArray = "RG2A".encodeToByteArray()
     val LABEL_HANDOFF: ByteArray = "RG2H".encodeToByteArray()
     val LABEL_TAG: ByteArray = "RG2T".encodeToByteArray()
@@ -218,9 +224,10 @@ internal object GroupV2Wire {
 
     // ------------------------------------------------------------ roster blob
 
+    /** A format-8 roster header ([ROSTER_FMT_V3]). */
     fun encodeRosterHeader(version: Int, authorSlot: Int, authorPub: ByteArray): ByteArray? {
         if (!isVersion(version) || !isSlot(authorSlot) || authorPub.size != PUB_BYTES) return null
-        return concat(MAGIC_ROSTER, u8(FMT), u32(version), u8(authorSlot), authorPub)
+        return concat(MAGIC_ROSTER, u8(ROSTER_FMT_V3), u32(version), u8(authorSlot), authorPub)
     }
 
     fun encodeRosterBlob(blob: GroupV2RosterBlob): ByteArray? {
@@ -239,6 +246,7 @@ internal object GroupV2Wire {
         return if (out.size > MAX_ROSTER_BYTES) null else out
     }
 
+    /** Strict parse of a roster blob whose header format byte is exactly [ROSTER_FMT_V3] (null, never a guess). */
     fun decodeRosterBlob(bytes: ByteArray): GroupV2RosterBlob? = try {
         decodeRosterBlobInner(bytes)
     } catch (_: Exception) {
@@ -250,7 +258,7 @@ internal object GroupV2Wire {
         val r = Reader(bytes)
         val magic = r.bytes(4) ?: return null
         if (!magic.contentEquals(MAGIC_ROSTER)) return null
-        if (r.u8() != FMT) return null
+        if (r.u8() != ROSTER_FMT_V3) return null
         val version = r.u32() ?: return null
         if (version < 1L || version > MAX_VERSION.toLong()) return null
         val authorSlot = r.u8()

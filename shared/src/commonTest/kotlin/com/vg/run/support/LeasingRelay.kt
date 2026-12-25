@@ -111,7 +111,11 @@ internal class LeasingRelay : RelayHttp {
 
 // Acks run synchronously on the calling thread (the production launcher is an IO
 // coroutine), so a test can assert on them right after the drain returns.
-internal fun MessageManager.syncAcks(): MessageManager = also { it.ackLauncher = { work -> work() } }
+internal fun MessageManager.syncAcks(): MessageManager = also {
+    it.ackLauncher = { work -> work() }
+    // RAT2: the key messages a drain leaves owed are sent before the poll returns.
+    it.rat2KeyLauncher = { work -> work() }
+}
 
 internal const val LA = "c1"
 internal val LA_IN_A = "A".repeat(32)    // Alice inbound  / Bob outbound   (text)
@@ -126,35 +130,33 @@ internal const val LA_HASH = "hash-1"
 internal val LA_ROSTER = """{"n":"crew","ep":2,"adm":"m1","mem":[]}"""
 
 // Alice and Bob paired over one [LeasingRelay] (text + control inbox pair each, no
-// group inbox). [ratchet] = true engages and MATURES the text ratchet (4 round
-// trips; Alice's `dr-rxlock` armed). [alice] can be a decorated vault (a failing
-// insert, a counting wrapper). Every manager acks synchronously.
-internal class LaHarness(ratchet: Boolean, val alice: InMemoryVault = InMemoryVault()) {
+// group inbox), a 3.0 contact ([Rat2Births]): the key exchange settled and 4 text round
+// trips made. [alice] can be a decorated vault (a failing insert, a counting wrapper).
+// Every manager acks synchronously.
+internal class LaHarness(val alice: InMemoryVault = InMemoryVault()) {
     val relay = LeasingRelay()
-    val secret = generateSecureRandom(32)
     val bob = InMemoryVault()
+    /** The row secret both sides hold (the bootstrap's, written at the birth). */
+    val secret: ByteArray get() = alice.getContact(LA)!!.sharedSecret
     var aliceMgr = MessageManager(alice, "http://relay.test", relay).syncAcks()
     val bobMgr = MessageManager(bob, "http://relay.test", relay).syncAcks()
 
     init {
         provision(alice, LA_IN_A, LA_IN_B, LA_CTL_A, LA_CTL_B, LA_WCAP_B)
         provision(bob, LA_IN_B, LA_IN_A, LA_CTL_B, LA_CTL_A, LA_WCAP_A)
-        if (ratchet) {
-            MessageManager.markRatchetCapable(alice, LA)
-            MessageManager.markRatchetCapable(bob, LA)
-            repeat(4) { i ->
-                assertTrue(aliceMgr.sendMessage(LA, "a$i"))
-                assertEquals(listOf("a$i"), bobMgr.pollMessages(LA).map { it.text })
-                assertTrue(bobMgr.sendMessage(LA, "b$i"))
-                assertEquals(listOf("b$i"), aliceMgr.pollMessages(LA).map { it.text })
-            }
-            assertEquals("1", alice.getMeta(MessageManager.drRecvLockKey(LA)), "precondition: the ratchet is mature")
+        Rat2Births.adopt(alice, bob, LA)
+        Rat2Births.settle(aliceMgr, alice, LA, bobMgr, bob)
+        repeat(4) { i ->
+            assertTrue(aliceMgr.sendMessage(LA, "a$i"))
+            assertEquals(listOf("a$i"), bobMgr.pollMessages(LA).map { it.text })
+            assertTrue(bobMgr.sendMessage(LA, "b$i"))
+            assertEquals(listOf("b$i"), aliceMgr.pollMessages(LA).map { it.text })
         }
         relay.ackPosts.clear()
     }
 
     private fun provision(v: InMemoryVault, inText: String, outText: String, inCtl: String, outCtl: String, peerWcap: String) {
-        v.insertContact(ContactRecord(contactId = LA, sharedSecret = secret, trustLevel = 0, alias = "p", aliasLastRotated = 0))
+        v.insertContact(ContactRecord(contactId = LA, sharedSecret = ByteArray(32), trustLevel = 0, alias = "p", aliasLastRotated = 0))
         v.insertInboxId(InboxIdRecord(inText, LA, 0L, Long.MAX_VALUE, "inbound", LA_RCAP))
         v.insertInboxId(InboxIdRecord(outText, LA, 0L, Long.MAX_VALUE, "outbound", peerWcap))
         v.insertInboxId(InboxIdRecord(inCtl, LA, 0L, Long.MAX_VALUE, MessageManager.DIR_INBOUND_CTL, LA_RCAP))

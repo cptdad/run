@@ -1,7 +1,4 @@
-• Korjattu: pitkä painallus viestikentän tekstiin saattoi sulkea sovelluksen.
-• Maksimi-tasolla kirjoitat Rún-näppäimillä (salalause voi vaatia vaihdon); ei virheenkorjaustilaa.
-• Sovellus sulkeutuu pian poistuttuasi, Maksimi-tasolla joka lukituksessa.
-• Luonnoksen kopiointi tai leikkaus kysyy ensin.
-• ”Vanhempi paritus” -kontaktit poistetaan 30 päivän päästä ilman uutta paritusta.
-• Epäonnistuneita viestejä ei lähetetä itsestään uudelleen.
-• Nopeampi uudelleenyhdistys; tietoturvakorjauksia.
+• Kaikkien on päivitettävä: vanhempaa versiota käyttäviä kontakteja ei tavoita ennen kuin he päivittävät. Vanhat ryhmät poistetaan; luo ne uudelleen.
+• Viestit suojataan post-kvanttisalauksella (ML-KEM-768 ja X25519 yhdessä), ja jokainen viesti saa uudet avaimet.
+• Kontaktit säilyvät; uusi paritus kasvokkain antaa parhaan turvallisuuden. Kontaktit, joilla on merkintä ”Vanhempi paritus”, poistetaan.
+• Selkeämpi tila esittelyille ja kutsuille.

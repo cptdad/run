@@ -1,7 +1,4 @@
-• Rettet: langt trykk på tekst i meldingsfeltet kunne lukke appen.
-• På Maksimal erstatter Rún-taster telefonens tastatur (enkelte passfraser må byttes); ingen feilsøkingsmodus.
-• Appen avsluttes kort etter at du forlater den, på Maksimal ved hver låsing.
-• Appen spør før et utkast kopieres eller klippes ut.
-• Kontakter merket «Eldre parkobling» fjernes etter 30 dager uten ny parkobling.
-• Mislykkede meldinger sendes ikke på nytt av seg selv.
-• Raskere gjentilkobling; sikkerhetsrettelser.
+• Alle må oppdatere: kontakter med en eldre versjon kan ikke nås før de har gjort det. Gamle grupper fjernes; opprett dem på nytt.
+• Meldingene beskyttes med postkvantekryptering (ML-KEM-768 sammen med X25519), med nye nøkler for hver melding.
+• Kontaktene beholdes; å parkoble på nytt ansikt til ansikt gir høyeste sikkerhet. Kontakter merket «Eldre parkobling» fjernes.
+• Tydeligere status for introduksjoner og invitasjoner.

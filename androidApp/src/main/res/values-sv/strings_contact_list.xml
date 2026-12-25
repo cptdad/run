@@ -62,6 +62,11 @@
     <string name="referral_no_candidates">Inga andra kontakter att introducera.</string>
     <string name="referral_introduce_error">Inte ansluten än — försök igen om en stund.</string>
     <string name="contact_list_referral_offer_row">Introduktion: ”%1$s”</string>
+    <string name="referral_sending">Skickar introduktionen… Håll Rún öppet tills den har skickats.</string>
+    <string name="referral_sent">Introduktionen har skickats. Båda måste godkänna innan de blir kontakter.</string>
+    <string name="referral_sent_partly">Introduktionen har påbörjats. Rún skickar resten nästa gång du öppnar appen.</string>
+    <string name="contact_list_referral_waiting_row">Introduktion: ”%1$s”</string>
+    <string name="contact_list_referral_waiting_hint">Väntar på att personen godkänner</string>
     <string name="referral_offer_title">Kontaktförfrågan</string>
     <string name="referral_offer_message">%1$s vill introducera dig för ”%2$s”. Godkänn för att lägga till personen som kontakt.</string>
     <string name="referral_offer_message_group">%1$s har lagt till ”%2$s” i gruppen ”%3$s” och vill introducera er för varandra. Godkänn för att lägga till personen som kontakt.</string>
@@ -79,8 +84,8 @@
     <string name="contact_list_pending_row_hint">Tryck för att svara</string>
     <string name="contact_list_group_invite_joining">Går med…</string>
     <string name="contact_list_group_invite_message">%1$s har bjudit in dig till gruppen ”%2$s”.</string>
-    <string name="contact_list_group_invite_mismatch">⚠️ %1$s har bjudit in dig till ”%2$s”, men du hade tidigare den här gruppen under en ANNAN administratör. Gå bara med om du litar på att %1$s styr vilka som är med i gruppen.</string>
-    <string name="contact_list_group_invite_mismatch_with_prior">⚠️ %1$s har bjudit in dig till ”%2$s”, men du hade tidigare den här gruppen under en ANNAN administratör (ursprungligen administrerad av ”%3$s”). Gå bara med om du litar på att %1$s styr vilka som är med i gruppen.</string>
+    <string name="contact_list_group_invite_read_first">Läs först de meddelanden som ännu väntar i den här gruppen och gå sedan med igen.</string>
+    <string name="contact_list_group_invite_failed">Det gick inte att gå med just nu. Försök igen om en stund.</string>
 
     <!-- Bekräftelse vid radering av kontakt (Android-formulering) -->
     <string name="contact_list_delete_confirm_title">Radera %1$s?</string>
@@ -136,17 +141,6 @@
     <string name="contact_list_reset_relay_in_progress">Återställer reläåtkomst…</string>
     <string name="contact_list_reset_relay_button">Återställ reläåtkomst</string>
     <string name="contact_list_delete_contact_button">Radera kontakt</string>
-    <string name="contact_list_pairing_label">Parkoppling</string>
-    <string name="contact_list_pairing_older">Äldre parkoppling</string>
-    <plurals name="contact_list_pairing_older_note_days">
-        <item quantity="one">Gjord med en äldre version av Rún. Den här kontakten tas bort om %1$d dag om du inte parkopplar på nytt.</item>
-        <item quantity="other">Gjord med en äldre version av Rún. Den här kontakten tas bort om %1$d dagar om du inte parkopplar på nytt.</item>
-    </plurals>
-    <string name="contact_list_pairing_older_note_soon">Gjord med en äldre version av Rún. Den här kontakten tas snart bort om du inte parkopplar på nytt.</string>
-    <string name="contact_list_pair_again_button">Så parkopplar du på nytt</string>
-    <string name="contact_list_pair_again_why">Kontakter med en äldre parkoppling tas bort 30 dagar efter att den här versionen av Rún först öppnades, om du inte parkopplar på nytt.\n\nHåll in en kontakt för att se vilken parkoppling den använder.\n\nMed en äldre parkoppling kan någon som har spelat in dina meddelanden på vägen och senare får den här parkopplingens nyckel — från någon av dina två telefoner eller, om ni parkopplade er personligen, från ett foto av båda koderna — läsa era första meddelanden till varandra (tills ni båda hade skrivit) och en del grupp- och introduktionsmeddelanden. Inspelade meddelanden räcker inte ensamma. Senare meddelanden skyddas på samma sätt som med en aktuell parkoppling.\n\nAtt parkoppla på nytt skyddar bara de meddelanden som skickas efteråt.</string>
-    <string name="contact_list_pair_again_steps">1. Ni uppdaterar båda Rún.\n2. Ses. Var och en håller in den andras kontakt och väljer Parkoppla på nytt.\n3. Skanna varandras koder, som när ni först parkopplade er.\n4. Kontakten behåller sitt namn och sin minnesanteckning och får nya nycklar. Kontrollera att den inte längre visar ”Äldre parkoppling” i sin meny och att meddelanden kommer fram åt båda håll.</string>
-    <string name="contact_list_pair_again_groups">Grupperna ni delar förblir som de är. Där kan personen visas utan namn en tid; det kan ta mer än en timme.</string>
     <string name="contact_list_pair_again_action">Parkoppla på nytt</string>
     <string name="contact_list_pair_again_confirm_title">Parkoppla på nytt med %1$s?</string>
     <string name="contact_list_pair_again_confirm_message">Ni måste vara på samma plats, och båda väljer Parkoppla på nytt på varandras kontakt. Skanna varandras koder, som när ni först parkopplade er.\n\nKontakten behåller sitt namn och sin minnesanteckning och får nya nycklar. Grupperna ni delar förblir som de är; där kan personen visas utan namn en tid, och det kan ta mer än en timme. Meddelanden från den här kontakten som du inte har öppnat än går förlorade. Det går inte att ångra.</string>
@@ -182,11 +176,6 @@
         <item quantity="one">%1$d kontakt behöver parkopplas om. Tryck för att lägga till den igen.</item>
         <item quantity="other">%1$d kontakter behöver parkopplas om. Tryck för att lägga till dem igen.</item>
     </plurals>
-    <plurals name="contact_list_older_pairing_banner">
-        <item quantity="one">Kontakter med en äldre parkoppling tas bort om %1$d dag om du inte parkopplar på nytt.</item>
-        <item quantity="other">Kontakter med en äldre parkoppling tas bort om %1$d dagar om du inte parkopplar på nytt.</item>
-    </plurals>
-    <string name="contact_list_older_pairing_banner_soon">Kontakter med en äldre parkoppling tas snart bort. Parkoppla på nytt för att behålla dem.</string>
     <string name="contact_list_older_removed_title">Kontakter borttagna</string>
     <plurals name="contact_list_older_removed_body">
         <item quantity="one">%1$d kontakt med en äldre parkoppling har tagits bort. Parkoppla på nytt med personen för att prata med den.</item>
